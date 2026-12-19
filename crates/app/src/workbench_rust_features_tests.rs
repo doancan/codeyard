@@ -5,7 +5,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::super::*;
-use super::tests::fixture;
+use super::tests::{Fixture, fixture};
 use crate::qa_integration_tests::{qa_dir, wait_ticking};
 
 const MANIFEST: &str = "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\ndefault = [\"cli\"]\ncli = []\ntls = [\"cli\"]\n";
@@ -130,4 +130,42 @@ fn the_cargo_commands_ask_before_they_run_in_a_folder_that_is_not_trusted(cx: &m
         let said = crate::qa_integration_tests::notice(&wb, cx);
         assert!(!said.contains("Reading the Cargo features") && !said.contains("Asking Cargo") && !said.contains("Auditing"), "{command}: {said}");
     }
+}
+
+/// A `Cargo.toml` that changes on disk (a checkout, another program) makes the known packages out of date: they are read again,
+/// once, after the changes settled; other files do not.
+#[gpui::test]
+fn the_packages_are_read_again_when_a_manifest_changes_on_disk(cx: &mut TestAppContext) {
+    let Some(mut f) = fixture(cx, "members-watch", json!({}), json!({})) else { return };
+    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let root = crate::ui::local_path(&f.root);
+    let manifest = crate::ui::local_path(&f.root.join("Cargo.toml"));
+    let known = |f: &mut Fixture<'_>| f.wb.read_with(f.cx, |wb, _| wb.rust_members(&root).map(|members| members.len()));
+    let before: std::sync::Arc<[crate::cargo_project::PackageFeatures]> = std::sync::Arc::new([]);
+    f.wb.update(f.cx, |wb, cx| wb.rust_members_read(&root, before.clone(), cx));
+    assert_eq!(known(&mut f), Some(0));
+    std::fs::write(f.root.join("Cargo.toml"), "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n").unwrap();
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(f.root.join(name).join("src")).unwrap();
+        std::fs::write(f.root.join(name).join("Cargo.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")).unwrap();
+        std::fs::write(f.root.join(name).join("src/lib.rs"), "").unwrap();
+    }
+    let changes = |path: &str| vec![(path.to_string(), proto::ChangeKind::Modified)];
+    // A file that is no manifest changed: nothing is read.
+    f.wb.update(f.cx, |wb, cx| wb.on_fs_changes(changes(&format!("{root}/README.md")), cx));
+    f.cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    f.cx.run_until_parked();
+    assert_eq!(known(&mut f), Some(0));
+    // Two changes in a burst: the workspace is read, and by then it has both members.
+    f.wb.update(f.cx, |wb, cx| wb.on_fs_changes(changes(&manifest), cx));
+    f.wb.update(f.cx, |wb, cx| wb.on_fs_changes(changes(&format!("{root}/a/Cargo.toml")), cx));
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the packages read again", |cx| wb.read_with(cx, |wb, _| wb.rust_members(&root).is_some_and(|members| members.len() == 2)));
+    let watched = f.wb.read_with(f.cx, |wb, _| wb.rust_watch_paths());
+    assert!(
+        watched.contains(&manifest) && watched.contains(&format!("{root}/Cargo.lock")) && watched.iter().any(|p| p.ends_with("/b/Cargo.toml")),
+        "{watched:?}"
+    );
 }

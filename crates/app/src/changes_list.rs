@@ -292,7 +292,9 @@ pub(crate) fn load(host: &dyn Host, root: &str, files: Vec<Listed>, mut budget: 
 /// has a line change in it. Git says first which sections list the file (when it can), so a side that is too large or
 /// cannot be read does not make up a change. Runs on a worker.
 pub(crate) fn reload(host: &dyn Host, root: &str, path: &str) -> Vec<(Section, Option<(Mark, Body)>)> {
-    let listed = crate::git::path_status(host, root, path).ok().map(|change| change.map_or((false, false), |c| (c.staged.is_some(), c.unstaged.is_some())));
+    let change = crate::git::path_status(host, root, path).ok();
+    let listed = change.as_ref().map(|change| change.as_ref().map_or((false, false), |c| (c.staged.is_some(), c.unstaged.is_some())));
+    let staged_rename = change.flatten().filter(|c| c.orig.as_deref().is_some_and(|orig| orig != path)).and_then(|c| c.staged);
     [Section::Staged, Section::Changes]
         .into_iter()
         .map(|section| {
@@ -300,6 +302,10 @@ pub(crate) fn reload(host: &dyn Host, root: &str, path: &str) -> Vec<(Section, O
                 && !if section.staged() { staged } else { unstaged }
             {
                 return (section, None);
+            }
+            // A staged rename shows its header only, as `load` shows it: its HEAD side is another path.
+            if let (Section::Staged, Some(mark)) = (section, staged_rename) {
+                return (section, Some((mark, Body::Skipped(Skip::Renamed))));
             }
             let (old, new) = match super::read::read_texts(host, root, path, path, section.staged()) {
                 Ok(texts) => texts,

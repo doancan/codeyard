@@ -114,6 +114,9 @@ The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o use
 - `linux-*`: procps-ng 4.0.2 in the `golang:1.27.4-bookworm` container, with a program called `Web Content` (a space in its
   name) and one started as `exec -a renamed sleep`.
 - The Windows `tasklist /fo csv /nh /v` sample is written by hand in the tests, from the columns Microsoft documents.
+- `windows-tasklist-turkish.csv`: written by hand, not captured (no Windows machine was at hand): the columns Microsoft documents
+  for `tasklist /fo csv /nh /v`, with Turkish names (`İ`, `ş`, `ğ`) in the user, image and window title columns, in UTF-8 as
+  `chcp 65001` makes `tasklist` print them.
 
 ## `cargo_audit/`
 

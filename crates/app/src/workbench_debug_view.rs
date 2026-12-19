@@ -455,7 +455,15 @@ impl Workbench {
                 "dbg-breakpoints" => Some(self.dbg.bps.count()),
                 _ => None,
             };
-            let mut head = sections::header(SharedString::from(format!("sec-{id}")), crate::i18n::t(title), count, open, sections::Top::Rule, p);
+            let mut head = sections::header(
+                SharedString::from(format!("sec-{id}")),
+                crate::i18n::t(title),
+                count,
+                open,
+                sections::Top::Rule,
+                p,
+                crate::ui::keyboard_focus(cx),
+            );
             head = match id {
                 "dbg-watch" => {
                     head.child(ui::icon_button("dbg-watch-add", "plus", crate::i18n::t("Add Expression…"), p).on_click(cx.listener(|this, _, w, cx| {

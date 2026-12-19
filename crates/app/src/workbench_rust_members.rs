@@ -1,6 +1,7 @@
 //! Workbench: the Cargo workspace each folder's rust-analyzer is configured from. Its packages (`cargo metadata`) filter
 //! `rust.features` down to what they declare (rust_analyzer_features.rs); they are read before the server starts, again when a
-//! `Cargo.toml` is saved or the picker lists the features, and the running server is told when they changed.
+//! `Cargo.toml` is saved or changes on disk (a checkout, another program) or the picker lists the features, and the running server is
+//! told when they changed.
 
 use std::sync::Arc;
 
@@ -16,6 +17,12 @@ type Members = Arc<[PackageFeatures]>;
 
 /// The language key of the server this module configures.
 const RUST: &str = "rust";
+
+/// A checkout or `cargo add` touches several manifests one after the other: the workspace is read once they have settled.
+const MANIFEST_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// At most this many member manifests of one workspace are watched for changes (the watcher's budget is shared).
+const MAX_WATCHED_MANIFESTS: usize = 200;
 
 /// The workspace's packages, or `None` when Cargo failed or did not answer in time (the server then keeps its own features).
 fn read_members(host: Arc<dyn Host>, root: &str) -> Option<Members> {
@@ -119,5 +126,48 @@ impl Workbench {
                 self.refresh_rust_members(root, cx);
             }
         }
+    }
+
+    /// `Cargo.toml` and `Cargo.lock` files changed on disk: a folder whose packages are known (or wanted) is read again once the
+    /// changes have settled, so the feature filter follows a checkout or an edit made outside the editor.
+    pub(in super::super) fn rust_manifests_changed(&mut self, changed: &[String], cx: &mut Context<Self>) {
+        let is_cargo_file = |path: &String| matches!(ui::file_name(path), "Cargo.toml" | "Cargo.lock");
+        if !changed.iter().any(is_cargo_file) {
+            return;
+        }
+        let wanted = has_selection(&cx.global::<Settings>().rust_build);
+        for root in self.all_roots(cx) {
+            let inside = |path: &String| path.starts_with(&format!("{}/", root.trim_end_matches('/')));
+            let known = self.rust_members(&root).is_some();
+            if (known || wanted) && self.is_trusted_root(&root, cx) && changed.iter().filter(|path| is_cargo_file(path)).any(inside) {
+                self.refresh_rust_members_settled(root, cx);
+            }
+        }
+    }
+
+    /// `refresh_rust_members` after `MANIFEST_SETTLE`; another request for the folder in the meantime replaces this one.
+    fn refresh_rust_members_settled(&mut self, root: String, cx: &mut Context<Self>) {
+        let asked = root.clone();
+        let waiting = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MANIFEST_SETTLE).await;
+            this.update(cx, |this, cx| {
+                this.lsp.rust.members_refresh.remove(&asked);
+                this.refresh_rust_members(asked, cx);
+            })
+            .ok();
+        });
+        self.lsp.rust.members_refresh.insert(root, waiting);
+    }
+
+    /// The manifests and lock files whose change makes the packages known out of date.
+    pub(in super::super) fn rust_watch_paths(&self) -> Vec<String> {
+        let host = self.remote.host.as_ref();
+        let mut paths = Vec::new();
+        for (root, members) in &self.lsp.rust.members {
+            paths.push(ui::join(root, "Cargo.toml"));
+            paths.push(ui::join(root, "Cargo.lock"));
+            paths.extend(members.iter().take(MAX_WATCHED_MANIFESTS).map(|member| super::cargo::audit::host_path(host, &member.manifest)));
+        }
+        paths
     }
 }

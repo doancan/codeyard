@@ -39,7 +39,7 @@ impl ChangesView {
     ) -> Stateful<gpui::Div> {
         let el = div().id(id);
         // A disabled button is not a Tab stop.
-        let el = if enabled { crate::sections::tabbable(el, &p) } else { el };
+        let el = if enabled { crate::sections::tabbable(el, &p, crate::ui::keyboard_focus(cx)) } else { el };
         let el = el
             .size(px(22.))
             .flex()

@@ -1312,6 +1312,34 @@ fn the_notes_can_be_read_with_the_keyboard(cx: &mut TestAppContext) {
     assert!(dialog(&wb, cx).is_some());
 }
 
+/// Notes longer than their box fade out at the edge that cuts them: at the bottom at first, at the top once scrolled.
+#[gpui::test]
+fn long_notes_fade_at_the_edge_that_cuts_them(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    let notes: String = (0..80).map(|i| format!("Paragraph {i} of the notes.\n\n")).collect();
+    offered_notes(&wb, cx, &fake, notes);
+    cx.run_until_parked();
+    let notes = cx.debug_bounds("update-notes").expect("the notes are drawn");
+    let below = cx.debug_bounds("update-notes-fade-bottom").expect("the cut bottom edge fades");
+    assert!(cx.debug_bounds("update-notes-fade-top").is_none(), "nothing is cut above yet");
+    assert!(below.bottom() <= notes.bottom() && below.top() > notes.center().y, "{below:?} sits on the bottom of {notes:?}");
+    assert!(below.left() >= notes.left() && below.right() <= notes.right(), "{below:?} stays inside {notes:?}");
+    cx.simulate_keystrokes("tab end");
+    cx.run_until_parked();
+    let above = cx.debug_bounds("update-notes-fade-top").expect("scrolled down, the top edge fades");
+    assert!(above.top() >= notes.top() && above.bottom() < notes.center().y, "{above:?} sits on the top of {notes:?}");
+}
+
+/// Notes that fit their box have no fade.
+#[gpui::test]
+fn notes_that_fit_do_not_fade(cx: &mut TestAppContext) {
+    let (wb, cx, fake) = rig(cx);
+    offered(&wb, cx, &fake, "0.2.0");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-notes").is_some(), "the notes are drawn");
+    assert!(cx.debug_bounds("update-notes-fade-top").is_none() && cx.debug_bounds("update-notes-fade-bottom").is_none());
+}
+
 // --- More than one window ---
 
 fn two_windows(cx: &mut TestAppContext) -> (gpui::WindowHandle<Workbench>, gpui::WindowHandle<Workbench>, Arc<Fake>) {

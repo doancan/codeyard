@@ -3089,6 +3089,28 @@ fn the_trust_question_starts_on_dont_trust_and_escape_trusts_nothing(cx: &mut Te
     assert!(!restricted(&wb, cx), "Tab then Return trusts the folder");
 }
 
+/// The one answer drawn as the default is the one Return presses on a fresh card: "Don't Trust", the safe one. The choices
+/// that trust something are drawn as plain rows.
+#[gpui::test]
+fn the_emphasised_trust_answer_is_the_one_return_presses(cx: &mut TestAppContext) {
+    let (wb, cx) = setup_asking(cx, "qa-trust-default");
+    let dir = qa_dir("qa-trust-default-project");
+    open(&wb, &dir, cx);
+    cx.run_until_parked();
+    assert!(asking(&wb, cx));
+    let bounds = |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+    let emphasised = bounds(cx, "trust-emphasized");
+    let dont = bounds(cx, "trust-dont");
+    let trust = bounds(cx, "trust-folder-choice");
+    let inside = |outer: gpui::Bounds<gpui::Pixels>| outer.contains(&emphasised.origin) && outer.contains(&emphasised.center());
+    assert!(inside(dont), "the default look is on Don't Trust: {emphasised:?} in {dont:?}");
+    assert!(!inside(trust), "not on Trust Folder: {emphasised:?} in {trust:?}");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!asking(&wb, cx), "Return answers");
+    assert!(restricted(&wb, cx), "the emphasised answer trusts nothing");
+}
+
 /// The trust question is modal: while it is open a shortcut must not open pages behind it, or the answer ends up hidden by a
 /// tab the user did not ask for. Keys that belong to the card, and quitting, still work.
 #[gpui::test]

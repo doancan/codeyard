@@ -125,10 +125,11 @@ impl Sections {
     }
 }
 
-/// A control that Tab reaches and Enter or Space presses. It shows a ring on its own edge while the keyboard has it, but a mouse
-/// press does not take the focus: the ring would stay behind after the click and read as a stuck hover.
-pub fn tabbable(element: Stateful<Div>, p: &Palette) -> Stateful<Div> {
-    crate::ui::focus_edge(element.tab_index(0), p, true).on_mouse_down(gpui::MouseButton::Left, no_click_focus)
+/// A control that Tab reaches and Enter or Space presses. It shows a ring on its own edge while it has the focus and the
+/// keyboard was used last (`keyboard`: `ui::keyboard_focus`), and a mouse press does not take the focus: a click never leaves
+/// a ring behind, even on a control the keyboard had reached before.
+pub fn tabbable(element: Stateful<Div>, p: &Palette, keyboard: bool) -> Stateful<Div> {
+    crate::ui::focus_edge(element.tab_index(0), p, keyboard).on_mouse_down(gpui::MouseButton::Left, no_click_focus)
 }
 
 fn no_click_focus(_: &gpui::MouseDownEvent, window: &mut gpui::Window, _: &mut gpui::App) {
@@ -147,10 +148,11 @@ pub enum Top {
 ///
 /// The divider is a separate 1 px line just above the header's transparent focus edge, not a border: the edge's colour
 /// applies to all four sides, so a coloured top border would also show the 2 px bottom and side edges as a thick line.
-pub fn header(id: impl Into<gpui::ElementId>, title: &str, count: Option<usize>, open: bool, top: Top, p: &Palette) -> Stateful<Div> {
+/// `keyboard`: whether the keyboard was used last (`ui::keyboard_focus`), so a focused header draws its ring.
+pub fn header(id: impl Into<gpui::ElementId>, title: &str, count: Option<usize>, open: bool, top: Top, p: &Palette, keyboard: bool) -> Stateful<Div> {
     let id = id.into();
     let rule_selector = format!("rule-{id}");
-    tabbable(div().id(id), p)
+    tabbable(div().id(id), p, keyboard)
         .relative()
         .w_full()
         .h(px(theme::layout::ROW_H))
@@ -228,7 +230,7 @@ mod tests {
             let p = t.palette;
             for top in [Top::Rule, Top::Flush] {
                 for open in [true, false] {
-                    let mut head = header("sec-x", "X", Some(3), open, top, &p);
+                    let mut head = header("sec-x", "X", Some(3), open, top, &p, true);
                     let edge = head.style().border_color;
                     assert!(edge.is_none_or(|e| e.a == 0.), "{}: header edge {edge:?}", t.name);
                 }

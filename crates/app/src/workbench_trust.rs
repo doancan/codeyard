@@ -11,7 +11,7 @@ gpui::actions!(workbench, [ManageWorkspaceTrust]);
 #[path = "workbench_trust_dialog.rs"]
 mod dialog;
 use dialog::trust_dialog_blocks;
-use dialog::{DONT_TRUST, TRUST, TRUST_PARENT, TrustDialog};
+use dialog::{DEFAULT_ANSWER, TRUST, TRUST_PARENT, TrustDialog};
 pub use dialog::{TrustDialogConfirm, TrustDialogDismiss, TrustDialogNext, TrustDialogPrev};
 
 /// Where the opening question stands: the folder it was last considered for (once per folder change) and the card while it is open.
@@ -230,9 +230,9 @@ impl Workbench {
         let (workspace, roots) = self.trust_scope(&root);
         let name = workspace.clone().unwrap_or_else(|| ui::file_name(&root).to_string());
         let focus = [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()];
-        // The keyboard starts on "Don't Trust": Return and Escape trust nothing.
+        // The keyboard starts on the default answer, "Don't Trust": Return and Escape trust nothing.
         let back = window.focused(cx);
-        window.focus(&focus[DONT_TRUST]);
+        window.focus(&focus[DEFAULT_ANSWER]);
         self.cfg.trust_ask.dialog = Some(TrustDialog { parent: parent_folder(&root), folder: root, workspace, roots, name, asked, focus, back });
         cx.notify();
     }

@@ -46,6 +46,8 @@ impl Workbench {
         }
         paths.extend(self.repo_watch_paths());
         paths.extend(self.coverage_watch_paths().cloned());
+        paths.extend(self.audit_watch_paths().cloned());
+        paths.extend(self.rust_watch_paths());
         paths.sort();
         paths.dedup();
         // Extensions' file watches get what the watcher's cap leaves, so Codeyard's own paths are never dropped.
@@ -78,6 +80,8 @@ impl Workbench {
         self.refresh_repos_for(&changed, cx);
         self.ext_scm_files_changed(&changed);
         self.coverage_files_changed(&changed, cx);
+        self.audit_inputs_changed(&changed, cx);
+        self.rust_manifests_changed(&changed, cx);
         self.ext_files_changed(&changes, cx);
         if let Some(g) = &self.vcs.status {
             let prefix = format!("{}/", g.root.trim_end_matches('/'));
