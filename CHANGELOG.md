@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Dependencies: the managed web language services (`css-what`, `semver`), the TypeScript extension toolchain (`tar`,
+  `minimatch`) and the Go runtime module (`go-billy`) moved to versions without the published advisories.
+
+### Fixed
+
+- Rust: Audit Dependencies marks every entry that names a crate (a `[target]` or dev entry too), clears the marks of a
+  manifest that changes and all of them when `Cargo.lock` changes, and says when the advisory database is over 30 days old.
+- Rust: the workspace members and their features are read again when a `Cargo.toml` or `Cargo.lock` changes on disk
+  (a checkout, another editor), not only when one is saved here.
+- Debug: Attach to Process… lists the workspace's own programs first; on a Windows host, names in Turkish and other
+  languages are no longer garbled.
+- Search: a big file with few matches shows them while it is still being searched.
+- Source Control: a staged rename stays a rename on the Open All Changes page after a stage.
+- Editor: a hover stays open while the pointer crosses the rest of its line on the way to its links.
+- The trust dialog's emphasized button is the one Return presses; Release Notes fade at a cut edge; side bars give way
+  in a narrow window; Problems columns line up across severities and the copy button no longer covers the source.
+- Tab and Shift+Tab reach the side bar's section headers, the focus ring shows only for the keyboard, and Tab stays
+  inside the extension consent dialog.
+
 ## [0.22.0] - 2026-12-19
 
 ### Added
