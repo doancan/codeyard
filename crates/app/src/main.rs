@@ -529,6 +529,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-d", DuplicateSelection, ed),
         KeyBinding::new("f8", NextProblem, ed),
         KeyBinding::new("shift-f8", PreviousProblem, ed),
+        KeyBinding::new("alt-f8", panels_glue::NextProblemInFiles, None),
+        KeyBinding::new("shift-alt-f8", panels_glue::PreviousProblemInFiles, None),
         KeyBinding::new("secondary-f12", GoToImplementation, ed),
         KeyBinding::new("alt-secondary-]", UnfoldRegion, ed),
         KeyBinding::new("secondary-k secondary-0", FoldAll, ed),

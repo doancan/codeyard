@@ -24,7 +24,7 @@ mod problems_panel;
 mod rows_tests;
 use filter::{Counts, ProblemFilter, Sort};
 pub use notifications_panel::{ClearNotifications, CopyDiagnostics, OpenLogFile, RevealLogFolder, ShowNotifications, ToggleDoNotDisturb};
-pub use problems_panel::{CopyAllProblems, ProblemsView, ToggleProblemsActiveFile};
+pub use problems_panel::{CopyAllProblems, NextProblemInFiles, PreviousProblemInFiles, ProblemsView, ToggleProblemsActiveFile};
 
 /// "Interface scale: 110%" in the interface language (Turkish puts the sign first: "%110").
 pub(crate) fn interface_scale_notice(scale: f32) -> String {

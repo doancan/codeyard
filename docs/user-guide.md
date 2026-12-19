@@ -114,6 +114,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Expand / shrink selection | ⌃⇧⌘→ / ⌃⇧⌘← | (rebind) |
 | Join lines | ⌃J | Ctrl+J |
 | Next / previous problem | F8 / ⇧F8 | F8 / Shift+F8 |
+| Next / previous problem in files (every problem in the Problems panel, by path then line, wrapping; opens the file and describes the problem) | ⌥F8 / ⇧⌥F8 | Alt+F8 / Shift+Alt+F8 |
 | Go to implementations | ⌘F12 | Ctrl+F12 |
 | Switch project | ⌃R | Ctrl+R |
 | Run build task | ⇧⌘B | Ctrl+Shift+B |

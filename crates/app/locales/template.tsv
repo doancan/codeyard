@@ -1512,9 +1512,11 @@ Go: Last Edit Location
 Go: Line…	
 Go: Next Change	
 Go: Next Problem	
+Go: Next Problem in Files	
 Go: Pick Symbol at the Cursor's Level	
 Go: Previous Change	
 Go: Previous Problem	
+Go: Previous Problem in Files	
 Go: Symbol in File…	
 Go: Symbol in Workspace…	
 Good signature{}	
@@ -1976,6 +1978,7 @@ Newer versions of extensions from a registry: install (by themselves; versions t
 Next	
 Next Match	
 Next Problem	
+Next Problem in Files	
 Next Project	
 Next Project Needing Me	
 Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap, {} GiB minimum root disk	
@@ -2472,6 +2475,7 @@ Preview port (0: choose a free port automatically)
 Preview {}	
 Previous Match	
 Previous Problem	
+Previous Problem in Files	
 Previous Project	
 Previous change	
 Previous match (⇧↵)	

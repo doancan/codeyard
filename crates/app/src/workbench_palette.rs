@@ -245,6 +245,8 @@ impl Workbench {
             Command::action("Editor: Transform to Lowercase", editor::TransformToLowercase),
             Command::action("Go: Next Problem", editor::NextProblem),
             Command::action("Go: Previous Problem", editor::PreviousProblem),
+            Command::action("Go: Next Problem in Files", panels_glue::NextProblemInFiles),
+            Command::action("Go: Previous Problem in Files", panels_glue::PreviousProblemInFiles),
             Command::action("Editor: Go to Type Definition", editor::GoToTypeDefinition),
             Command::action("Editor: Go to Implementations", editor::GoToImplementation),
             Command::action("File: Revert File", editor::RevertFile),

@@ -115,6 +115,8 @@ Go to Implementations	Uygulamalara Git
 Go to References	Başvurulara Git
 Next Problem	Sonraki Sorun
 Previous Problem	Önceki Sorun
+Next Problem in Files	Dosyalardaki Sonraki Sorun
+Previous Problem in Files	Dosyalardaki Önceki Sorun
 
 # ---- Menu bar: Terminal and Window ----
 New Terminal	Yeni Terminal
@@ -235,6 +237,8 @@ Editor: Delete Duplicate Lines	Düzenleyici: Yinelenen Satırları Sil
 Editor: Transform to Lowercase	Düzenleyici: Küçük Harfe Dönüştür
 Go: Next Problem	Gezin: Sonraki Sorun
 Go: Previous Problem	Gezin: Önceki Sorun
+Go: Next Problem in Files	Gezin: Dosyalardaki Sonraki Sorun
+Go: Previous Problem in Files	Gezin: Dosyalardaki Önceki Sorun
 Editor: Go to Type Definition	Düzenleyici: Tür Tanımına Git
 Editor: Go to Implementations	Düzenleyici: Uygulamalara Git
 File: Revert File	Dosya: Dosyayı Geri Döndür
