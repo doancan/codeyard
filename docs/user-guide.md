@@ -1839,7 +1839,20 @@ test individually for precise attribution.
 ### Coverage
 
 *Test: Toggle Coverage* (or the gauge button in the Testing view's header) shows the coverage your test tools already
-wrote; nothing is run to make it. The reports are read from the folder by `testing.coverageFiles` (default `lcov.info`,
+wrote; nothing is run to make it. *Test: Run All Tests with Coverage* (the button beside Run All, or `testing.runAllWithCoverage`)
+runs the tests through the coverage tools and shows what they write, with no toggling:
+
+- Rust: `cargo llvm-cov --workspace --ignore-run-fail --lcov --output-path lcov.info` (through nextest when it is in use). It needs
+  cargo-llvm-cov and rustc's `llvm-tools` component; when either is missing Codeyard shows the install command
+  (`cargo install cargo-llvm-cov`, `rustup component add llvm-tools-preview`) and does not run it, since both download.
+- Go: `go test -v -coverprofile=coverage.out ./...`.
+- Jest and Vitest: the runner with its coverage flags, writing `coverage/lcov.info`. Vitest needs `@vitest/coverage-v8`
+  (`npm install -D @vitest/coverage-v8`); Codeyard shows the command and does not run it. A project whose tests run through a plain
+  `npm test` script, or pytest, is not run for coverage.
+
+The tools run on the machine that holds the folder, local or over SSH. They write `lcov.info` or `coverage.out` into the
+folder, where they show in your Git status: add them to your own `.gitignore` if you do not want them. If
+`testing.coverageFiles` does not include a report the run wrote, Codeyard says which. The reports are read from the folder by `testing.coverageFiles` (default `lcov.info`,
 `coverage/lcov.info` and `coverage.out`; globs such as `coverage/**/lcov.info` work):
 
 - LCOV, as cargo-llvm-cov, Jest, Vitest, c8, Node and pytest-cov write it (`SF` and `DA` lines). Absolute paths are made

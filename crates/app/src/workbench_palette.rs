@@ -311,6 +311,7 @@ impl Workbench {
             Command::action("Test: Run Test at Cursor", RunTestAtCursor),
             Command::action("Test: Run Tests in File", RunFileTests),
             Command::action("Test: Run All Tests", RunAllTests),
+            Command::action("Test: Run All Tests with Coverage", RunTestsWithCoverage),
             Command::action("Test: Run Failed Tests", RunFailedTests),
             Command::action("Test: Refresh Tests", RefreshTests),
             Command::action("Test: Stop Running Tests", StopTests),

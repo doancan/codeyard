@@ -5091,3 +5091,11 @@ Too large to show here	Burada gösterilemeyecek kadar büyük
 {0}, change {1} of {2}, {3}	{0}, değişiklik {1} / {2}, {3}
 Image file	Görsel dosyası
 The advisory database is {} days old: run `cargo audit update-db`	Güvenlik bildirimi veritabanı {} gündür güncellenmedi: `cargo audit update-db` çalıştırın
+Coverage was written to {}, which testing.coverageFiles does not include.	Kapsama raporu {} dosyasına yazıldı, ancak testing.coverageFiles bunu içermiyor.
+Looking for {}…	{} aranıyor…
+Run All Tests with Coverage	Tüm Testleri Kapsamla Çalıştır
+Test: Run All Tests with Coverage	Test: Tüm Testleri Kapsamla Çalıştır
+There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	Bu testler için kapsama aracı yok. Rust (cargo-llvm-cov), Go, Jest ve Vitest desteklenir.
+Vitest needs a coverage provider. Install it with `npm install -D @vitest/coverage-v8`.	Vitest bir kapsama sağlayıcısı gerektirir. `npm install -D @vitest/coverage-v8` ile kurun.
+cargo-llvm-cov needs the llvm-tools component. Install it with `rustup component add llvm-tools-preview`.	cargo-llvm-cov, llvm-tools bileşenini gerektirir. `rustup component add llvm-tools-preview` ile kurun.
+{0} is not installed on {1}. Install it with `{2}`.	{0}, {1} üzerinde kurulu değil. `{2}` ile kurun.

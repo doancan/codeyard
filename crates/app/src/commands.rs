@@ -243,6 +243,7 @@ registry! {
     "extensions.installFromRegistry" => wb::InstallExtensionFromRegistry,
     "extensions.showMarket" => wb::ShowMarket,
     "test.runAll" => wb::RunAllTests,
+    "testing.runAllWithCoverage" => wb::RunTestsWithCoverage,
     "test.runFailed" => wb::RunFailedTests,
     "test.refresh" => wb::RefreshTests,
     "test.stop" => wb::StopTests,

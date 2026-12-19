@@ -800,6 +800,7 @@ Couldn't check for updates
 Couldn't download the update	
 Coverage	
 Coverage report over 32 MB not read: {}	
+Coverage was written to {}, which testing.coverageFiles does not include.	
 Create	
 Create Branch Here…	
 Create Branch…	
@@ -1817,6 +1818,7 @@ Looking for cargo-nextest…
 Looking for installed targets…	
 Looking for tests…	
 Looking for {} in your registries…	
+Looking for {}…	
 Looking up the latest versions on crates.io…	
 Looking up {}…	
 Lost the connection to {}: {}. Your open files stay here and unsaved changes are kept, but they cannot be saved until you reconnect (File: Save a Copy to This Computer… keeps one locally).	
@@ -2864,6 +2866,7 @@ Rocket
 Roll Back	
 Run	
 Run All Tests	
+Run All Tests with Coverage	
 Run Codeyard commands: {}	
 Run Failed Tests	
 Run Recent Command…	
@@ -3392,6 +3395,7 @@ Test the connection to which SSH host?
 Test: Debug Test at Cursor	
 Test: Refresh Tests	
 Test: Run All Tests	
+Test: Run All Tests with Coverage	
 Test: Run Failed Tests	
 Test: Run Test at Cursor	
 Test: Run Tests in File	
@@ -3638,6 +3642,7 @@ There is no breakpoint on this line (F9 adds one).
 There is no commit above to swap with	
 There is no commit below to swap with	
 There is no commit to undo	
+There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
 There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
@@ -3964,6 +3969,7 @@ View: {}
 Views	
 Visibility: Private (this computer)	
 Visibility: Public (every network interface)	
+Vitest needs a coverage provider. Install it with `npm install -D @vitest/coverage-v8`.	
 Volume name	
 Volumes	
 WSL Containers does not support Compose in this workflow. Choose Docker or Podman for a Compose project.	
@@ -4100,6 +4106,7 @@ cargo audit did not answer within {} seconds
 cargo audit failed: {}	
 cargo audit printed no report	
 cargo-audit is not installed: run `cargo install cargo-audit`	
+cargo-llvm-cov needs the llvm-tools component. Install it with `rustup component add llvm-tools-preview`.	
 cargo-nextest was not found, so the tests run with cargo test. Install it with `cargo install cargo-nextest`.	
 changes requested	
 class	
@@ -4508,6 +4515,7 @@ your words
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	
 {0} is back at version {1}.	
+{0} is not installed on {1}. Install it with `{2}`.	
 {0} is now published by {1}, not {2} as before; review it with Extensions: Install from Registry…	
 {0} is signed in to {1} as {2}.	
 {0} is signed out of {1}.	
