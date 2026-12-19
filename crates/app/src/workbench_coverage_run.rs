@@ -23,9 +23,9 @@ fn probe(host: Arc<dyn Host>, root: &str, tool: Tool) -> bool {
     #[cfg(test)]
     PROBED.lock().unwrap().push(root.to_string());
     let root = root.to_string();
-    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
+    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
         let (program, args) = tool.probe();
-        host.exec(program, args, Some(&root), None).is_ok_and(|output| output.ok())
+        host.exec_cancellable(program, args, Some(&root), None, cancel).is_ok_and(|output| output.ok())
     })
     .unwrap_or(false)
 }
