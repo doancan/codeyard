@@ -53,7 +53,7 @@ impl Entry {
         match (self.action, &self.item.debug) {
             (Action::Debug, Some(plan)) => plan.describe(windows),
             (Action::Profile, Some(plan)) => {
-                format!("cargo {} \u{2192} samply", run::DebugPlan { build_args: profile::release_args(&plan.build_args), ..plan.clone() }.describe(windows))
+                format!("{} \u{2192} samply", run::DebugPlan { build_args: profile::release_args(&plan.build_args), ..plan.clone() }.describe(windows))
             }
             (Action::Miri, _) => self.item.miri.as_deref().map(|command| miri::on_toolchain(command, pinned)).unwrap_or_default(),
             _ => self.item.command.clone(),

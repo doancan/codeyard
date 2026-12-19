@@ -324,3 +324,22 @@ fn a_missing_miri_runs_nothing_and_shows_how_to_install_it(cx: &mut TestAppConte
     assert!(text.contains("`rustup +nightly component add miri`"), "{text}");
     assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.last_task_for_test()), None);
 }
+
+/// The Profile row names the release build once: `cargo test --release …`, not `cargo cargo test …`.
+#[cfg(unix)]
+#[gpui::test]
+fn the_profile_row_shows_the_release_build_once(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = runnables_fixture(cx, "profile-detail", json!({})) else { return };
+    let ed = editor(&mut f);
+    ed.update(f.cx, |e, cx| {
+        e.set_cursor_line_col_for_test(14, 8, cx);
+        e.schedule_lsp_extras(0, cx);
+    });
+    wait_ticking(f.cx, "the marks", |cx| ed.read_with(cx, |e, _| e.run_mark_lines()) == [10, 14, 19, 25]);
+    f.wb.update_in(f.cx, |wb, window, cx| wb.rust_profile_runnable(&super::RustProfileRunnable, window, cx));
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_details(cx)).is_some());
+    let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
+    assert!(details.iter().all(|d| d.starts_with("cargo ") && !d.starts_with("cargo cargo") && d.contains("--release")), "{details:?}");
+}
