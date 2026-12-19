@@ -26,6 +26,7 @@ alt-f
 alt-f12
 alt-f3
 alt-f5
+alt-f8
 alt-g
 alt-h
 alt-left
@@ -132,6 +133,7 @@ ctrl-shift-home
 ctrl-shift-k
 ctrl-shift-left
 ctrl-shift-m
+ctrl-shift-r
 ctrl-shift-right
 ctrl-shift-secondary-left
 ctrl-shift-secondary-right
@@ -261,6 +263,7 @@ secondary-shift-o
 secondary-shift-p
 secondary-shift-r
 secondary-shift-s
+secondary-shift-space
 secondary-shift-t
 secondary-shift-v
 secondary-shift-z
@@ -280,8 +283,10 @@ shift-alt-cmd-up
 shift-alt-down
 shift-alt-f
 shift-alt-f3
+shift-alt-f8
 shift-alt-h
 shift-alt-i
+shift-alt-o
 shift-alt-up
 shift-backspace
 shift-down
