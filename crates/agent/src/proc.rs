@@ -5,6 +5,7 @@
 
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -147,11 +148,40 @@ fn stop_group(child: &mut std::process::Child) {
 }
 
 pub fn exec_with_timeout(program: &str, args: &[String], cwd: Option<&str>, stdin: Option<Vec<u8>>, timeout: Duration) -> io::Result<Output> {
+    exec_cancellable(program, args, cwd, stdin, timeout, &AtomicBool::new(false))
+}
+
+/// `exec_with_timeout` that also stops when `cancel` is set (the client gave up waiting): the command and what it started are
+/// stopped as on a timeout, and the error is `Interrupted`.
+pub fn exec_cancellable(
+    program: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> io::Result<Output> {
     let mut cmd = command(program, args, cwd)?;
     // Its own process group, so a timeout can stop what the command started (git's ssh, a hook) and not only the command.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // Its own job, assigned before the command runs, so a timeout can stop what the command started on Windows too.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
     let mut child = cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    #[cfg(windows)]
+    let job = match job::Job::attach(&child) {
+        Ok(job) => job,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    };
     if let Some(data) = stdin {
         let mut w = piped(child.stdin.take())?;
         std::thread::spawn(move || {
@@ -160,8 +190,38 @@ pub fn exec_with_timeout(program: &str, args: &[String], cwd: Option<&str>, stdi
     }
     let stdout = piped(child.stdout.take())?;
     let stderr = piped(child.stderr.take())?;
-    let (stdout, stderr, status) = collect(&mut child, stdout, stderr, timeout)?;
-    Ok(Output { code: exit_code(status), stdout, stderr })
+    match collect(&mut child, stdout, stderr, timeout, cancel) {
+        Ok((stdout, stderr, status)) => {
+            // What a finished command left running (a daemon it started) is not ours to stop, as on Unix.
+            #[cfg(windows)]
+            let _ = job.release();
+            Ok(Output { code: exit_code(status), stdout, stderr })
+        }
+        Err(error) => {
+            #[cfg(unix)]
+            stop_group(&mut child);
+            #[cfg(windows)]
+            stop_job(&mut child, job);
+            Err(error)
+        }
+    }
+}
+
+/// Stops a command that ran out of time or was cancelled, and everything it started: ending the job ends them all.
+#[cfg(windows)]
+fn stop_job(child: &mut std::process::Child, job: job::Job) {
+    drop(job);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Why `collect` gave up: the time ran out, or the client no longer wants the answer.
+fn stopped(timeout: Duration, cancel: &AtomicBool) -> io::Error {
+    if cancel.load(Ordering::Acquire) {
+        io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+    } else {
+        io::Error::new(io::ErrorKind::TimedOut, format!("timed out after {} s", timeout.as_secs()))
+    }
 }
 
 /// Read both pipes together (so one filling up doesn't stall the child); when the child exits, drain the remaining data
@@ -172,6 +232,7 @@ fn collect(
     stdout: std::process::ChildStdout,
     stderr: std::process::ChildStderr,
     timeout: Duration,
+    cancel: &AtomicBool,
 ) -> io::Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus)> {
     use std::os::fd::AsRawFd;
     let fds = [stdout.as_raw_fd(), stderr.as_raw_fd()];
@@ -192,9 +253,8 @@ fn collect(
         {
             return Ok((std::mem::take(&mut bufs[0]), std::mem::take(&mut bufs[1]), status));
         }
-        if exited.is_none() && started.elapsed() >= timeout {
-            stop_group(child);
-            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("timed out after {} s", timeout.as_secs())));
+        if exited.is_none() && (started.elapsed() >= timeout || cancel.load(Ordering::Acquire)) {
+            return Err(stopped(timeout, cancel));
         }
         let mut pfds: Vec<libc::pollfd> = (0..2).filter(|&i| open[i]).map(|i| libc::pollfd { fd: fds[i], events: libc::POLLIN, revents: 0 }).collect();
         // SAFETY: `pfds` is a live, non-empty Vec of initialised `pollfd`s and the count passed is its length; the fds stay
@@ -243,6 +303,7 @@ fn collect(
     mut stdout: std::process::ChildStdout,
     mut stderr: std::process::ChildStderr,
     timeout: Duration,
+    cancel: &AtomicBool,
 ) -> io::Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED};
@@ -259,10 +320,8 @@ fn collect(
         {
             return Ok((std::mem::take(&mut bufs[0]), std::mem::take(&mut bufs[1]), status));
         }
-        if exited.is_none() && started.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("timed out after {} s", timeout.as_secs())));
+        if exited.is_none() && (started.elapsed() >= timeout || cancel.load(Ordering::Acquire)) {
+            return Err(stopped(timeout, cancel));
         }
         let mut read_any = false;
         for i in 0..2 {
@@ -280,8 +339,6 @@ fn collect(
                     open[i] = false;
                     continue;
                 }
-                let _ = child.kill();
-                let _ = child.wait();
                 return Err(error);
             }
             let count = (available as usize).min(chunk.len());
