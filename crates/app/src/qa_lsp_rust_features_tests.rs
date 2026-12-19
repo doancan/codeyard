@@ -75,8 +75,9 @@ fn qa_rust_analyzer_follows_a_change_of_rust_features_without_restarting(cx: &mu
 
     write_settings(&cfg, &fake, json!({}), json!({ "rust.features": ["beta"], "rust.noDefaultFeatures": true }));
     reload(&wb, cx);
-    wait_ticking(cx, "the second answer", |_| !answers(&fake, 901).is_empty());
-    assert_eq!(answers(&fake, 901).last().unwrap(), &json!([["beta"], true]));
+    // The members are also read again when the watcher reports the manifest, which may ask the server once more with the
+    // settings of the moment: wait for the newest answer, not the first.
+    wait_ticking(cx, "the second answer", |_| answers(&fake, 901).last() == Some(&json!([["beta"], true])));
 
     // A key the user wrote stays theirs; the other one still follows.
     write_settings(&cfg, &fake, json!({ "settings": { FEATURES: ["mine"] } }), json!({ "rust.features": ["beta"], "rust.noDefaultFeatures": true }));
