@@ -126,8 +126,8 @@ extra native window does not contaminate them. The undecided profile is measured
 
 ### Windows
 
-The Windows job runs `cargo test --release --workspace` with no name filter: libraries, binaries (the app, `cyx`,
-`codeyard-exthost`) and integration tests. A test is never kept off Windows by leaving its name out of a list, because
+The Windows job runs `cargo test --profile release-test --workspace` with no name filter: libraries, binaries (the app,
+`cyx`, `codeyard-exthost`) and integration tests. A test is never kept off Windows by leaving its name out of a list, because
 such a list silently drops every new test (until 2026-10 it ran 322 of the app's 1,833 tests). The rule:
 
 - Code that exists only on Unix (a POSIX shell script as a fixture, Unix permissions, the SSH daemon's sockets) is
@@ -183,10 +183,10 @@ features, compiler versions and flags. Cache writes happen on `develop`, `main` 
 restore the cache of their base branch (`develop`) without saving a separate copy, so a pull request that does not touch
 `Cargo.lock` starts from a warm build. Coverage artifacts use a separate key.
 
-The Windows native tests and `windows-check` use the same `ci-windows` cache: the first thing `check-windows.ps1` runs is the
-clippy command of `windows-check`. The standalone job reuses the production `app-windows` cache and invokes
-`build-windows.ps1 -Profile Release`, including GUI/icon/embedded-agent verification. Only CI calls
-`check-windows.ps1 -SkipStandalone`; the default local command still runs every check.
+`windows-check` keeps the `ci-windows` cache; the Windows native tests keep `ci-windows-tests` (their `release-test`
+dependencies and the clippy pass `check-windows.ps1` runs first), saved even when a test fails. The standalone job reuses
+the production `app-windows` cache and invokes `build-windows.ps1 -Profile Release`, including GUI/icon/embedded-agent
+verification. Only CI calls `check-windows.ps1 -SkipStandalone`; the default local command still runs every check.
 
 `cargo-audit` and optional `cargo-llvm-cov` are installed from prebuilt tools rather than compiled on each runner.
 RustSec advisories are still fetched and checked on every audit run. Metal's compiler is downloaded only if missing;
