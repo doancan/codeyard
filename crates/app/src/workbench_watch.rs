@@ -61,9 +61,10 @@ impl Workbench {
     /// Watch set: open files on this host and folders open in the tree. Recomputed
     /// every render and sent only on change, so nothing gets forgotten.
     pub(super) fn sync_watches(&mut self, cx: &App) {
-        // The watcher keeps `MAX_PATHS`: what matters most is added first, so an overflow never drops an open file.
+        // The watcher keeps `MAX_PATHS`: what matters most is added first (open files, the Cargo files of each folder), so an overflow never drops them.
         let mut watch = WatchSet::new(agent::watch::MAX_PATHS);
         watch.add(self.tabs.editors.iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()));
+        watch.add(self.rust_root_paths());
         let mut core: Vec<String> = Vec::new();
         if let Some(server) = &self.chrome.web_preview.server {
             core.extend(server.watched_paths());
@@ -86,7 +87,6 @@ impl Workbench {
         core.extend(self.coverage_watch_paths().cloned());
         core.extend(self.audit_watch_paths().cloned());
         watch.add(core);
-        watch.add(self.rust_root_paths());
         watch.add(self.rust_member_paths(MEMBER_BUDGET.min(watch.room())));
         // Extensions' file watches get what the watcher's cap leaves, so Codeyard's own paths are never dropped.
         watch.add(self.ext_watched_paths(watch.room()));

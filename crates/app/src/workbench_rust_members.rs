@@ -175,12 +175,8 @@ impl Workbench {
     /// not watched: its change is noticed when it is saved in the editor (`rust_manifest_saved`).
     pub(in super::super) fn rust_member_paths(&self, budget: usize) -> Vec<String> {
         let host = self.remote.host.as_ref();
-        let lists: Vec<Vec<String>> = self
-            .rust_roots_in_order()
-            .into_iter()
-            .map(|root| self.lsp.rust.members[root].iter().map(|member| super::cargo::audit::host_path(host, &member.manifest)).collect())
-            .collect();
-        share_budget(&lists, budget)
+        let lists: Vec<&[PackageFeatures]> = self.rust_roots_in_order().into_iter().map(|root| &*self.lsp.rust.members[root]).collect();
+        share_budget(&lists, budget).into_iter().map(|member| super::cargo::audit::host_path(host, &member.manifest)).collect()
     }
 
     /// The folders whose packages are known, in a stable order (the budget is shared the same way every time).
@@ -191,8 +187,8 @@ impl Workbench {
     }
 }
 
-/// At most `budget` paths from `lists`, taken round-robin so that no list starves the others.
-pub(in super::super) fn share_budget(lists: &[Vec<String>], budget: usize) -> Vec<String> {
-    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
-    (0..longest).flat_map(|index| lists.iter().filter_map(move |list| list.get(index))).take(budget).cloned().collect()
+/// At most `budget` items from `lists`, taken round-robin so that no list starves the others.
+pub(in super::super) fn share_budget<'a, T>(lists: &[&'a [T]], budget: usize) -> Vec<&'a T> {
+    let longest = lists.iter().map(|list| list.len()).max().unwrap_or(0);
+    (0..longest).flat_map(|index| lists.iter().filter_map(move |list| list.get(index))).take(budget).collect()
 }

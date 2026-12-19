@@ -202,7 +202,8 @@ fn the_member_manifests_never_push_an_open_file_out_of_the_watch_set(cx: &mut Te
 #[test]
 fn a_budget_is_shared_between_the_lists_in_turn() {
     let list = |prefix: &str, count: usize| (0..count).map(|index| format!("{prefix}{index}")).collect::<Vec<_>>();
-    let lists = [list("big", 1000), list("a", 5), list("b", 5)];
+    let (big, a, b) = (list("big", 1000), list("a", 5), list("b", 5));
+    let lists = [big.as_slice(), a.as_slice(), b.as_slice()];
     let kept = super::members::share_budget(&lists, 100);
     assert_eq!(kept.len(), 100);
     assert_eq!(kept.iter().filter(|path| !path.starts_with("big")).count(), 10);
