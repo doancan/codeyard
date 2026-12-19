@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Test: Run All Tests with Coverage runs the tests through each runner's coverage tool (cargo-llvm-cov for Rust, `go test
+  -coverprofile`, Jest and Vitest) and shows the result in the gutter and the Testing view. A missing tool says how to
+  install it; Codeyard never installs anything.
+- Explorer: each file shows its line coverage beside it while coverage is on; it hides in a narrow tree and screen readers
+  still hear it. A report older than the file is shown in italic, as in the Testing view.
+- Rust: Run with Miri at Cursor runs a test or the program under Miri, and undefined behaviour it finds lands in Problems.
+- Rust: Profile Runnable at Cursor records a test or the program with samply; the report opens in samply's local
+  viewer. Recording needs no administrator rights; the viewer page itself loads from profiler.firefox.com.
+
+### Fixed
+
+- A host command that runs out of time is stopped on the host together with everything it started (local, SSH, and on
+  Windows the whole process tree), instead of running on until the agent's own limit; an older agent keeps its old
+  behaviour (decision record 0002).
+- File watching shares one budget across folders and keeps open files and each folder's Cargo files when it is full.
+- A side bar drag saves the width that is drawn and follows the pointer, also with the activity bar hidden.
+- Problems: the empty Explain place takes the button's own width.
+
 ## [0.22.1] - 2026-12-19
 
 ### Security
