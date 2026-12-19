@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, px};
 
-use super::coverage_glue::ToggleCoverage;
 use super::*;
 use crate::input::{FieldEvent, TextField};
 use crate::testexp::{self, Job, Kind, Outcome, Row, TestFile, TestItem};
@@ -550,71 +549,7 @@ impl Workbench {
         let t = &self.jobs.tests;
         let running = t.run.is_some();
         let (passed, failed, skipped, total) = testexp::summary(&t.files, &t.results);
-        let header = ui::pane_header(p)
-            .justify_between()
-            .pl(px(theme::SPACE[6]))
-            .pr(px(theme::SPACE[3]))
-            .text_size(px(text::SM.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(c(p.text))
-            .child(crate::i18n::heading(crate::i18n::t("Testing")))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE[1]))
-                    .child(if running {
-                        ui::icon_button("tests-stop", "square", crate::i18n::t("Stop"), p).on_click(cx.listener(|this, _, _, cx| this.stop_tests(cx)))
-                    } else {
-                        ui::icon_button("tests-run-all", "play", crate::i18n::t("Run All Tests"), p)
-                            .on_click(cx.listener(|this, _, w, cx| this.run_all_tests(w, cx)))
-                    })
-                    .child({
-                        let label = crate::i18n::t("Run All Tests with Coverage");
-                        ui::icon_button("tests-run-coverage", "circle-play", label, p)
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Testing"), "tests-run-coverage", label, cx, |this, w, cx| this.run_all_tests_with_coverage(w, cx)))
-                            .on_click(cx.listener(|this, _, w, cx| this.run_all_tests_with_coverage(w, cx)))
-                    })
-                    .child(
-                        ui::icon_button("tests-run-failed", "rotate-ccw", crate::i18n::t("Run Failed Tests"), p)
-                            .on_click(cx.listener(|this, _, w, cx| this.run_failed_tests(w, cx))),
-                    )
-                    .child(
-                        ui::icon_button("tests-only-failed", "list-filter", crate::i18n::t("Show Only Failed Tests"), p)
-                            .when(t.only_failed, |b| b.bg(c(p.surface_active)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.jobs.tests.only_failed = !this.jobs.tests.only_failed;
-                                cx.notify();
-                            })),
-                    )
-                    .child({
-                        let shown = self.jobs.coverage.shown;
-                        let label = if shown { crate::i18n::t("Hide Coverage") } else { crate::i18n::t("Show Coverage") };
-                        ui::icon_button("tests-coverage", "gauge", label, p)
-                            .when(shown, |b| b.bg(c(p.surface_active)))
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Testing"), "tests-coverage", label, cx, |this, w, cx| this.toggle_coverage(&ToggleCoverage, w, cx)))
-                            .on_click(cx.listener(|this, _, w, cx| this.toggle_coverage(&ToggleCoverage, w, cx)))
-                    })
-                    .child(
-                        ui::icon_button("tests-refresh", "refresh-cw", crate::i18n::t("Refresh Tests"), p)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_tests(cx))),
-                    )
-                    .child(
-                        ui::icon_button("tests-collapse", "chevrons-down-up", crate::i18n::t("Collapse All"), p)
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Testing"), "tests-collapse", crate::i18n::t("Collapse All"), cx, |this, _, cx| {
-                                this.jobs.tests.expanded.clear();
-                                cx.notify();
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let t = &mut this.jobs.tests;
-                                t.expanded.clear();
-                                cx.notify();
-                            })),
-                    ),
-            );
+        let header = self.testing_header(p, cx);
         let muted = |s: SharedString| div().px(px(theme::SPACE[6])).py(px(theme::SPACE[2])).text_color(c(p.text_muted)).child(s);
         let body: AnyElement = if t.scanning && t.files.is_empty() {
             div()

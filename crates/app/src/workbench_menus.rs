@@ -412,6 +412,7 @@ impl Workbench {
             // sent in show_menu (the action list is there).
             MenuCmd::Dispatch(_) | MenuCmd::AppSubmenu(_) => {}
             MenuCmd::Graph(option) => self.scm.update(cx, |scm, cx| scm.apply_graph_option(option, window, cx)),
+            MenuCmd::Testing(option) => self.apply_testing_option(option, cx),
             MenuCmd::Port(c) => self.run_port_menu(c, target.path.parse().unwrap_or(0), window, cx),
             MenuCmd::Remote(c) => self.run_remote_menu(c, target.path, window, cx),
             MenuCmd::Rail(c) => self.run_rail_menu(c, window, cx),
