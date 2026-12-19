@@ -103,6 +103,27 @@ Coverage reports for `coverage.rs`.
 - `lcov-absolute-crlf.info`: written by hand: absolute `SF` paths under `/work/proj` and outside it, a Windows separator
   and CRLF line ends, as reports made on another machine have them.
 
+### `coverage/run/`
+
+What the coverage tools print and write when Codeyard runs them (`coverage_run_tests.rs`), on a two-function crate `fx`
+(`add` covered, `unused` not; `tests::adds`, `tests::fails_on_purpose`, `tests::ignored_one`), a Go module with `Add`
+and `Unused`, and one-test Jest and Vitest projects. The project path is replaced by `/work/fx`.
+
+| Tool | Version |
+| --- | --- |
+| cargo-llvm-cov | 0.9.4, nightly rustc 1.100 (rustup, with `llvm-tools`) |
+| cargo-nextest | 0.9.154 |
+| Go | 1.27.5 |
+| Jest / Vitest | 29.7.0 / 2.1.9 (`@vitest/coverage-v8` 2.1.9), Node 26.15.1 |
+
+- `llvm-cov-libtest.txt`, `llvm-cov-nextest.txt`: a run where every test passes; `*-failing.txt`: one test fails and one is
+  ignored (`--ignore-run-fail`, without which no report is written when a test fails); `llvm-cov*.lcov`: the report.
+- `llvm-cov-missing-tools.txt`: the same command on a toolchain without the `llvm-tools` component (Homebrew cargo, no
+  rustup); `llvm-cov-not-installed.txt`: `cargo llvm-cov --version` where the tool is not installed.
+- `go-cover.txt`, `go-cover-failing.txt`, `go-cover.profile`: `go test -v -coverprofile=coverage.out ./...`.
+- `jest-coverage.txt`: `npx jest --coverage`; `vitest-missing-coverage.txt`: `npx vitest run --coverage` without the
+  provider package (it exits 1 at once and does not wait for input; with `--coverage` alone Vitest writes no LCOV).
+
 ## `ps/`
 
 The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o user= -o args=` (`*-users-args.txt`) and

@@ -20,5 +20,7 @@ pub mod status;
 pub mod target;
 #[path = "rust_tasks.rs"]
 pub mod tasks;
+#[path = "rust_tools.rs"]
+pub mod tools;
 #[path = "rust_views.rs"]
 pub mod views;

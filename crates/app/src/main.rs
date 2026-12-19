@@ -34,6 +34,7 @@ mod container_logs;
 mod container_monitor;
 mod continuous_run;
 mod coverage;
+mod coverage_run;
 mod crash;
 mod dap;
 mod debug_model;

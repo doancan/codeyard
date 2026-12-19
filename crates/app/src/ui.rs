@@ -430,6 +430,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     // --- testing ---
     "flask-conical",
     "circle-check",
+    "circle-play",
     "circle-dashed",
     "list-filter",
     "blocks",

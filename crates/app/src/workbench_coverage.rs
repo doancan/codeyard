@@ -1,6 +1,6 @@
 //! Workbench: test coverage from the reports the project's tools already wrote (`testing.coverageFiles`). While coverage is
 //! shown (`testing.toggleCoverage`) the reports are found and parsed in the background, read again when one changes on
-//! disk, and shown as gutter marks in the editors and as percentages in the Testing view. Nothing is run to make them.
+//! disk, and shown as gutter marks in the editors and as percentages in the Testing view. Nothing is run to make them here: `workbench_coverage_run.rs` runs the tools.
 
 use std::collections::BTreeMap;
 
@@ -224,7 +224,7 @@ impl Workbench {
 
     /// Reads the reports after `delay`, replacing a reading in progress. `asked`: the person turned coverage on, so finding
     /// no report is said.
-    fn load_coverage(&mut self, asked: bool, delay: Duration, cx: &mut Context<Self>) {
+    pub(super) fn load_coverage(&mut self, asked: bool, delay: Duration, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx) else {
             self.jobs.coverage.report = None;
             self.jobs.coverage.watch.clear();
@@ -264,7 +264,7 @@ impl Workbench {
     }
 
     /// `testing.coverageFiles`.
-    fn coverage_entries(&self, cx: &App) -> Vec<String> {
+    pub(super) fn coverage_entries(&self, cx: &App) -> Vec<String> {
         cx.global::<Settings>().testing_coverage_files.clone()
     }
 

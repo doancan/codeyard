@@ -56,6 +56,8 @@ mod container_monitor_glue;
 mod container_overview_glue;
 #[path = "workbench_coverage.rs"]
 mod coverage_glue;
+#[path = "workbench_coverage_run.rs"]
+mod coverage_run_glue;
 #[path = "workbench_docker.rs"]
 mod docker_glue;
 #[cfg(target_os = "linux")]
@@ -752,6 +754,7 @@ pub struct OpenEditorAt {
 }
 pub use continuous_glue::ToggleContinuousRun;
 pub use coverage_glue::ToggleCoverage;
+pub use coverage_run_glue::RunTestsWithCoverage;
 pub use remote_glue::ShowRemoteExplorer;
 pub use terminals_glue::{
     ChangeTerminalColor, ChangeTerminalIcon, ConfigureTerminalSettings, FocusNextTerminal, FocusPreviousTerminal, KillAllTerminals, KillOtherTerminals,

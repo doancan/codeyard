@@ -44,6 +44,7 @@ impl Workbench {
             .on_action(cx.listener(Self::install_extension_from_registry))
             .on_action(cx.listener(Self::install_extension_from_folder))
             .on_action(cx.listener(|this, _: &RunAllTests, w, cx| this.run_all_tests(w, cx)))
+            .on_action(cx.listener(Self::run_tests_with_coverage))
             .on_action(cx.listener(|this, _: &RunFailedTests, w, cx| this.run_failed_tests(w, cx)))
             .on_action(cx.listener(|this, _: &RefreshTests, _, cx| this.refresh_tests(cx)))
             .on_action(cx.listener(|this, _: &StopTests, _, cx| this.stop_tests(cx)))

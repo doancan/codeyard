@@ -21,6 +21,13 @@ const LIST_LIMIT: u32 = 100_000;
 /// Most output kept from one run for reading the results (the terminal shows all of it).
 const MAX_OUTPUT: usize = 8 << 20;
 
+/// What a run is for: the tests' results, or those and the coverage of the code they run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunFor {
+    Results,
+    Coverage,
+}
+
 /// State of the Testing view (kept while the window lives).
 #[derive(Default)]
 pub(super) struct TestingState {
@@ -201,7 +208,13 @@ impl Workbench {
 
     pub(super) fn run_all_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let jobs = testexp::run_all(&self.jobs.tests.files, self.jobs.tests.js_runner);
-        self.run_test_jobs(jobs, window, cx);
+        self.run_test_jobs(jobs, RunFor::Results, window, cx);
+    }
+
+    /// Runs everything under the coverage tools and shows what they write.
+    pub(super) fn run_all_tests_with_coverage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let jobs = testexp::run_all(&self.jobs.tests.files, self.jobs.tests.js_runner);
+        self.run_test_jobs(jobs, RunFor::Coverage, window, cx);
     }
 
     /// Runs each failed test again (one command per test).
@@ -218,10 +231,10 @@ impl Workbench {
                     .filter_map(|(i, _)| testexp::job_for(f, Some(i)))
             })
             .collect();
-        self.run_test_jobs(jobs, window, cx);
+        self.run_test_jobs(jobs, RunFor::Results, window, cx);
     }
 
-    fn run_test_jobs(&mut self, jobs: Vec<Job>, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_test_jobs(&mut self, jobs: Vec<Job>, run_for: RunFor, window: &mut Window, cx: &mut Context<Self>) {
         if jobs.is_empty() {
             self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("No tests to run.").into()));
             cx.notify();
@@ -229,10 +242,10 @@ impl Workbench {
         }
         // Trust is asked for the folder the tests run in, whichever file is active.
         let Some(root) = self.jobs.tests.root.clone().or_else(|| self.root(cx)) else { return };
-        self.require_trust_for(Some(root.clone()), window, cx, move |this, window, cx| this.run_test_jobs_trusted(jobs, root, window, cx));
+        self.require_trust_for(Some(root.clone()), window, cx, move |this, window, cx| this.run_test_jobs_trusted(jobs, run_for, root, window, cx));
     }
 
-    pub(super) fn run_test_jobs_trusted(&mut self, jobs: Vec<Job>, root: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_test_jobs_trusted(&mut self, jobs: Vec<Job>, run_for: RunFor, root: String, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_tests(cx);
         let out = self.test_output(window, cx);
         let host = self.remote.host.clone();
@@ -246,13 +259,23 @@ impl Workbench {
             // Rust tests go through cargo-nextest when `rust.testRunner` and the machine allow it (looked up while the run
             // already shows as started, so Stop works at once).
             let windows = this.update(cx, |this, _| this.remote.host.info().os == "windows").unwrap_or(false);
-            let jobs = if Self::has_rust_jobs(&jobs) && super::rust_glue::use_nextest(&this, cx, &root).await {
+            let nextest = Self::has_rust_jobs(&jobs) && super::rust_glue::use_nextest(&this, cx, &root).await;
+            if nextest {
                 let line = format!("\x1b[2m{}\x1b[0m\n", crate::rust_toolchain::nextest::notice());
                 out.update(cx, |t, cx| t.append(line.as_bytes(), cx)).ok();
-                Self::nextest_jobs(jobs, windows)
-            } else {
-                jobs
+            }
+            let jobs = match run_for {
+                RunFor::Results if nextest => Self::nextest_jobs(jobs, windows),
+                RunFor::Results => jobs,
+                RunFor::Coverage => {
+                    let (planned, left_out) = Self::plan_coverage_jobs(&this, cx, &root, jobs, nextest).await;
+                    this.update(cx, |this, _| left_out.iter().for_each(|job| this.jobs.tests.restore_unreported(&job.scope))).ok();
+                    planned
+                }
             };
+            let reports = crate::coverage_run::reports(&jobs);
+            let mut missing = Vec::new();
+            let ran = !jobs.is_empty();
             for job in jobs {
                 let header = format!("\x1b[1m$ {}\x1b[0m\n", job.command);
                 out.update(cx, |t, cx| t.append(header.as_bytes(), cx)).ok();
@@ -296,6 +319,7 @@ impl Workbench {
                     }
                 }
                 let text = String::from_utf8_lossy(&output).into_owned();
+                missing.extend(crate::coverage_run::missing_in(&text).filter(|_| run_for == RunFor::Coverage));
                 let applied = this.update(cx, |this, cx| {
                     let t = &mut this.jobs.tests;
                     t.running = None;
@@ -317,9 +341,14 @@ impl Workbench {
                 this.jobs.tests.run = None;
                 this.jobs.tests.before.clear();
                 this.jobs.tests.continuous.run_finished();
-                let (passed, failed, _, _) = testexp::summary(&this.jobs.tests.files, &this.jobs.tests.results);
-                let text = crate::i18n::tf("Tests: {0} passed, {1} failed", &[&passed, &failed]);
-                this.notify(NoticeSource::App, if failed > 0 { Notice::Error(text.into()) } else { Notice::Info(text.into()) });
+                if ran {
+                    let (passed, failed, _, _) = testexp::summary(&this.jobs.tests.files, &this.jobs.tests.results);
+                    let text = crate::i18n::tf("Tests: {0} passed, {1} failed", &[&passed, &failed]);
+                    this.notify(NoticeSource::App, if failed > 0 { Notice::Error(text.into()) } else { Notice::Info(text.into()) });
+                }
+                if run_for == RunFor::Coverage && ran {
+                    this.show_run_coverage(&reports, &missing, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -377,7 +406,7 @@ impl Workbench {
     /// Runs one file's tests, or one test.
     pub(super) fn run_test_item(&mut self, file: usize, test: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let job = self.jobs.tests.files.get(file).and_then(|f| testexp::job_for(f, test));
-        self.run_test_jobs(job.into_iter().collect(), window, cx);
+        self.run_test_jobs(job.into_iter().collect(), RunFor::Results, window, cx);
     }
 
     /// "Test: Debug Test at Cursor": the test around the cursor in the active file.
@@ -536,6 +565,13 @@ impl Workbench {
                     } else {
                         ui::icon_button("tests-run-all", "play", crate::i18n::t("Run All Tests"), p)
                             .on_click(cx.listener(|this, _, w, cx| this.run_all_tests(w, cx)))
+                    })
+                    .child({
+                        let label = crate::i18n::t("Run All Tests with Coverage");
+                        ui::icon_button("tests-run-coverage", "circle-play", label, p)
+                            .relative()
+                            .child(self.ctl(crate::i18n::t("Testing"), "tests-run-coverage", label, cx, |this, w, cx| this.run_all_tests_with_coverage(w, cx)))
+                            .on_click(cx.listener(|this, _, w, cx| this.run_all_tests_with_coverage(w, cx)))
                     })
                     .child(
                         ui::icon_button("tests-run-failed", "rotate-ccw", crate::i18n::t("Run Failed Tests"), p)

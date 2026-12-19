@@ -120,6 +120,8 @@ pub(super) struct RustState {
     pub(super) members_refresh: std::collections::HashMap<String, gpui::Task<()>>,
     /// Whether `cargo nextest` was found in each folder.
     pub(super) nextest: crate::rust_toolchain::nextest::ProbeMemory,
+    /// Whether each tool Codeyard starts but does not ship (cargo-llvm-cov, Miri, samply) was found in each folder.
+    pub(super) tools: crate::rust_toolchain::tools::Probes,
     /// Tests: the commands that would have run (label, command line) instead of running Cargo.
     #[cfg(test)]
     pub(super) ran: Vec<(String, String)>,

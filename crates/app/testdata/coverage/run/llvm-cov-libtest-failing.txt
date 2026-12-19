@@ -1,0 +1,31 @@
+info: cargo-llvm-cov currently setting cfg(coverage) and cfg(coverage_nightly); you can opt-out it by passing --no-cfg-coverage and --no-cfg-coverage-nightly
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (/work/fx/target/llvm-cov-target/debug/build/fx/a18cb5ade4a5f329/out/fx-a18cb5ade4a5f329)
+
+running 3 tests
+test tests::ignored_one ... ignored, slow
+test tests::adds ... ok
+test tests::fails_on_purpose ... FAILED
+
+failures:
+
+---- tests::fails_on_purpose stdout ----
+
+thread 'tests::fails_on_purpose' (1) panicked at src/lib.rs:8:29:
+assertion `left == right` failed
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::fails_on_purpose
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+error: 1 target failed:
+    `--lib`
+warning: process didn't exit successfully: `/toolchain/toolchains/nightly-aarch64-apple-darwin/bin/cargo test --no-fail-fast --tests --manifest-path /work/fx/Cargo.toml --target-dir /work/fx/target/llvm-cov-target --workspace` (exit status: 101)
+
+    Finished report saved to lcov.info

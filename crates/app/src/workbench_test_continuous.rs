@@ -157,7 +157,7 @@ impl Workbench {
                     return;
                 }
                 t.continuous.runs += 1;
-                this.run_test_jobs_trusted(jobs, root, window, cx);
+                this.run_test_jobs_trusted(jobs, super::tests_glue::RunFor::Results, root, window, cx);
             })
             .ok();
         }));

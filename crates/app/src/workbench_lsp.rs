@@ -419,6 +419,7 @@ impl Workbench {
         self.lsp.progress = None;
         self.lsp.rust.servers.clear();
         self.lsp.rust.nextest.clear();
+        self.lsp.rust.tools.clear();
         self.lsp.rust.members.clear();
         self.lsp.rust.starts.clear();
         self.lsp.restarts.clear();

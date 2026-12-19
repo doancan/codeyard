@@ -1,0 +1,35 @@
+info: cargo-llvm-cov currently setting cfg(coverage) and cfg(coverage_nightly); you can opt-out it by passing --no-cfg-coverage and --no-cfg-coverage-nightly
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 00000000-0000-0000-0000-000000000000 with nextest profile: default
+    Starting 2 tests across 1 binary (1 test skipped)
+        SKIP [         ] (───) fx tests::ignored_one
+        PASS [   0.009s] (1/2) fx tests::adds
+        FAIL [   0.009s] (2/2) fx tests::fails_on_purpose
+  stdout ───
+
+    running 1 test
+    test tests::fails_on_purpose ... FAILED
+
+    failures:
+
+    failures:
+        tests::fails_on_purpose
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::fails_on_purpose' (1) panicked at src/lib.rs:8:29:
+    assertion `left == right` failed
+      left: 3
+     right: 4
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.010s] 2 tests run: 1 passed, 1 failed, 1 skipped
+        FAIL [   0.009s] (2/2) fx tests::fails_on_purpose
+error: test run failed
+warning: process didn't exit successfully: `/toolchain/toolchains/nightly-aarch64-apple-darwin/bin/cargo nextest run --no-fail-fast --manifest-path /work/fx/Cargo.toml --target-dir /work/fx/target/llvm-cov-target --workspace --status-level skip` (exit status: 100)
+
+    Finished report saved to lcov.info
