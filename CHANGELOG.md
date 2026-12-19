@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-19
+
 ### Added
 
 - Debug: Attach to Process… lists the running processes (also on an SSH server) and attaches `lldb` to the one you pick;
@@ -2639,6 +2641,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.22.0]: https://github.com/doancan/codeyard/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/doancan/codeyard/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/doancan/codeyard/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/doancan/codeyard/compare/v0.19.1...v0.20.0
