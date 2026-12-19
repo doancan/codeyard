@@ -241,8 +241,8 @@ fn miri_installed(f: &mut Fixture, tool: crate::rust_toolchain::tools::Tool, fou
     f.wb.update(f.cx, |wb, _| wb.lsp.rust.tools.remember(tool, &root, found, std::time::Instant::now()));
 }
 
-/// Opens the runnables of the cursor's test under Miri (the list has the test and its module) and takes the first row.
-fn run_first_miri_row(f: &mut Fixture) {
+/// Opens the runnables of the cursor's test under Miri (the list has the test and its module).
+fn open_miri_list(f: &mut Fixture) {
     let ed = editor(f);
     ed.update(f.cx, |e, cx| {
         e.set_cursor_line_col_for_test(14, 8, cx);
@@ -253,8 +253,34 @@ fn run_first_miri_row(f: &mut Fixture) {
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
     assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Run test tests::adds_up under Miri", "Run test-mod tests under Miri"]);
+}
+
+/// The same, taking the first row.
+fn run_first_miri_row(f: &mut Fixture) {
+    open_miri_list(f);
     f.cx.simulate_keystrokes("enter");
     f.cx.run_until_parked();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn the_miri_row_shows_the_command_that_will_run(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = runnables_fixture(cx, "miri-detail", json!({})) else { return };
+    open_miri_list(&mut f);
+    let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
+    assert!(details[0].starts_with("cargo +nightly miri test --package demo"), "{details:?}");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn the_miri_row_of_a_folder_that_pins_a_nightly_has_no_toolchain_in_it(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = runnables_fixture(cx, "miri-detail-pinned", json!({})) else { return };
+    std::fs::write(f.root.join("rust-toolchain.toml"), "[toolchain]\nchannel = \"nightly-2026-12-01\"\n").unwrap();
+    open_miri_list(&mut f);
+    let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
+    assert!(details[0].starts_with("cargo miri test --package demo"), "{details:?}");
 }
 
 #[cfg(unix)]

@@ -47,14 +47,15 @@ pub(in super::super) struct Entry {
 }
 
 impl Entry {
-    /// The line under the row: the command Run types, or the build and program Debug starts.
-    fn detail(&self, windows: bool) -> String {
+    /// The line under the row: the command Run types, or the build and program Debug starts. `pinned`: the folder pins a nightly
+    /// toolchain, which Miri then runs on without being told to.
+    fn detail(&self, windows: bool, pinned: bool) -> String {
         match (self.action, &self.item.debug) {
             (Action::Debug, Some(plan)) => plan.describe(windows),
             (Action::Profile, Some(plan)) => {
                 format!("cargo {} \u{2192} samply", run::DebugPlan { build_args: profile::release_args(&plan.build_args), ..plan.clone() }.describe(windows))
             }
-            (Action::Miri, _) => self.item.miri.as_deref().map(|command| miri::on_toolchain(command, false)).unwrap_or_default(),
+            (Action::Miri, _) => self.item.miri.as_deref().map(|command| miri::on_toolchain(command, pinned)).unwrap_or_default(),
             _ => self.item.command.clone(),
         }
     }
@@ -274,12 +275,31 @@ impl Workbench {
         .detach();
     }
 
+    /// Shows the list once it is known whether the folder pins a nightly toolchain (the Miri rows say which command runs); that
+    /// is read from the machine that holds the project, so only when a row needs it.
     fn show_runnable_list(&mut self, rows: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = rows.iter().find(|e| e.action == Action::Miri).map(|e| e.root.clone()) else {
+            return self.show_runnable_rows(rows, false, window, cx);
+        };
+        let (host, generation) = (self.remote.host.clone(), self.lsp.generation);
+        cx.spawn_in(window, async move |this, cx| {
+            let pinned = cx.background_executor().spawn(async move { pins_nightly(host.as_ref(), &root) }).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.lsp.generation == generation {
+                    this.show_runnable_rows(rows, pinned, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_runnable_rows(&mut self, rows: Vec<Entry>, pinned: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);
         }
         let windows = self.remote.host.info().os == "windows";
-        let list = rows.iter().map(|e| PickItem { label: e.label().into(), detail: Some(e.detail(windows).into()), keys: None }).collect();
+        let list = rows.iter().map(|e| PickItem { label: e.label().into(), detail: Some(e.detail(windows, pinned).into()), keys: None }).collect();
         let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items: list }], t("Run or debug"), "", None, cx));
         self.show_overlay(picker, OverlayKind::RustChoice(super::Choice::Runnables(rows)), window, cx);
     }
