@@ -30,6 +30,18 @@ pub(crate) fn write_settings(cfg: &Path, fake: &FakeServer, entry: Value, top: V
     std::fs::write(cfg.join("settings.jsonc"), file.to_string()).unwrap();
 }
 
+/// The lenses the editor switches off for a Rust server whose settings do not say otherwise (the gutter marks already run and
+/// debug; implementation lenses would mark every type; see `rust_analyzer_features::server_settings`).
+fn lenses_off() -> Value {
+    json!({ "run": { "enable": false }, "debug": { "enable": false }, "implementations": { "enable": false } })
+}
+
+/// `settings` (a `rust-analyzer` tree) as the Rust server gets them.
+fn with_lenses_off(mut settings: Value) -> Value {
+    settings["rust-analyzer"]["lens"] = lenses_off();
+    settings
+}
+
 /// A `workspace/configuration` request from the server, one item per section (`None`: no section).
 fn ask(id: u64, sections: &[Option<&str>]) -> Value {
     let items: Vec<Value> = sections.iter().map(|s| s.map_or(json!({}), |s| json!({ "section": s }))).collect();
@@ -88,12 +100,12 @@ fn qa_lsp_settings_reach_the_server_by_section_and_initialize_carries_the_option
     let (wb, cx) = setup_with_config(cx, &cfg);
     open_project(&wb, cx, &d.join("project"));
     wait_ticking(cx, "the reply to workspace/configuration", |_| !replies(&fake, 900).is_empty());
-    assert_eq!(replies(&fake, 900)[0], json!([{ "check": { "command": "clippy" } }, clippy(), "clippy", null]));
+    assert_eq!(replies(&fake, 900)[0], json!([{ "check": { "command": "clippy" }, "lens": lenses_off() }, with_lenses_off(clippy()), "clippy", null]));
     let init = fake.received("initialize");
     assert_eq!(init[0]["params"]["initializationOptions"], json!({ "cargo": { "features": ["foo"] } }));
     let changed = fake.received("workspace/didChangeConfiguration");
     assert_eq!(changed.len(), 1, "once, after initialized");
-    assert_eq!(changed[0]["params"]["settings"], clippy());
+    assert_eq!(changed[0]["params"]["settings"], with_lenses_off(clippy()));
 }
 
 /// AC2: without `initializationOptions` the key is absent, and a server with no settings is told `{}` and reads `null`.
@@ -107,9 +119,9 @@ fn qa_lsp_without_options_initialize_has_no_initialization_options(cx: &mut Test
     let (wb, cx) = setup_with_config(cx, &cfg);
     open_project(&wb, cx, &d.join("project"));
     wait_ticking(cx, "the reply to workspace/configuration", |_| !replies(&fake, 900).is_empty());
-    assert_eq!(replies(&fake, 900)[0], json!([null, null]));
+    assert_eq!(replies(&fake, 900)[0], json!([{ "lens": lenses_off() }, { "rust-analyzer": { "lens": lenses_off() } }]));
     assert!(fake.received("initialize")[0]["params"].get("initializationOptions").is_none());
-    assert_eq!(fake.received("workspace/didChangeConfiguration")[0]["params"]["settings"], json!({}));
+    assert_eq!(fake.received("workspace/didChangeConfiguration")[0]["params"]["settings"], with_lenses_off(json!({ "rust-analyzer": {} })));
 }
 
 /// AC3 and the "asks again" edge: a change of `settings` alone reaches the running server (`didChangeConfiguration`, and the
@@ -133,7 +145,7 @@ fn qa_lsp_a_settings_change_reaches_the_running_server_without_a_restart(cx: &mu
     let new = json!({ "check": { "command": "check", "extraArgs": ["--all"] } });
     assert_eq!(replies(&fake, 901)[1], json!([new["check"].clone()]), "the server's next question gets the new settings");
     let changed = fake.received("workspace/didChangeConfiguration");
-    assert_eq!(changed.last().unwrap()["params"]["settings"], json!({ "rust-analyzer": new }));
+    assert_eq!(changed.last().unwrap()["params"]["settings"], with_lenses_off(json!({ "rust-analyzer": new })));
     settle(cx);
     assert_eq!(fake.starts(), 1, "not restarted");
     assert!(fake.received("shutdown").is_empty());
@@ -191,7 +203,10 @@ fn qa_lsp_dotted_settings_answer_like_nested_ones(cx: &mut TestAppContext) {
     let (wb, cx) = setup_with_config(cx, &cfg);
     open_project(&wb, cx, &d.join("project"));
     wait_ticking(cx, "the reply", |_| !replies(&fake, 900).is_empty());
-    assert_eq!(replies(&fake, 900)[0], json!([{ "command": "clippy" }, { "check": { "command": "clippy" }, "cargo": { "features": ["x"] } }]));
+    assert_eq!(
+        replies(&fake, 900)[0],
+        json!([{ "command": "clippy" }, { "check": { "command": "clippy" }, "cargo": { "features": ["x"] }, "lens": lenses_off() }])
+    );
 }
 
 /// AC6: malformed `workspace/configuration` requests get well-formed replies, and the editor keeps working (the server's
@@ -238,7 +253,7 @@ fn qa_lsp_invalid_settings_are_reported_in_the_interface_language(cx: &mut TestA
     assert_eq!(notice(&wb, cx), "settings.jsonc: lsp.servers.rust.settings: expected an object");
     open_project(&wb, cx, &d.join("project"));
     wait_ticking(cx, "the reply", |_| !replies(&fake, 900).is_empty());
-    assert_eq!(replies(&fake, 900)[0], json!([null]), "the entry still applies, without settings");
+    assert_eq!(replies(&fake, 900)[0], json!([{ "rust-analyzer": { "lens": lenses_off() } }]), "the entry still applies, without the settings that were wrong");
 
     // The language applies once the file that sets it has loaded; the warnings of the next load are in it.
     write_settings(&cfg, &fake, json!({ "settings": clippy() }), json!({ "ui.language": "tr" }));
@@ -302,7 +317,7 @@ fn qa_lsp_settings_over_ssh(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(500));
         replies(&fake, 901).len() == 1
     });
-    assert_eq!(replies(&fake, 901)[0], json!([{ "check": { "command": "clippy" } }]));
+    assert_eq!(replies(&fake, 901)[0], json!([{ "check": { "command": "clippy" }, "lens": lenses_off() }]));
     assert_eq!(fake.received("initialize")[0]["params"]["initializationOptions"], json!({ "cargo": { "features": ["foo"] } }));
 
     write_settings(
@@ -316,7 +331,7 @@ fn qa_lsp_settings_over_ssh(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(500));
         replies(&fake, 901).len() == 2
     });
-    assert_eq!(replies(&fake, 901)[1], json!([{ "check": { "command": "check" } }]));
+    assert_eq!(replies(&fake, 901)[1], json!([{ "check": { "command": "check" }, "lens": lenses_off() }]));
     assert_eq!(fake.starts(), 1, "not restarted");
 }
 

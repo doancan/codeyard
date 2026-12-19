@@ -7,6 +7,7 @@
 (none)	
 (nothing)	
 (the lines are removed)	
+(via {})	
 + Create new branch from…	
 + Create new branch…	
 .env needs a flat set of keys and values, but this document is a {}	
@@ -132,6 +133,7 @@ Agents: Resume Session…
 Agents: Session Actions…	
 All	
 All Branches	
+All Changes	
 All Recent Projects…	
 All conflicts are resolved	
 All data in these volumes will be permanently deleted.	
@@ -175,7 +177,6 @@ Apply
 Apply (keep the stash)	
 Apply .editorconfig files (indent, line endings, final newline…)	
 Apply DNS port	
-Apply Rust Setup	
 Apply Selected	
 Apply Stash…	
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	
@@ -198,8 +199,11 @@ Assistant response
 At most {} extra folders fit in one workspace.	
 Attach	
 Attach device…	
+Attach to Process…	
 Attach to a native process	
+Attach to {0} ({1})	
 Attach to {}	
+Auditing dependencies…	
 Aug	
 Auto (follow system)	
 Auto Forwarded	
@@ -295,6 +299,7 @@ Cannot open this link: {}
 Cannot parse {} as a number	
 Cannot reach the server: check the network connection (and a proxy or VPN, if you use one).	
 Cannot read {0}: {1}	
+Cannot read: {0}	
 Cannot show this extension's details: {}	
 Cannot tell which remote {} belongs to	
 Cannot update {0}: {1}	
@@ -558,6 +563,7 @@ Configure Terminal Settings
 Conflict	
 Conflict at line {}	
 Conflict {0} of {1}	
+Conflict: resolve it in its own diff	
 Connect	
 Connect by Name…	
 Connect in New Window	
@@ -711,6 +717,7 @@ Could not list the WSL distributions: {}
 Could not list the authors: {}	
 Could not list the containers: {}	
 Could not list the installed targets: {}	
+Could not list the processes: {}	
 Could not list the server's ports: {}	
 Could not list worktrees: {}	
 Could not list: {}	
@@ -853,6 +860,7 @@ Debug {}
 Debug: Add Configuration…	
 Debug: Add Function Breakpoint…	
 Debug: Add Watch Expression…	
+Debug: Attach to Process…	
 Debug: Break When Value Changes…	
 Debug: Break on Exceptions…	
 Debug: Continue	
@@ -1184,7 +1192,7 @@ Environment variables
 Error	
 Error code {}	
 Errors and warnings	
-Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…	
+Esc keeps Restricted Mode. Change it later with {}	
 Evaluate	
 Evaluate an expression (↵)	
 Every change in this file is staged	
@@ -1557,6 +1565,7 @@ Host display name
 Host name (from ~/.ssh/config) or user@host	
 Host name of the server {} may connect to, such as github.example.com	
 Hover	
+Hover actions	
 Hover an option to preview the result.	
 How a pull joins diverged branches: as git is configured (pull.rebase), with a rebase, or with a merge commit	
 Hue	
@@ -1578,6 +1587,7 @@ Image
 Image ID	
 Image and arguments for a new local container	
 Image exceeds 20 MB.	
+Image file	
 Image history	
 Image layers	
 Image pull ended before completion	
@@ -1769,6 +1779,7 @@ Lines deleted above line {}
 Lines kept in terminal history. More than 50,000 can use a lot of memory and slow down scrolling and search	
 Lines of each terminal's history kept for the next start, as plain text on this computer (0: none)	
 Link copied.	
+Linux may forbid attaching to a process that is not a child of the debugger: see /proc/sys/kernel/yama/ptrace_scope (0 allows it), or run the editor with more privileges.	
 List	
 Listen address (local: 127.0.0.1 or ::1; network: 0.0.0.0 or ::)	
 Listing worktrees timed out. Refresh to try again.	
@@ -1960,6 +1971,7 @@ Next change
 Next match (↵)	
 Next page	
 Next result (F4)	
+No Cargo.lock: run a build first	
 No Cargo.toml found for this file	
 No Compose file found in this folder.	
 No Compose services. Open a project with a Compose file to start its services.	
@@ -2031,8 +2043,10 @@ No images
 No implementations found	
 No incoming calls found	
 No installed extension matches the search.	
+No known vulnerabilities or warnings in Cargo.lock	
 No language server for this file	
 No language server is running. Open a file of the language first.	
+No line changes (line endings or file mode)	
 No line comment syntax for this file type	
 No lines match “{}”.	
 No local cluster	
@@ -2068,6 +2082,7 @@ No problems in this file
 No problems match the filter.	
 No problems.	
 No problems. Language servers start when you open a file.	
+No processes match	
 No profiles or shells were found on this machine.	
 No project networks	
 No published ports	
@@ -2139,6 +2154,7 @@ Not deleted: {}
 Not forwarded	
 Not in a git repository	
 Not installed; open setup instructions	
+Not loaded	
 Not now	
 Not paused	
 Not pushed yet. Sync sends it.	
@@ -2147,6 +2163,7 @@ Not saved: {0} cannot be written in {1}.
 Not started	
 Not valid Base64: left unchanged	
 Not valid URL encoding: left unchanged	
+Not valid UTF-8	
 Not valid {}: left unchanged	
 Nothing	
 Nothing accepted the connection. Check that the SSH server is running and the port is right.	
@@ -2220,9 +2237,12 @@ Only trust folders from people you know: what you trust can run programs on the 
 Only your own home folder can be written as ~; type the full path.	
 Opacity	
 Open	
+Open All Changes	
 Open Changes	
 Open Crash Reports Folder	
 Open Definition to the Side	
+Open Diff	
+Open Diff of {}	
 Open Editors	
 Open Editors ({})	
 Open File	
@@ -2301,6 +2321,7 @@ Open the active file with…
 Open the file's folder first to run its related tests	
 Open the folder containing this project's Compose files.	
 Open the source folder on this computer to create a Dev Container. Remote Docker contexts support attaching to existing containers.	
+Open this file's own diff, where single lines are picked	
 Open this link in your browser?	
 Open this project with Docker: Open Project in Dev Container first.	
 Open this search's folder on its host to run it again.	
@@ -2584,6 +2605,7 @@ Read files that can hold passwords and keys
 Read only	
 Read runtime sign-in preference	
 Read saved Compose configuration	
+Read the changes again	
 Read the clipboard	
 Read {}	
 Reading folders… {0} and {1} entries	
@@ -2732,6 +2754,7 @@ Rename {0} to {1}
 Renamed	
 Renamed remote {0} to {1}	
 Renamed {0} to {1}	
+Renamed: unstage it as a whole	
 Rename…	
 Renaming {}…	
 Reopen Closed Editor	
@@ -2882,11 +2905,13 @@ Rust language features are disabled. Enable lsp.enabled in Settings.
 Rust language server is not ready. Check Output, then run “Developer: Restart Language Servers”.	
 Rust tests did not build. See Output and Problems for the compiler errors.	
 Rust workspace reloaded	
+Rust: Audit Dependencies	
 Rust: Cancel Flycheck	
 Rust: Clear Flycheck	
 Rust: Expand Macro Recursively	
 Rust: Explain Error at Cursor	
 Rust: Find Related Tests	
+Rust: Hover Actions…	
 Rust: Locate Parent Module	
 Rust: Open Cargo.toml	
 Rust: Open Documentation	
@@ -3004,6 +3029,7 @@ Select a configuration
 Select a container to inspect resource history, logs, ports and storage.	
 Select a debug configuration	
 Select a file icon theme	
+Select a process to attach to	
 Select a repository first	
 Select a row to open its details.	
 Select a word and press ⌘D to add the next match as another cursor.	
@@ -3146,6 +3172,7 @@ Snippets reloaded
 Snippets: Insert Snippet…	
 Soft pastel icons that follow the light or dark theme	
 Software Update	
+Some Cargo tasks are not listed: a Rust setting holds “${”, which a task line would expand as a variable.	
 Some bytes are not valid UTF-8 and are shown as replacement characters	
 Something with that name already exists.	
 Sort by {}	
@@ -3160,6 +3187,7 @@ Source
 Source Control	
 Source Control (⌃⇧G)	
 Source Control graph view: graph (branch lanes), compact (one line per commit) or dates (grouped by day)	
+Source Control: Open All Changes	
 Source control	
 Source control: {0} (folders with {1})	
 Source on server	
@@ -3548,6 +3576,7 @@ The server refused the login: check the account and that the token may push.
 The server wants credentials that were not given: try again and enter them when asked, or set up an SSH key.	
 The server's edit is for version {0} of this file, the editor has version {1}.	
 The server's host key changed. If you did not reinstall it, do not connect; otherwise remove the old key with: ssh-keygen -R {}	
+The server's runnable cannot be run or debugged here.	
 The settings file is not {} any more (another profile?). Nothing was written.	
 The settings folder is gone. Nothing was changed.	
 The shared connection was stale. Try again.	
@@ -3602,6 +3631,7 @@ There are no profiles yet. Create one with “Profiles: Create…”.
 There are no staged changes to stash	
 There are no stashes.	
 There is already a profile named “{}”. Names differ by more than letter case.	
+There is no advisory database: run `cargo audit update-db` once (it needs the network)	
 There is no agent session in this project to mark.	
 There is no breakpoint on this line (F9 adds one).	
 There is no commit above to swap with	
@@ -3709,6 +3739,7 @@ Toggle Sidebar
 Toggle Terminal	
 Toggle a break-on-exception filter	
 Toggle inline view	
+Too large to show here	
 Too many files to preview ({}). Narrow the search.	
 Too many keys were offered. Give this host an IdentityFile and IdentitiesOnly yes in the SSH config.	
 Track which remote branch?	
@@ -4059,10 +4090,15 @@ binary content, first {} shown as hex
 breakpoint	
 breaks when written:	
 brew install jdtls, or unpack Eclipse JDT LS and put jdtls on PATH	
+build dependency	
 by {}	
 cancelled	
 cannot read “{}” in the path	
 cannot read “{}” of the response	
+cargo audit did not answer within {} seconds	
+cargo audit failed: {}	
+cargo audit printed no report	
+cargo-audit is not installed: run `cargo install cargo-audit`	
 cargo-nextest was not found, so the tests run with cargo test. Install it with `cargo install cargo-nextest`.	
 changes requested	
 class	
@@ -4105,6 +4141,7 @@ deprecated
 deprecated, use {}	
 destination	
 detached HEAD	
+dev dependency	
 diff	
 different kinds	
 differs only in letter case	
@@ -4206,6 +4243,7 @@ link target differs
 local agent, protocol test	
 local port, e.g. 8080	
 lookup failed	
+macOS only lets a debugger attach with permission: allow the app under System Settings > Privacy & Security > Developer Tools. A program with the hardened runtime cannot be attached to at all.	
 merge	
 merged	
 method	
@@ -4256,6 +4294,7 @@ passed
 path branch (new branch is created if it does not exist)	
 pause	
 paused on {}	
+permission denied	
 pinned	
 port, e.g. 3000 or 3000:8080	
 port, user, key file, jump host	
@@ -4283,7 +4322,6 @@ review needed
 revoked: {}	
 right	
 running	
-rust-analyzer and the test lenses still use their own features	
 rust-analyzer is not running for this file	
 rust-analyzer status	
 rust-analyzer: checking	
@@ -4443,6 +4481,7 @@ your words
 {0} / {1} lines · {2} errors · {3} warnings	
 {0} Files to include is not used.	
 {0} Warning: {1} is also used by {2}.	
+{0} added, {1} removed	
 {0} and {1} cannot be added	
 {0} and {1} cannot be divided	
 {0} and {1} cannot be divided because the divisor is zero	
@@ -4463,6 +4502,7 @@ your words
 {0} errors, {1} warnings	
 {0} errors, {1} warnings, {2} information	
 {0} failed to start: {1}	
+{0} failed with exit code {1}	
 {0} files and {1} folders go from {2} ({3}) to {4} ({5}). Files that exist there are replaced; anything that changed since the scan is left alone.	
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	
@@ -4512,6 +4552,7 @@ your words
 {0} × {1} pixels, {2}, {3}	
 {0}, by {1}	
 {0}, change {1} of {2}	
+{0}, change {1} of {2}, {3}	
 {0}, from {1}	
 {0}, in development from {1}	
 {0}, installed from {1} (not verified by a registry)	
@@ -4519,6 +4560,7 @@ your words
 {0}, line {1}, column {2}	
 {0}, problems: {1}	
 {0}, signed by {1} in the {2} registry	
+{0}, {1} file|{0}, {1} files	
 {0}, {1} {2} {3}	
 {0}. Choose another symbol at this level.	
 {0}. The search stopped at the result limit, so the results are incomplete.	
@@ -4572,6 +4614,9 @@ your words
 {} (terminal)	
 {} (terminal, exited)	
 {} (turned off)	
+{} ({} {} in Cargo.lock)	
+{} ({} {}). Fixed in: {}	
+{} ({} {}). No fixed version is known	
 {} ({})	
 {} (“{}” failed; {} of {} items were transferred before it)	
 {} YAML documents became one list.	
@@ -4580,6 +4625,7 @@ your words
 {} already exists and is not a folder.	
 {} already exists. Choose another name.	
 {} already runs in this project; it is among the terminal tabs.	
+{} audit finding in Problems|{} audit findings in Problems	
 {} bookmark|{} bookmarks	
 {} bytes of output were lost while no window was attached	
 {} bytes, alignment {}, offset {}	
@@ -4610,6 +4656,7 @@ your words
 {} cursor|{} cursors	
 {} day ago|{} days ago	
 {} definition|{} definitions	
+{} did not answer in time	
 {} did not answer within 5 seconds	
 {} download, including updates|{} downloads, including updates	
 {} download|{} downloads	
@@ -4692,6 +4739,7 @@ your words
 {} minutes ago	
 {} month ago|{} months ago	
 {} more entry that the comparison hides (ignored by .gitignore or the compare settings) goes too.|{} more entries that the comparison hides (ignored by .gitignore or the compare settings) go too.	
+{} more file is not shown here: open its diff from its header|{} more files are not shown here: open each one's diff from its header	
 {} more files. Double-click the commit to see them all.	
 {} more ports are not listed here	
 {} more terminal|{} more terminals	
@@ -4712,6 +4760,7 @@ your words
 {} removed	
 {} result in 1 file|{} results in 1 file	
 {} result|{} results	
+{} second ago|{} seconds ago	
 {} shortcut shares its key with another command|{} shortcuts share their key with another command	
 {} skipped	
 {} space|{} spaces	

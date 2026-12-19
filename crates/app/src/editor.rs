@@ -280,6 +280,9 @@ pub enum EditorEvent {
         line: u32,
         col: u32,
     },
+    /// Run a runnable of the language server (a hover action or a code lens), and the same under the debugger.
+    RunRunnable(crate::lsp::Runnable),
+    DebugRunnable(crate::lsp::Runnable),
     /// Short message for the user (status bar).
     Message(String),
     /// A line for the Output panel (a language-server request failed).
@@ -327,6 +330,7 @@ struct Hover {
     position: Point<Pixels>,
     /// What extensions said about it: (extension, text) (editor_ext_lang.rs).
     ext: Vec<(String, String)>,
+    actions: Vec<crate::lsp::HoverAction>,
 }
 
 /// "Peek Definition": a few lines around the target, shown as a card under the cursor.

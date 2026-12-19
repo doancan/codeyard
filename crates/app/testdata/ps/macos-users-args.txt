@@ -1,0 +1,13 @@
+    1 root             /sbin/launchd
+  553 root             /usr/libexec/logd
+  563 root             /usr/sbin/systemstats --daemon
+  721 root             /usr/sbin/mDNSResponderHelper
+  746 root             /System/Library/CoreServices/Software Update.app/Contents/Resources/suhelperd
+ 1607 root             /System/Library/CoreServices/CrashReporterSupportHelper server-init
+ 2897 root             /usr/libexec/AirPlayXPCHelper
+ 6693 user         /usr/bin/ssh-agent -l
+29294 _softwareupdate  /System/Library/CoreServices/Software Update.app/Contents/Resources/softwareupdated
+30779 root             Contents/MacOS/MacPocketFanHelper
+51202 root             /System/Library/Frameworks/GSS.framework/Helpers/GSSCred
+86634 root             /System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/MacOS/com.apple.audio.SandboxHelper
+ 8890 user         sleep 30

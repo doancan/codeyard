@@ -7,6 +7,10 @@ impl Workbench {
         self.read_launch_configs(true, cx)
     }
 
+    pub fn dismiss_overlay_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_overlay_event(&crate::picker::PickerEvent::Dismiss, window, cx);
+    }
+
     pub fn start_debug_config_for_test(&mut self, config: LaunchConfig, cx: &mut Context<Self>) {
         self.start_debug(config, cx);
     }

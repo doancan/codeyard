@@ -680,3 +680,6 @@ fn the_task_list_has_a_run_task_per_binary_and_honours_the_profile(cx: &mut Test
     let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
     assert!(details.contains(&"cargo run -p demo --bin demo --profile release · cargo".to_string()), "{details:?}");
 }
+
+#[path = "workbench_cargo_audit_tests.rs"]
+mod audit;

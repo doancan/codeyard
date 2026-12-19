@@ -254,6 +254,7 @@ impl Workbench {
                 Some(Page::LanguageServices(view)) => view.focus_handle(cx),
                 Some(Page::Merge(view)) => view.focus_handle(cx),
                 Some(Page::Compare(view)) => view.focus_handle(cx),
+                Some(Page::Changes(view)) => view.focus_handle(cx),
                 Some(Page::Search(view)) => view.focus_handle(cx),
                 Some(Page::Refactor(view)) => view.focus_handle(cx),
                 Some(Page::Terminal(view)) => view.focus_handle(cx),

@@ -145,6 +145,8 @@ pub fn locations_title(what: &str, n: usize) -> String {
     match what {
         "references" => tn("{} reference", "{} references", n, &[]),
         "bookmarks" => tn("{} bookmark", "{} bookmarks", n, &[]),
+        // A command of the server names the places without saying whether they are references or implementations.
+        "results" => tn("{} result", "{} results", n, &[]),
         "implementations" => tn("{} implementation", "{} implementations", n, &[]),
         "definition" => tn("{} definition", "{} definitions", n, &[]),
         "type definition" => tn("{} type definition", "{} type definitions", n, &[]),

@@ -200,6 +200,42 @@ impl Workbench {
         self.show_runnable_list(entries(items, &root), window, cx);
     }
 
+    /// A runnable the server named (an action under a hover, a lens): what it says is run, as the list's *Run* does.
+    pub(in super::super) fn run_server_runnable(&mut self, path: String, runnable: crate::lsp::Runnable, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_server_runnable(path, runnable, Action::Run, window, cx);
+    }
+
+    /// The same, under the debugger.
+    pub(in super::super) fn debug_server_runnable(&mut self, path: String, runnable: crate::lsp::Runnable, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_server_runnable(path, runnable, Action::Debug, window, cx);
+    }
+
+    fn start_server_runnable(&mut self, path: String, runnable: crate::lsp::Runnable, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root_of(&path, cx) else {
+            self.notify(NoticeSource::Language, Notice::Info(t("Open a file inside a folder to run it.").into()));
+            return cx.notify();
+        };
+        let generation = self.lsp.generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let nextest = super::nextest::use_nextest(&this, cx, &root).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.lsp.generation != generation {
+                    return;
+                }
+                let options = run::Options { nextest, ..this.rust_run_options(Some(root.clone()), cx) };
+                match entries(run::items(&[runnable], &options), &root).into_iter().find(|e| e.action == action) {
+                    Some(entry) => this.start_runnable(entry, window, cx),
+                    None => {
+                        this.notify(NoticeSource::Language, Notice::Info(t("The server's runnable cannot be run or debugged here.").into()));
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn show_runnable_list(&mut self, rows: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);

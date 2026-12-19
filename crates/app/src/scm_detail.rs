@@ -15,7 +15,7 @@ impl ScmPanel {
         let open = self.sections.is_open("details", true);
         let title = crate::i18n::tf("Commit {}", &[&commit.short]);
         let probe = |part: HistoryFrame| crate::painted::probe(&self.a11y_frames, AccessFrame::History(part));
-        let header = sections::header("scm-detail-header", &title, None, open, &p)
+        let header = sections::header("scm-detail-header", &title, None, open, sections::Top::Rule, &p)
             .relative()
             .child(probe(HistoryFrame::Header("details")))
             .child(

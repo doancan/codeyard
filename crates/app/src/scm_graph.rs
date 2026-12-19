@@ -671,7 +671,7 @@ impl ScmPanel {
         // The remote round-trip (fetch, pull, push) first, then refresh and the "…" menu.
         let probe = |part: HistoryFrame| crate::painted::probe(&self.a11y_frames, AccessFrame::History(part));
         let seen = self.header_seen.clone();
-        let header = sections::header("scm-graph-header", crate::i18n::t("Graph"), count, open, &p)
+        let header = sections::header("scm-graph-header", crate::i18n::t("Graph"), count, open, sections::Top::Rule, &p)
             .debug_selector(|| "scm-graph-header".into())
             .relative()
             .child(probe(HistoryFrame::Header("graph")))

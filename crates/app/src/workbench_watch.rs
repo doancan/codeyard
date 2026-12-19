@@ -292,10 +292,19 @@ impl Workbench {
         } else {
             crate::lsp::servers_reload(&old.lsp_servers, &new.lsp_servers)
         };
+        let rust_told = match &servers {
+            crate::lsp::ServersReload::Unchanged => false,
+            crate::lsp::ServersReload::Settings(keys) => keys.iter().any(|key| key == "rust"),
+            crate::lsp::ServersReload::Restart => true,
+        };
         match servers {
             crate::lsp::ServersReload::Unchanged => {}
             crate::lsp::ServersReload::Settings(keys) => self.change_lsp_settings(&keys, cx),
             crate::lsp::ServersReload::Restart => self.restart_lsp(cx),
+        }
+        // The servers' settings did not change, but rust-analyzer's Cargo features come from `rust.features`.
+        if old.rust_build.features != new.rust_build.features || old.rust_build.no_default_features != new.rust_build.no_default_features {
+            self.rust_features_changed(rust_told, cx);
         }
         if old.testing_coverage_files != new.testing_coverage_files {
             self.coverage_root_changed(cx);

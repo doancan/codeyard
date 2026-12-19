@@ -345,45 +345,10 @@ impl DiffView {
     }
 
     /// "N unchanged lines": one list row that opens the fold it stands for.
-    /// The scope the change below fold `start..start + len` sits in, read on the side that has its line.
-    fn fold_scope(&self, start: usize, len: usize) -> Option<&str> {
-        match self.rows.get(start + len)? {
-            crate::git::DiffRow::Same(_, b) | crate::git::DiffRow::Changed(_, Some(b)) => crate::diff::fold::scope_of(&self.right, *b),
-            crate::git::DiffRow::Changed(Some(a), None) => crate::diff::fold::scope_of(&self.left, *a),
-            crate::git::DiffRow::Changed(None, None) => None,
-        }
-    }
-
     pub(crate) fn fold_row(&self, start: usize, len: usize, line_h: f32, p: ui::Palette, cx: &mut Context<Self>) -> AnyElement {
         let label = tn("{} unchanged line", "{} unchanged lines", len, &[]);
-        let scope: Option<String> = self.fold_scope(start, len).map(|s| s.chars().take(120).collect());
-        let el = div()
-            .id(SharedString::from(format!("diff-fold-{start}")))
-            .w_full()
-            .h(px(line_h))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(theme::SPACE[3]))
-            .bg(ca(p.accent, 0.07))
-            .border_y_1()
-            .border_color(ca(p.border, 0.6))
-            .font_family(ui::UI_FONT)
-            .text_size(px(text::XS.0))
-            .text_color(c(p.text_muted))
-            .cursor_pointer()
-            .hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text)))
-            .px(px(theme::SPACE[4]))
-            .child(icon("chevrons-up-down", 12., p.text_muted))
-            .child(div().flex_none().child(label.clone()))
-            .children(scope.map(|s| {
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(cx.global::<crate::settings::Settings>().editor_font_family.clone().map_or(ui::MONO_FONT.into(), SharedString::from))
-                    .text_color(ca(p.text_muted, 0.85))
-                    .child(format!("· {s}"))
-            }))
+        let mono = cx.global::<crate::settings::Settings>().editor_font_family.clone().map_or(ui::MONO_FONT.into(), SharedString::from);
+        let el = crate::diff::cells::fold_line(SharedString::from(format!("diff-fold-{start}")), len, self.fold_scope(start, len), mono, line_h, p)
             .tooltip(tooltip(t("Show these lines").to_string()));
         a11y_controls::press_on(
             el,

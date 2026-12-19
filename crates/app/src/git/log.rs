@@ -16,6 +16,7 @@ pub fn ago_phrase(text: &str) -> String {
     let (Some(n), Some(unit)) = (parts.next(), parts.next()) else { return text.to_string() };
     let Ok(n) = n.parse::<usize>() else { return text.to_string() };
     match unit.trim_end_matches(',').trim_end_matches('s') {
+        "second" => tn("{} second ago", "{} seconds ago", n, &[]),
         "minute" => tn("{} minute ago", "{} minutes ago", n, &[]),
         "hour" => tn("{} hour ago", "{} hours ago", n, &[]),
         "day" => tn("{} day ago", "{} days ago", n, &[]),
@@ -58,6 +59,23 @@ pub fn parse_log(out: &str) -> Vec<LogEntry> {
 pub fn file_log(host: &dyn Host, root: &str, rel: &str, limit: usize) -> Result<Vec<LogEntry>, String> {
     let n = format!("-n{limit}");
     git_ok(host, root, &["--literal-pathspecs", "-c", "core.quotepath=off", "log", "--follow", &n, LOG_FORMAT, "--name-only", "--", rel]).map(|o| parse_log(&o))
+}
+
+impl LogEntry {
+    /// The inline blame text: "author, 3 days ago · subject", the time in the interface language.
+    pub fn blame_text(&self) -> String {
+        format!("{}, {} · {}", self.author, ago_phrase(&self.when), self.subject)
+    }
+
+    /// "author · 3 days ago · short hash" (a Timeline row's tooltip and description).
+    pub fn author_line(&self) -> String {
+        format!("{} · {} · {}", self.author, ago_phrase(&self.when), self.short)
+    }
+
+    /// "short hash · author · 3 days ago" (a commit picker's detail).
+    pub fn pick_detail(&self) -> String {
+        format!("{} · {} · {}", self.short, self.author, ago_phrase(&self.when))
+    }
 }
 
 /// The commit that last changed the line. `contents`: unsaved text (so lines do not shift).
@@ -131,6 +149,31 @@ pub fn relative_time(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry() -> LogEntry {
+        LogEntry {
+            hash: "abc1234def".into(),
+            short: "abc1234".into(),
+            author: "Ayşe Çelik".into(),
+            when: "3 days ago".into(),
+            subject: "Fix the şğ bug".into(),
+            path: "a.rs".into(),
+        }
+    }
+
+    /// The time of a commit is written in the interface language wherever a commit is described.
+    #[test]
+    fn a_commit_is_described_in_the_interface_language() {
+        let en = crate::i18n::LangGuard::set("en");
+        assert_eq!(entry().blame_text(), "Ayşe Çelik, 3 days ago · Fix the şğ bug");
+        assert_eq!(entry().author_line(), "Ayşe Çelik · 3 days ago · abc1234");
+        assert_eq!(entry().pick_detail(), "abc1234 · Ayşe Çelik · 3 days ago");
+        drop(en);
+        let _tr = crate::i18n::LangGuard::set("tr");
+        assert_eq!(entry().blame_text(), "Ayşe Çelik, 3 gün önce · Fix the şğ bug");
+        assert_eq!(entry().author_line(), "Ayşe Çelik · 3 gün önce · abc1234");
+        assert_eq!(entry().pick_detail(), "abc1234 · Ayşe Çelik · 3 gün önce");
+    }
     use crate::git::{repo, show};
 
     /// `[ab].txt` is a glob for `a.txt` too: the history of one file must not contain the other's commits.

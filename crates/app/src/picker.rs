@@ -209,6 +209,8 @@ pub struct Picker {
     message: Option<SharedString>,
     query_message: Option<SharedString>,
     stacked_details: bool,
+    /// What an empty list says in place of "No matches".
+    empty_text: Option<&'static str>,
     /// Extra search text per source (in item order): checked if the label doesn't match (e.g. the English name of a translated command).
     aliases: std::collections::HashMap<usize, Vec<SharedString>>,
     dir_recents: Option<DirRecents>,
@@ -257,6 +259,7 @@ impl Picker {
             message: None,
             query_message: None,
             stacked_details: false,
+            empty_text: None,
             aliases: std::collections::HashMap::new(),
             dir_recents: None,
             browser: None,
@@ -300,6 +303,12 @@ impl Picker {
     /// Use a second line for status or metadata that needs the row's full width.
     pub fn with_stacked_details(mut self) -> Self {
         self.stacked_details = true;
+        self
+    }
+
+    /// Say `text` when no row is left, as a picker of one kind of thing can name it.
+    pub fn with_empty_message(mut self, text: &'static str) -> Self {
+        self.empty_text = Some(text);
         self
     }
 
@@ -1016,6 +1025,9 @@ impl Picker {
     }
 
     fn empty_message(&self) -> &'static str {
+        if let Some(text) = self.empty_text {
+            return text;
+        }
         match self.active_source().map(|i| &self.sources[i]) {
             Some(Source::Paths { loading: true, .. }) => crate::i18n::t("Indexing files…"),
             Some(Source::Paths { paths, .. }) if paths.is_empty() => crate::i18n::t("No files in this folder"),

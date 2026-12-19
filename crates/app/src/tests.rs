@@ -3820,6 +3820,10 @@ fn import_vscode_writes_nothing_when_the_keybindings_file_is_refused(cx: &mut Te
     assert_eq!(std::fs::read_to_string(cfg.join("settings.jsonc")).unwrap(), "{}\n", "settings are not imported either");
 }
 
+/// Just above `proto::MAX_FILE` at 62 bytes a line: the file must be large, and every extra line is paid for in the
+/// unoptimised agent scan that the search waits on.
+const LARGE_LOG_LINES: u32 = 560_000;
+
 #[gpui::test]
 fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("codeyard-e2e-large-{}", std::process::id()));
@@ -3829,7 +3833,7 @@ fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     {
         use std::io::Write;
         let mut w = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
-        for i in 0..800_000 {
+        for i in 0..LARGE_LOG_LINES {
             writeln!(w, "2026-10-22 12:00:00 INFO istek {i:07} işlendi ğüşİı ok").unwrap();
         }
     }
@@ -3838,7 +3842,7 @@ fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     open(&wb, &file, cx);
     wait_for(cx, "büyük dosya görünümü", |cx| wb.read_with(cx, |wb, cx| wb.large_view().is_some_and(|v| v.read(cx).line_count() > 0)));
     let view = wb.read_with(cx, |wb, _| wb.large_view()).unwrap();
-    assert_eq!(view.read_with(cx, |v, _| v.line_count()), 800_001);
+    assert_eq!(view.read_with(cx, |v, _| v.line_count()), u64::from(LARGE_LOG_LINES) + 1);
     wait_for(cx, "ilk satırlar", |cx| view.read_with(cx, |v, _| v.loaded_line(0)).is_some());
     assert_eq!(view.read_with(cx, |v, _| v.loaded_line(0)).unwrap(), "2026-10-22 12:00:00 INFO istek 0000000 işlendi ğüşİı ok");
 
@@ -3850,20 +3854,16 @@ fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.loaded_line(499_999)).unwrap().contains("istek 0499999"));
     assert!(view.read_with(cx, |v, _| v.chunk_count()) <= 64, "bounded chunk in memory");
 
-    // ⌘F: search runs on the agent; the single match deep in the file is found and highlighted.
+    // ⌘F: search runs on the agent (it sends results at the end of the file, so this is the one full scan the test pays for).
+    // Ten matches deep in the file: ↵ next, ⇧↵ previous, wraps from start to end.
     cx.simulate_keystrokes("cmd-f");
-    cx.simulate_input("istek 0612345");
-    wait_ticking(cx, "tek eşleşme", |cx| view.read_with(cx, |v, _| v.find_summary()) == Some((1, Some(0), false)));
-    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(612_345));
-    // 10 matches: ↵ next, ⇧↵ previous, wraps from start to end.
-    cx.simulate_keystrokes("cmd-a");
-    cx.simulate_input("istek 000000");
+    cx.simulate_input("istek 055123");
     wait_ticking(cx, "on eşleşme", |cx| view.read_with(cx, |v, _| v.find_summary()) == Some((10, Some(0), false)));
-    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(0));
+    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(551_230));
     cx.simulate_keystrokes("enter");
-    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(1));
+    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(551_231));
     cx.simulate_keystrokes("shift-enter shift-enter");
-    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(9), "wraps to the start");
+    assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), Some(551_239), "wraps to the end");
     cx.simulate_keystrokes("escape");
     assert_eq!(view.read_with(cx, |v, _| v.find_summary()), None);
     assert_eq!(view.read_with(cx, |v, _| v.highlighted_line()), None);

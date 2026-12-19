@@ -1397,6 +1397,19 @@ the index changed after the diff was shown, nothing is written: the diff reloads
 Line endings, a byte order mark and the file's executable bit stay as the index has them. File names containing
 wildcard characters are taken literally, including when reading the index for a line selection.
 
+**All changes on one page.** *Source Control: Open All Changes* (palette, or the "…" menu of Source Control) opens a page
+in the editor area with every changed file: **Staged Changes** (HEAD against the index) first, then **Changes** (the index
+against the working tree). Each file has a header with its path, its added and removed lines and **Open Diff**; under it
+are its changes, inline, with unchanged lines folded (click a fold to show them). Hovering a change shows its **Stage
+Change** or **Unstage Change** button. F7 and ⇧F7 move between changes across files, and ↵ stages or unstages the change
+F7 is on. Clicking a header, or ↵ or Space when Tab has reached it, folds the file to its header; Page Up, Page Down,
+Home and End scroll the page, so Tab can reach any header. After a stage the file
+is read again in both sections; if it changed on disk in the meantime nothing is written and it reloads. Picking single
+lines stays in a file's own diff. Binary files, images, conflicts, deleted files and staged renames show their header
+only, with the reason and **Open Diff**. The page reads at most 300 files and 32 MB of text; the files past that are
+listed by header, and each opens its own diff. Reload in the page's header reads the changes again. Over SSH the files
+are read on the server.
+
 In the editor, **Git: Stage Selected Lines** and **Git: Revert Selected Lines** (palette, and the editor's right-click
 menu on a changed line) do the same from the text: with a selection, only the selected lines (a removed line belongs to
 the line below it, where the gutter marks it, or to the last line of its change); with no selection, the whole change
@@ -1751,6 +1764,13 @@ To debug a program that is already running, start it with its debug server and a
 `{ "name": "Attach", "type": "python", "request": "attach", "connect": { "host": "127.0.0.1", "port": 5678 } }`
 (for other servers: `"debugAdapter": { "host": "…", "port": … }`). Stopping the session only detaches.
 
+To attach `lldb` to a native process (C, C++, Rust, Swift) that is already running, use *Debug: Attach to Process…* (also
+in the Run menu). It lists the processes of the machine the folder is on, also over SSH, with their name, pid, user and
+command line; typing filters on any of them, and Enter attaches. A configuration can ask the same question with
+`"pid": "${command:pickProcess}"`, which becomes the number you pick (*Debug: Add Configuration…* has such a template).
+If the attach is refused, the message says what to look at: on macOS the Developer Tools permission (and that a program
+with the hardened runtime cannot be attached to), on Linux `/proc/sys/kernel/yama/ptrace_scope`.
+
 ### Run and Debug view
 
 The bug icon in the activity bar (⌃⇧D, Alt+Shift+D) opens the Run and Debug view. Its selector lists the launch file's
@@ -2089,16 +2109,17 @@ the debugger can show the standard library's code, `rust-src` (`rustup component
 used from the server, with the toolchain the project's `rust-toolchain.toml` picks there.
 
 **Rust setup in one step.** "Preferences: Apply Rust Setup…" shows the exact lines it adds to `settings.jsonc` and
-writes them once you confirm: Clippy for checks, checks with the Cargo features Run and Debug build with
-(`rust.features`, `rust.noDefaultFeatures`), a check folder of its own, and rustfmt on save. Comments and other settings
-stay as they are; "Preferences: Reset Rust Setup…" removes exactly those lines again.
+writes them once you confirm: Clippy for checks, a check folder of its own, and rustfmt on save. (rust-analyzer builds with
+`rust.features` and `rust.noDefaultFeatures` on its own, so the setup no longer copies them.) Comments and other settings
+stay as they are; "Preferences: Reset Rust Setup…" removes exactly those lines again, and the Cargo feature lines an older
+version wrote.
 
 If `settings.jsonc` is broken or left over from an old version, "Reset All Settings…" on the Settings page (or "Preferences: Reset Settings to Defaults…") replaces it with
 the default file of the running version after you confirm. The old file stays next to it as
 `settings.backup-<time>.jsonc`.
 
 **Check the way you build.** rust-analyzer runs `cargo check` when you save. Tell it to run Clippy instead, to analyse the
-code behind your Cargo features, or to keep a target folder of its own, in `lsp.servers` (no `command`: the default server
+code behind other features than `rust.features`, or to keep a target folder of its own, in `lsp.servers` (no `command`: the default server
 keeps running, with these settings):
 
 ```jsonc
@@ -2259,9 +2280,12 @@ view of the function under the cursor, or of the whole file, as read-only pages.
 **Features.** *Rust: Select Features…* lists the Cargo features of the package the active file belongs to (read with `cargo
 metadata`, in a folder you have trusted) in a multi-select list: *Default features* first, then every feature with what it
 enables. Tab or a click checks a row, Enter applies. The choice is written to `rust.features` and `rust.noDefaultFeatures`
-and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace);
-when *Apply Rust Setup* already put `rust-analyzer.cargo.features` in your settings, it follows, so analysis and checks match.
-Otherwise rust-analyzer and the test lenses keep their own features, and a notice offers *Apply Rust Setup*. While features are on, a status bar item shows how many; clicking it opens
+and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace).
+rust-analyzer, its checks and the test lenses build with the same features, without a restart: the features that some
+package of the workspace declares are sent to it (it cannot load a workspace with a feature none declares), and they are
+read again when you save a `Cargo.toml`. A `rust-analyzer.cargo.features` or `rust-analyzer.cargo.noDefaultFeatures` of your
+own in `lsp.servers` wins, each on its own; a `rust-analyzer.cargo.features` in your settings also follows the picker's
+choice. In a folder you have not trusted nothing is sent. While features are on, a status bar item shows how many; clicking it opens
 the picker. In a workspace of several packages, open a file of the package first. A configured feature the package does not
 declare stays in the list, marked, so it can be removed. The id is `rust.selectFeatures`.
 
@@ -2270,11 +2294,36 @@ the cursor, with Run and Debug for each. *Rust: View Memory Layout* shows the si
 fields as a tree, and *Rust: View Item Tree* the item tree of the file, as read-only pages (`rust.relatedTests`,
 `rust.viewMemoryLayout`, `rust.viewItemTree`). They need a rust-analyzer that has these requests; an older one says so.
 
+**Hover actions.** The hover of a Rust item shows rust-analyzer's actions as links under its text: *Run Test* and *Debug* on a
+test or `main`, the implementations of a trait or type, and *Go to* the type of a value. A click runs the test as the gutter
+mark does (the same command in the terminal, through cargo-nextest where `rust.testRunner` says so), starts the debugger,
+lists the places or opens the type; screen readers find them as links in the hover. *Rust: Hover Actions…*
+(`rust.hoverActions`) lists the same actions for the cursor in a picker, so the keyboard reaches them; it says so when there
+is nothing to offer. rust-analyzer's own `rust-analyzer.hover.actions.*` settings choose which actions it sends. Its Run,
+Debug and implementations code lenses are switched off (the gutter marks offer Run and Debug, and a lens above each test would
+show them twice; the implementations lens would sit above every trait, struct and enum, "0 implementations" included). Each is
+off unless its own key is set: `rust-analyzer.lens.enable: true` alone does not bring them back. To have one, set
+`rust-analyzer.lens.run.enable`, `rust-analyzer.lens.debug.enable` or `rust-analyzer.lens.implementations.enable` to `true` in
+`lsp.servers.rust.settings`, and a click on one acts on the editor's side.
+
 **Why is this crate here?** In `Cargo.toml`, *Cargo: Show Why a Dependency Is Here* (`cargo.whyDependency`, also in Quick Fix on
 the dependency's line and named in its hover) runs `cargo tree -i <crate> -e normal` and shows who depends on it, as a
 read-only page cut like the other Rust views. *Cargo: Show Duplicate Dependencies* (`cargo.showDuplicates`) runs
 `cargo tree -d` for the crates built in two versions. Both run in a trusted folder only; without Cargo the notice says how to
 install it.
+
+**Dependency audit.** *Rust: Audit Dependencies* (`rust.auditDependencies`) runs `cargo audit --json --no-fetch --no-yanked
+--stale` over the workspace's `Cargo.lock` (Cargo says where the workspace root is, so a member folder or a repository with the
+workspace in a subfolder works) and marks what it finds on the dependency lines of `Cargo.toml` and in Problems: a vulnerability
+is an error, an unmaintained or unsound crate a warning (yanked crates are not checked: that needs the crates.io index, and the
+audit never uses the network). The code is the RUSTSEC id; the message gives the title, the version and the versions that fix
+it, and for a crate that comes in through another one the chain (`via a → b → x`), marked on the direct dependency's line (and
+on `[workspace.dependencies]`). Findings in dev and build dependencies say so. A finding that no manifest line can take (none
+readable) is marked on the first line of `Cargo.lock`. The notice counts advisories, not marked lines. The marks stay until the
+next audit or until the folder closes, and a task run does not clear them. **It never uses the network:** it reads the advisory
+database already on disk (`cargo audit update-db` fetches it, and you run that yourself) and never makes a missing `Cargo.lock`.
+It needs `cargo-audit` (`cargo install cargo-audit`), runs in a trusted folder only, and says what is missing when it cannot
+run.
 
 **Workspace tasks.** In a trusted Cargo folder, *Tasks: Run Task…* lists `cargo run -p <package> --bin <name>` for each
 member's binaries and `--example <name>` for its examples (in a workspace of one package the label has no package name), and

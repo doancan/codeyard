@@ -1,0 +1,4 @@
+      1 root     bash -c cp /bin/sleep "/tmp/Web Content"; "/tmp/Web Content" 300 & (exec -a renamed sleep 300) & sleep 1; echo ==ARGS; ps -A -ww -o pid= -o user= -o args=; echo ==COMM; ps -A -ww -o pid= -o comm=; cat /etc/os-release | head -2; ps -V
+      7 root     /tmp/Web Content 300
+      8 root     renamed 300
+     10 root     ps -A -ww -o pid= -o user= -o args=

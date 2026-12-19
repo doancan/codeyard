@@ -530,7 +530,7 @@ impl Workbench {
         let sec = |id: &'static str| self.sections.is_open(id, id != "open-editors");
         let (open_open, fav_open, tree_open, time_open) = (sec("open-editors"), sec("favorites"), sec("folders"), sec("timeline"));
         // Section header + toggle on click.
-        let head = |id: &'static str, title: &str, count: Option<usize>, open: bool, cx: &mut Context<Self>| {
+        let head = |id: &'static str, title: &str, count: Option<usize>, open: bool, top: sections::Top, cx: &mut Context<Self>| {
             let label = match count {
                 Some(n) => format!("{title} ({n})"),
                 None => title.to_string(),
@@ -544,7 +544,7 @@ impl Workbench {
                     },
                 ),
             );
-            sections::header(SharedString::from(format!("sec-{id}")), title, count, open, p)
+            sections::header(SharedString::from(format!("sec-{id}")), title, count, open, top, p)
                 .relative()
                 .child(toggle)
                 .debug_selector(move || format!("sec-{id}"))
@@ -553,6 +553,8 @@ impl Workbench {
                     this.persist_sections(cx);
                 }))
         };
+        // The first section sits right under the view header, whose bottom edge already divides them.
+        let below = |after_another: bool| if after_another { sections::Top::Rule } else { sections::Top::Flush };
         // Bottom edge handle (dragging down grows) and top edge (dragging up grows).
         let sash = |id: &'static str, h: f32, sign: f32, cx: &mut Context<Self>| {
             sections::sash(SharedString::from(format!("sash-{id}")), p, self.sections.dragging_section(id))
@@ -653,20 +655,25 @@ impl Workbench {
                     ),
             )
             .when(open_count > 0, |d| {
-                d.child(head("open-editors", &crate::i18n::tf("Open Editors ({})", &[&open_count]), None, open_open, cx)).when(open_open, |d| {
-                    d.child(div().id("open-editors").h(px(open_h)).flex_none().overflow_y_scroll().children(open_rows)).child(sash(
-                        "open-editors",
-                        open_h,
-                        1.,
-                        cx,
-                    ))
-                })
+                d.child(head("open-editors", &crate::i18n::tf("Open Editors ({})", &[&open_count]), None, open_open, sections::Top::Flush, cx)).when(
+                    open_open,
+                    |d| {
+                        d.child(div().id("open-editors").h(px(open_h)).flex_none().overflow_y_scroll().children(open_rows)).child(sash(
+                            "open-editors",
+                            open_h,
+                            1.,
+                            cx,
+                        ))
+                    },
+                )
             })
             .when(has_favorites, |d| {
-                d.child(head("favorites", crate::i18n::t("★ Favorites"), Some(self.roots.favorites.len()), fav_open, cx))
+                d.child(head("favorites", crate::i18n::t("★ Favorites"), Some(self.roots.favorites.len()), fav_open, below(open_count > 0), cx))
                     .when(fav_open, |d| d.children(favorites))
             })
-            .child(head("folders", &root, None, tree_open, cx).border_t_0().font_weight(gpui::FontWeight::BOLD).text_color(c(p.text)))
+            .child(
+                head("folders", &root, None, tree_open, below(open_count > 0 || has_favorites), cx).font_weight(gpui::FontWeight::BOLD).text_color(c(p.text)),
+            )
             .when(tree_open, |d| {
                 d.child(div().relative().flex_1().min_h(px(80.)).child(self.roots.primary.clone()).child(a11y::landmark(a11y::Landmark::Explorer, cx)))
             })
@@ -680,7 +687,7 @@ impl Workbench {
                         let id = extra_folder_id(i);
                         let open = self.sections.is_open(id, true);
                         let title = self.root_label(root);
-                        let header = head(id, &title, None, open, cx).font_weight(gpui::FontWeight::BOLD).text_color(c(p.text)).tooltip({
+                        let header = head(id, &title, None, open, sections::Top::Rule, cx).font_weight(gpui::FontWeight::BOLD).text_color(c(p.text)).tooltip({
                             let r = root.clone();
                             move |_, cx| cx.new(|_| Tooltip(r.clone().into())).into()
                         });
@@ -692,7 +699,7 @@ impl Workbench {
             )
             .children(self.unavailable_folder_rows(p, cx))
             .when(outline_open, |d| d.child(sash("outline", outline_h, -1., cx)))
-            .child(head("outline", crate::i18n::t("Outline"), outline_count, outline_open, cx).when(outline_open, |d| d.border_t_0()))
+            .child(head("outline", crate::i18n::t("Outline"), outline_count, outline_open, sections::Top::Rule, cx))
             .when_some(outline_body, |d, body| {
                 let fixed = tree_open || self.sections.has_height("outline");
                 d.child(
@@ -707,7 +714,7 @@ impl Workbench {
             })
             // History comes from git, so the section shows only for a folder that is a git repo.
             .when(in_repo && time_open, |d| d.child(sash("timeline", time_h, -1., cx)))
-            .when(in_repo, |d| d.child(head("timeline", crate::i18n::t("Timeline"), timeline_count, time_open, cx).when(time_open, |d| d.border_t_0())))
+            .when(in_repo, |d| d.child(head("timeline", crate::i18n::t("Timeline"), timeline_count, time_open, sections::Top::Rule, cx)))
             .when_some(timeline_body.filter(|_| in_repo), |d, body| {
                 let fixed = tree_open || self.sections.has_height("timeline");
                 d.child(
@@ -817,7 +824,7 @@ impl Workbench {
             .iter()
             .enumerate()
             .map(|(ix, e)| {
-                let tip = format!("{}\n{} · {} · {}", e.subject, e.author, e.when, e.short);
+                let tip = format!("{}\n{}", e.subject, e.author_line());
                 div()
                     .id(("timeline", ix))
                     .relative()
@@ -828,7 +835,7 @@ impl Workbench {
                             accesskit::Role::ListItem,
                             e.subject.clone(),
                         )
-                        .description(format!("{} · {} · {}", e.author, e.when, e.short))
+                        .description(e.author_line())
                         .on_entity(cx.entity().downgrade(), move |this, w, cx| this.open_timeline_entry(ix, w, cx)),
                     ))
                     .w_full()
@@ -947,6 +954,10 @@ impl Workbench {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "explorer_section_rules_tests.rs"]
+mod section_rules_tests;
 
 #[cfg(test)]
 mod badge_tests {

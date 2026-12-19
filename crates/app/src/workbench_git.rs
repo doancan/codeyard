@@ -8,6 +8,9 @@ use super::{InputPurpose, Notice, NoticeSource, OverlayKind, Workbench};
 use crate::git;
 use crate::picker::{PickItem, Picker, Source as PickSource};
 
+#[path = "workbench_changes.rs"]
+pub(super) mod changes;
+
 #[derive(Clone, Copy, Debug)]
 pub enum StashOp {
     Pop,
@@ -457,9 +460,10 @@ impl Workbench {
     pub(super) fn open_scm_menu(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         use super::*;
         let entries: Vec<(&str, Box<dyn gpui::Action>, bool)> = vec![
+            (crate::i18n::t("Open All Changes"), Box::new(OpenAllChanges), false),
             // Pull, Push, Fetch and Stash are git terms and stay as they are in every language.
             // --- git-sync ---
-            (crate::i18n::t("Sync"), Box::new(GitSync), false),
+            (crate::i18n::t("Sync"), Box::new(GitSync), true),
             ("Pull", Box::new(GitPull), false),
             (crate::i18n::t("Pull (Rebase)"), Box::new(GitPullRebase), false),
             (crate::i18n::t("Pull from…"), Box::new(GitPullFrom), false),

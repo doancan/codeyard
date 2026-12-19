@@ -40,14 +40,21 @@ pub fn load_texts(host: &dyn Host, root: &str, rel: &str, orig: &str, staged: bo
     }
 }
 
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     text.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 
 /// Stage or unstage `picked` as the view showed them (`old`, `new`), then read the diff again.
 fn run(stager: &Stager, rel: &str, old: &str, new: &str, picked: &Picked) -> (Result<git::Taken, String>, (Option<String>, Option<String>)) {
+    let result = write(stager, rel, old, new, picked);
+    (result, load_texts(stager.host.as_ref(), &stager.root, rel, rel, stager.staged))
+}
+
+/// Stage or unstage the rows `picked` of the diff of `old` and `new`. Nothing is written when the index or the working
+/// file is no longer what the diff shows.
+pub(crate) fn write(stager: &Stager, rel: &str, old: &str, new: &str, picked: &Picked) -> Result<git::Taken, String> {
     let host = stager.host.as_ref();
-    let result = if stager.staged {
+    if stager.staged {
         git::unstage_lines(host, &stager.root, rel, old, new, picked)
     } else {
         // The working file must still be what the diff shows, byte for byte once normalized, and UTF-8.
@@ -59,8 +66,7 @@ fn run(stager: &Stager, rel: &str, old: &str, new: &str, picked: &Picked) -> (Re
             Ok(disk) => git::stage_lines(host, &stager.root, rel, &normalize(&disk), Some(old), |_| picked.clone()),
             Err(e) => Err(e),
         }
-    };
-    (result, load_texts(host, &stager.root, rel, rel, stager.staged))
+    }
 }
 
 impl DiffView {
@@ -108,11 +114,6 @@ impl DiffView {
         }
         self.current = self.block_of(row).unwrap_or(self.current);
         cx.notify();
-    }
-
-    /// The block (index into `blocks`) a row is in.
-    pub(crate) fn block_of(&self, row: usize) -> Option<usize> {
-        self.blocks.iter().position(|b| b.contains(&row))
     }
 
     /// Space: pick every line of the change under F7, or unpick it when it is all picked.

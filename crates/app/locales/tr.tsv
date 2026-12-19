@@ -865,6 +865,8 @@ Delete Permanently	Kalıcı Olarak Sil
 
 # ---- Plural entries: key = English singular|English plural, value = the language's forms joined by | (Turkish has one) ----
 {} cursor|{} cursors	{} imleç
+{0}, {1} file|{0}, {1} files	{0}, {1} dosya
+{} more file is not shown here: open its diff from its header|{} more files are not shown here: open each one's diff from its header	{} dosya daha burada gösterilmiyor: her birinin farkını başlığından açın
 {} conflict|{} conflicts	{} çakışma
 {} result|{} results	{} sonuç
 {} command|{} commands	{} komut
@@ -1062,6 +1064,7 @@ Could not start a shell: {}	Kabuk başlatılamadı: {}
 Close a terminal first: at most {} can be open.	Önce bir terminali kapatın: en fazla {} terminal açık olabilir.
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	Önce bir klasör açın: görevler klasörün package.json, Makefile, Cargo.toml ya da tasks.jsonc dosyasından gelir.
 No tasks found. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	Görev bulunamadı. “Görevler: Görevleri Yapılandır” komutu .codeyard/tasks.jsonc dosyasını oluşturur.
+Some Cargo tasks are not listed: a Rust setting holds “${”, which a task line would expand as a variable.	Bazı Cargo görevleri listelenmedi: bir Rust ayarı “${” içeriyor ve görev satırı bunu değişken diye genişletirdi.
 Run task	Görev çalıştır
 Open a file inside a folder to run its tests.	Testlerini çalıştırmak için bir klasörün içindeki bir dosyayı açın.
 This file is outside the open folder.	Bu dosya açık klasörün dışında.
@@ -1829,6 +1832,7 @@ Pull failed: {}	Pull başarısız: {}
 Push failed: {}	Push başarısız: {}
 Fetch failed: {}	Fetch başarısız: {}
 just now	az önce
+{} second ago|{} seconds ago	{} saniye önce
 {} minute ago|{} minutes ago	{} dakika önce
 {} hour ago|{} hours ago	{} saat önce
 {} day ago|{} days ago	{} gün önce
@@ -2476,6 +2480,16 @@ Add Configuration…	Yapılandırma Ekle…
 Debug: Run Without Debugging	Hata Ayıklama: Hata Ayıklamadan Çalıştır
 Debug: Run to Cursor	Hata Ayıklama: İmlece Kadar Çalıştır
 Debug: Add Configuration…	Hata Ayıklama: Yapılandırma Ekle…
+Attach to Process…	Sürece Bağlan…
+Debug: Attach to Process…	Hata Ayıklama: Sürece Bağlan…
+Attach to {0} ({1})	{0} sürecine bağlan ({1})
+Select a process to attach to	Bağlanılacak süreci seçin
+No processes match	Eşleşen süreç yok
+Could not list the processes: {}	Süreçler listelenemedi: {}
+{} did not answer in time	{} zamanında yanıt vermedi
+{0} failed with exit code {1}	{0} {1} çıkış koduyla başarısız oldu
+macOS only lets a debugger attach with permission: allow the app under System Settings > Privacy & Security > Developer Tools. A program with the hardened runtime cannot be attached to at all.	macOS, hata ayıklayıcının yalnızca izinle bağlanmasına izin verir: uygulamaya Sistem Ayarları > Gizlilik ve Güvenlik > Geliştirici Araçları altında izin verin. Hardened runtime ile derlenmiş bir programa hiç bağlanılamaz.
+Linux may forbid attaching to a process that is not a child of the debugger: see /proc/sys/kernel/yama/ptrace_scope (0 allows it), or run the editor with more privileges.	Linux, hata ayıklayıcının çocuğu olmayan bir sürece bağlanmayı yasaklayabilir: /proc/sys/kernel/yama/ptrace_scope dosyasına bakın (0 izin verir) ya da düzenleyiciyi daha yüksek yetkiyle çalıştırın.
 Debug: Open Launch Configuration	Hata Ayıklama: Başlatma Yapılandırmasını Aç
 Debug: Stop All	Hata Ayıklama: Tümünü Durdur
 Add a debug configuration	Bir hata ayıklama yapılandırması ekleyin
@@ -2931,6 +2945,8 @@ Roll Back	Geri Al
 Go back to version {}	{} sürümüne geri dön
 Verify Files	Dosyaları Doğrula
 Cannot read {0}: {1}	{0} okunamadı: {1}
+Cannot read: {0}	Okunamadı: {0}
+permission denied	erişim izni yok
 Cannot install the extension: {}	Eklenti kurulamadı: {}
 Cannot install {0}: {1}	{0} kurulamadı: {1}
 Installed {0} {1}.	{0} {1} kuruldu.
@@ -3621,7 +3637,7 @@ Indent Guides	Girinti Kılavuzları
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	Panel büyütülmüşken bir dosya, fark ya da sayfa açılınca: paneli yarıya küçült, eski boyutunu ver ya da terminali bir sekmeye taşı
 Also every folder inside “{}”, now and later.	“{}” içindeki her klasör de: şimdiki ve sonradan eklenenler.
 Editing, search, Git and themes work as usual.	Düzenleme, arama, Git ve temalar her zamanki gibi çalışır.
-Esc keeps Restricted Mode. Change it later with Workspace: Manage Workspace Trust…	Esc, Kısıtlı Mod'u korur. Sonra Workspace: Manage Workspace Trust… ile değiştirebilirsiniz.
+Esc keeps Restricted Mode. Change it later with {}	Esc, Kısıtlı Mod'u korur. Sonra {} ile değiştirebilirsiniz.
 Its tasks, language servers and settings run. Nothing outside the workspace's folders is trusted.	Görevleri, dil sunucuları ve ayarları çalışır. Çalışma alanının klasörleri dışındaki hiçbir şeye güvenilmez.
 Its tasks, language servers and settings run. Other folders keep asking.	Görevleri, dil sunucuları ve ayarları çalışır. Diğer klasörler sormaya devam eder.
 Language servers	Dil sunucuları
@@ -5036,8 +5052,41 @@ Open a folder to run its tests.	Testlerini çalıştırmak için bir klasör aç
 Continuous Test Run	Sürekli Test Çalıştırma
 On: saving a file runs its tests ({} run so far)|On: saving a file runs its tests ({} runs so far)	Açık: bir dosyayı kaydetmek testlerini çalıştırır (şimdiye dek {} çalıştırma)
 Opens the Testing view	Test görünümünü açar
-Apply Rust Setup	Rust Kurulumunu Uygula
 Cargo answers from what is on disk. Run `cargo fetch` in the project folder in a terminal to update Cargo.lock and the index, then ask again.	Cargo diskteki verilerle yanıt verir. Proje klasöründe bir terminalde `cargo fetch` çalıştırıp Cargo.lock ve dizini güncelleyin, sonra tekrar sorun.
 Cargo did not answer within 30 seconds	Cargo 30 saniye içinde yanıt vermedi
 Open the file's folder first to run its related tests	İlgili testleri çalıştırmak için önce dosyanın klasörünü açın
-rust-analyzer and the test lenses still use their own features	rust-analyzer ve test göstergeleri hâlâ kendi özelliklerini kullanıyor
+(via {})	(şu yoldan: {})
+Auditing dependencies…	Bağımlılıklar denetleniyor…
+No Cargo.lock: run a build first	Cargo.lock yok: önce bir derleme çalıştırın
+No known vulnerabilities or warnings in Cargo.lock	Cargo.lock içinde bilinen bir güvenlik açığı ya da uyarı yok
+Rust: Audit Dependencies	Rust: Bağımlılıkları Denetle
+There is no advisory database: run `cargo audit update-db` once (it needs the network)	Güvenlik bildirimi veritabanı yok: bir kez `cargo audit update-db` çalıştırın (ağ gerekir)
+build dependency	derleme bağımlılığı
+cargo audit did not answer within {} seconds	cargo audit {} saniyede yanıt vermedi
+cargo audit failed: {}	cargo audit başarısız oldu: {}
+cargo audit printed no report	cargo audit rapor yazdırmadı
+cargo-audit is not installed: run `cargo install cargo-audit`	cargo-audit kurulu değil: `cargo install cargo-audit` çalıştırın
+dev dependency	geliştirme bağımlılığı
+{} ({} {} in Cargo.lock)	{} (Cargo.lock içinde {} {})
+{} ({} {}). Fixed in: {}	{} ({} {}). Düzeltildiği sürüm: {}
+{} ({} {}). No fixed version is known	{} ({} {}). Düzeltilmiş bir sürüm bilinmiyor
+{} audit finding in Problems|{} audit findings in Problems	Sorunlar'da {} denetim bulgusu
+Hover actions	Üzerine gelme eylemleri
+Rust: Hover Actions…	Rust: Üzerine Gelme Eylemleri…
+The server's runnable cannot be run or debugged here.	Sunucunun bildirdiği çalıştırılabilir öğe burada çalıştırılamıyor veya hata ayıklanamıyor.
+All Changes	Tüm Değişiklikler
+Conflict: resolve it in its own diff	Çakışma: kendi farkında çözün
+No line changes (line endings or file mode)	Satır değişikliği yok (satır sonları veya dosya kipi)
+Not loaded	Yüklenmedi
+Not valid UTF-8	Geçerli UTF-8 değil
+Open All Changes	Tüm Değişiklikleri Aç
+Open Diff	Farkı Aç
+Open Diff of {}	Farkı Aç: {}
+Open this file's own diff, where single lines are picked	Bu dosyanın kendi farkını açın; tek tek satırlar orada seçilir
+Read the changes again	Değişiklikleri yeniden oku
+Renamed: unstage it as a whole	Yeniden adlandırıldı: Stage'den bütün olarak çıkarın
+Source Control: Open All Changes	Kaynak Denetimi: Tüm Değişiklikleri Aç
+Too large to show here	Burada gösterilemeyecek kadar büyük
+{0} added, {1} removed	{0} eklendi, {1} silindi
+{0}, change {1} of {2}, {3}	{0}, değişiklik {1} / {2}, {3}
+Image file	Görsel dosyası

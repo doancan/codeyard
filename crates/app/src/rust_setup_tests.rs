@@ -32,7 +32,10 @@ fn the_rust_setup_previews_its_exact_change_and_resets_to_the_original() {
     let v: Value = serde_json::from_str(&theme::themes::strip_jsonc(&applied)).unwrap();
     let ra = &v["lsp.servers"]["rust"]["settings"];
     assert_eq!(ra["rust-analyzer.check.command"], "clippy");
-    assert_eq!(ra["rust-analyzer.cargo.features"], serde_json::json!(["cli"]), "checks use the build's features");
+    assert!(
+        ra.get("rust-analyzer.cargo.features").is_none() && ra.get("rust-analyzer.cargo.noDefaultFeatures").is_none(),
+        "rust-analyzer follows rust.features on its own: {ra}"
+    );
     assert_eq!(ra["rust-analyzer.cargo.targetDir"], true);
     assert_eq!((&v["editor.formatters"]["rust"], &v["editor.formatOnSave"]), (&serde_json::json!("lsp"), &serde_json::json!(true)));
     // The preview lists every added line and nothing else.
@@ -44,6 +47,15 @@ fn the_rust_setup_previews_its_exact_change_and_resets_to_the_original() {
     let (reset, diff) = rust_setup_change(&applied, &s, true).unwrap();
     assert!(diff.lines().any(|l| l.starts_with('-') && l.contains("clippy")), "{diff}");
     assert_eq!(reset, USER, "reset removes exactly what the setup added");
+}
+
+/// Older versions wrote rust-analyzer's own feature keys into the setup; reset still takes them out.
+#[test]
+fn reset_removes_the_feature_keys_an_older_setup_wrote() {
+    let older = "{\n  \"lsp.servers\": { \"rust\": { \"settings\": { \"rust-analyzer.cargo.features\": [\"cli\"], \"rust-analyzer.cargo.noDefaultFeatures\": false } } },\n  \"rust.features\": [\"cli\"],\n}\n";
+    let (reset, _) = rust_setup_change(older, &Settings::default(), true).unwrap();
+    assert!(!reset.contains("rust-analyzer.cargo"), "{reset}");
+    assert!(reset.contains("rust.features"), "the user's own choice stays: {reset}");
 }
 
 #[gpui::test]
