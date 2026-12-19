@@ -353,4 +353,11 @@ impl EditorView {
         self.hover = None;
         self.schedule_hover_at(ix, Point::default(), cx);
     }
+
+    /// Where the character at `ix` was last painted, in window coordinates (for a test's pointer).
+    #[cfg(test)]
+    pub fn point_of_for_test(&self, ix: usize) -> Option<Point<gpui::Pixels>> {
+        let (line, x) = self.screen_pos(ix)?;
+        Some(gpui::point(x + gpui::px(2.), line.bounds.center().y))
+    }
 }

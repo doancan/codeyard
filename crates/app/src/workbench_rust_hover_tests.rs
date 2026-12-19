@@ -140,6 +140,39 @@ fn a_hover_shows_run_and_debug_and_run_runs_the_test(cx: &mut TestAppContext) {
     assert_eq!(command, "cargo test --package demo --lib -- tests::adds_up --exact --nocapture --include-ignored");
 }
 
+/// The pointer goes from the word down onto *Run Test* and clicks it: the hover stays open on the way (it is not text, but
+/// it is the hover) and the click runs the test.
+#[cfg(unix)]
+#[gpui::test]
+fn the_mouse_reaches_a_hover_link_and_clicks_it(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = hover_fixture(cx, "hover-mouse", |root| real("hover-test.json", root)) else { return };
+    let ed = editor(&mut f);
+    let seen = events(&ed, f.cx);
+    let frame = |f: &mut Fixture| {
+        f.cx.update(|window, _| window.refresh());
+        f.cx.run_until_parked();
+    };
+    frame(&mut f);
+    let word = ed.read_with(f.cx, |e, _| e.point_of_for_test(LIB.find("adds_up").unwrap())).expect("the word is painted");
+    f.cx.simulate_mouse_move(word, None, gpui::Modifiers::none());
+    f.cx.executor().advance_clock(Duration::from_millis(500));
+    wait_ticking(f.cx, "the hover", |cx| ed.read_with(cx, |e, _| e.hover_text().is_some()));
+    frame(&mut f);
+    let link = ed.read_with(f.cx, |e, _| {
+        let lines = e.a11y_popups(1.).hover.map(|h| h.lines).unwrap_or_default();
+        lines.into_iter().find(|l| l.text == "▶︎ Run Test").and_then(|l| l.bounds)
+    });
+    let link = link.expect("the link is painted");
+    let at = gpui::point(gpui::px(((link.x0 + link.x1) / 2.) as f32), gpui::px(((link.y0 + link.y1) / 2.) as f32));
+    f.cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    f.cx.run_until_parked();
+    assert!(!hover_lines(&mut f, &ed).is_empty(), "the hover stays open under the pointer");
+    f.cx.simulate_click(at, gpui::Modifiers::none());
+    f.cx.run_until_parked();
+    assert_eq!(*seen.borrow(), ["run test tests::adds_up"]);
+}
+
 /// Debug asks the window to debug the runnable (the build and the session are the list's *Debug*).
 #[cfg(unix)]
 #[gpui::test]

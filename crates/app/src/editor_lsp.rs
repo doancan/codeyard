@@ -708,6 +708,10 @@ impl EditorView {
             self.hover_task = None;
             return;
         }
+        // On the way to the hover's links the pointer leaves the text: over the hover itself, it stays.
+        if self.hover.is_some() && self.over_hover(position) {
+            return;
+        }
         let Some(ix) = self.index_for_position(position).filter(|&ix| self.over_text(position, ix)) else {
             self.hover = None;
             self.hover_task = None;
@@ -791,6 +795,11 @@ impl EditorView {
     }
 
     /// Is the position over text in the line (not whitespace to the right of the line end).
+    /// Whether `position` is on the hover as it was last painted.
+    fn over_hover(&self, position: Point<Pixels>) -> bool {
+        self.a11y_popups.borrow().get(&(self.slot, popups_glue::PopupFrame::Hover)).is_some_and(|painted| painted.contains(&position))
+    }
+
     pub(super) fn over_text(&self, position: Point<Pixels>, ix: usize) -> bool {
         self.visible
             .iter()
