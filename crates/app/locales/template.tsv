@@ -3414,6 +3414,7 @@ The TLS/SSL handshake with {} failed (certificate or protocol problem): {}
 The Timeline section of the explorer lists the commits of the open file; click one to see its diff.	
 The active file is not in the repository.	
 The address is malformed: {}	
+The advisory database is {} days old: run `cargo audit update-db`	
 The branch goes back to how it was before the rebase started.	
 The branch is fully merged into the current branch.	
 The branch is removed from the remote repository for everyone. Local branches are not touched.	

@@ -1766,7 +1766,7 @@ To debug a program that is already running, start it with its debug server and a
 
 To attach `lldb` to a native process (C, C++, Rust, Swift) that is already running, use *Debug: Attach to Process…* (also
 in the Run menu). It lists the processes of the machine the folder is on, also over SSH, with their name, pid, user and
-command line; typing filters on any of them, and Enter attaches. A configuration can ask the same question with
+command line, the programs built in the folder's `target/` first; typing filters on any of them, and Enter attaches. On Windows the list comes from `tasklist`, which shows no command line. A configuration can ask the same question with
 `"pid": "${command:pickProcess}"`, which becomes the number you pick (*Debug: Add Configuration…* has such a template).
 If the attach is refused, the message says what to look at: on macOS the Developer Tools permission (and that a program
 with the hardened runtime cannot be attached to), on Linux `/proc/sys/kernel/yama/ptrace_scope`.
@@ -2283,7 +2283,7 @@ enables. Tab or a click checks a row, Enter applies. The choice is written to `r
 and Run, Debug and the tasks build with it (a package gets only the features it declares, so one list can serve a workspace).
 rust-analyzer, its checks and the test lenses build with the same features, without a restart: the features that some
 package of the workspace declares are sent to it (it cannot load a workspace with a feature none declares), and they are
-read again when you save a `Cargo.toml`. A `rust-analyzer.cargo.features` or `rust-analyzer.cargo.noDefaultFeatures` of your
+read again when you save a `Cargo.toml` and when a `Cargo.toml` or `Cargo.lock` of the folder changes on disk (a checkout, another program), a moment after the changes settle. A `rust-analyzer.cargo.features` or `rust-analyzer.cargo.noDefaultFeatures` of your
 own in `lsp.servers` wins, each on its own; a `rust-analyzer.cargo.features` in your settings also follows the picker's
 choice. In a folder you have not trusted nothing is sent. While features are on, a status bar item shows how many; clicking it opens
 the picker. In a workspace of several packages, open a file of the package first. A configured feature the package does not
@@ -2319,8 +2319,8 @@ is an error, an unmaintained or unsound crate a warning (yanked crates are not c
 audit never uses the network). The code is the RUSTSEC id; the message gives the title, the version and the versions that fix
 it, and for a crate that comes in through another one the chain (`via a → b → x`), marked on the direct dependency's line (and
 on `[workspace.dependencies]`). Findings in dev and build dependencies say so. A finding that no manifest line can take (none
-readable) is marked on the first line of `Cargo.lock`. The notice counts advisories, not marked lines. The marks stay until the
-next audit or until the folder closes, and a task run does not clear them. **It never uses the network:** it reads the advisory
+readable) is marked on the first line of `Cargo.lock`. A crate that several tables of a manifest name (`[dependencies]`, a `[target.…]` table, dev, build) is marked in each. The notice counts advisories, not marked lines, and when the advisory database was last fetched more than 30 days ago it says how old it is (`cargo audit update-db` brings it up to date). The marks stay until the
+next audit or until the folder closes, and a task run does not clear them; but when a manifest they are on, or the `Cargo.lock` they were read from, changes on disk (an edit, `cargo update`, a checkout), they are out of date and are cleared (run the audit again). **It never uses the network:** it reads the advisory
 database already on disk (`cargo audit update-db` fetches it, and you run that yourself) and never makes a missing `Cargo.lock`.
 It needs `cargo-audit` (`cargo install cargo-audit`), runs in a trusted folder only, and says what is missing when it cannot
 run.
