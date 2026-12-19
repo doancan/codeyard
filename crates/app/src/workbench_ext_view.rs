@@ -43,6 +43,7 @@ impl Workbench {
     pub(super) fn extensions_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let off = crate::ext::turned_off();
         let header = ui::pane_header(p)
+            .debug_selector(|| "ext-header".into())
             .justify_between()
             .pl(px(theme::SPACE[6]))
             .pr(px(theme::SPACE[3]))

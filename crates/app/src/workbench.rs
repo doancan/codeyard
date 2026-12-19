@@ -306,6 +306,11 @@ mod trust_glue;
 pub use trust_glue::{ManageWorkspaceTrust, TrustDialogConfirm, TrustDialogDismiss, TrustDialogNext, TrustDialogPrev};
 #[path = "workbench_test_continuous.rs"]
 mod continuous_glue;
+#[path = "workbench_explorer_header.rs"]
+mod explorer_header_glue;
+#[cfg(test)]
+#[path = "workbench_side_headers_tests.rs"]
+mod side_headers_tests;
 #[path = "workbench_test_header.rs"]
 mod test_header_glue;
 #[cfg(test)]

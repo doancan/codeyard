@@ -52,6 +52,11 @@ pub(super) fn whole_title(title: &'static str) -> gpui::Div {
     div().flex_none().whitespace_nowrap().child(crate::i18n::heading(title))
 }
 
+/// A header title that gives way to the header's buttons, cut with an ellipsis.
+pub(super) fn yielding_title(title: &'static str) -> gpui::Div {
+    div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::i18n::heading(title))
+}
+
 impl Workbench {
     /// The "…" button of a header on `surface` (as assistive technology names it): `entries` is read when the menu opens, so
     /// it shows the state of that moment.

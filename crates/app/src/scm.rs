@@ -775,6 +775,7 @@ impl Render for ScmPanel {
         }
         let p = *palette(cx);
         let header = ui::pane_header(&p)
+            .debug_selector(|| "scm-header".into())
             .px(px(theme::SPACE[6]))
             .text_size(px(text::SM.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -810,6 +811,7 @@ impl Render for ScmPanel {
             .child(
                 div()
                     .id("scm-more")
+                    .debug_selector(|| "scm-more".into())
                     .relative()
                     .child(crate::a11y_controls::button_on(
                         cx,
