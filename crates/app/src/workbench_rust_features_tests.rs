@@ -163,9 +163,50 @@ fn the_packages_are_read_again_when_a_manifest_changes_on_disk(cx: &mut TestAppC
     f.wb.update(f.cx, |wb, cx| wb.on_fs_changes(changes(&format!("{root}/a/Cargo.toml")), cx));
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the packages read again", |cx| wb.read_with(cx, |wb, _| wb.rust_members(&root).is_some_and(|members| members.len() == 2)));
-    let watched = f.wb.read_with(f.cx, |wb, _| wb.rust_watch_paths());
+    let watched = f.wb.read_with(f.cx, |wb, _| [wb.rust_root_paths(), wb.rust_member_paths(10)].concat());
     assert!(
         watched.contains(&manifest) && watched.contains(&format!("{root}/Cargo.lock")) && watched.iter().any(|p| p.ends_with("/b/Cargo.toml")),
         "{watched:?}"
     );
+}
+
+fn member(root: &str, index: usize) -> crate::cargo_project::PackageFeatures {
+    crate::cargo_project::PackageFeatures {
+        name: format!("m{index}"),
+        manifest: format!("{root}/m{index}/Cargo.toml"),
+        default: Vec::new(),
+        features: Vec::new(),
+    }
+}
+
+/// No folder's manifests can take a watch from an open file: the whole set stays within the watcher's cap, and the file that
+/// sorts after every manifest is still in it.
+#[gpui::test]
+fn the_member_manifests_never_push_an_open_file_out_of_the_watch_set(cx: &mut TestAppContext) {
+    let Some(f) = fixture(cx, "members-budget", json!({}), json!({})) else { return };
+    f.wb.update(f.cx, |wb, _| {
+        for folder in 0..12 {
+            let root = format!("/aaa/folder{folder}");
+            let members: Vec<_> = (0..200).map(|index| member(&root, index)).collect();
+            wb.lsp.rust.members.insert(root, members.into());
+        }
+    });
+    f.wb.update(f.cx, |wb, cx| wb.sync_watches(cx));
+    let watched = f.wb.read_with(f.cx, |wb, _| wb.watched.clone());
+    assert!(watched.len() <= agent::watch::MAX_PATHS, "{} paths", watched.len());
+    assert!(watched.contains(&f.file), "the open file is watched");
+    assert!(watched.iter().any(|path| path.ends_with("/folder11/m0/Cargo.toml")), "the last folder is not starved");
+}
+
+/// The budget is shared out round-robin: small workspaces keep all their members however large another one is.
+#[test]
+fn a_budget_is_shared_between_the_lists_in_turn() {
+    let list = |prefix: &str, count: usize| (0..count).map(|index| format!("{prefix}{index}")).collect::<Vec<_>>();
+    let lists = [list("big", 1000), list("a", 5), list("b", 5)];
+    let kept = super::members::share_budget(&lists, 100);
+    assert_eq!(kept.len(), 100);
+    assert_eq!(kept.iter().filter(|path| !path.starts_with("big")).count(), 10);
+    assert_eq!(kept.iter().filter(|path| path.starts_with("big")).count(), 90);
+    assert!(super::members::share_budget(&lists, 0).is_empty());
+    assert_eq!(super::members::share_budget(&lists, 5000).len(), 1010);
 }
