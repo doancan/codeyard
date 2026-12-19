@@ -401,6 +401,18 @@ impl Workbench {
         .detach();
     }
 
+    /// The consent sheet's controls in Tab order while it is shown: the id field (a set with native programs), Install,
+    /// Cancel. Tab goes round them and never to what is behind the sheet.
+    pub(super) fn consent_tab_stops(&self, cx: &App) -> Option<Vec<FocusHandle>> {
+        if !matches!(self.tabs.page, Some(Page::Extension)) || !self.tabs.page_active {
+            return None;
+        }
+        let s = &self.cfg.exts;
+        let (pending, (install, cancel)) = (s.pending.as_ref()?, s.consent_focus.as_ref()?);
+        let field = s.consent_typed.as_ref().filter(|_| pending.manifest.has_native_programs()).map(|f| f.focus_handle(cx));
+        Some(field.into_iter().chain([install.clone(), cancel.clone()]).collect())
+    }
+
     fn show_consent(&mut self, pending: Pending, window: &mut Window, cx: &mut Context<Self>) {
         let high = high_risk_line(&pending.manifest).is_some() || !pending.warnings.is_empty();
         let (install, cancel) = self.cfg.exts.consent_focus.get_or_insert_with(|| (cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true))).clone();

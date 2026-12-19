@@ -3,5 +3,7 @@
 # directory grew with every edit (target/debug/build/app reached 60 GB in one release cycle). "packed" gathers the line
 # tables into a .dSYM at link time (about 5 s for the app) and keeps no objects, so the directory stays the same size.
 # Linux ("off") and Windows ("packed") already keep none.
+# It is a rustflag, not a `[profile]` setting, so that it applies to macOS alone; a RUSTFLAGS in the environment replaces
+# it, so add `-Csplit-debuginfo=packed` to your own RUSTFLAGS on macOS.
 [target.'cfg(target_os = "macos")']
 rustflags = ["-Csplit-debuginfo=packed"]

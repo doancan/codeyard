@@ -5090,3 +5090,4 @@ Too large to show here	Burada gösterilemeyecek kadar büyük
 {0} added, {1} removed	{0} eklendi, {1} silindi
 {0}, change {1} of {2}, {3}	{0}, değişiklik {1} / {2}, {3}
 Image file	Görsel dosyası
+The advisory database is {} days old: run `cargo audit update-db`	Güvenlik bildirimi veritabanı {} gündür güncellenmedi: `cargo audit update-db` çalıştırın

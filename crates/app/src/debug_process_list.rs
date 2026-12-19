@@ -55,6 +55,10 @@ fn program_name(comm: &str, command: &str) -> String {
     if name.is_empty() { comm } else { name }.to_string()
 }
 
+/// The arguments for `cmd` that list the processes as UTF-8: `tasklist` prints in the console's OEM code page (Turkish names
+/// garble in 857, and the host decodes UTF-8), `chcp 65001` makes it print UTF-8. Without `/d` cmd would run AutoRun commands.
+pub const TASKLIST_UTF8: &[&str] = &["/d", "/s", "/c", "chcp 65001 >nul & tasklist /fo csv /nh /v"];
+
 /// `tasklist /fo csv /nh /v`: Image Name, PID, Session Name, Session#, Mem Usage, Status, User Name, CPU Time, Window Title.
 /// Windows does not tell the command line, so the program's name stands for it.
 pub fn parse_tasklist_csv(text: &str) -> Vec<Process> {
@@ -89,10 +93,13 @@ fn csv_fields(line: &str) -> Vec<String> {
     fields
 }
 
-/// The list to pick from: the app's own process (`own_pid`) is left out, newest pid first, at most `MAX_PROCESSES`.
-pub fn listed(mut processes: Vec<Process>, own_pid: Option<u32>) -> Vec<Process> {
+/// The list to pick from: the app's own process (`own_pid`) is left out, then the programs started from `workspace_target` (the
+/// workspace's build folder: what the user most likely means to attach to), each group newest pid first, at most `MAX_PROCESSES`.
+pub fn listed(mut processes: Vec<Process>, own_pid: Option<u32>, workspace_target: Option<&str>) -> Vec<Process> {
     processes.retain(|process| Some(process.pid) != own_pid);
-    processes.sort_unstable_by_key(|process| std::cmp::Reverse(process.pid));
+    let folder = workspace_target.map(|target| format!("{}/", target.trim_end_matches('/')));
+    let built_here = |process: &Process| folder.as_ref().is_some_and(|folder| process.command.starts_with(folder.as_str()));
+    processes.sort_by_cached_key(|process| (!built_here(process), std::cmp::Reverse(process.pid)));
     processes.truncate(MAX_PROCESSES);
     processes
 }
@@ -261,13 +268,43 @@ mod tests {
         assert!(parse_tasklist_csv("").is_empty());
     }
 
+    /// Hand-made (see `testdata/README.md`): the output `chcp 65001` gives, with Turkish names.
+    #[test]
+    fn tasklist_csv_keeps_turkish_names_and_the_listing_asks_for_utf8() {
+        let list = parse_tasklist_csv(include_str!("../testdata/ps/windows-tasklist-turkish.csv"));
+        assert_eq!(list.len(), 3, "{list:?}");
+        assert_eq!((by_pid(&list, 4242).user.as_str(), by_pid(&list, 4242).name.as_str()), ("BİLGİSAYAR\\ayşe", "notepad.exe"));
+        assert_eq!((by_pid(&list, 5120).user.as_str(), by_pid(&list, 5120).name.as_str()), ("BİLGİSAYAR\\ğüşöçİ", "Çalışma Günlüğü.exe"));
+        let line = TASKLIST_UTF8.last().copied().unwrap_or_default();
+        assert!(line.starts_with("chcp 65001") && line.contains("& tasklist /fo csv /nh /v"), "{line}");
+        assert_eq!(TASKLIST_UTF8[..3], ["/d", "/s", "/c"]);
+    }
+
     #[test]
     fn the_list_drops_the_apps_own_process_puts_the_newest_first_and_is_capped() {
-        let list = listed(vec![process(5), process(900), process(70)], Some(70));
+        let list = listed(vec![process(5), process(900), process(70)], Some(70), None);
         assert_eq!(list.iter().map(|p| p.pid).collect::<Vec<_>>(), [900, 5]);
-        let many = listed((1..=6000).map(process).collect(), None);
+        let many = listed((1..=6000).map(process).collect(), None, None);
         assert_eq!(many.len(), MAX_PROCESSES);
         assert_eq!((many[0].pid, many[MAX_PROCESSES - 1].pid), (6000, 6000 - MAX_PROCESSES as u32 + 1));
+    }
+
+    #[test]
+    fn programs_built_in_the_workspace_come_first() {
+        let at = |pid: u32, command: &str| Process { pid, user: "u".into(), name: "x".into(), command: command.into() };
+        let list = vec![
+            at(900, "/usr/sbin/cron"),
+            at(40, "/work/app/target/debug/app --serve"),
+            at(7, "/work/app/target/debug/deps/app-1f3a"),
+            at(950, "/work/app/targets/other"),
+            at(60, "/work/app/target"),
+        ];
+        let pids = |list: Vec<Process>| list.iter().map(|p| p.pid).collect::<Vec<_>>();
+        // Inside the build folder first (newest first), the others after, also newest first; a folder with a longer name or the
+        // folder itself is not a program built there.
+        assert_eq!(pids(listed(list.clone(), None, Some("/work/app/target"))), [40, 7, 950, 900, 60]);
+        assert_eq!(pids(listed(list.clone(), None, Some("/work/app/target/"))), [40, 7, 950, 900, 60]);
+        assert_eq!(pids(listed(list, None, None)), [950, 900, 60, 40, 7]);
     }
 
     #[test]

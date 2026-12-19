@@ -1035,4 +1035,15 @@ impl Workbench {
         };
         self.finish_create_extension(Ok(out), dir, window, cx);
     }
+
+    /// Gives the first file tree the keyboard the way a click on a row does (the pointer, not a key, moved it).
+    pub fn focus_file_tree_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.roots.primary.read(cx).focus_handle(cx));
+        ui::set_keyboard_focus(false, cx);
+    }
+
+    /// Whether one of the Explorer's file trees has the keyboard.
+    pub fn file_tree_focused_for_test(&self, window: &Window, cx: &App) -> bool {
+        self.all_trees().iter().any(|tree| tree.read(cx).focus_handle(cx).is_focused(window))
+    }
 }

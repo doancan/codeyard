@@ -6,7 +6,7 @@ with Codeyard. `build`: what `cyx` installs into its cache folder to build TypeS
 embedded in every TypeScript extension's component. `dev`: the SDK's own development dependencies. The licence column
 is the `license` field of each package (from the lock file). Platform packages are listed for every platform.
 
-208 packages.
+204 packages.
 
 | Package | Version | Licence | Used for |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ is the `license` field of each package (from the lock file). Platform packages a
 | @bytecodealliance/jco-transpile | 0.18.0 | (Apache-2.0 WITH LLVM-exception) | build |
 | @bytecodealliance/preview2-shim | 0.28.0 | (Apache-2.0 WITH LLVM-exception) | build |
 | @bytecodealliance/preview3-shim | 0.9.0 | (Apache-2.0 WITH LLVM-exception) | build |
-| @bytecodealliance/weval | 0.5.1 | Apache-2.0 | build |
+| @bytecodealliance/weval | 0.5.2 | Apache-2.0 | build |
 | @bytecodealliance/wizer | 10.0.0 | Apache-2.0 | build |
 | @bytecodealliance/wizer-darwin-arm64 | 10.0.0 | Apache-2.0 | build |
 | @bytecodealliance/wizer-darwin-x64 | 10.0.0 | Apache-2.0 | build |
@@ -43,8 +43,11 @@ is the `license` field of each package (from the lock file). Platform packages a
 | @bytecodealliance/wizer-linux-x64 | 10.0.0 | Apache-2.0 | build |
 | @bytecodealliance/wizer-win32-x64 | 10.0.0 | Apache-2.0 | build |
 | @emnapi/core | 1.11.2 | MIT | build |
+| @emnapi/core | 2.0.0-beta.3 | MIT | build |
 | @emnapi/runtime | 1.11.2 | MIT | build |
+| @emnapi/runtime | 2.0.0-beta.3 | MIT | build |
 | @emnapi/wasi-threads | 1.2.2 | MIT | build |
+| @emnapi/wasi-threads | 2.2.0 | MIT | build |
 | @esbuild/aix-ppc64 | 0.28.2 | MIT | build |
 | @esbuild/android-arm | 0.28.2 | MIT | build |
 | @esbuild/android-arm64 | 0.28.2 | MIT | build |
@@ -71,28 +74,26 @@ is the `license` field of each package (from the lock file). Platform packages a
 | @esbuild/win32-arm64 | 0.28.2 | MIT | build |
 | @esbuild/win32-ia32 | 0.28.2 | MIT | build |
 | @esbuild/win32-x64 | 0.28.2 | MIT | build |
-| @isaacs/fs-minipass | 4.0.1 | ISC | build |
-| @isaacs/nonrecursive-glob-match | 1.0.3 | BlueOak-1.0.0 | build |
-| @napi-rs/lzma | 1.5.1 | MIT | build |
-| @napi-rs/lzma-android-arm-eabi | 1.5.1 | MIT | build |
-| @napi-rs/lzma-android-arm64 | 1.5.1 | MIT | build |
-| @napi-rs/lzma-darwin-arm64 | 1.5.1 | MIT | build |
-| @napi-rs/lzma-darwin-x64 | 1.5.1 | MIT | build |
-| @napi-rs/lzma-freebsd-x64 | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-arm-gnueabihf | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-arm64-gnu | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-arm64-musl | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-ppc64-gnu | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-riscv64-gnu | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-s390x-gnu | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-x64-gnu | 1.5.1 | MIT | build |
-| @napi-rs/lzma-linux-x64-musl | 1.5.1 | MIT | build |
-| @napi-rs/lzma-wasm32-wasi | 1.5.1 | MIT | build |
-| @napi-rs/lzma-win32-arm64-msvc | 1.5.1 | MIT | build |
-| @napi-rs/lzma-win32-ia32-msvc | 1.5.1 | MIT | build |
-| @napi-rs/lzma-win32-x64-msvc | 1.5.1 | MIT | build |
+| @isaacs/nonrecursive-glob-match | 1.1.9 | BlueOak-1.0.0 | build |
+| @napi-rs/tar | 1.1.3 | MIT | build |
+| @napi-rs/tar-android-arm-eabi | 1.1.3 | MIT | build |
+| @napi-rs/tar-android-arm64 | 1.1.3 | MIT | build |
+| @napi-rs/tar-darwin-arm64 | 1.1.3 | MIT | build |
+| @napi-rs/tar-darwin-x64 | 1.1.3 | MIT | build |
+| @napi-rs/tar-freebsd-x64 | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-arm-gnueabihf | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-arm64-gnu | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-arm64-musl | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-ppc64-gnu | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-s390x-gnu | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-x64-gnu | 1.1.3 | MIT | build |
+| @napi-rs/tar-linux-x64-musl | 1.1.3 | MIT | build |
+| @napi-rs/tar-wasm32-wasi | 1.1.3 | MIT | build |
+| @napi-rs/tar-win32-arm64-msvc | 1.1.3 | MIT | build |
+| @napi-rs/tar-win32-ia32-msvc | 1.1.3 | MIT | build |
+| @napi-rs/tar-win32-x64-msvc | 1.1.3 | MIT | build |
 | @napi-rs/wasm-runtime | 0.2.12 | MIT | build |
-| @napi-rs/wasm-runtime | 1.2.5 | MIT | build |
+| @napi-rs/wasm-runtime | 1.2.7 | MIT | build |
 | @oxc-minify/binding-android-arm-eabi | 0.151.0 | MIT | build |
 | @oxc-minify/binding-android-arm64 | 0.151.0 | MIT | build |
 | @oxc-minify/binding-darwin-arm64 | 0.151.0 | MIT | build |
@@ -175,7 +176,6 @@ is the `license` field of each package (from the lock file). Platform packages a
 | binaryen | 132.0.0 | Apache-2.0 | build |
 | brace-expansion | 5.0.12 | MIT | build |
 | buffer | 6.0.3 | MIT | build |
-| chownr | 3.0.0 | BlueOak-1.0.0 | build |
 | commander | 14.0.3 | MIT | build |
 | componentize-qjs | 0.4.5 | Apache-2.0 | build |
 | es-module-lexer | 1.7.0 | MIT | build |
@@ -185,9 +185,7 @@ is the `license` field of each package (from the lock file). Platform packages a
 | fflate | 0.8.3 | MIT | build |
 | ieee754 | 1.2.1 | BSD-3-Clause | build |
 | jsesc | 3.1.0 | MIT | build |
-| minimatch | 11.0.1 | BlueOak-1.0.0 | build |
-| minipass | 7.1.3 | BlueOak-1.0.0 | build |
-| minizlib | 3.1.0 | MIT | build |
+| minimatch | 11.0.18 | BlueOak-1.0.0 | build |
 | mkdirp | 3.0.1 | MIT | build |
 | oxc-minify | 0.151.0 | MIT | build |
 | oxc-parser | 0.76.0 | MIT | build |
@@ -203,7 +201,6 @@ is the `license` field of each package (from the lock file). Platform packages a
 | rolldown | 1.2.13 | MIT | build |
 | safe-buffer | 5.2.1 | MIT | build |
 | string_decoder | 1.3.0 | MIT | build |
-| tar | 7.5.22 | BlueOak-1.0.0 | build |
 | tr46 | 5.1.1 | MIT | build |
 | tslib | 2.8.1 | 0BSD | build |
 | typescript | 6.0.3 | Apache-2.0 | build, dev |
@@ -217,4 +214,3 @@ is the `license` field of each package (from the lock file). Platform packages a
 | urlpattern-polyfill | 10.1.0 | MIT | build |
 | webidl-conversions | 7.0.0 | BSD-2-Clause | build |
 | whatwg-url | 14.2.0 | MIT | build |
-| yallist | 5.0.0 | BlueOak-1.0.0 | build |

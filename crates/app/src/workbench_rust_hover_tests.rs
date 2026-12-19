@@ -173,6 +173,73 @@ fn the_mouse_reaches_a_hover_link_and_clicks_it(cx: &mut TestAppContext) {
     assert_eq!(*seen.borrow(), ["run test tests::adds_up"]);
 }
 
+/// The pointer rests on the end of the word, then glides in small steps down and right to *Debug*, crossing the rest of
+/// the word's line (other characters) above the hover on the way: the hover stays and the first click lands.
+#[cfg(unix)]
+#[gpui::test]
+fn a_glide_over_the_rest_of_the_line_keeps_the_hover_for_the_click(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = hover_fixture(cx, "hover-glide", |root| real("hover-test.json", root)) else { return };
+    let ed = editor(&mut f);
+    let seen = events(&ed, f.cx);
+    f.cx.update(|window, _| window.refresh());
+    f.cx.run_until_parked();
+    // The last character of the word: the line goes on to its right with `() {`.
+    let end = LIB.find("adds_up").unwrap() + "adds_up".len() - 1;
+    let start = ed.read_with(f.cx, |e, _| e.point_of_for_test(end)).expect("the word is painted");
+    f.cx.simulate_mouse_move(start, None, gpui::Modifiers::none());
+    f.cx.executor().advance_clock(Duration::from_millis(500));
+    wait_ticking(f.cx, "the hover", |cx| ed.read_with(cx, |e, _| e.hover_text().is_some()));
+    f.cx.update(|window, _| window.refresh());
+    f.cx.run_until_parked();
+    let link = ed.read_with(f.cx, |e, _| {
+        let lines = e.a11y_popups(1.).hover.map(|h| h.lines).unwrap_or_default();
+        lines.into_iter().find(|l| l.text == "⚙︎ Debug").and_then(|l| l.bounds)
+    });
+    let link = link.expect("the link is painted");
+    let to = gpui::point(gpui::px(((link.x0 + link.x1) / 2.) as f32), gpui::px(((link.y0 + link.y1) / 2.) as f32));
+    const STEPS: usize = 24;
+    for step in 1..=STEPS {
+        let t = step as f32 / STEPS as f32;
+        let at = gpui::point(start.x + (to.x - start.x) * t, start.y + (to.y - start.y) * t);
+        f.cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        f.cx.run_until_parked();
+        assert!(!hover_lines(&mut f, &ed).is_empty(), "the hover stays open at step {step} ({at:?})");
+    }
+    f.cx.simulate_click(to, gpui::Modifiers::none());
+    f.cx.run_until_parked();
+    assert_eq!(*seen.borrow(), ["debug test tests::adds_up"]);
+}
+
+/// Resting on another character of the word's line, above the hover, asks about that character: the hover is kept only
+/// while the pointer passes over the line, not while it rests there.
+#[cfg(unix)]
+#[gpui::test]
+fn resting_on_the_rest_of_the_line_shows_its_own_hover(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = hover_fixture(cx, "hover-rest", |root| real("hover-test.json", root)) else { return };
+    let ed = editor(&mut f);
+    f.cx.update(|window, _| window.refresh());
+    f.cx.run_until_parked();
+    let word = LIB.find("adds_up").unwrap();
+    let start = ed.read_with(f.cx, |e, _| e.point_of_for_test(word)).expect("the word is painted");
+    f.cx.simulate_mouse_move(start, None, gpui::Modifiers::none());
+    f.cx.executor().advance_clock(Duration::from_millis(500));
+    wait_ticking(f.cx, "the hover", |cx| ed.read_with(cx, |e, _| e.hover_anchor_for_test() == Some(word)));
+    f.cx.update(|window, _| window.refresh());
+    f.cx.run_until_parked();
+    // The brace after `adds_up()` on the same line, to the right of where the hover opened.
+    let brace = word + LIB[word..].find('{').unwrap();
+    let at = ed.read_with(f.cx, |e, _| e.point_of_for_test(brace)).expect("the brace is painted");
+    f.cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    f.cx.run_until_parked();
+    assert_eq!(ed.read_with(f.cx, |e, _| e.hover_anchor_for_test()), Some(word), "passing over keeps the hover");
+    f.cx.executor().advance_clock(Duration::from_millis(500));
+    // The pointer sits on the brace's right half, which the caret side of a click would also pick.
+    let on_brace = |a: Option<usize>| a.is_some_and(|a| a == brace || a == brace + 1);
+    wait_ticking(f.cx, "the brace's hover", |cx| ed.read_with(cx, |e, _| on_brace(e.hover_anchor_for_test())));
+}
+
 /// Debug asks the window to debug the runnable (the build and the session are the list's *Debug*).
 #[cfg(unix)]
 #[gpui::test]

@@ -1293,6 +1293,7 @@ impl Workbench {
                 root: None,
                 problems: Vec::new(),
                 audit: Vec::new(),
+                audit_lock: None,
                 scan_pending: false,
                 tests: Default::default(),
                 coverage: Default::default(),

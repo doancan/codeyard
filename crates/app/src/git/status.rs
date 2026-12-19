@@ -304,10 +304,23 @@ pub fn blob_sizes(host: &dyn Host, root: &str, specs: &[&str]) -> Result<Vec<Opt
 
 /// How git lists one file: its staged and unstaged marks, or `None` when it has no change. Neither side is read by the
 /// client, so a file too large to show is still placed in the right sections.
+///
+/// A rename is only seen with both of its paths in the status, so a staged add is looked up again in the whole status: it
+/// may be the new side of a rename, and `orig` then names the path in `HEAD`.
 pub fn path_status(host: &dyn Host, root: &str, rel: &str) -> Result<Option<Change>, String> {
-    let args = [LITERAL_PATHSPECS, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", rel];
-    let out = git_ok(host, root, &args)?;
-    Ok(parse_status(root, out.as_bytes()).changes.into_iter().find(|change| change.path == rel))
+    let status = |untracked: &'static str, pathspec: &[&str]| {
+        let mut args = vec![LITERAL_PATHSPECS, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", untracked];
+        args.extend_from_slice(pathspec);
+        let out = git_ok(host, root, &args)?;
+        Ok::<_, String>(parse_status(root, out.as_bytes()).changes.into_iter().find(|change| change.path == rel))
+    };
+    let change = status("--untracked-files=all", &["--", rel])?;
+    // A staged add may be the new side of a rename, which only a status of the whole tree pairs up; renames are between
+    // tracked paths, so that walk leaves untracked files out (a big repository may have many).
+    if change.as_ref().is_some_and(|c| c.staged == Some(Mark::Added)) {
+        return status("--untracked-files=no", &[]);
+    }
+    Ok(change)
 }
 
 /// Like [`show`], but a failure of git is not the same as "not there": `Ok(None)` is a file that does not exist in that revision (it was
