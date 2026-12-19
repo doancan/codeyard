@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// The width the editor keeps when the window is narrow: the side bars give way first, down to `layout::SIDEBAR_MIN`.
+const EDITOR_KEEP: f32 = 300.;
+
+/// The width each of `sides` side bars is drawn at: the `wanted` width the user chose, but no more than leaves the editor
+/// `EDITOR_KEEP` of `room` (the row's width without the activity bar and the projects list), and never under the minimum.
+fn side_bar_width(wanted: f32, room: f32, sides: usize) -> f32 {
+    if sides == 0 {
+        return wanted;
+    }
+    wanted.min((room - EDITOR_KEEP) / sides as f32).max(layout::SIDEBAR_MIN)
+}
+
 impl Workbench {
     /// While the SSH connection is down: a bar at the top of the window that stays until it is back (a notice can be closed or
     /// replaced; this cannot be missed). *Reconnect* connects again and brings the folder, its tabs, the terminals that kept
@@ -380,8 +392,14 @@ impl Render for Workbench {
         // While a view is dragged: drop zones over each side (at least `ZONE_MIN` wide, also where no side bar is open).
         const ZONE_MIN: f32 = 180.;
         let bar = if cx.global::<Settings>().activity_bar { layout::ACTIVITYBAR_W } else { 0. };
-        let left_w = (bar + if sidebar.is_some() { self.chrome.sidebar_w } else { 0. }).max(ZONE_MIN);
-        let right_w = if secondary.is_some() { self.chrome.sidebar_w } else { ZONE_MIN };
+        // A narrow window: the side bars give way so that the editor keeps a usable width (the chosen width is kept).
+        let room = window.viewport_size().width / px(1.)
+            - if self.chrome.zen.is_none() { bar } else { 0. }
+            - if rail.is_some() { cx.global::<project_rail::ProjectsOpen>().width() } else { 0. };
+        let sides = usize::from(sidebar.is_some()) + usize::from(secondary.is_some() && self.chrome.zen.is_none());
+        let side_w = side_bar_width(self.chrome.sidebar_w, room, sides);
+        let left_w = (bar + if sidebar.is_some() { side_w } else { 0. }).max(ZONE_MIN);
+        let right_w = if secondary.is_some() { side_w } else { ZONE_MIN };
         let drop_zones = self.view_drop_zones(left_w, right_w, &p, cx);
 
         self.with_actions(div().id("workbench"), cx)
@@ -520,26 +538,35 @@ impl Render for Workbench {
                     .when_some(sidebar, |d, s| {
                         let resizing = self.chrome.resizing_sidebar;
                         d.child(
-                            div().relative().w(px(self.chrome.sidebar_w)).flex_none().bg(c(p.surface)).border_r_1().border_color(c(p.border)).child(s).child(
-                                div()
-                                    .id("sidebar-sash")
-                                    .absolute()
-                                    // Keep the explorer row underneath from receiving the mouse press (drag and drop).
-                                    .occlude()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right(px(-layout::SASH / 2.))
-                                    .w(px(layout::SASH))
-                                    .cursor(gpui::CursorStyle::ResizeLeftRight)
-                                    .child(crate::ui_sash::highlight(p.accent, resizing))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.chrome.resizing_sidebar = true;
-                                            cx.notify();
-                                        }),
-                                    ),
-                            ),
+                            div()
+                                .debug_selector(|| "primary-side-bar".into())
+                                .relative()
+                                .w(px(side_w))
+                                .flex_none()
+                                .bg(c(p.surface))
+                                .border_r_1()
+                                .border_color(c(p.border))
+                                .child(s)
+                                .child(
+                                    div()
+                                        .id("sidebar-sash")
+                                        .absolute()
+                                        // Keep the explorer row underneath from receiving the mouse press (drag and drop).
+                                        .occlude()
+                                        .top_0()
+                                        .bottom_0()
+                                        .right(px(-layout::SASH / 2.))
+                                        .w(px(layout::SASH))
+                                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                                        .child(crate::ui_sash::highlight(p.accent, resizing))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.chrome.resizing_sidebar = true;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                ),
                         )
                     })
                     .child(
@@ -575,7 +602,7 @@ impl Render for Workbench {
                         d.child(
                             div()
                                 .debug_selector(|| "secondary-side-bar".into())
-                                .w(px(self.chrome.sidebar_w))
+                                .w(px(side_w))
                                 .flex_none()
                                 .bg(c(p.surface))
                                 .border_l_1()
@@ -845,6 +872,36 @@ mod resize_tests {
         cx.run_until_parked();
         let paths = wb.read_with(cx, |wb, cx| wb.open_paths(cx));
         assert_eq!(paths, vec![normalized]);
+    }
+
+    /// A narrow window: the side bar gives up width (down to its minimum) so that the editor keeps a usable width, and gets
+    /// it back when the window grows; the width the user chose is kept.
+    #[gpui::test]
+    fn the_side_bar_gives_way_to_the_editor_in_a_narrow_window(cx: &mut TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        let chosen = wb.read_with(cx, |wb, _| wb.chrome.sidebar_w);
+        assert_eq!(chosen, layout::SIDEBAR_W);
+        let width =
+            |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn")).size.width / px(1.);
+        cx.simulate_resize(gpui::size(px(520.), px(600.)));
+        cx.run_until_parked();
+        let (side, editor) = (width(cx, "primary-side-bar"), width(cx, "editor-area"));
+        assert!(side < chosen && side >= layout::SIDEBAR_MIN, "the side bar gives way: {side}");
+        assert!(editor >= EDITOR_KEEP - 1., "the editor keeps {EDITOR_KEEP}: {editor}");
+        assert_eq!(wb.read_with(cx, |wb, _| wb.chrome.sidebar_w), chosen, "the chosen width is kept");
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        cx.run_until_parked();
+        assert_eq!(width(cx, "primary-side-bar"), chosen, "a wide window shows the chosen width again");
+    }
+
+    #[test]
+    fn a_side_bar_shares_what_the_editor_does_not_need() {
+        let (min, wanted) = (layout::SIDEBAR_MIN, layout::SIDEBAR_W);
+        assert_eq!(side_bar_width(wanted, 1200., 1), wanted, "room enough");
+        assert_eq!(side_bar_width(wanted, 472., 1), 472. - EDITOR_KEEP, "the editor keeps its width");
+        assert_eq!(side_bar_width(wanted, 700., 2), (700. - EDITOR_KEEP) / 2., "two side bars share");
+        assert_eq!(side_bar_width(wanted, 300., 1), min, "never below the minimum");
+        assert_eq!(side_bar_width(wanted, 300., 0), wanted, "no side bar shown");
     }
 
     // Exercise the real event dispatch, including releases outside the root hitbox and
