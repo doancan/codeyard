@@ -5123,3 +5123,4 @@ The program did not finish, so there is no profile. See the Profile terminal.	Pr
 samply could not open the profile. Install it here with `{}` if it is not installed.	samply profili açamadı. Kurulu değilse burada `{}` ile kurun.
 Terminal font (empty: the editor's font)	Terminal yazı tipi (boş: düzenleyicinin yazı tipi)
 Tasks: Run Test Task	Görevler: Test Görevini Çalıştır
+View: Reset Editor Group Sizes	Görünüm: Düzenleyici Grubu Boyutlarını Sıfırla

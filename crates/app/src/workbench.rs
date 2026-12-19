@@ -417,6 +417,7 @@ actions!(
         SplitEditor,
         SplitEditorLeft,
         SplitEditorUp,
+        ResetEditorGroupSizes,
         SplitEditorDown,
         CloseEmptyEditorGroup,
         MoveEditorToOtherGroup,

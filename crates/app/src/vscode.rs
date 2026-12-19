@@ -317,6 +317,7 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "workbench.action.toggleMaximizedPanel" => "workbench.toggleMaximizedPanel",
         "workbench.action.tasks.build" => "tasks.build",
         "workbench.action.tasks.test" => "tasks.test",
+        "workbench.action.evenEditorWidths" => "workbench.resetEditorGroupSizes",
         "workbench.action.tasks.reRunTask" => "tasks.rerun",
         "workbench.action.tasks.configureTaskRunner" => "tasks.configure",
         "workbench.action.openRecent" | "projectManager.listProjects" => "projects.switch",

@@ -344,6 +344,16 @@ impl Workbench {
         cx.notify();
     }
 
+    /// "View: Reset Editor Group Sizes": the groups of each row get the same width, those of each column the same height.
+    pub(super) fn reset_group_sizes(&mut self, _: &ResetEditorGroupSizes, _: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.layout.groups().len() < 2 {
+            return;
+        }
+        self.tabs.layout.even_sizes();
+        self.persist_session(cx);
+        cx.notify();
+    }
+
     pub(super) fn split_editor(&mut self, _: &SplitEditor, window: &mut Window, cx: &mut Context<Self>) {
         self.split_direction(Direction::Right, window, cx);
     }

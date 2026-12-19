@@ -162,6 +162,7 @@ impl Workbench {
             .on_action(cx.listener(Self::split_editor))
             .on_action(cx.listener(Self::split_editor_left))
             .on_action(cx.listener(Self::split_editor_up))
+            .on_action(cx.listener(Self::reset_group_sizes))
             .on_action(cx.listener(Self::split_editor_down))
             .on_action(cx.listener(Self::close_empty_editor_group))
             .on_action(cx.listener(Self::go_back))
