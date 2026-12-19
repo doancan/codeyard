@@ -435,7 +435,7 @@ Edits and undo belong to the shared document.
 **Editor groups** form a nested grid. ⌘\ (Ctrl+\ on Windows/Linux) adds a group to the right;
 use **View: Split Editor Left**, **Up**, or **Down** in the command palette for the other directions.
 Drag a divider to resize its two regions; **View: Reset Editor Group Sizes** gives the groups of each row the same
-width and those of each column the same height again (exactly even up to ten groups in a row or column; with more, the first ones stay slightly larger). Drag a tab within a group to reorder it, or onto another
+width and those of each column the same height again (exactly even up to ten groups in a row or column; with more, some stay slightly larger). Drag a tab within a group to reorder it, or onto another
 group to move it; closing a group's last document removes the empty group. **View: Close Empty
 Editor Group** also closes an explicitly opened empty group and cancels its pending file opening.
 The final group remains available for opening files.
@@ -1612,7 +1612,8 @@ package.json scripts (npm, pnpm, yarn or bun, by lock file), Makefile targets, C
 
 ⇧⌘B (*Tasks: Run Build Task*) runs the task a task file marks as the default of the build group,
 `"group": { "kind": "build", "isDefault": true }`. Without a default it runs the group's only task, or lets you
-choose among the group's tasks; a project with no build group gets the first task with "build" in its name, and
+choose among the group's tasks; a project with no build group gets the first task whose label has the word "build"
+(`npm: build`, not `rebuild`), and
 otherwise the whole list. *Tasks: Run Test Task* does the same with the `test` group.
 
 A task from a task file runs as the file describes it, on the folder's machine (locally or on the SSH
