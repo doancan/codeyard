@@ -286,7 +286,8 @@ mod tests {
         let dir = crate::qa_workbench_tests::project("clone-success-project");
         let (wb, cx) = crate::qa_workbench_tests::setup(cx);
         crate::qa_workbench_tests::open(&wb, &dir, cx);
-        let target = base.join("cloned").to_string_lossy().into_owned();
+        // In the form a project's folder is shown in (forward slashes on Windows), which the opened project is compared to.
+        let target = crate::ui::local_path(&base.join("cloned"));
         let url = source.to_string_lossy().into_owned();
         wb.update_in(cx, |wb, window, cx| wb.start_clone(url, target.clone(), window, cx));
         let windows =
