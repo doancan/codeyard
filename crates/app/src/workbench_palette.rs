@@ -595,6 +595,8 @@ impl Workbench {
             Command::action("Git: Blame Line", GitBlameLine),
             Command::action("Git: Commit (Amend)", GitCommitAmend),
             Command::action("Git: Undo Last Commit", GitUndoLastCommit),
+            Command::action("Git: Stage All Changes", GitStageAll),
+            Command::action("Git: Unstage All Changes", GitUnstageAll),
             Command::action("Git: Discard All Changes", GitDiscardAll),
             Command::action("Git: Stash", GitStash),
             Command::action("Git: Stash (Include Untracked)", GitStashIncludeUntracked),

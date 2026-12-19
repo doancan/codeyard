@@ -334,6 +334,8 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "git.pull" => "git.pull",
         "git.push" => "git.push",
         "git.fetch" => "git.fetch",
+        "git.stageAll" => "git.stageAll",
+        "git.unstageAll" => "git.unstageAll",
         "git.sync" => "git.sync",
         "editor.action.selectHighlights" => "editor.selectAllOccurrences",
         "editor.action.smartSelect.expand" => "editor.expandSelection",

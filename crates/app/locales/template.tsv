@@ -1461,6 +1461,7 @@ Git: Rename Remote…
 Git: Revert Selected Lines	
 Git: Set Upstream Branch…	
 Git: Show Stash…	
+Git: Stage All Changes	
 Git: Stage Selected Lines	
 Git: Stash	
 Git: Stash (Include Untracked)	
@@ -1469,6 +1470,7 @@ Git: Stash with Name…
 Git: Sync	
 Git: Toggle Auto Pull	
 Git: Undo Last Commit	
+Git: Unstage All Changes	
 Git: View File History	
 GitHub did not accept Codeyard's sign-in: run `gh auth login` in a terminal, then try again.	
 GitHub has no release with a checksum list yet, so there is nothing to compare this version with. You can look at the release page.	
@@ -3225,6 +3227,7 @@ Squash {} Commit…|Squash {} Commits…
 Squash {} commits into one	
 Squashed {0} commit into {1}|Squashed {0} commits into {1}	
 Stage	
+Stage All Changes	
 Stage Change	
 Stage File	
 Stage Lines	
@@ -3842,6 +3845,7 @@ Unpin
 Unpin session	
 Unsaved changes stay open in their tabs; saving recreates the file.	
 Unstage	
+Unstage All Changes	
 Unstage Change	
 Unstage File	
 Unstage Lines	

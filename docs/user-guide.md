@@ -1422,6 +1422,9 @@ menu on a changed line) do the same from the text: with a selection, only the se
 the line below it, where the gutter marks it, or to the last line of its change); with no selection, the whole change
 under the cursor. Revert puts the lines back as they are in `HEAD`, and undo brings them back.
 
+**Git: Stage All Changes** and **Git: Unstage All Changes** (palette, the Source Control "…" menu, or a key you bind) do
+what the + and − buttons on the Changes and Staged Changes headers do; files with conflicts are staged from Merge Changes.
+
 In the message box, ↑ brings back the messages committed earlier in this session in that repository, newest first, and
 ↓ goes forward again; past the newest, the text you were typing comes back. A commit that fails (a hook refuses it) is not
 remembered.

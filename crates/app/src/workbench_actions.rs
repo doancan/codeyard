@@ -387,6 +387,16 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &GitCompareBranch, window, cx| this.show_branch_op_picker(git_glue::BranchOp::CompareBranch, window, cx)))
             .on_action(cx.listener(|this, _: &GitCompareCommit, window, cx| this.show_compare_commit_picker(window, cx)))
             .on_action(cx.listener(|this, _: &GitAddToGitignore, _, cx| this.git_ignore_active(cx)))
+            .on_action(cx.listener(|this, _: &GitStageAll, _, cx| {
+                if this.repo_root(cx).is_some() {
+                    this.scm.update(cx, |s, cx| s.stage_all(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitUnstageAll, _, cx| {
+                if this.repo_root(cx).is_some() {
+                    this.scm.update(cx, |s, cx| s.unstage_all(cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &GitDiscardAll, window, cx| {
                 if this.repo_root(cx).is_some() {
                     this.chrome.panel = Some(Panel::Scm);

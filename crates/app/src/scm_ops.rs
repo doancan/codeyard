@@ -211,6 +211,22 @@ impl ScmPanel {
         );
     }
 
+    /// *Git: Stage All Changes*: what the Changes header's button stages (conflicts are staged from Merge Changes).
+    pub fn stage_all(&mut self, cx: &mut Context<Self>) {
+        let paths = self.status.as_ref().map(|st| super::group_paths(st, false, false)).unwrap_or_default();
+        if !paths.is_empty() {
+            self.stage(paths, cx);
+        }
+    }
+
+    /// *Git: Unstage All Changes*: what the Staged Changes header's button unstages.
+    pub fn unstage_all(&mut self, cx: &mut Context<Self>) {
+        let paths = self.status.as_ref().map(|st| super::group_paths(st, true, false)).unwrap_or_default();
+        if !paths.is_empty() {
+            self.unstage(paths, cx);
+        }
+    }
+
     pub fn unstage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         self.unstage_in(None, paths, cx);
     }

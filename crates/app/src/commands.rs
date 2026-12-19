@@ -497,6 +497,8 @@ registry! {
     "git.removeWorktree" => wb::GitRemoveWorktree,
     "git.pruneWorktrees" => wb::GitPruneWorktrees,
     "git.discardAll" => wb::GitDiscardAll,
+    "git.stageAll" => wb::GitStageAll,
+    "git.unstageAll" => wb::GitUnstageAll,
     "workbench.restartLanguageServers" => wb::RestartLanguageServers,
     "editor.fold" => ed::FoldRegion,
     "editor.selectAllOccurrences" => ed::SelectAllOccurrences,

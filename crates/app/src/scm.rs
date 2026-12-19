@@ -700,14 +700,7 @@ impl ScmPanel {
             Some(key) => format!("{id}-{key}").into(),
             None => id.into(),
         };
-        let paths: Vec<String> = match &self.status_of(repo) {
-            Some(st) if staged => st.staged().map(|c| c.path.clone()).collect(),
-            Some(st) => {
-                let merge = id == "scm-merge";
-                st.unstaged().filter(|c| (c.unstaged == Some(Mark::Conflict)) == merge).map(|c| c.path.clone()).collect()
-            }
-            None => Vec::new(),
-        };
+        let paths = self.status_of(repo).map(|st| group_paths(&st, staged, id == "scm-merge")).unwrap_or_default();
         let (glyph, tip) = match (staged, id == "scm-merge") {
             (true, _) => ("minus", crate::i18n::t("Unstage all")),
             (false, true) => ("check", crate::i18n::t("Mark all as resolved (stage)")),
@@ -1098,6 +1091,15 @@ fn status_color(status: char, p: &ui::Palette) -> u32 {
 }
 
 /// Commit matches on subject, author, short/full hash.
+/// The paths a change group's "all" button and *Git: Stage / Unstage All Changes* act on: every staged change, or the
+/// unstaged ones of the Changes group (`merge`: of the Merge Changes group, the conflicts).
+pub(crate) fn group_paths(st: &Status, staged: bool, merge: bool) -> Vec<String> {
+    if staged {
+        return st.staged().map(|c| c.path.clone()).collect();
+    }
+    st.unstaged().filter(|c| (c.unstaged == Some(Mark::Conflict)) == merge).map(|c| c.path.clone()).collect()
+}
+
 pub fn commit_matches(c: &GraphCommit, query: &str) -> bool {
     let q = fold_case(query.trim());
     q.is_empty()

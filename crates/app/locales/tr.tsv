@@ -5124,3 +5124,7 @@ samply could not open the profile. Install it here with `{}` if it is not instal
 Terminal font (empty: the editor's font)	Terminal yazı tipi (boş: düzenleyicinin yazı tipi)
 Tasks: Run Test Task	Görevler: Test Görevini Çalıştır
 View: Reset Editor Group Sizes	Görünüm: Düzenleyici Grubu Boyutlarını Sıfırla
+Git: Stage All Changes	Git: Tüm Değişiklikleri Stage'e Al
+Git: Unstage All Changes	Git: Tüm Değişiklikleri Stage'den Çıkar
+Stage All Changes	Tüm Değişiklikleri Stage'e Al
+Unstage All Changes	Tüm Değişiklikleri Stage'den Çıkar

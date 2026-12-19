@@ -595,6 +595,8 @@ actions!(
         GitRemoveWorktree,
         GitPruneWorktrees,
         GitDiscardAll,
+        GitStageAll,
+        GitUnstageAll,
         RestartLanguageServers,
         ManageLanguageServices,
         CopyFullDiagnostic,

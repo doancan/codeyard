@@ -350,6 +350,28 @@ fn up_and_down_in_the_message_box_recall_earlier_commit_messages(cx: &mut TestAp
     assert_eq!(message(cx), "İkinci\n\nGövde: ğüşıöç!");
 }
 
+/// *Git: Stage All Changes* and *Git: Unstage All Changes* do what the Changes and Staged Changes headers' buttons do,
+/// from the palette or a key: tracked and untracked files alike, names with Turkish letters and spaces included.
+#[gpui::test]
+fn stage_all_and_unstage_all_commands_move_every_change(cx: &mut TestAppContext) {
+    let f = Fixture::new("sync-stage-all");
+    let (wb, cx) = opened(cx, &f, quiet());
+    std::fs::write(f.dir.join("README.md"), "changed\n").unwrap();
+    std::fs::write(f.dir.join("yeni dosya ğüş.txt"), "x\n").unwrap();
+    std::fs::create_dir_all(f.dir.join("alt")).unwrap();
+    std::fs::write(f.dir.join("alt/çok.txt"), "y\n").unwrap();
+    refresh(&wb, cx);
+    wait_ticking(cx, "three changes", |cx| status(&wb, cx).is_some_and(|s| s.unstaged().count() >= 3));
+    run(&wb, cx, "Git: Stage All Changes");
+    wait_ticking(cx, "all staged", |cx| status(&wb, cx).is_some_and(|s| s.unstaged().count() == 0 && s.staged().count() == 3));
+    run(&wb, cx, "Git: Unstage All Changes");
+    wait_ticking(cx, "all unstaged", |cx| status(&wb, cx).is_some_and(|s| s.staged().count() == 0 && s.unstaged().count() >= 3));
+    // Nothing to stage: the command does nothing and says nothing went wrong.
+    run(&wb, cx, "Git: Unstage All Changes");
+    cx.run_until_parked();
+    assert_eq!(status(&wb, cx).map(|s| s.staged().count()), Some(0));
+}
+
 #[gpui::test]
 fn post_commit_command_and_commit_and_push_publish_the_commit(cx: &mut TestAppContext) {
     let f = Fixture::new("sync-postcommit");
