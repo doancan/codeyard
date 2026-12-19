@@ -186,6 +186,26 @@ impl Layout {
         set(&mut self.root, split_id, ratio.clamp(MIN_RATIO, 1. - MIN_RATIO))
     }
 
+    /// Gives the groups of each row the same width and the groups of each column the same height: every split is set
+    /// to the share its side holds of the groups lined up along the split's axis (within the ratio bounds).
+    pub fn even_sizes(&mut self) {
+        fn lined_up(node: &Node, along: Axis) -> f32 {
+            match node {
+                Node::Split { axis, first, second, .. } if *axis == along => lined_up(first, along) + lined_up(second, along),
+                _ => 1.,
+            }
+        }
+        fn even(node: &mut Node) {
+            if let Node::Split { axis, ratio, first, second, .. } = node {
+                let (a, b) = (lined_up(first, *axis), lined_up(second, *axis));
+                *ratio = (a / (a + b)).clamp(MIN_RATIO, 1. - MIN_RATIO);
+                even(first);
+                even(second);
+            }
+        }
+        even(&mut self.root);
+    }
+
     pub fn rects(&self) -> Vec<(GroupId, Rect)> {
         // Use the same minimum-extent principle as the rendered grid. Unbounded
         // normalized subdivision makes deep siblings share rounded coordinates,

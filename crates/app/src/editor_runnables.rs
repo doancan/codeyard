@@ -65,4 +65,9 @@ impl EditorView {
     pub fn cursor_lsp_position(&self) -> (u32, u32) {
         self.buffer.lsp_position(self.buffer.cursor())
     }
+
+    /// The end of the document as the server counts it: (line, UTF-16 column).
+    pub fn document_end_lsp_position(&self) -> (u32, u32) {
+        self.buffer.lsp_position(self.buffer.len_chars())
+    }
 }

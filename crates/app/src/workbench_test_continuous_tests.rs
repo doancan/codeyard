@@ -80,7 +80,22 @@ fn five_quick_saves_make_one_run(cx: &mut TestAppContext) {
     assert_eq!(runs(&wb, cx), 0, "the count is of this time it was on");
 }
 
-/// The test notes its process id and sleeps, so the first run is still going when the second save comes.
+/// Is the process with this id running? On Unix a stopped run that is not yet reaped (a zombie) does not count.
+#[cfg(unix)]
+fn alive(pid: &str) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
+/// Is the process with this id running? Windows has no `ps` of its own (Git's prints other process ids).
+#[cfg(windows)]
+fn alive(pid: &str) -> bool {
+    crate::crash::session::process_alive_for_test(pid.parse().unwrap())
+}
+
+/// The test notes its process id and sleeps, so the first run is still going when the second save comes. It sleeps longer
+/// than any wait here, even scaled for a slow machine, so only the stop can end it.
 #[gpui::test]
 fn a_save_during_a_run_stops_it_and_runs_again(cx: &mut TestAppContext) {
     if std::process::Command::new("go").arg("version").output().is_err() {
@@ -91,7 +106,7 @@ fn a_save_during_a_run_stops_it_and_runs_again(cx: &mut TestAppContext) {
     std::fs::write(dir.join("go.mod"), "module example.com/slow\n\ngo 1.21\n").unwrap();
     let test = "package slow\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\n\
                 func TestSlow(t *testing.T) {\n\tf, _ := os.OpenFile(\"pids.txt\", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)\n\
-                \tfmt.Fprintln(f, os.Getpid())\n\tf.Close()\n\ttime.Sleep(30 * time.Second)\n}\n";
+                \tfmt.Fprintln(f, os.Getpid())\n\tf.Close()\n\ttime.Sleep(300 * time.Second)\n}\n";
     std::fs::write(dir.join("slow/slow_test.go"), test).unwrap();
     std::fs::write(dir.join("slow/slow.go"), "package slow\n").unwrap();
     std::fs::write(dir.join("slow/other.go"), "package slow\n").unwrap();
@@ -99,11 +114,6 @@ fn a_save_during_a_run_stops_it_and_runs_again(cx: &mut TestAppContext) {
     let ed = start(&wb, &dir, "slow/slow.go", cx);
     let pids_file = dir.join("slow/pids.txt");
     let pids = move || std::fs::read_to_string(&pids_file).unwrap_or_default().lines().map(|l| l.trim().to_string()).collect::<Vec<_>>();
-    let alive = |pid: &str| {
-        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
-        let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        !stat.is_empty() && !stat.starts_with('Z')
-    };
     // A source file runs its package.
     save(&ed, "//", 0, cx);
     cx.executor().advance_clock(DEBOUNCE + Duration::from_millis(10));

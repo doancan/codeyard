@@ -33,6 +33,7 @@ A key that types text cannot be a shortcut on its own. Add Ctrl, Alt or Cmd, or 
 A merge commit cannot be part of the run, or above it	
 A merge commit is created unless it can fast-forward. Conflicts are resolved in Source Control.	
 A merge, rebase or cherry-pick is waiting for its conflicts to be resolved: resolve and stage the files, or abort it, then try again.	
+A name in the command cannot be written for this machine's shell, so it was not profiled.	
 A new name cannot start with a slash or go up with two dots.	
 A part of the path is a file, not a folder.	
 A path dependency: not looked up on crates.io.	
@@ -262,6 +263,7 @@ Build and Open
 Build failed: {}	
 Build for target	
 Build without the default Cargo features of the package	
+Building for profiling…	
 Building the tests…	
 Building…	
 Builds	
@@ -312,6 +314,7 @@ Cargo dependency
 Cargo did not answer within 15 seconds	
 Cargo did not answer within 30 seconds	
 Cargo did not report a Rust test executable	
+Cargo did not report a program to profile	
 Cargo did not report an executable to debug	
 Cargo features to build with	
 Cargo features: {}	
@@ -688,6 +691,7 @@ Could not connect to {}: nothing is listening there, or a firewall blocks it (th
 Could not connect to {}: {}	
 Could not continue the session on that account: {}	
 Could not copy session context: {}	
+Could not copy the profile: {}	
 Could not create a Claude Code session ID.	
 Could not create the extension: {}	
 Could not create the scratch file: {}	
@@ -723,6 +727,7 @@ Could not list worktrees: {}
 Could not list: {}	
 Could not load: {}	
 Could not look for tests: {}	
+Could not make the folder for the profile: {}	
 Could not minify: {}	
 Could not open the Antigravity account: {}	
 Could not open the debug session: {}	
@@ -786,6 +791,7 @@ Could not start a shell: {}
 Could not start debugging: {}	
 Could not start the debug adapter: {}	
 Could not start the debug session: {}	
+Could not start the profiler: {}	
 Could not start the test runner: {}	
 Could not switch profile: {}	
 Could not switch the Antigravity account: {}	
@@ -800,6 +806,7 @@ Couldn't check for updates
 Couldn't download the update	
 Coverage	
 Coverage report over 32 MB not read: {}	
+Coverage was written to {}, which testing.coverageFiles does not include.	
 Create	
 Create Branch Here…	
 Create Branch…	
@@ -1109,10 +1116,12 @@ Editor: Move Last Selection to Next Find Match
 Editor: Move Line Down	
 Editor: Move Line Up	
 Editor: Open Definition to the Side	
+Editor: Organize Imports	
 Editor: Peek Definition	
 Editor: Pick Color…	
 Editor: Quick Fix…	
 Editor: Redo	
+Editor: Refactor…	
 Editor: Remove Blank Lines	
 Editor: Remove Brackets	
 Editor: Remove Line Comment	
@@ -1135,6 +1144,7 @@ Editor: Sort Lines (Case-Insensitive)
 Editor: Sort Lines (Natural)	
 Editor: Sort Lines Ascending	
 Editor: Sort Lines Descending	
+Editor: Source Action…	
 Editor: Toggle Block Comment	
 Editor: Toggle Fold	
 Editor: Toggle Line Comment	
@@ -1147,6 +1157,7 @@ Editor: Transform to camelCase
 Editor: Transform to kebab-case	
 Editor: Transform to snake_case	
 Editor: Transpose Characters	
+Editor: Trigger Parameter Hints	
 Editor: Trigger Suggest	
 Editor: Trim Trailing Whitespace	
 Editor: URL Decode	
@@ -1210,6 +1221,7 @@ Expand
 Expand All Files	
 Expand All Inside	
 Expand Emmet abbreviations (div.box>ul>li*3) with Tab	
+Expand Folders	
 Expand Folders (the selected one, or the open file's folders)	
 Expand Projects	
 Expand Selection	
@@ -1453,6 +1465,7 @@ Git: Rename Remote…
 Git: Revert Selected Lines	
 Git: Set Upstream Branch…	
 Git: Show Stash…	
+Git: Stage All Changes	
 Git: Stage Selected Lines	
 Git: Stash	
 Git: Stash (Include Untracked)	
@@ -1461,6 +1474,7 @@ Git: Stash with Name…
 Git: Sync	
 Git: Toggle Auto Pull	
 Git: Undo Last Commit	
+Git: Unstage All Changes	
 Git: View File History	
 GitHub did not accept Codeyard's sign-in: run `gh auth login` in a terminal, then try again.	
 GitHub has no release with a checksum list yet, so there is nothing to compare this version with. You can look at the release page.	
@@ -1502,9 +1516,11 @@ Go: Last Edit Location
 Go: Line…	
 Go: Next Change	
 Go: Next Problem	
+Go: Next Problem in Files	
 Go: Pick Symbol at the Cursor's Level	
 Go: Previous Change	
 Go: Previous Problem	
+Go: Previous Problem in Files	
 Go: Symbol in File…	
 Go: Symbol in Workspace…	
 Good signature{}	
@@ -1817,6 +1833,7 @@ Looking for cargo-nextest…
 Looking for installed targets…	
 Looking for tests…	
 Looking for {} in your registries…	
+Looking for {}…	
 Looking up the latest versions on crates.io…	
 Looking up {}…	
 Lost the connection to {}: {}. Your open files stay here and unsaved changes are kept, but they cannot be saved until you reconnect (File: Save a Copy to This Computer… keeps one locally).	
@@ -1879,6 +1896,7 @@ Minimize
 Minimize window	
 Minimum root disk (GiB)	
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	
+Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.	
 Missing value for Cargo option {}	
 Modified	
 Modules	
@@ -1964,6 +1982,7 @@ Newer versions of extensions from a registry: install (by themselves; versions t
 Next	
 Next Match	
 Next Problem	
+Next Problem in Files	
 Next Project	
 Next Project Needing Me	
 Next VM boot · {} vCPU, {} MiB RAM, {} MiB swap, {} GiB minimum root disk	
@@ -2041,6 +2060,7 @@ No git changes to revert
 No hosts in ~/.ssh/config. Add one with +.	
 No images	
 No implementations found	
+No import changes for this file	
 No incoming calls found	
 No installed extension matches the search.	
 No known vulnerabilities or warnings in Cargo.lock	
@@ -2072,6 +2092,7 @@ No other project was open when Codeyard last quit.
 No outgoing calls found	
 No outline for this file type.	
 No output yet. Language server logs appear here.	
+No parameter hints here	
 No parent module found	
 No pods	
 No port is forwarded yet.	
@@ -2093,6 +2114,7 @@ No recent commands yet: shell integration records the commands you run.
 No recent folders	
 No recent folders yet: shell integration records the folders your shell is in.	
 No recently opened files	
+No refactorings here	
 No references found	
 No results	
 No results in {} file.|No results in {} files.	
@@ -2105,6 +2127,7 @@ No settings folder on this machine.
 No settings from another editor found on this machine	
 No shared VM capacity reported	
 No shortcut	
+No source actions here	
 No standalone containers. Run an image to create one.	
 No subtypes found	
 No supertypes found	
@@ -2178,10 +2201,12 @@ Nothing selected.
 Nothing to choose from.	
 Nothing to commit	
 Nothing to do: it is already so.	
+Nothing to profile at the cursor: put it inside a test or main.	
 Nothing to rename here	
 Nothing to replace: the files no longer contain matches.	
 Nothing to run at the cursor: put it inside a test or main.	
 Nothing to run on this line.	
+Nothing to run under Miri at the cursor: put it inside a test or main.	
 Nothing to run: select some text or put the cursor on a line.	
 Nothing to show for the item at the cursor	
 Nothing to stage in these lines	
@@ -2336,6 +2361,8 @@ Opens the Cargo feature picker
 Opens the Testing view	
 Opens the rust-analyzer status page	
 Order of files and folders in the explorer	
+Organize Imports	
+Organize imports	
 Origin	
 Other Claude Code accounts will be able to open this conversation for this project.	
 Outline	
@@ -2458,6 +2485,7 @@ Preview port (0: choose a free port automatically)
 Preview {}	
 Previous Match	
 Previous Problem	
+Previous Problem in Files	
 Previous Project	
 Previous change	
 Previous match (⇧↵)	
@@ -2476,7 +2504,10 @@ Process ended. Press any key to close.
 Process exited with code {}	
 Process exited with code {}. Press any key to close.	
 Processes	
+Profile	
 Profile new terminals use	
+Profile saved to {}. Opening it in samply; the profiler page loads from profiler.firefox.com.	
+Profile {}	
 Profile “{0}” is now “{1}”.	
 Profile “{}” deleted.	
 Profile “{}” is active.	
@@ -2486,6 +2517,7 @@ Profiles: Delete…
 Profiles: Duplicate Current…	
 Profiles: Rename…	
 Profiles: Switch…	
+Profiling is not supported on a Windows host yet	
 Progress	
 Project display name	
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
@@ -2646,7 +2678,9 @@ Recover this session into shared history?
 Recoverable session	
 Red	
 Redo	
+Refactor	
 Refactor Preview	
+Refactor…	
 Refresh	
 Refresh Explorer	
 Refresh Tests	
@@ -2864,6 +2898,7 @@ Rocket
 Roll Back	
 Run	
 Run All Tests	
+Run All Tests with Coverage	
 Run Codeyard commands: {}	
 Run Failed Tests	
 Run Recent Command…	
@@ -2888,6 +2923,7 @@ Run what cargo suggests
 Run what npm suggests	
 Run with Codeyard Runtime…	
 Run {}	
+Run {} under Miri	
 Run {} with any arguments	
 Running	
 Running Process	
@@ -2915,11 +2951,13 @@ Rust: Hover Actions…
 Rust: Locate Parent Module	
 Rust: Open Cargo.toml	
 Rust: Open Documentation	
+Rust: Profile Runnable at Cursor	
 Rust: Rebuild Proc Macros	
 Rust: Reload Workspace	
 Rust: Restart rust-analyzer	
 Rust: Run Flycheck	
 Rust: Run Runnable at Cursor	
+Rust: Run with Miri at Cursor	
 Rust: Select Features…	
 Rust: Select Target…	
 Rust: Show rust-analyzer Status	
@@ -3184,10 +3222,12 @@ Sort: Name
 Sort: Position	
 Sort: Severity	
 Source	
+Source Action…	
 Source Control	
 Source Control (⌃⇧G)	
 Source Control graph view: graph (branch lanes), compact (one line per commit) or dates (grouped by day)	
 Source Control: Open All Changes	
+Source action	
 Source control	
 Source control: {0} (folders with {1})	
 Source on server	
@@ -3205,6 +3245,7 @@ Squash {} Commit…|Squash {} Commits…
 Squash {} commits into one	
 Squashed {0} commit into {1}|Squashed {0} commits into {1}	
 Stage	
+Stage All Changes	
 Stage Change	
 Stage File	
 Stage Lines	
@@ -3339,10 +3380,12 @@ Tasks: Rerun Last Task
 Tasks: Restart Running Task	
 Tasks: Run Build Task	
 Tasks: Run Task…	
+Tasks: Run Test Task	
 Tasks: Terminate Task	
 Temporary transfer data is removed. Changes already made at the destination may remain.	
 Terminal	
 Terminal colour	
+Terminal font (empty: the editor's font)	
 Terminal icon	
 Terminal row height, as a multiple of the font size	
 Terminal session could not be restored: {}	
@@ -3392,6 +3435,7 @@ Test the connection to which SSH host?
 Test: Debug Test at Cursor	
 Test: Refresh Tests	
 Test: Run All Tests	
+Test: Run All Tests with Coverage	
 Test: Run Failed Tests	
 Test: Run Test at Cursor	
 Test: Run Tests in File	
@@ -3422,6 +3466,7 @@ The branch moved while the question was open. Nothing was changed.
 The branch name {0} clashes with {1}: a branch cannot also be a folder of branches. Delete or rename one of them (on the remote too), then fetch again.	
 The branch {} is checked out in another worktree, so its commits cannot be rewritten here.	
 The build failed. See Output and Problems for the compiler errors.	
+The build failed. See the Profile terminal for the compiler errors.	
 The bundled service catalogue is invalid. Reinstall Codeyard before retrying.	
 The changes are too large for one patch.	
 The changes could not be read.	
@@ -3531,6 +3576,8 @@ The preLaunchTask “{0}” did not succeed ({1}), so debugging was not started.
 The problem matcher of “{}” skipped a line it could not read (too long, or the pattern took too long). Problems from that task may be missing.	
 The profile “{}” cannot be read now. The default profile is active until it can.	
 The profile “{}” is missing or cannot be used. The default profile is active.	
+The profile's path cannot be written for this machine's shell.	
+The program did not finish, so there is no profile. See the Profile terminal.	
 The program finished without stopping at any breakpoint. The debugger matches breakpoints to the debug info by file path: build with debug info (-g) from this folder, and check that the breakpoint is on a line with code.	
 The program is running: pause it first, or set a breakpoint.	
 The project's Rust toolchain is not installed. Run `rustup toolchain install` in the project folder.	
@@ -3638,6 +3685,7 @@ There is no breakpoint on this line (F9 adds one).
 There is no commit above to swap with	
 There is no commit below to swap with	
 There is no commit to undo	
+There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
 There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
@@ -3815,6 +3863,7 @@ Unpin
 Unpin session	
 Unsaved changes stay open in their tabs; saving recreates the file.	
 Unstage	
+Unstage All Changes	
 Unstage Change	
 Unstage File	
 Unstage Lines	
@@ -3930,6 +3979,7 @@ View: Ports (SSH port forwarding)
 View: Problems	
 View: Remote Explorer	
 View: Reopen Closed Editor	
+View: Reset Editor Group Sizes	
 View: Reset Zoom	
 View: Run and Debug	
 View: Source Control	
@@ -3964,6 +4014,7 @@ View: {}
 Views	
 Visibility: Private (this computer)	
 Visibility: Public (every network interface)	
+Vitest needs a coverage provider. Install it with `npm install -D @vitest/coverage-v8`.	
 Volume name	
 Volumes	
 WSL Containers does not support Compose in this workflow. Choose Docker or Podman for a Compose project.	
@@ -4100,6 +4151,7 @@ cargo audit did not answer within {} seconds
 cargo audit failed: {}	
 cargo audit printed no report	
 cargo-audit is not installed: run `cargo install cargo-audit`	
+cargo-llvm-cov needs the llvm-tools component. Install it with `rustup component add llvm-tools-preview`.	
 cargo-nextest was not found, so the tests run with cargo test. Install it with `cargo install cargo-nextest`.	
 changes requested	
 class	
@@ -4333,6 +4385,7 @@ rust-analyzer: warning
 rust.semanticModifiers: unknown modifier {} ({})	
 rust.target: {} is not a target triple (letters, digits, - _ .)	
 rustc not found	
+samply could not open the profile. Install it here with `{}` if it is not installed.	
 seconds	
 section	
 selected	
@@ -4508,6 +4561,7 @@ your words
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	
 {0} is back at version {1}.	
+{0} is not installed on {1}. Install it with `{2}`.	
 {0} is now published by {1}, not {2} as before; review it with Extensions: Install from Registry…	
 {0} is signed in to {1} as {2}.	
 {0} is signed out of {1}.	
@@ -4786,6 +4840,7 @@ your words
 {} · imported	
 {} · user	
 {} ↔ Clipboard	
+{}% covered	
 {}% left	
 {}+ results	
 {}: .env has no null; give it a value or remove it	

@@ -303,6 +303,19 @@ fn selected_option(list: &ListSnap, base: u64) -> Option<NodeId> {
     list.selected.filter(|i| *i < list.rows.len()).map(|i| NodeId(base + i as u64))
 }
 
+/// What an Explorer file row says after its name: its nested files and its line coverage (and why a stale value may be
+/// wrong).
+fn file_description(nested: usize, coverage: Option<crate::tree::CoverageMark>) -> Option<String> {
+    let nested = (nested > 0).then(|| tn("{} nested file", "{} nested files", nested, &[]));
+    let covered = coverage.map(|m| tf("{}% covered", &[&m.percent]));
+    let about = [nested, covered].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    match coverage {
+        _ if about.is_empty() => None,
+        Some(m) if m.stale => Some(format!("{about}. {}", t("The file changed after the coverage report was written."))),
+        _ => Some(about),
+    }
+}
+
 fn explorer_id(i: usize) -> NodeId {
     if i == 0 { EXPLORER } else { NodeId(EXTRA_TREE + i as u64) }
 }
@@ -356,9 +369,13 @@ impl Snapshot {
                 if r.is_dir {
                     n.set_expanded(r.expanded);
                     n.set_description(t("folder"));
-                } else if r.nested > 0 {
-                    n.set_expanded(r.expanded);
-                    n.set_description(tn("{} nested file", "{} nested files", r.nested, &[]));
+                } else {
+                    if r.nested > 0 {
+                        n.set_expanded(r.expanded);
+                    }
+                    if let Some(about) = file_description(r.nested, r.coverage) {
+                        n.set_description(about);
+                    }
                 }
                 n.add_action(Action::Click);
                 n.add_action(Action::Focus);
@@ -745,6 +762,7 @@ impl Workbench {
                         id: row_id(&path).0,
                         selected: tree.path_is_selected(&path),
                         frame: tree.a11y_row_frame(&path, window),
+                        coverage: if is_dir { None } else { tree.coverage_of(&path) },
                         path,
                         name,
                         depth,

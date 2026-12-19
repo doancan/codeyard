@@ -64,8 +64,10 @@ fn type_char(ed: &Entity<EditorView>, ch: &str, cx: &mut VisualTestContext) {
 fn completion_on_space_requests_only_declared_words(cx: &mut TestAppContext) {
     let (wb, cx) = setup(cx);
     let asked: Rc<RefCell<Vec<ExtQueryKind>>> = Rc::default();
-    for (text, expected) in [("SELECT", None), ("transform", None), ("SELECT * FrOm", Some("from")), ("SELECT * FROM t JOIN", Some("join"))] {
-        let path = file(text, text);
+    let cases = [("SELECT", None), ("transform", None), ("SELECT * FrOm", Some("from")), ("SELECT * FROM t JOIN", Some("join"))];
+    for (case, (text, expected)) in cases.into_iter().enumerate() {
+        // Named by its number: `*` cannot be in a file name on Windows.
+        let path = file(&format!("completion-{case}"), text);
         let ed = open(&wb, &path, cx);
         let log = asked.clone();
         let ask: ExtAsker = Rc::new(move |query, _| {

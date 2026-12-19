@@ -340,4 +340,30 @@ mod tests {
         let python = LaunchConfig { adapter: crate::debug_config::adapter_for("python"), ..config(json!({})) };
         assert_eq!(attach_failure("boom".into(), &python, true), "boom", "the hint is about lldb");
     }
+
+    /// Windows only: the real `cmd` and `tasklist`, run the way the picker runs them, list a program with Turkish letters in
+    /// its name whole. (`ping` is copied under that name: it runs without a console, and `timeout` refuses redirected input.)
+    #[cfg(windows)]
+    #[test]
+    fn a_real_tasklist_keeps_a_turkish_program_name() {
+        use host::Host;
+        struct Stop(std::process::Child);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let name = "Çalışma Günlüğü.exe";
+        let program = dir.path().join(name);
+        let system = std::env::var_os("SystemRoot").expect("SystemRoot is set on Windows");
+        std::fs::copy(std::path::Path::new(&system).join("System32").join("PING.EXE"), &program).unwrap();
+        let running = Stop(std::process::Command::new(&program).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap());
+
+        let output = host::local().exec("cmd", TASKLIST_UTF8, None, None).unwrap();
+        assert!(output.ok(), "{}", output.stderr_str());
+        let list = parse_tasklist_csv(&output.stdout_str());
+        assert_eq!(by_pid(&list, running.0.id()).name, name, "{list:?}");
+    }
 }

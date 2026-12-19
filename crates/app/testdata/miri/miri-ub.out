@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (/work/mi/target/miri/aarch64-apple-darwin/debug/build/mi/fe3d93a4534085e9/out/mi-fe3d93a4534085e9)
+
+running 2 tests
+test tests::adds ... ok
+test tests::undefined ... error: Undefined Behavior: memory access failed: attempting to access 4 bytes, but got alloc1+0xc which is at or beyond the end of the alloc1ation of size 12 bytes
+ --> src/lib.rs:2:76
+  |
+2 | pub fn read_oob() -> i32 { let v = [1, 2, 3]; let p = v.as_ptr(); unsafe { *p.add(3) } }
+  |                                                                            ^^^^^^^^^ Undefined Behavior occurred here
+  |
+  = help: this indicates a bug in the program: it performed an invalid operation, and caused Undefined Behavior
+  = help: see https://doc.rust-lang.org/nightly/reference/behavior-considered-undefined.html for further information
+help: alloc1 was alloc1ated here:
+ --> src/lib.rs:2:32
+  |
+2 | pub fn read_oob() -> i32 { let v = [1, 2, 3]; let p = v.as_ptr(); unsafe { *p.add(3) } }
+  |                                ^
+  = note: this is on thread `tests::undefined`
+  = note: stack backtrace:
+          0: read_oob
+              at src/lib.rs:2:76: 2:85
+          1: tests::undefined
+              at src/lib.rs:8:33: 8:50
+          2: tests::undefined::{closure#0}
+              at src/lib.rs:8:19: 8:19
+
+note: some details are omitted, run with `MIRIFLAGS=-Zmiri-backtrace=full` for a verbose backtrace
+
+error: aborting due to 1 previous error
+
+error: test failed, to rerun pass `--lib`
+
+Caused by:
+  process didn't exit successfully: `/toolchain/toolchains/nightly-aarch64-apple-darwin/bin/cargo-miri runner /work/mi/target/miri/aarch64-apple-darwin/debug/build/mi/fe3d93a4534085e9/out/mi-fe3d93a4534085e9` (exit status: 1)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.
+exit=1

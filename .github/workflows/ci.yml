@@ -511,16 +511,20 @@ jobs:
   windows-tests:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
-    # Every test of the workspace, one at a time, after a release build: about twice the old filtered run.
+    # Every test of the workspace, one at a time, after a `release-test` build.
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
         with:
           toolchain: stable
+      # A cache of its own: the `release-test` dependencies are not in `windows-check`'s, and under a shared key this job
+      # restores that cache as an exact match and so never saves its own. Saved also when a test fails, so a red run still
+      # leaves the next one a warm build.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
-          shared-key: ci-windows
+          shared-key: ci-windows-tests
+          cache-on-failure: "true"
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
       - name: Windows native checks
         shell: pwsh

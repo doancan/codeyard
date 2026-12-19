@@ -1,0 +1,5 @@
+   Compiling mi v0.1.0 (/work/mi)
+    Finished `dev` profile [unoptimized + partial debuginfo] target(s) in 0.05s
+     Running `/toolchain/toolchains/nightly-aarch64-apple-darwin/bin/cargo-miri runner /work/mi/target/miri/aarch64-apple-darwin/debug/mi`
+sum 3
+exit=0

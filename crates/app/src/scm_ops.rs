@@ -211,6 +211,22 @@ impl ScmPanel {
         );
     }
 
+    /// *Git: Stage All Changes*: what the Changes header's button stages (conflicts are staged from Merge Changes).
+    pub fn stage_all(&mut self, cx: &mut Context<Self>) {
+        let paths = self.status.as_ref().map(|st| super::group_paths(st, false, false)).unwrap_or_default();
+        if !paths.is_empty() {
+            self.stage(paths, cx);
+        }
+    }
+
+    /// *Git: Unstage All Changes*: what the Staged Changes header's button unstages.
+    pub fn unstage_all(&mut self, cx: &mut Context<Self>) {
+        let paths = self.status.as_ref().map(|st| super::group_paths(st, true, false)).unwrap_or_default();
+        if !paths.is_empty() {
+            self.unstage(paths, cx);
+        }
+    }
+
     pub fn unstage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         self.unstage_in(None, paths, cx);
     }
@@ -287,12 +303,16 @@ impl ScmPanel {
     /// Amend the last commit: staged changes are added; if the box is empty the message stays the same.
     pub fn commit_amend(&mut self, cx: &mut Context<Self>) {
         let message = self.message.read(cx).text().trim().to_string();
+        let sent = self.status.as_ref().map(|s| (s.root.clone(), message.clone()));
         self.run_then(
             move |h, root| {
                 git::commit(h, root, &message, git::CommitOptions { amend: true, ..Default::default() })
                     .map(|summary| crate::i18n::tf("Amended {}", &[&summary]))
             },
-            |this, selected, cx| {
+            move |this, selected, cx| {
+                if let Some((root, message)) = &sent {
+                    this.message_history.record(root, message);
+                }
                 if selected {
                     this.message.update(cx, |m, cx| m.set_text("", cx));
                 }
@@ -456,10 +476,12 @@ impl ScmPanel {
         let then = then.or_else(|| git::PostCommit::from_setting(&cx.global::<crate::settings::Settings>().git_post_commit));
         let opts = git::CommitOptions { all: nothing_staged && !prepared, prepared, ..flags };
         let root = st.root.clone();
+        let sent = message.clone();
         // The message is cleared only when the commit succeeds (if a hook rejects, the user fixes it and retries).
         self.run_then(
             move |h, root| git::commit(h, root, &message, opts).map(|summary| crate::i18n::tf("Committed {}", &[&summary])),
             move |this, selected, cx| {
+                this.message_history.record(&root, &sent);
                 if selected {
                     this.message.update(cx, |m, cx| m.set_text("", cx));
                     if let Some(then) = then {

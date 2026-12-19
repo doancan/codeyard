@@ -8,6 +8,7 @@ use super::{Reader, Settings};
 pub(super) const KEYS: &[&str] = &[
     "terminal.shell",
     "terminal.fontSize",
+    "terminal.fontFamily",
     "terminal.lineHeight",
     "terminal.scrollback",
     "terminal.persistentScrollback",
@@ -33,8 +34,16 @@ pub(super) const KEYS: &[&str] = &[
     "terminal.allowClearHistory",
 ];
 
+impl Settings {
+    /// The terminal's font: `terminal.fontFamily`, else the editor's `editor.fontFamily`, else the built-in monospace font.
+    pub fn terminal_font(&self) -> gpui::SharedString {
+        self.terminal_font_family.as_ref().or(self.editor_font_family.as_ref()).map_or(crate::ui::MONO_FONT.into(), |family| family.clone().into())
+    }
+}
+
 pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Value>) {
     s.terminal_shell = r.string("terminal.shell");
+    s.terminal_font_family = r.string("terminal.fontFamily");
     if let Some(v) = r.number("terminal.fontSize", 6., 48.) {
         s.terminal_font_size = v as f32;
     }

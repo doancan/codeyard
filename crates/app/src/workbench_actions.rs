@@ -44,6 +44,7 @@ impl Workbench {
             .on_action(cx.listener(Self::install_extension_from_registry))
             .on_action(cx.listener(Self::install_extension_from_folder))
             .on_action(cx.listener(|this, _: &RunAllTests, w, cx| this.run_all_tests(w, cx)))
+            .on_action(cx.listener(Self::run_tests_with_coverage))
             .on_action(cx.listener(|this, _: &RunFailedTests, w, cx| this.run_failed_tests(w, cx)))
             .on_action(cx.listener(|this, _: &RefreshTests, _, cx| this.refresh_tests(cx)))
             .on_action(cx.listener(|this, _: &StopTests, _, cx| this.stop_tests(cx)))
@@ -151,6 +152,9 @@ impl Workbench {
             .on_action(cx.listener(Self::go_to_symbol))
             .on_action(cx.listener(Self::go_to_workspace_symbol))
             .on_action(cx.listener(Self::code_actions))
+            .on_action(cx.listener(Self::organize_imports))
+            .on_action(cx.listener(Self::show_source_actions))
+            .on_action(cx.listener(Self::show_refactor_actions))
             .on_action(cx.listener(Self::on_run_extension_command))
             .on_action(cx.listener(Self::format_document))
             .on_action(cx.listener(Self::format_selection))
@@ -161,6 +165,7 @@ impl Workbench {
             .on_action(cx.listener(Self::split_editor))
             .on_action(cx.listener(Self::split_editor_left))
             .on_action(cx.listener(Self::split_editor_up))
+            .on_action(cx.listener(Self::reset_group_sizes))
             .on_action(cx.listener(Self::split_editor_down))
             .on_action(cx.listener(Self::close_empty_editor_group))
             .on_action(cx.listener(Self::go_back))
@@ -192,7 +197,8 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ShowFavorites, window, cx| this.show_favorites(window, cx)))
             .on_action(cx.listener(|this, _: &ListBookmarks, window, cx| this.show_bookmarks(window, cx)))
             .on_action(cx.listener(|this, _: &RunTask, _, cx| this.show_tasks(cx)))
-            .on_action(cx.listener(|this, _: &RunBuildTask, _, cx| this.run_build_task(cx)))
+            .on_action(cx.listener(|this, _: &RunBuildTask, _, cx| this.run_group_task(tasks::TaskGroup::Build, cx)))
+            .on_action(cx.listener(|this, _: &RunTestTask, _, cx| this.run_group_task(tasks::TaskGroup::Test, cx)))
             .on_action(cx.listener(|this, _: &RerunLastTask, window, cx| this.rerun_last_task(window, cx)))
             .on_action(cx.listener(|this, _: &TerminateTask, _, cx| this.terminate_tasks(cx)))
             .on_action(cx.listener(|this, _: &RestartRunningTask, window, cx| this.restart_task(window, cx)))
@@ -304,6 +310,8 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ShowKeyboardShortcuts, window, cx| this.show_shortcuts_page(&ShowShortcutsPage, window, cx)))
             .on_action(cx.listener(|this, _: &CopyFullDiagnostic, _, cx| this.copy_full_diagnostic(cx)))
             .on_action(cx.listener(Self::copy_all_problems))
+            .on_action(cx.listener(Self::next_problem_in_files))
+            .on_action(cx.listener(Self::previous_problem_in_files))
             .on_action(cx.listener(Self::show_notifications))
             .on_action(cx.listener(Self::clear_notifications))
             .on_action(cx.listener(Self::toggle_do_not_disturb))
@@ -327,6 +335,8 @@ impl Workbench {
             .on_action(cx.listener(Self::cargo_update_all_latest))
             .on_action(cx.listener(Self::cargo_check_updates))
             .on_action(cx.listener(Self::rust_run_runnable))
+            .on_action(cx.listener(Self::rust_run_miri))
+            .on_action(cx.listener(Self::rust_profile_runnable))
             .on_action(cx.listener(Self::rust_hover_actions))
             .on_action(cx.listener(Self::rust_select_target))
             .on_action(cx.listener(Self::rust_select_features))
@@ -382,6 +392,16 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &GitCompareBranch, window, cx| this.show_branch_op_picker(git_glue::BranchOp::CompareBranch, window, cx)))
             .on_action(cx.listener(|this, _: &GitCompareCommit, window, cx| this.show_compare_commit_picker(window, cx)))
             .on_action(cx.listener(|this, _: &GitAddToGitignore, _, cx| this.git_ignore_active(cx)))
+            .on_action(cx.listener(|this, _: &GitStageAll, _, cx| {
+                if this.repo_root(cx).is_some() {
+                    this.scm.update(cx, |s, cx| s.stage_all(cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitUnstageAll, _, cx| {
+                if this.repo_root(cx).is_some() {
+                    this.scm.update(cx, |s, cx| s.unstage_all(cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &GitDiscardAll, window, cx| {
                 if this.repo_root(cx).is_some() {
                     this.chrome.panel = Some(Panel::Scm);

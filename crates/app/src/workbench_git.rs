@@ -497,7 +497,9 @@ impl Workbench {
             (crate::i18n::t("Create Tag…"), Box::new(GitCreateTag), true),
             (crate::i18n::t("Delete Tag…"), Box::new(GitDeleteTag), false),
             (crate::i18n::t("Push Tags"), Box::new(GitPushTags), false),
-            (crate::i18n::t("Discard All Changes"), Box::new(GitDiscardAll), true),
+            (crate::i18n::t("Stage All Changes"), Box::new(GitStageAll), true),
+            (crate::i18n::t("Unstage All Changes"), Box::new(GitUnstageAll), false),
+            (crate::i18n::t("Discard All Changes"), Box::new(GitDiscardAll), false),
         ];
         // "Pull Automatically" is checked while `git.autoPull` pulls at all (`open` or `always`).
         let auto_pull = cx.global::<crate::settings::Settings>().git_auto_pull != "off";

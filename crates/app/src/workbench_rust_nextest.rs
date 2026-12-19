@@ -18,8 +18,8 @@ pub(super) fn probe(host: Arc<dyn Host>, root: &str) -> bool {
     #[cfg(test)]
     PROBED.lock().unwrap().push(root.to_string());
     let root = root.to_string();
-    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
-        host.exec("cargo", &["nextest", "--version"], Some(&root), None).is_ok_and(|output| output.ok())
+    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
+        host.exec_cancellable("cargo", &["nextest", "--version"], Some(&root), None, cancel).is_ok_and(|output| output.ok())
     })
     .unwrap_or(false)
 }

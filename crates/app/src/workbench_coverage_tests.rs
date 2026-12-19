@@ -8,7 +8,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::coverage::LineCoverage;
-use crate::qa_integration_tests::{qa_dir, setup_with, wait_secs};
+use crate::qa_integration_tests::{qa_dir, setup_with, wait_secs_describing};
 
 const SOURCE: &str = "fn a() {}\nfn b() {}\nfn c() {}\n";
 const HALF: &str = "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\n";
@@ -50,10 +50,16 @@ fn rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
 /// Waits for `want` rows, letting the file watcher (real time) and the reload delay (the test clock) pass.
 fn wait_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext, want: &[&str]) {
     let what = format!("coverage rows {want:?}");
-    wait_secs(cx, 20, &what, |cx| {
-        cx.executor().advance_clock(RELOAD_DELAY);
-        rows(wb, cx) == want
-    });
+    wait_secs_describing(
+        cx,
+        20,
+        &what,
+        |cx| format!("rows now {:?}", rows(wb, cx)),
+        |cx| {
+            cx.executor().advance_clock(RELOAD_DELAY);
+            rows(wb, cx) == want
+        },
+    );
 }
 
 fn marks(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<Option<(LineCoverage, bool)>> {
@@ -186,4 +192,49 @@ fn only_the_first_files_of_a_report_are_checked_for_being_newer() {
     assert_eq!(stale(usize::MAX), [true, true]);
     assert_eq!(stale(1), [true, false], "the second file was not asked about");
     assert_eq!(stale(0), [false, false]);
+}
+
+/// The Explorer of the report's folder gets each file's percentage, stale when the file changed after the report, and
+/// loses them when coverage is hidden; a folder added to the workspace shows none, even when it lies inside the first one.
+#[gpui::test]
+fn the_explorer_shows_the_percentages_of_its_own_folder(cx: &mut TestAppContext) {
+    let report = "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\nSF:src/şube/ünye.rs\nDA:1,1\nend_of_record\n";
+    let dir = project("coverage-explorer", None);
+    std::fs::create_dir_all(dir.join("src/şube")).unwrap();
+    std::fs::write(dir.join("src/şube/ünye.rs"), "fn ü() {}\n").unwrap();
+    // The report is written after every file it covers, as a coverage run does; written first, a file whose time stamp
+    // lands in a later tick would rightly count as changed after the report (stale).
+    std::fs::write(dir.join("lcov.info"), report).unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, "src/lib.rs", cx);
+    let root = ui::local_path(&dir);
+    let inner = ui::local_path(&dir.join("src"));
+    wb.update_in(cx, |wb, window, cx| assert!(wb.add_workspace_folder_now(inner.clone(), window, cx)));
+    cx.run_until_parked();
+    let of = |cx: &mut VisualTestContext, tree: usize, rel: &str| {
+        let path = ui::join(&root, rel);
+        wb.read_with(cx, |wb, cx| wb.all_trees()[tree].read(cx).coverage_of(&path))
+    };
+    let mark = |percent, stale| Some(crate::tree::CoverageMark { percent, stale });
+    toggle(&wb, cx);
+    wait_rows(&wb, cx, &["coverage:Some(66)", "src/lib.rs:Some(50)", "src/şube/ünye.rs:Some(100)"]);
+    assert_eq!(of(cx, 0, "src/lib.rs"), mark(50, false));
+    assert_eq!(of(cx, 0, "src/şube/ünye.rs"), mark(100, false), "a Turkish path is keyed like the tree's rows");
+    assert_eq!(of(cx, 0, "lcov.info"), None, "a file absent from the report has none");
+    assert_eq!(of(cx, 1, "src/lib.rs"), None, "the added folder shows none");
+    wb.update(cx, |wb, cx| wb.mark_coverage_stale(&[ui::join(&root, "src/lib.rs")], cx));
+    assert_eq!(of(cx, 0, "src/lib.rs"), mark(50, true), "changed after the report");
+    toggle(&wb, cx);
+    assert_eq!(of(cx, 0, "src/lib.rs"), None, "hidden: no percentages");
+}
+
+/// Dimming a stale row left its text below the contrast needed to read it, so it is italic at full colour.
+#[test]
+fn a_stale_row_is_italic_and_not_dimmed() {
+    use gpui::{FontStyle, Styled, div};
+    let mut stale = stale_style(div(), true);
+    assert_eq!(stale.text_style().as_ref().and_then(|text| text.font_style), Some(FontStyle::Italic));
+    assert_eq!(stale.style().opacity, None);
+    let mut fresh = stale_style(div(), false);
+    assert_eq!((fresh.text_style().as_ref().and_then(|text| text.font_style), fresh.style().opacity), (None, None));
 }

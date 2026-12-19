@@ -180,6 +180,9 @@ impl Workbench {
             (crate::i18n::t("Change All Occurrences"), Box::new(e::SelectAllOccurrences), false),
             (crate::i18n::t("Format Document"), Box::new(FormatDocument), false),
             (crate::i18n::t("Quick Fix…"), Box::new(CodeActions), false),
+            (crate::i18n::t("Refactor…"), Box::new(ShowRefactorActions), false),
+            (crate::i18n::t("Source Action…"), Box::new(ShowSourceActions), false),
+            (crate::i18n::t("Organize Imports"), Box::new(OrganizeImports), false),
             (crate::i18n::t("Cut"), Box::new(e::Cut), true),
             (crate::i18n::t("Copy"), Box::new(e::Copy), false),
             (crate::i18n::t("Paste"), Box::new(e::Paste), false),
@@ -329,6 +332,8 @@ impl Workbench {
             return;
         }
         let menu = cx.new(|cx| ContextMenu::new(items, cx));
+        let pointer = window.mouse_position();
+        menu.update(cx, |menu, _| menu.opened_at(pointer));
         let sub = cx.subscribe_in(&menu, window, |this, _, event: &MenuEvent, window, cx| {
             if let MenuEvent::Horizontal(forward) = event {
                 this.move_application_menu(*forward, window, cx);
@@ -412,6 +417,7 @@ impl Workbench {
             // sent in show_menu (the action list is there).
             MenuCmd::Dispatch(_) | MenuCmd::AppSubmenu(_) => {}
             MenuCmd::Graph(option) => self.scm.update(cx, |scm, cx| scm.apply_graph_option(option, window, cx)),
+            MenuCmd::Run(run) => run(self, window, cx),
             MenuCmd::Port(c) => self.run_port_menu(c, target.path.parse().unwrap_or(0), window, cx),
             MenuCmd::Remote(c) => self.run_remote_menu(c, target.path, window, cx),
             MenuCmd::Rail(c) => self.run_rail_menu(c, window, cx),

@@ -20,12 +20,73 @@ pub struct Task {
     /// The task file it was read from: the run is planned from it (dependencies, inputs, matchers, options). Detected
     /// tasks have none and run their command in the shell.
     pub file: Option<std::sync::Arc<str>>,
+    /// The group a task file puts it in (`"group": "build"` or `{ "kind": "test", "isDefault": true }`).
+    pub group: Option<Grouping>,
+}
+
+/// The groups the build and test commands run from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskGroup {
+    Build,
+    Test,
+}
+
+impl TaskGroup {
+    /// The group's name in a task file, also the word a task of no group is found by.
+    fn name(self) -> &'static str {
+        match self {
+            TaskGroup::Build => "build",
+            TaskGroup::Test => "test",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grouping {
+    pub kind: TaskGroup,
+    /// The group's default task: the build or test command runs it without asking.
+    pub is_default: bool,
+}
+
+/// `group` of a task file entry; another kind or shape puts the task in no group. This only sorts the list: when the
+/// task runs, the task engine reads the same field and reports a wrong one (`task_engine::model`).
+fn grouping(value: &Value) -> Option<Grouping> {
+    let kind = value.as_str().or_else(|| value["kind"].as_str())?;
+    let kind = [TaskGroup::Build, TaskGroup::Test].into_iter().find(|g| g.name() == kind)?;
+    Some(Grouping { kind, is_default: value["isDefault"].as_bool().unwrap_or(false) })
+}
+
+/// The label has the group's name as a word of its own (`npm: test`, `Build: release`; not `pretest` or `rebuild`).
+fn names_group(label: &str, kind: TaskGroup) -> bool {
+    label.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case(kind.name()))
+}
+
+/// What the build or test command does with the tasks found.
+pub enum GroupPick<'a> {
+    Run(&'a Task),
+    Choose(Vec<&'a Task>),
+    /// Nothing belongs to the group: the whole task list is shown.
+    All,
+}
+
+/// The group's default task, else the group's only task or a choice among its tasks, else the first task with the
+/// group's name in its label (detected tasks such as `npm: build` or `cargo test` have no group).
+pub fn pick_in_group(tasks: &[Task], kind: TaskGroup) -> GroupPick<'_> {
+    let members: Vec<&Task> = tasks.iter().filter(|t| t.group.is_some_and(|g| g.kind == kind)).collect();
+    if let Some(default) = members.iter().find(|t| t.group.is_some_and(|g| g.is_default)) {
+        return GroupPick::Run(default);
+    }
+    match members.as_slice() {
+        [only] => GroupPick::Run(only),
+        [] => tasks.iter().find(|t| names_group(&t.label, kind)).map_or(GroupPick::All, GroupPick::Run),
+        _ => GroupPick::Choose(members),
+    }
 }
 
 impl Task {
     /// A detected task: one shell command.
     pub fn shell(label: String, command: String, source: &'static str) -> Self {
-        Self { label, command, source, file: None }
+        Self { label, command, source, file: None, group: None }
     }
 }
 
@@ -36,7 +97,7 @@ impl Task {
     /// A task a code extension provided (`request.provide-tasks`).
     pub fn from_extension(extension: &str, id: &str, label: &str, detail: Option<&str>) -> Task {
         let detail = detail.unwrap_or_default().replace('\n', " ");
-        Task { label: label.to_string(), command: format!("{extension}\n{id}\n{detail}"), source: EXTENSION_SOURCE, file: None }
+        Task { label: label.to_string(), command: format!("{extension}\n{id}\n{detail}"), source: EXTENSION_SOURCE, file: None, group: None }
     }
 
     /// (extension, task id) of a task a code extension provided.
@@ -64,7 +125,7 @@ const TASKS_FILE: &str = ".codeyard/tasks.jsonc";
 pub(crate) const WORKSPACE_SOURCE: &str = "workspace";
 /// Task file left under the old name (codeapp): read if the new one is missing.
 const LEGACY_TASKS_FILE: &str = ".codeapp/tasks.jsonc";
-const TASKS_TEMPLATE: &str = "// Tasks for this project (Tasks: Run Task, ⇧⌘B runs the first one with \"build\" in its label).\n[\n  // { \"label\": \"build\", \"command\": \"make build\" },\n]\n";
+const TASKS_TEMPLATE: &str = "// Tasks for this project (Tasks: Run Task). ⇧⌘B runs the default task of the \"build\" group, Tasks: Run Test Task\n// the one of the \"test\" group.\n[\n  // { \"label\": \"build\", \"command\": \"make build\", \"group\": { \"kind\": \"build\", \"isDefault\": true } },\n  // { \"label\": \"test\", \"command\": \"make test\", \"group\": \"test\" },\n]\n";
 
 /// `[ { label, command } ]` (ours) or `{ "tasks": [ { label, command, args } ] }` (VS Code).
 ///
@@ -80,8 +141,8 @@ pub fn parse_task_file(text: &str, source: &'static str) -> Vec<Task> {
         Value::Object(o) => o.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default(),
         _ => Vec::new(),
     };
-    // (label, command, dependency labels)
-    let raw: Vec<(String, String, Vec<String>)> = items
+    // (label, command, dependency labels, group)
+    let raw: Vec<(String, String, Vec<String>, Option<Grouping>)> = items
         .iter()
         .filter_map(|t| {
             let depends: Vec<String> = match &t["dependsOn"] {
@@ -103,12 +164,12 @@ pub fn parse_task_file(text: &str, source: &'static str) -> Vec<Task> {
                 _ => command,
             };
             let label = t["label"].as_str().map(str::to_string).unwrap_or_else(|| command.clone());
-            Some((label, command, depends))
+            Some((label, command, depends, grouping(&t["group"])))
         })
         .collect();
 
-    fn chain(label: &str, raw: &[(String, String, Vec<String>)], stack: &mut Vec<String>) -> Vec<String> {
-        let Some((_, command, depends)) = raw.iter().find(|(l, ..)| l == label) else { return Vec::new() };
+    fn chain(label: &str, raw: &[(String, String, Vec<String>, Option<Grouping>)], stack: &mut Vec<String>) -> Vec<String> {
+        let Some((_, command, depends, _)) = raw.iter().find(|(l, ..)| l == label) else { return Vec::new() };
         if stack.iter().any(|s| s == label) {
             return Vec::new();
         }
@@ -129,7 +190,7 @@ pub fn parse_task_file(text: &str, source: &'static str) -> Vec<Task> {
     }
 
     raw.iter()
-        .filter_map(|(label, own, depends)| {
+        .filter_map(|(label, own, depends, group)| {
             let mut parts: Vec<String> = Vec::new();
             for d in depends {
                 for part in chain(d, &raw, &mut vec![label.clone()]) {
@@ -141,7 +202,7 @@ pub fn parse_task_file(text: &str, source: &'static str) -> Vec<Task> {
             if !own.is_empty() {
                 parts.push(own.clone());
             }
-            (!parts.is_empty()).then(|| Task { label: label.clone(), command: parts.join(" && "), source, file: Some(file.clone()) })
+            (!parts.is_empty()).then(|| Task { label: label.clone(), command: parts.join(" && "), source, file: Some(file.clone()), group: *group })
         })
         .collect()
 }
@@ -289,8 +350,8 @@ fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<
     // The list must open even when Cargo waits (a toolchain being installed, a lock): after the limit the plain tasks stand in.
     let windows = host.info().os == "windows";
     let (host, root) = (host.clone(), root.to_string());
-    let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
-        let text = crate::cargo_project::read_metadata(host.as_ref(), &root)?;
+    let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
+        let text = crate::cargo_project::read_metadata(host.as_ref(), &root, cancel)?;
         Ok::<_, String>((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?))
     });
     let Some(Ok((targets, packages))) = read else { return (plain(true), 0) };
@@ -415,11 +476,15 @@ impl Workbench {
         self.show_overlay(picker, OverlayKind::Tasks(tasks), window, cx);
     }
 
-    /// ⇧⌘B: the first task with "build" in its name (open the list if none).
-    pub(super) fn run_build_task(&mut self, cx: &mut Context<Self>) {
-        self.detect_tasks(cx, |this, tasks, window, cx| match tasks.iter().find(|t| t.label.to_lowercase().contains("build")) {
-            Some(t) => this.run_task(t.clone(), window, cx),
-            None => this.show_tasks(cx),
+    /// ⇧⌘B ("Tasks: Run Build Task") and "Tasks: Run Test Task": the group's task as `pick_in_group` chooses it.
+    pub(super) fn run_group_task(&mut self, kind: TaskGroup, cx: &mut Context<Self>) {
+        self.detect_tasks(cx, move |this, tasks, window, cx| match pick_in_group(&tasks, kind) {
+            GroupPick::Run(task) => this.run_task(task.clone(), window, cx),
+            GroupPick::Choose(members) => {
+                let members = members.into_iter().cloned().collect();
+                this.pick_task(members, window, cx);
+            }
+            GroupPick::All => this.show_tasks(cx),
         });
     }
 
@@ -712,5 +777,61 @@ mod tests {
         assert_eq!(cmd("all"), "(eslint .) && (cd api && make gen) && (tsc)", "a combined task runs only its dependencies");
         assert_eq!(cmd("loop-a"), "(b) && a", "cycles are cut");
         assert_eq!(cmd("ghost"), "g", "unknown dependency is skipped");
+    }
+
+    /// `group` in a task file: a name or `{ kind, isDefault }`; anything else puts the task in no group.
+    #[test]
+    fn reads_the_group_of_each_task() {
+        let tasks = parse_task_file(
+            r#"[
+                { "label": "derle", "command": "make", "group": "build" },
+                { "label": "sına", "command": "make check", "group": { "kind": "test", "isDefault": true } },
+                { "label": "lint", "command": "eslint", "group": { "kind": "lint", "isDefault": true } },
+                { "label": "plain", "command": "ls", "group": 3 }
+            ]"#,
+            "tasks.jsonc",
+        );
+        let group = |l: &str| tasks.iter().find(|t| t.label == l).unwrap_or_else(|| panic!("{l}")).group;
+        assert_eq!(group("derle"), Some(Grouping { kind: TaskGroup::Build, is_default: false }));
+        assert_eq!(group("sına"), Some(Grouping { kind: TaskGroup::Test, is_default: true }));
+        assert_eq!(group("lint"), None, "only build and test are groups");
+        assert_eq!(group("plain"), None);
+        assert_eq!(Task::shell("cargo build".into(), "cargo build".into(), "cargo").group, None, "detected tasks are in no group");
+    }
+
+    /// The build and test commands run the group's default task, else let the user choose among the group, else fall
+    /// back to the first task named after the group, else show every task.
+    #[test]
+    fn picks_the_default_task_of_a_group() {
+        let grouped = |label: &str, kind: TaskGroup, is_default: bool| Task {
+            group: Some(Grouping { kind, is_default }),
+            ..Task::shell(label.into(), label.into(), "tasks.jsonc")
+        };
+        let plain = |label: &str| Task::shell(label.into(), label.into(), "npm");
+        let label = |pick: GroupPick| match pick {
+            GroupPick::Run(t) => format!("run {}", t.label),
+            GroupPick::Choose(ts) => format!("choose {}", ts.iter().map(|t| t.label.as_str()).collect::<Vec<_>>().join(",")),
+            GroupPick::All => "all".into(),
+        };
+        let tasks = vec![
+            plain("npm: build"),
+            grouped("compile", TaskGroup::Build, false),
+            grouped("release", TaskGroup::Build, true),
+            grouped("check", TaskGroup::Test, false),
+        ];
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Build)), "run release", "the default wins over the order");
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Test)), "run check", "the only task of the group runs");
+        let tasks = vec![plain("npm: build"), grouped("compile", TaskGroup::Build, false), grouped("bundle", TaskGroup::Build, false)];
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Build)), "choose compile,bundle", "no default: choose among the group");
+        let tasks = vec![plain("lint"), plain("npm: Build"), plain("cargo test")];
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Build)), "run npm: Build", "no group: the first task named after it");
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Test)), "run cargo test");
+        assert_eq!(label(pick_in_group(&[plain("lint")], TaskGroup::Test)), "all");
+        // The group's name as a word, not inside another one (an npm `pretest` hook is not the test task).
+        let tasks = vec![plain("npm: pretest"), plain("npm: latest"), plain("npm: test"), plain("rebuild-docs")];
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Test)), "run npm: test");
+        assert_eq!(label(pick_in_group(&tasks, TaskGroup::Build)), "all");
+        assert_eq!(label(pick_in_group(&[plain("Build: Sürüm")], TaskGroup::Build)), "run Build: Sürüm");
+        assert_eq!(label(pick_in_group(&[], TaskGroup::Build)), "all");
     }
 }

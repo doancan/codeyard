@@ -10,6 +10,8 @@ pub(super) const PANEL_ANIM_FOR_TEST: std::time::Duration = PANEL_ANIM;
 
 #[path = "problems_filter.rs"]
 pub mod filter;
+#[path = "problems_nav.rs"]
+mod nav;
 #[path = "workbench_notifications.rs"]
 pub(crate) mod notifications_panel;
 #[cfg(test)]
@@ -22,7 +24,7 @@ mod problems_panel;
 mod rows_tests;
 use filter::{Counts, ProblemFilter, Sort};
 pub use notifications_panel::{ClearNotifications, CopyDiagnostics, OpenLogFile, RevealLogFolder, ShowNotifications, ToggleDoNotDisturb};
-pub use problems_panel::{CopyAllProblems, ProblemsView, ToggleProblemsActiveFile};
+pub use problems_panel::{CopyAllProblems, NextProblemInFiles, PreviousProblemInFiles, ProblemsView, ToggleProblemsActiveFile};
 
 /// "Interface scale: 110%" in the interface language (Turkish puts the sign first: "%110").
 pub(crate) fn interface_scale_notice(scale: f32) -> String {
@@ -501,11 +503,13 @@ impl Workbench {
         }
     }
 
-    /// A location shown in its editor (`activate`), and its fixes asked for when Problems' Quick Fix… waits for them.
-    pub(super) fn reveal_location(&mut self, ed: Entity<EditorView>, (line, col): (u32, u32), fix: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// A location shown in its editor (`activate`), then what was asked for there.
+    pub(super) fn reveal_location(&mut self, ed: Entity<EditorView>, (line, col): (u32, u32), after: AfterReveal, window: &mut Window, cx: &mut Context<Self>) {
         ed.update(cx, |e, cx| e.reveal_lsp(line, col, window, cx));
-        if fix {
-            self.code_actions(&CodeActions, window, cx);
+        match after {
+            AfterReveal::Nothing => {}
+            AfterReveal::QuickFix => self.code_actions(&CodeActions, window, cx),
+            AfterReveal::Describe => ed.update(cx, |e, cx| e.describe_problem_soon(window, cx)),
         }
     }
 

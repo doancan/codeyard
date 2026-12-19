@@ -36,6 +36,7 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_MENU_FLAVOR` | `macos`, `windows` or `linux`: draw menus in that platform's style instead of the running one (to review the other platforms' look). |
 | `CODEYARD_HEARTBEAT_MILLIS` | SSH: the interval in milliseconds between checks that a connected host still answers (default 15000); each check waits four thirds of it. Tests set it low to notice a dead connection quickly. |
 | `CODEYARD_HANDSHAKE_TIMEOUT_SECS` | SSH: how many seconds the first exchange with a host's agent may take before the attempt is given up (default 30). Tests set it low. |
+| `CODEYARD_OLD_AGENT` | Path of a `codeyard-agent` binary from an earlier release, for the ignored compatibility test `cargo test -p host --lib -- --ignored an_older_agent` (a newer app gives up on a command through an older agent). |
 | `CODEYARD_REGISTRY` | The registry `cyx publish`, `yank`, `restore` and `deprecate` talk to (default: the public registry); `--registry` wins. |
 | `CODEYARD_FULCIO_URL`, `CODEYARD_REKOR_URL`, `CODEYARD_OIDC_URL` | Where `cyx publish` gets its certificate, logs its signature and signs in (default: public-good Sigstore). For a private Sigstore; the registry must pin the same roots. |
 | `CODEYARD_BIN` | The Codeyard binary `cyx dev` starts (default: `codeyard` on `PATH`, then the one beside `cyx`, then `/Applications/Codeyard.app` on macOS). |

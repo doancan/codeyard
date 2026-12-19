@@ -14,7 +14,25 @@ fn side_bar_width(wanted: f32, room: f32, sides: usize) -> f32 {
     wanted.min((room - EDITOR_KEEP) / sides as f32).max(layout::SIDEBAR_MIN)
 }
 
+/// How the window's row is shared out this frame: the activity bar drawn on the left (`bar`), the width the side bars and the
+/// editor share (`room`) and how many side bars are open (`sides`).
+#[derive(Clone, Copy)]
+struct SideLayout {
+    bar: f32,
+    room: f32,
+    sides: usize,
+}
+
 impl Workbench {
+    /// The layout render draws the side bars with; the sash drag reads the same so the edge follows the pointer.
+    fn side_layout(&self, window: &Window, cx: &App) -> SideLayout {
+        let zen = self.chrome.zen.is_some();
+        let bar = if !zen && cx.global::<Settings>().activity_bar { layout::ACTIVITYBAR_W } else { 0. };
+        let rail = if !zen && Self::projects_open(cx) { cx.global::<project_rail::ProjectsOpen>().width() } else { 0. };
+        let sides = usize::from(self.primary_side_view().is_some()) + usize::from(self.chrome.secondary.is_some() && !zen);
+        SideLayout { bar, room: window.viewport_size().width / px(1.) - bar - rail, sides }
+    }
+
     fn tab_moves_focus(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
         if ev.keystroke.key != "tab" || m.control || m.alt || m.platform || m.function {
@@ -255,11 +273,21 @@ impl Workbench {
 
     /// The open context menu over the window, from `top` down (a click outside closes it).
     pub(super) fn menu_layer(&self, top: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (menu, position, anchor) = self.menu.as_ref().map(|m| (m.menu.clone(), m.position, m.menu.read(cx).anchor()))?;
+        let (menu, position, anchor, under_bar) =
+            self.menu.as_ref().map(|m| (m.menu.clone(), m.position, m.menu.read(cx).anchor(), m.menu.read(cx).stays_below()))?;
+        let margin = gpui::Edges::all(px(crate::menu::WINDOW_MARGIN));
+        // A menu opened at the pointer opens the other way where that fits (upward from a pointer near the bottom, to
+        // the left near the right edge); a menu under its bar's title only moves back inside the window. A menu taller
+        // than the window scrolls (`ContextMenu::max_height`).
+        let popup = gpui::anchored().position(position).anchor(anchor);
+        let popup = if under_bar { popup.snap_to_window_with_margin(margin) } else { popup.switch_anchor_with_margin(margin) };
         Some(
             deferred(
                 div()
                     .id("menu-backdrop")
+                    // While a menu is open what lies under it takes no hover: no highlight and no tooltip, not even from
+                    // the button that opened it.
+                    .occlude()
                     .absolute()
                     .top(px(top))
                     .left_0()
@@ -277,7 +305,7 @@ impl Workbench {
                             this.close_menu(window, cx);
                         }),
                     )
-                    .child(gpui::anchored().position(position).anchor(anchor).snap_to_window().child(menu)),
+                    .child(popup.child(menu)),
             )
             .into_any_element(),
         )
@@ -418,12 +446,8 @@ impl Render for Workbench {
         let rail = self.project_rail(window, &p, cx);
         // While a view is dragged: drop zones over each side (at least `ZONE_MIN` wide, also where no side bar is open).
         const ZONE_MIN: f32 = 180.;
-        let bar = if cx.global::<Settings>().activity_bar { layout::ACTIVITYBAR_W } else { 0. };
         // A narrow window: the side bars give way so that the editor keeps a usable width (the chosen width is kept).
-        let room = window.viewport_size().width / px(1.)
-            - if self.chrome.zen.is_none() { bar } else { 0. }
-            - if rail.is_some() { cx.global::<project_rail::ProjectsOpen>().width() } else { 0. };
-        let sides = usize::from(sidebar.is_some()) + usize::from(secondary.is_some() && self.chrome.zen.is_none());
+        let SideLayout { bar, room, sides } = self.side_layout(window, cx);
         let side_w = side_bar_width(self.chrome.sidebar_w, room, sides);
         let left_w = (bar + if sidebar.is_some() { side_w } else { 0. }).max(ZONE_MIN);
         let right_w = if secondary.is_some() { side_w } else { ZONE_MIN };
@@ -462,8 +486,10 @@ impl Render for Workbench {
                     cx.notify();
                 }
                 if this.chrome.resizing_sidebar {
-                    let x = ev.position.x / px(1.) - layout::ACTIVITYBAR_W;
-                    this.chrome.sidebar_w = x.clamp(layout::SIDEBAR_MIN, layout::SIDEBAR_MAX);
+                    // The width saved is the width drawn: no wider than the window can show beside the editor.
+                    let SideLayout { bar, room, sides } = this.side_layout(window, cx);
+                    let shown = side_bar_width(layout::SIDEBAR_MAX, room, sides);
+                    this.chrome.sidebar_w = (ev.position.x / px(1.) - bar).clamp(layout::SIDEBAR_MIN, layout::SIDEBAR_MAX).min(shown);
                     cx.notify();
                 }
                 this.rail_resize_to(ev.position.x / px(1.), window.viewport_size().width / px(1.), cx);
@@ -922,6 +948,61 @@ mod resize_tests {
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         cx.run_until_parked();
         assert_eq!(width(cx, "primary-side-bar"), chosen, "a wide window shows the chosen width again");
+    }
+
+    /// Drags the side bar's edge (pressed on its sash) to `x` with the left button held and lets go there.
+    fn drag_side_bar_to(wb: &gpui::Entity<Workbench>, x: f32, cx: &mut VisualTestContext) {
+        let at = point(px(x), px(300.));
+        wb.update(cx, |wb, cx| {
+            wb.chrome.resizing_sidebar = true;
+            cx.notify();
+        });
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// In a narrow window a drag past what can be shown saves the width drawn, not a width the window cannot show.
+    #[gpui::test]
+    fn a_drag_in_a_narrow_window_saves_the_width_drawn(cx: &mut TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(520.), px(600.)));
+        cx.run_until_parked();
+        drag_side_bar_to(&wb, 480., cx);
+        let drawn = cx.debug_bounds("primary-side-bar").expect("the side bar is drawn").size.width / px(1.);
+        let saved = wb.read_with(cx, |wb, _| (wb.chrome.sidebar_w, wb.chrome.resizing_sidebar));
+        assert!(!saved.1, "the drag ended");
+        assert!((saved.0 - drawn).abs() <= 1., "saved {} is the width drawn {drawn}", saved.0);
+        assert!(saved.0 >= layout::SIDEBAR_MIN, "never under the minimum: {}", saved.0);
+    }
+
+    /// With the activity bar hidden the side bar starts at the window's edge, so its edge follows the pointer exactly.
+    #[gpui::test]
+    fn a_drag_without_the_activity_bar_follows_the_pointer(cx: &mut TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.update(|_, cx| cx.global_mut::<Settings>().activity_bar = false);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        cx.run_until_parked();
+        let x = layout::SIDEBAR_W + 40.;
+        drag_side_bar_to(&wb, x, cx);
+        let side = cx.debug_bounds("primary-side-bar").expect("the side bar is drawn");
+        assert_eq!(side.size.width / px(1.), x, "drawn as wide as the pointer is far from the edge");
+        assert_eq!(side.right() / px(1.), x, "the edge sits under the pointer");
+        assert_eq!(wb.read_with(cx, |wb, _| wb.chrome.sidebar_w), x);
+    }
+
+    /// The projects list sits at the window's right edge, so with it open the side bar's edge still follows the pointer.
+    #[gpui::test]
+    fn a_drag_with_the_projects_list_open_follows_the_pointer(cx: &mut TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        wb.update_in(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx));
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| Workbench::projects_open(cx)), "the list is open");
+        let x = layout::ACTIVITYBAR_W + layout::SIDEBAR_W + 40.;
+        drag_side_bar_to(&wb, x, cx);
+        let side = cx.debug_bounds("primary-side-bar").expect("the side bar is drawn");
+        assert_eq!(side.right() / px(1.), x, "the edge sits under the pointer");
     }
 
     #[test]

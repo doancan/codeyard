@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-19
+
+### Added
+
+- Test: Run All Tests with Coverage runs the tests through each runner's coverage tool (cargo-llvm-cov for Rust, `go test
+  -coverprofile`, Jest and Vitest) and shows the result in the gutter and the Testing view. A missing tool says how to
+  install it; Codeyard never installs anything.
+- Explorer: each file shows its line coverage beside it while coverage is on; it hides in a narrow tree and screen readers
+  still hear it. A report older than the file is shown in italic, as in the Testing view.
+- Rust: Run with Miri at Cursor runs a test or the program under Miri, and undefined behaviour it finds lands in Problems.
+- Rust: Profile Runnable at Cursor records a test or the program with samply; the report opens in samply's local
+  viewer. On macOS recording needs no administrator rights; Linux may refuse it under a strict
+  `perf_event_paranoid` and Windows needs an elevated terminal. The viewer page itself loads from profiler.firefox.com.
+- Editor: Go to Next Problem in Files (⌥F8) and Go to Previous Problem in Files (⇧⌥F8) walk every problem in the
+  Problems panel by path and position, open its file and show the message; F8 still stays in the current file.
+- Editor: Organize Imports (⇧⌥O), Refactor… (⌃⇧R) and Source Action… ask the language server for those kinds of actions,
+  from the command palette and the editor's context menu; an import change is one undo step.
+- Editor: Trigger Parameter Hints (⇧⌘Space) brings the signature help back inside a call; the status bar says when there
+  is none.
+- Snippets fill in variables: `$TM_SELECTED_TEXT`, `$TM_FILENAME_BASE`, `$CLIPBOARD`, the local date and time, `$UUID`,
+  the comment markers and `${NAME:default}`. Values go in as plain text and an unknown `$NAME` stays as written.
+- Terminal: `terminal.fontFamily` sets the terminal's font; without it the terminal follows `editor.fontFamily`.
+- Tasks: Run Build Task runs the build group's default task, and the new Tasks: Run Test Task does the same for the test
+  group; with no group, the first task whose label has the group name as a whole word.
+- Source Control: Up and Down in the message box bring back messages committed earlier in this session, per repository.
+- Source Control: Git: Stage All Changes and Git: Unstage All Changes, in the palette and the view's … menu.
+- View: Reset Editor Group Sizes evens out the editor groups.
+- Explorer and Testing: the header ends with a … menu that lists all of its actions with their key bindings; in a narrow
+  side bar the header's buttons give way from the end, each one whole, in every side bar view.
+
+### Fixed
+
+- A host command that runs out of time is stopped on the host together with everything it started (local, SSH, and on
+  Windows the whole process tree), instead of running on until the agent's own limit; an older agent keeps its old
+  behaviour (decision record 0002).
+- File watching shares one budget across folders and keeps open files and each folder's Cargo files when it is full.
+- A side bar drag saves the width that is drawn and follows the pointer, also with the activity bar hidden.
+- Problems: the empty Explain place takes the button's own width.
+- Terminal: on Windows, a terminal closed before its shell started no longer leaves its console host spinning a whole
+  CPU core.
+- Terminal: when a tab's title arrives and widens it, the tab in front stays in view (unless the strip was scrolled by
+  hand).
+- Rust: on Windows, Select Features… in a workspace of several packages finds the package of the open file.
+- Profiling: Stop also stops the release build before recording, a build that cannot start is reported once, and the
+  "Building for profiling…" notice closes in every case; on a Windows SSH host it says up front that it is not supported
+  yet.
+- Menus: a menu longer than the window (Source Control's "…" in a short window) stays a margin inside it and scrolls,
+  with an arrow at the edge that has more (resting on it scrolls, a click scrolls a page) and the highlighted item kept
+  in view; a context menu near the bottom or right edge opens upward or to the left of the pointer. The button's
+  tooltip no longer covers the menu it opened, and releasing the click that opened a menu no longer chooses the item
+  under the pointer (press, drag onto an item and release still does).
+
 ## [0.22.1] - 2026-12-19
 
 ### Security
@@ -2664,6 +2716,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.23.0]: https://github.com/doancan/codeyard/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/doancan/codeyard/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/doancan/codeyard/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/doancan/codeyard/compare/v0.20.1...v0.21.0

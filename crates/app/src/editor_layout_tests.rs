@@ -165,3 +165,27 @@ fn editor_grid_navigation_reaches_every_group_in_deeply_nested_extreme_ratios() 
         }
     }
 }
+
+/// "View: Reset Editor Group Sizes": groups side by side get the same width and groups above one another the same
+/// height, however the splits were nested and dragged.
+#[test]
+fn editor_grid_even_sizes_share_each_row_and_column_equally() {
+    let mut layout = Layout::default();
+    let second = layout.split(0, Direction::Right).unwrap();
+    let third = layout.split(second, Direction::Right).unwrap();
+    let below = layout.split(third, Direction::Down).unwrap();
+    for id in 0..3 {
+        layout.set_ratio(id, 0.8);
+    }
+    layout.even_sizes();
+    let rect = |id| layout.rects().into_iter().find(|(g, _)| *g == id).unwrap().1;
+    for id in [0, second, third] {
+        assert!((rect(id).width - 1. / 3.).abs() < 0.0001, "group {id}: {:?}", rect(id));
+    }
+    assert!((rect(third).height - 0.5).abs() < 0.0001 && (rect(below).height - 0.5).abs() < 0.0001);
+    assert!((rect(0).height - 1.).abs() < 0.0001, "a column of one group keeps the full height");
+    // A single group has nothing to even out.
+    let mut one = Layout::default();
+    one.even_sizes();
+    assert_eq!(one, Layout::default());
+}

@@ -251,7 +251,7 @@ pub(super) fn unlink_marker_for_test(path: &Path) -> bool {
     true
 }
 
-#[cfg(all(test, unix))]
-pub(super) fn process_alive_for_test(pid: u32) -> bool {
+#[cfg(test)]
+pub(crate) fn process_alive_for_test(pid: u32) -> bool {
     process_alive(pid)
 }

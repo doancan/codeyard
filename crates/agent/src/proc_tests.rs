@@ -1,5 +1,13 @@
 use super::*;
 
+fn exec(program: &str, args: &[String], cwd: Option<&str>, stdin: Option<Vec<u8>>) -> io::Result<Output> {
+    exec_with_timeout(program, args, cwd, stdin, EXEC_TIMEOUT)
+}
+
+fn exec_with_timeout(program: &str, args: &[String], cwd: Option<&str>, stdin: Option<Vec<u8>>, timeout: Duration) -> io::Result<Output> {
+    exec_cancellable(program, args, cwd, stdin, timeout, &AtomicBool::new(false))
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "owned process-tree subprocess fixture"]

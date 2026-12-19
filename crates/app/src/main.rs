@@ -34,6 +34,7 @@ mod container_logs;
 mod container_monitor;
 mod continuous_run;
 mod coverage;
+mod coverage_run;
 mod crash;
 mod dap;
 mod debug_model;
@@ -254,6 +255,7 @@ mod settings_docs;
 mod settings_help;
 mod settings_page;
 mod shortcuts_page;
+mod snippet_vars;
 mod snippets;
 #[cfg(test)]
 mod text_scale_tests;
@@ -382,6 +384,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-alt-shift-f", search::StructuralSearch, None),
         KeyBinding::new("up", search::HistoryPrev, Some("SearchPanel")),
         KeyBinding::new("down", search::HistoryNext, Some("SearchPanel")),
+        KeyBinding::new("up", scm::CommitMessageOlder, Some("ScmCommitMessage")),
+        KeyBinding::new("down", scm::CommitMessageNewer, Some("ScmCommitMessage")),
         KeyBinding::new("f4", search::NextResult, None),
         KeyBinding::new("shift-f4", search::PrevResult, None),
         KeyBinding::new("down", search_editor::SelectNextRow, Some("SearchEditorList")),
@@ -526,6 +530,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-d", DuplicateSelection, ed),
         KeyBinding::new("f8", NextProblem, ed),
         KeyBinding::new("shift-f8", PreviousProblem, ed),
+        KeyBinding::new("alt-f8", panels_glue::NextProblemInFiles, None),
+        KeyBinding::new("shift-alt-f8", panels_glue::PreviousProblemInFiles, None),
         KeyBinding::new("secondary-f12", GoToImplementation, ed),
         KeyBinding::new("alt-secondary-]", UnfoldRegion, ed),
         KeyBinding::new("secondary-k secondary-0", FoldAll, ed),
@@ -616,12 +622,15 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-enter", find::SelectAllMatches, Some("FindBar")),
         KeyBinding::new("alt-secondary-enter", find::ReplaceAll, Some("FindBar")),
         KeyBinding::new("ctrl-space", TriggerCompletion, ed),
+        KeyBinding::new("secondary-shift-space", TriggerParameterHints, ed),
         KeyBinding::new("f12", GoToDefinition, ed),
         KeyBinding::new("f2", RenameSymbol, ed),
         KeyBinding::new("shift-f12", FindReferences, ed),
         KeyBinding::new("secondary-shift-o", GoToSymbol, ed),
         KeyBinding::new("secondary-t", GoToWorkspaceSymbol, None),
         KeyBinding::new("secondary-.", CodeActions, ed),
+        KeyBinding::new("shift-alt-o", OrganizeImports, ed),
+        KeyBinding::new("ctrl-shift-r", ShowRefactorActions, ed),
         KeyBinding::new("shift-alt-f", FormatDocument, ed),
         KeyBinding::new("secondary-k secondary-f", FormatSelection, ed),
         KeyBinding::new("secondary-k secondary-k", DeleteAllRight, ed),

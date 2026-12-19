@@ -149,6 +149,7 @@ const COMMON: &[&str] = &[
     "window.startup",
     "window.restoreSession",
     "terminal.fontSize",
+    "terminal.fontFamily",
     "terminal.lineHeight",
     "ui.scale",
 ];

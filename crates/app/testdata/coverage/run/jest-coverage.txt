@@ -1,0 +1,14 @@
+PASS ./a.test.js
+  ✓ adds (2 ms)
+
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |      75 |      100 |      50 |     100 |                   
+ a.js     |      75 |      100 |      50 |     100 |                   
+----------|---------|----------|---------|---------|-------------------
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        0.652 s
+Ran all test suites.

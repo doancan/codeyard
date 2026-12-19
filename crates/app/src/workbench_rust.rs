@@ -5,7 +5,7 @@ use super::*;
 use crate::i18n::t;
 
 #[path = "workbench_rust_explain.rs"]
-mod explain;
+pub(super) mod explain;
 #[path = "workbench_rust_features.rs"]
 mod features;
 #[path = "workbench_rust_hover.rs"]
@@ -14,6 +14,8 @@ mod hover;
 pub(super) mod members;
 #[path = "workbench_rust_nextest.rs"]
 mod nextest;
+#[path = "workbench_rust_profile.rs"]
+mod profile;
 #[path = "workbench_rust_runnables.rs"]
 mod runnables;
 #[path = "workbench_rust_server.rs"]
@@ -27,7 +29,8 @@ mod views;
 pub use explain::RustExplainError;
 pub use hover::RustHoverActions;
 pub(super) use nextest::use_nextest;
-pub use runnables::RustRunRunnable;
+pub(super) use profile::ProfileState;
+pub use runnables::{RustProfileRunnable, RustRunMiri, RustRunRunnable};
 
 /// What a Rust picker is choosing between.
 pub(super) enum Choice {

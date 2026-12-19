@@ -125,6 +125,7 @@ impl Render for EditorView {
                             .key_context(key_context.as_str())
                             .on_action(cx.on(Self::show_context_menu))
                             .on_action(cx.on(Self::trigger_completion))
+                            .on_action(cx.on(Self::trigger_parameter_hints))
                             .on_action(cx.on(Self::completion_next))
                             .on_action(cx.on(Self::completion_prev))
                             .on_action(cx.on(Self::completion_accept))

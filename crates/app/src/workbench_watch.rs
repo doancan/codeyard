@@ -1,7 +1,42 @@
 //! Workbench: file watching, live reload of the settings file, and git polling.
 
 use super::notifications_glue::model::{NoticeAction, Notification, Severity};
+use super::rust_glue::members::MEMBER_BUDGET;
 use super::*;
+
+/// The paths to watch, capped at what the watcher keeps: each `add` fills what is left, in the order of importance.
+struct WatchSet {
+    paths: Vec<String>,
+    seen: std::collections::HashSet<String>,
+    cap: usize,
+}
+
+impl WatchSet {
+    fn new(cap: usize) -> Self {
+        Self { paths: Vec::new(), seen: std::collections::HashSet::new(), cap }
+    }
+
+    /// How many more paths fit.
+    fn room(&self) -> usize {
+        self.cap - self.paths.len()
+    }
+
+    /// The new paths of `next`, in order, until the cap is reached.
+    fn add(&mut self, next: impl IntoIterator<Item = String>) {
+        for path in next {
+            if self.paths.len() == self.cap {
+                return;
+            }
+            if self.seen.insert(path.clone()) {
+                self.paths.push(path);
+            }
+        }
+    }
+
+    fn into_paths(self) -> Vec<String> {
+        self.paths
+    }
+}
 
 impl Workbench {
     /// Listen for the host's change events (called again when the host changes).
@@ -26,35 +61,37 @@ impl Workbench {
     /// Watch set: open files on this host and folders open in the tree. Recomputed
     /// every render and sent only on change, so nothing gets forgotten.
     pub(super) fn sync_watches(&mut self, cx: &App) {
-        let mut paths: Vec<String> = self.tabs.editors.iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()).collect();
+        // The watcher keeps `MAX_PATHS`: what matters most is added first (open files, the Cargo files of each folder), so an overflow never drops them.
+        let mut watch = WatchSet::new(agent::watch::MAX_PATHS);
+        watch.add(self.tabs.editors.iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()));
+        watch.add(self.rust_root_paths());
+        let mut core: Vec<String> = Vec::new();
         if let Some(server) = &self.chrome.web_preview.server {
-            paths.extend(server.watched_paths());
+            core.extend(server.watched_paths());
         }
         for t in self.all_trees() {
-            paths.extend(t.read(cx).expanded_dirs());
+            core.extend(t.read(cx).expanded_dirs());
         }
-        paths.extend(self.roots.extra_roots.iter().cloned());
-        paths.extend(self.roots.extra_roots.iter().flat_map(|r| folder_settings_paths(r)));
-        paths.extend(self.project_settings_paths(cx).into_iter().map(|(p, ..)| p));
-        paths.extend(self.workspace_watch_path());
+        core.extend(self.roots.extra_roots.iter().cloned());
+        core.extend(self.roots.extra_roots.iter().flat_map(|r| folder_settings_paths(r)));
+        core.extend(self.project_settings_paths(cx).into_iter().map(|(p, ..)| p));
+        core.extend(self.workspace_watch_path());
         // Commit, checkout, `git add` from a terminal: index and HEAD change.
         if let Some(g) = &self.vcs.status {
             // In a worktree/submodule `.git` is a file: watch the real directory.
             let dir = g.git_dir.clone().unwrap_or_else(|| g.abs(".git"));
-            paths.push(format!("{dir}/index"));
-            paths.push(format!("{dir}/HEAD"));
+            core.push(format!("{dir}/index"));
+            core.push(format!("{dir}/HEAD"));
         }
-        paths.extend(self.repo_watch_paths());
-        paths.extend(self.coverage_watch_paths().cloned());
-        paths.extend(self.audit_watch_paths().cloned());
-        paths.extend(self.rust_watch_paths());
-        paths.sort();
-        paths.dedup();
+        core.extend(self.repo_watch_paths());
+        core.extend(self.coverage_watch_paths().cloned());
+        core.extend(self.audit_watch_paths().cloned());
+        watch.add(core);
+        watch.add(self.rust_member_paths(MEMBER_BUDGET.min(watch.room())));
         // Extensions' file watches get what the watcher's cap leaves, so Codeyard's own paths are never dropped.
-        let budget = agent::watch::MAX_PATHS.saturating_sub(paths.len());
-        paths.extend(self.ext_watched_paths(budget));
+        watch.add(self.ext_watched_paths(watch.room()));
+        let mut paths = watch.into_paths();
         paths.sort();
-        paths.dedup();
         if paths != self.watched {
             self.remote.host.watch(paths.clone());
             self.watched = paths;

@@ -21,14 +21,19 @@ const RUST: &str = "rust";
 /// A checkout or `cargo add` touches several manifests one after the other: the workspace is read once they have settled.
 const MANIFEST_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// At most this many member manifests of one workspace are watched for changes (the watcher's budget is shared).
-const MAX_WATCHED_MANIFESTS: usize = 200;
+/// At most this many member manifests, over all folders, are watched for changes. The watcher holds `MAX_PATHS` paths in
+/// all (open files, expanded folders, git, settings, extensions): manifests are a small share of it.
+pub(in super::super) const MEMBER_BUDGET: usize = 512;
+
+/// The folders whose packages were read, one entry per read, for the test that checks a burst of changes is read once.
+#[cfg(test)]
+pub(super) static READ_ROOTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// The workspace's packages, or `None` when Cargo failed or did not answer in time (the server then keeps its own features).
 fn read_members(host: Arc<dyn Host>, root: &str) -> Option<Members> {
     let root = root.to_string();
-    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
-        crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host.as_ref(), &root)?)
+    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
+        crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host.as_ref(), &root, cancel)?)
     })?
     .ok()
     .map(Into::into)
@@ -88,6 +93,8 @@ impl Workbench {
 
     /// Read the packages of `root` again (in the background) and remember them.
     fn refresh_rust_members(&mut self, root: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        READ_ROOTS.lock().unwrap().push(root.clone());
         let host = self.remote.host.clone();
         let asked = root.clone();
         let read = cx.background_executor().spawn(async move { read_members(host, &asked) });
@@ -159,15 +166,29 @@ impl Workbench {
         self.lsp.rust.members_refresh.insert(root, waiting);
     }
 
-    /// The manifests and lock files whose change makes the packages known out of date.
-    pub(in super::super) fn rust_watch_paths(&self) -> Vec<String> {
-        let host = self.remote.host.as_ref();
-        let mut paths = Vec::new();
-        for (root, members) in &self.lsp.rust.members {
-            paths.push(ui::join(root, "Cargo.toml"));
-            paths.push(ui::join(root, "Cargo.lock"));
-            paths.extend(members.iter().take(MAX_WATCHED_MANIFESTS).map(|member| super::cargo::audit::host_path(host, &member.manifest)));
-        }
-        paths
+    /// The `Cargo.toml` and `Cargo.lock` of each folder whose packages are known: their change makes the packages out of date.
+    pub(in super::super) fn rust_root_paths(&self) -> Vec<String> {
+        self.rust_roots_in_order().into_iter().flat_map(|root| [ui::join(root, "Cargo.toml"), ui::join(root, "Cargo.lock")]).collect()
     }
+
+    /// The member manifests worth watching, at most `budget` of them, shared fairly between the folders. A member left out is
+    /// not watched: its change is noticed when it is saved in the editor (`rust_manifest_saved`).
+    pub(in super::super) fn rust_member_paths(&self, budget: usize) -> Vec<String> {
+        let host = self.remote.host.as_ref();
+        let lists: Vec<&[PackageFeatures]> = self.rust_roots_in_order().into_iter().map(|root| &*self.lsp.rust.members[root]).collect();
+        share_budget(&lists, budget).into_iter().map(|member| super::cargo::audit::host_path(host, &member.manifest)).collect()
+    }
+
+    /// The folders whose packages are known, in a stable order (the budget is shared the same way every time).
+    fn rust_roots_in_order(&self) -> Vec<&String> {
+        let mut roots: Vec<&String> = self.lsp.rust.members.keys().collect();
+        roots.sort();
+        roots
+    }
+}
+
+/// At most `budget` items from `lists`, taken round-robin so that no list starves the others.
+pub(in super::super) fn share_budget<'a, T>(lists: &[&'a [T]], budget: usize) -> Vec<&'a T> {
+    let longest = lists.iter().map(|list| list.len()).max().unwrap_or(0);
+    (0..longest).flat_map(|index| lists.iter().filter_map(move |list| list.get(index))).take(budget).collect()
 }

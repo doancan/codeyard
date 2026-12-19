@@ -1,0 +1,9 @@
+=== RUN   TestAdd
+--- PASS: TestAdd (0.00s)
+=== RUN   TestFails
+    b_test.go:5: boom
+--- FAIL: TestFails (0.00s)
+FAIL
+coverage: 50.0% of statements
+FAIL	fx	0.222s
+FAIL

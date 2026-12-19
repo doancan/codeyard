@@ -6,6 +6,7 @@
 
 pub mod askpass;
 mod clock;
+mod exec_cancel;
 pub use clock::use_skipping_clock;
 pub mod forward;
 mod handshake;
@@ -323,6 +324,15 @@ pub trait Host: Send + Sync + 'static {
             Response::Exited { code, stdout, stderr } => Ok(ExecOutput { code, stdout, stderr }),
             other => Err(unexpected(other)),
         }
+    }
+
+    /// `exec` that stops when `cancel` is set (the caller gave up waiting): the command and what it started are stopped, and the
+    /// call returns `Cancelled` at once. This default cannot stop a running command, so it runs it to its end like `exec`.
+    fn exec_cancellable(&self, program: &str, args: &[&str], cwd: Option<&str>, stdin: Option<Vec<u8>>, cancel: &AtomicBool) -> Result<ExecOutput> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(HostError::Op(proto::Error::Cancelled));
+        }
+        self.exec(program, args, cwd, stdin)
     }
 
     fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
@@ -1249,6 +1259,14 @@ impl Host for RemoteHost {
         self.request_reply(req, Waiter::Once(tx), rx)
     }
 
+    fn exec_cancellable(&self, program: &str, args: &[&str], cwd: Option<&str>, stdin: Option<Vec<u8>>, cancel: &AtomicBool) -> Result<ExecOutput> {
+        let req = Request::Exec { program: program.into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: cwd.map(str::to_string), stdin };
+        match self.exec_call(req, cancel)? {
+            Response::Exited { code, stdout, stderr } => Ok(ExecOutput { code, stdout, stderr }),
+            other => Err(unexpected(other)),
+        }
+    }
+
     fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<()> {
         match self.copy_call(Request::Copy { from: from.into(), to: to.into() }, Some(cancel))? {
             Response::Done => Ok(()),
@@ -1398,5 +1416,7 @@ impl Drop for RemoteHost {
 
 #[cfg(test)]
 mod copy_tests;
+#[cfg(test)]
+mod exec_cancel_tests;
 #[cfg(test)]
 mod tests;

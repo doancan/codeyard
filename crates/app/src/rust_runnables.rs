@@ -54,6 +54,8 @@ pub struct Item {
     pub line: u32,
     /// The command line *Run* types into the terminal.
     pub command: String,
+    /// The same run under Miri (`cargo miri …`), for tests and programs.
+    pub miri: Option<String>,
     pub debug: Option<DebugPlan>,
 }
 
@@ -139,6 +141,11 @@ pub fn command_line(runnable: &Runnable, options: &Options) -> Option<String> {
     Some(words.join(" "))
 }
 
+/// The Miri command of a runnable: its plain `cargo` command (nextest is not Miri's runner) as `cargo miri …`.
+fn miri_line(runnable: &Runnable, options: &Options) -> Option<String> {
+    super::miri::command(&command_line(runnable, &Options { nextest: false, ..options.clone() })?)
+}
+
 /// How to debug a runnable: `cargo run` becomes a build of the same target, `cargo test` a build of its test executable.
 pub fn debug_plan(runnable: &Runnable, options: &Options) -> Option<DebugPlan> {
     let RunnableCommand::Cargo { cargo_args, extra_args, executable_args, workspace_root, cwd } = &runnable.command else { return None };
@@ -169,7 +176,14 @@ pub fn items(runnables: &[Runnable], options: &Options) -> Vec<Item> {
         .iter()
         .filter_map(|r| {
             let line = r.line()?;
-            Some(Item { label: r.label.clone(), kind: r.kind(), line, command: command_line(r, options)?, debug: debug_plan(r, options) })
+            Some(Item {
+                label: r.label.clone(),
+                kind: r.kind(),
+                line,
+                command: command_line(r, options)?,
+                miri: miri_line(r, options),
+                debug: debug_plan(r, options),
+            })
         })
         .collect()
 }
@@ -204,8 +218,9 @@ pub fn fallback_items(rel: &str, text: &str, context: Option<&CrateContext>, opt
                 }
             });
             let command = with_target_in_line(&case.run.command, options);
+            let miri = super::miri::command(&command);
             let command = if options.nextest { super::nextest::convert(&command, options.windows, false).unwrap_or(command) } else { command };
-            Item { label: format!("test {}", case.run.id), kind: RunnableKind::Test, line: case.line as u32, command, debug }
+            Item { label: format!("test {}", case.run.id), kind: RunnableKind::Test, line: case.line as u32, command, miri, debug }
         })
         .collect();
     if let Some(line) = main_line(text) {
@@ -226,6 +241,7 @@ pub fn fallback_items(rel: &str, text: &str, context: Option<&CrateContext>, opt
                 label,
                 kind: RunnableKind::Run,
                 line,
+                miri: super::miri::command(&command),
                 command,
                 debug: Some(DebugPlan { build_args: with_target(&build_args, &[], options), program_args: Vec::new(), test: false, cwd: package_dir(context) }),
             });

@@ -19,7 +19,7 @@ use gpui::{
 };
 use host::{Host, PtyEvent};
 
-use crate::ui::{MONO_FONT, Palette, c, palette};
+use crate::ui::{Palette, c, palette};
 
 use colors::{mix, resolve};
 
@@ -1425,7 +1425,7 @@ impl Render for TerminalView {
             .relative()
             .size_full()
             .bg(c(p.bg))
-            .font_family(MONO_FONT)
+            .font_family(cx.global::<crate::settings::Settings>().terminal_font())
             .text_size(px(self.metrics.0))
             .line_height(px(self.metrics.1))
             .text_color(c(p.text))
