@@ -21,6 +21,10 @@ const NOTES_MAX_H: f32 = 260.;
 /// The release notes in the dialog's own window: the box stops here and scrolls.
 pub(super) const NOTES_BOX_MAX: f32 = 200.;
 pub(super) const NOTES_PAD: f32 = 10.;
+/// How tall the fade is over an edge of the notes that cuts more text.
+const NOTES_FADE_H: f32 = 20.;
+/// Sub-pixel scroll offsets: a box scrolled to within this of an end is at that end.
+const SCROLL_SLACK: f32 = 0.5;
 /// Space around the content of the dialog's own window, and between its rows.
 pub(super) const WINDOW_INSET: f32 = 20.;
 pub(super) const WINDOW_GAP: f32 = 16.;
@@ -225,6 +229,7 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
         Body::Notes { note, .. } => {
             let keys = send.clone();
             let notes_focus = wb.update.notes_focus.clone();
+            let (fill, radius) = if native { (p.surface, 6.) } else { (p.bg, theme::radius::MD) };
             div()
                 .min_h_0()
                 .flex()
@@ -245,35 +250,45 @@ fn update_body(wb: &Workbench, model: &DialogModel, p: &Palette, send: &Dispatch
                     )
                 })
                 .child(
-                    // Focusable so that the keyboard can read what the mouse wheel can: Tab reaches it before the buttons.
+                    // The fades sit beside the box, not in it, or they would scroll away with the text.
                     div()
-                        .id("update-notes")
-                        .track_focus(&wb.update.notes_focus)
-                        .track_scroll(&wb.update.notes_scroll)
-                        .border_1()
-                        .border_color(if native { gpui::transparent_black() } else { c(ui::input_border(p)).into() })
-                        .when(ring, |d| d.focus(|s| s.border_color(c(p.focus_ring))))
-                        .on_key_down(move |event: &gpui::KeyDownEvent, window, app| {
-                            if keys(UpdateCmd::NotesKey(event.keystroke.key.clone()), window, app) {
-                                app.stop_propagation();
-                            }
-                        })
-                        .on_mouse_down(MouseButton::Left, move |_, window, _| window.focus(&notes_focus))
+                        .relative()
                         .min_h_0()
-                        .max_h(px(if native { NOTES_BOX_MAX } else { NOTES_MAX_H }))
-                        .overflow_y_scroll()
-                        .p(px(if native { NOTES_PAD } else { theme::SPACE[6] }))
-                        .rounded(px(if native { 6. } else { theme::radius::MD }))
-                        .bg(c(if native { p.surface } else { p.bg }))
                         .flex()
                         .flex_col()
-                        .gap(px(if native { 0. } else { theme::SPACE[3] }))
-                        .text_size(px(text::SM.0))
-                        .children(if native {
-                            crate::markdown::compact_document_view(&wb.update.notes, "update-notes", p)
-                        } else {
-                            crate::markdown::document_view(&wb.update.notes, "update-notes", p)
-                        }),
+                        .child(
+                            // Focusable so that the keyboard can read what the mouse wheel can: Tab reaches it before the buttons.
+                            div()
+                                .id("update-notes")
+                                .debug_selector(|| "update-notes".into())
+                                .track_focus(&wb.update.notes_focus)
+                                .track_scroll(&wb.update.notes_scroll)
+                                .border_1()
+                                .border_color(if native { gpui::transparent_black() } else { c(ui::input_border(p)).into() })
+                                .when(ring, |d| d.focus(|s| s.border_color(c(p.focus_ring))))
+                                .on_key_down(move |event: &gpui::KeyDownEvent, window, app| {
+                                    if keys(UpdateCmd::NotesKey(event.keystroke.key.clone()), window, app) {
+                                        app.stop_propagation();
+                                    }
+                                })
+                                .on_mouse_down(MouseButton::Left, move |_, window, _| window.focus(&notes_focus))
+                                .min_h_0()
+                                .max_h(px(if native { NOTES_BOX_MAX } else { NOTES_MAX_H }))
+                                .overflow_y_scroll()
+                                .p(px(if native { NOTES_PAD } else { theme::SPACE[6] }))
+                                .rounded(px(radius))
+                                .bg(c(fill))
+                                .flex()
+                                .flex_col()
+                                .gap(px(if native { 0. } else { theme::SPACE[3] }))
+                                .text_size(px(text::SM.0))
+                                .children(if native {
+                                    crate::markdown::compact_document_view(&wb.update.notes, "update-notes", p)
+                                } else {
+                                    crate::markdown::document_view(&wb.update.notes, "update-notes", p)
+                                }),
+                        )
+                        .children(notes_fades(&wb.update.notes_scroll, fill, radius)),
                 )
                 .into_any_element()
         }
@@ -493,6 +508,62 @@ fn update_button(ix: usize, b: &DialogButton, handle: Option<&FocusHandle>, p: &
 
 /// A bar that fills as `fraction` grows; without a fraction a short piece slides back and forth (with reduced motion
 /// it stands still in the middle).
+/// Which edges of a scrolled box cut text off: `(above, below)`, from its `offset` (0 at the top, `-max` at the end) and
+/// `max`, how far it can scroll (0 when everything fits).
+fn notes_cut(offset: f32, max: f32) -> (bool, bool) {
+    (offset < -SCROLL_SLACK, max > SCROLL_SLACK && offset > -max + SCROLL_SLACK)
+}
+
+/// The edges of the notes box that cut text off fade into the box's `fill`, so it shows there is more to scroll to. The
+/// scroll handle knows the box's size only once it is laid out: the probe draws the window again when this frame's layout
+/// says otherwise (the workbench's, or the update dialog's own window).
+fn notes_fades(scroll: &gpui::ScrollHandle, fill: u32, radius: f32) -> Vec<AnyElement> {
+    let measured = |s: &gpui::ScrollHandle| notes_cut(s.offset().y / px(1.), s.max_offset().height / px(1.));
+    let (above, below) = measured(scroll);
+    let fade = |selector: &'static str| {
+        // Inside the box's 1 px border, rounded as its corners are.
+        div().debug_selector(move || selector.into()).absolute().left(px(1.)).right(px(1.)).h(px(NOTES_FADE_H))
+    };
+    let mut out = Vec::with_capacity(3);
+    if above {
+        out.push(
+            fade("update-notes-fade-top")
+                .top(px(1.))
+                .rounded_t(px(radius - 1.))
+                .bg(gpui::linear_gradient(0., gpui::linear_color_stop(ui::ca(fill, 0.), 0.), gpui::linear_color_stop(c(fill), 1.)))
+                .into_any_element(),
+        );
+    }
+    if below {
+        out.push(
+            fade("update-notes-fade-bottom")
+                .bottom(px(1.))
+                .rounded_b(px(radius - 1.))
+                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(ui::ca(fill, 0.), 0.), gpui::linear_color_stop(c(fill), 1.)))
+                .into_any_element(),
+        );
+    }
+    let scroll = scroll.clone();
+    out.push(
+        gpui::canvas(
+            move |_, window, cx| {
+                if measured(&scroll) != (above, below) {
+                    // After layout, while the window is drawing: the next frame draws what this one measured.
+                    let handle = window.window_handle();
+                    cx.defer(move |cx| {
+                        handle.update(cx, |_, window, _| window.refresh()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+        .into_any_element(),
+    );
+    out
+}
+
 fn progress_bar(fraction: Option<f32>, p: &Palette, native: bool) -> impl IntoElement + use<> {
     let (height, track) = if native { (NATIVE_BAR_H, ui::mix(p.bg, p.text, 0.16)) } else { (BAR_H, ui::mix(p.surface_raised, p.text_muted, 0.25)) };
     let track = div().relative().h(px(height)).w_full().rounded_full().overflow_hidden().bg(c(track));
