@@ -328,7 +328,8 @@ show a highlighted drop zone, and the view opens in the side bar you drop it on.
 Output) docks below the editor or beside it: "View: Move Panel Left", "View: Move Panel Right" and "View: Move Panel
 to Bottom" (or the button in the panel's header); a panel docked beside the editor is resized from its edge towards the
 editor, and the dock is kept for the next start. Screen readers read which view each side bar shows and where the panel
-is in the window's description. Drag an editor tab out of the window and release it outside: over another Codeyard
+is in the window's description. In a narrow window the side bars give up width (down to their minimum) so that the
+editor keeps a usable width; they return to the width you dragged them to when the window grows. Drag an editor tab out of the window and release it outside: over another Codeyard
 window, the file opens there and its tab here closes (a file with unsaved changes, or one on another machine than that
 window's folder, stays where it is and the status bar says why); anywhere else, the tab becomes a window of its own at
 that place, showing the same document (as "View: Move Editor into New Window" does).

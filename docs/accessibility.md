@@ -406,6 +406,11 @@ group only toggles it from the state that was read, and committing checks the re
   blinking, spinners stand still, the update dialog's
   indeterminate bar stops sliding.
 - Every command is reachable from the palette and the keyboard.
+- Tab and Shift+Tab move the keyboard to the next or previous control in the order they are drawn (side bar section
+  headers and buttons, lists, the status bar) wherever the focused part has no use for Tab itself: the editor indents,
+  the terminal sends it to the shell, fields complete, and pickers, menus and dialogs keep it. A control the keyboard
+  reached draws a 2 px ring (a button with a 2 px gap around it, a row or section header on its own edge); after a
+  click no ring shows, also on a control the keyboard had reached before.
 
 ## How it hooks in
 
