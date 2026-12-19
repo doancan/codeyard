@@ -5099,3 +5099,7 @@ There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and V
 Vitest needs a coverage provider. Install it with `npm install -D @vitest/coverage-v8`.	Vitest bir kapsama sağlayıcısı gerektirir. `npm install -D @vitest/coverage-v8` ile kurun.
 cargo-llvm-cov needs the llvm-tools component. Install it with `rustup component add llvm-tools-preview`.	cargo-llvm-cov, llvm-tools bileşenini gerektirir. `rustup component add llvm-tools-preview` ile kurun.
 {0} is not installed on {1}. Install it with `{2}`.	{0}, {1} üzerinde kurulu değil. `{2}` ile kurun.
+Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.	Miri yavaştır ve yabancı kodu çağıramaz. İlk çalıştırmada standart kütüphanenin kendi kopyasını da derler.
+Nothing to run under Miri at the cursor: put it inside a test or main.	İmlecin olduğu yerde Miri ile çalıştırılacak bir şey yok: imleci bir testin ya da main'in içine koyun.
+Run {} under Miri	{} öğesini Miri altında çalıştır
+Rust: Run with Miri at Cursor	Rust: İmleçteki Öğeyi Miri ile Çalıştır

@@ -2272,6 +2272,15 @@ tests the Testing view finds. Documentation tests can be run but not debugged. O
 is double-quoted, and one with characters the two read differently (`"`, `%`, `&`, `$`…) is not run from the gutter. A
 debugged test runs in its package's folder, as `cargo test` runs it.
 
+**Run under Miri.** Tests and programs (not benchmarks or documentation tests) also have a *Run … under Miri* row, and *Rust:
+Run with Miri at Cursor* offers only those. Miri interprets the code and reports undefined behaviour; the report is a compiler-style
+error, so its place lands in Problems. It runs `cargo +nightly miri test …` or `cargo +nightly miri run …` (plain `cargo miri …`
+when the folder's `rust-toolchain.toml` already pins a nightly) in the task terminal, with `rust.target` kept (Miri then
+interprets the code for that target). It is slow, cannot call foreign code, and its first run builds its own copy of the standard
+library. Like Debug it asks for trust in the folder first. Miri needs rustup and a nightly toolchain with the `miri` component; when
+`cargo miri` is not there Codeyard shows `rustup +nightly component add miri` and does not run it, since the toolchain, the
+component and the standard library sources all download. Over SSH it runs on the remote machine.
+
 **Is rust-analyzer well?** The status bar shows the server's own opinion: a check mark when it is ready, a spinner while it
 loads the workspace or runs `cargo check` / Clippy (the target being compiled is in the tooltip), a warning or an error
 sign when it reports a problem (a proc macro that did not load, a workspace that failed). Click it for a page with the

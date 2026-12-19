@@ -1881,6 +1881,7 @@ Minimize
 Minimize window	
 Minimum root disk (GiB)	
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	
+Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.	
 Missing value for Cargo option {}	
 Modified	
 Modules	
@@ -2184,6 +2185,7 @@ Nothing to rename here
 Nothing to replace: the files no longer contain matches.	
 Nothing to run at the cursor: put it inside a test or main.	
 Nothing to run on this line.	
+Nothing to run under Miri at the cursor: put it inside a test or main.	
 Nothing to run: select some text or put the cursor on a line.	
 Nothing to show for the item at the cursor	
 Nothing to stage in these lines	
@@ -2891,6 +2893,7 @@ Run what cargo suggests
 Run what npm suggests	
 Run with Codeyard Runtime…	
 Run {}	
+Run {} under Miri	
 Run {} with any arguments	
 Running	
 Running Process	
@@ -2923,6 +2926,7 @@ Rust: Reload Workspace
 Rust: Restart rust-analyzer	
 Rust: Run Flycheck	
 Rust: Run Runnable at Cursor	
+Rust: Run with Miri at Cursor	
 Rust: Select Features…	
 Rust: Select Target…	
 Rust: Show rust-analyzer Status	
