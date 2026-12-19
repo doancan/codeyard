@@ -89,10 +89,13 @@ fn csv_fields(line: &str) -> Vec<String> {
     fields
 }
 
-/// The list to pick from: the app's own process (`own_pid`) is left out, newest pid first, at most `MAX_PROCESSES`.
-pub fn listed(mut processes: Vec<Process>, own_pid: Option<u32>) -> Vec<Process> {
+/// The list to pick from: the app's own process (`own_pid`) is left out, then the programs started from `workspace_target` (the
+/// workspace's build folder: what the user most likely means to attach to), each group newest pid first, at most `MAX_PROCESSES`.
+pub fn listed(mut processes: Vec<Process>, own_pid: Option<u32>, workspace_target: Option<&str>) -> Vec<Process> {
     processes.retain(|process| Some(process.pid) != own_pid);
-    processes.sort_unstable_by_key(|process| std::cmp::Reverse(process.pid));
+    let folder = workspace_target.map(|target| format!("{}/", target.trim_end_matches('/')));
+    let built_here = |process: &Process| folder.as_ref().is_some_and(|folder| process.command.starts_with(folder.as_str()));
+    processes.sort_by_cached_key(|process| (!built_here(process), std::cmp::Reverse(process.pid)));
     processes.truncate(MAX_PROCESSES);
     processes
 }
@@ -263,11 +266,29 @@ mod tests {
 
     #[test]
     fn the_list_drops_the_apps_own_process_puts_the_newest_first_and_is_capped() {
-        let list = listed(vec![process(5), process(900), process(70)], Some(70));
+        let list = listed(vec![process(5), process(900), process(70)], Some(70), None);
         assert_eq!(list.iter().map(|p| p.pid).collect::<Vec<_>>(), [900, 5]);
-        let many = listed((1..=6000).map(process).collect(), None);
+        let many = listed((1..=6000).map(process).collect(), None, None);
         assert_eq!(many.len(), MAX_PROCESSES);
         assert_eq!((many[0].pid, many[MAX_PROCESSES - 1].pid), (6000, 6000 - MAX_PROCESSES as u32 + 1));
+    }
+
+    #[test]
+    fn programs_built_in_the_workspace_come_first() {
+        let at = |pid: u32, command: &str| Process { pid, user: "u".into(), name: "x".into(), command: command.into() };
+        let list = vec![
+            at(900, "/usr/sbin/cron"),
+            at(40, "/work/app/target/debug/app --serve"),
+            at(7, "/work/app/target/debug/deps/app-1f3a"),
+            at(950, "/work/app/targets/other"),
+            at(60, "/work/app/target"),
+        ];
+        let pids = |list: Vec<Process>| list.iter().map(|p| p.pid).collect::<Vec<_>>();
+        // Inside the build folder first (newest first), the others after, also newest first; a folder with a longer name or the
+        // folder itself is not a program built there.
+        assert_eq!(pids(listed(list.clone(), None, Some("/work/app/target"))), [40, 7, 950, 900, 60]);
+        assert_eq!(pids(listed(list.clone(), None, Some("/work/app/target/"))), [40, 7, 950, 900, 60]);
+        assert_eq!(pids(listed(list, None, None)), [950, 900, 60, 40, 7]);
     }
 
     #[test]
