@@ -284,3 +284,28 @@ fn a_debug_plan_describes_the_build_and_the_program() {
     let main = items(&fixture("runnables-main.json"), &Options::default());
     assert_eq!(main[0].debug.as_ref().unwrap().describe(false), "cargo build --package demo --bin demo");
 }
+
+#[test]
+fn tests_and_programs_have_a_miri_command_even_when_the_tests_run_through_nextest() {
+    let nextest = Options { nextest: true, ..Options::default() };
+    let tests = items(&fixture("runnables-lib.json"), &nextest);
+    assert!(tests[1].command.starts_with("cargo nextest run "), "{}", tests[1].command);
+    assert_eq!(tests[1].miri.as_deref(), Some("cargo miri test --package demo --lib -- tests::adds_up --exact --nocapture --include-ignored"));
+    let main = items(&fixture("runnables-main.json"), &Options::default());
+    assert_eq!(main[0].miri.as_deref(), Some("cargo miri run --package demo --bin demo"));
+    // The target the project builds for is interpreted too.
+    let cross = Options { target: Some("x86_64-unknown-linux-gnu".into()), ..Options::default() };
+    assert_eq!(
+        items(&fixture("runnables-main.json"), &cross)[0].miri.as_deref(),
+        Some("cargo miri run --package demo --bin demo --target x86_64-unknown-linux-gnu")
+    );
+}
+
+#[test]
+fn the_files_own_tests_and_main_have_a_miri_command_when_no_server_listed_them() {
+    let text = "fn main() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {}\n}\n";
+    let found = fallback_items("src/main.rs", text, None, &Options { nextest: true, ..Options::default() });
+    let miri: Vec<Option<&str>> = found.iter().map(|i| i.miri.as_deref()).collect();
+    assert_eq!(miri.len(), 2);
+    assert!(miri.iter().all(|m| m.is_some_and(|m| m.starts_with("cargo miri "))), "{miri:?}");
+}

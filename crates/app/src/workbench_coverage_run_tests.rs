@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use host::{Host, ProcEvent};
 
+use super::super::tool_probe_glue::PROBED;
 use super::*;
 use crate::qa_integration_tests::{qa_dir, wait_secs};
 

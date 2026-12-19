@@ -59,7 +59,17 @@ fn runnables_from_rust_analyzer_run_from_the_palette_and_the_gutter(cx: &mut Tes
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
     let labels = f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap();
-    assert_eq!(labels, ["Run test tests::adds_up", "Debug test tests::adds_up", "Run test-mod tests", "Debug test-mod tests"]);
+    assert_eq!(
+        labels,
+        [
+            "Run test tests::adds_up",
+            "Debug test tests::adds_up",
+            "Run test tests::adds_up under Miri",
+            "Run test-mod tests",
+            "Debug test-mod tests",
+            "Run test-mod tests under Miri"
+        ]
+    );
     let details = f.wb.read_with(f.cx, |wb, cx| wb.overlay_details(cx)).unwrap();
     assert!(
         details[0].starts_with("cargo test --package demo") && details[1].starts_with("cargo test --package demo --lib --no-run \u{2192} tests::adds_up"),
@@ -75,7 +85,7 @@ fn runnables_from_rust_analyzer_run_from_the_palette_and_the_gutter(cx: &mut Tes
     ed.update(f.cx, |e, cx| e.press_run_mark(10, cx));
     let wb = f.wb.clone();
     wait_ticking(f.cx, "the mark's list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
-    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Run test-mod tests", "Debug test-mod tests"]);
+    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Run test-mod tests", "Debug test-mod tests", "Run test-mod tests under Miri"]);
     f.cx.simulate_keystrokes("escape");
 
     // Outside every item there is nothing to run.
@@ -218,4 +228,68 @@ fn an_empty_answer_while_loading_keeps_the_marks_and_ready_asks_again(cx: &mut T
     wait_ticking(f.cx, "the empty answer", |_| !fake.received("experimental/runnables").is_empty());
     assert!(ed.read_with(f.cx, |e, _| e.runnables().is_none()));
     assert_eq!(ed.read_with(f.cx, |e, _| e.run_mark_lines()), [14, 19, 25], "the text stands in");
+}
+
+/// What Codeyard knows about Miri in the open folder, so a test decides whether it is installed without starting Cargo.
+fn miri_installed(f: &mut Fixture, tool: crate::rust_toolchain::tools::Tool, found: bool) {
+    let root = f.wb.read_with(f.cx, |wb, cx| wb.root(cx)).unwrap();
+    f.wb.update(f.cx, |wb, _| wb.lsp.rust.tools.remember(tool, &root, found, std::time::Instant::now()));
+}
+
+/// Opens the runnables of the cursor's test under Miri (the list has the test and its module) and takes the first row.
+fn run_first_miri_row(f: &mut Fixture) {
+    let ed = editor(f);
+    ed.update(f.cx, |e, cx| {
+        e.set_cursor_line_col_for_test(14, 8, cx);
+        e.schedule_lsp_extras(0, cx);
+    });
+    wait_ticking(f.cx, "the marks", |cx| ed.read_with(cx, |e, _| e.run_mark_lines()) == [10, 14, 19, 25]);
+    f.wb.update_in(f.cx, |wb, window, cx| wb.rust_run_miri(&super::RustRunMiri, window, cx));
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the list", |cx| wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).is_some());
+    assert_eq!(f.wb.read_with(f.cx, |wb, cx| wb.overlay_labels(cx)).unwrap(), ["Run test tests::adds_up under Miri", "Run test-mod tests under Miri"]);
+    f.cx.simulate_keystrokes("enter");
+    f.cx.run_until_parked();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_test_runs_under_miri_on_the_nightly_toolchain_when_miri_is_installed(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = runnables_fixture(cx, "miri-installed", json!({})) else { return };
+    miri_installed(&mut f, crate::rust_toolchain::tools::Tool::Miri, true);
+    run_first_miri_row(&mut f);
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the task", |cx| wb.read_with(cx, |wb, _| wb.last_task_for_test()).is_some());
+    let (label, command) = f.wb.read_with(f.cx, |wb, _| wb.last_task_for_test()).unwrap();
+    assert_eq!(label, "test tests::adds_up");
+    assert_eq!(command, "cargo +nightly miri test --package demo --lib -- tests::adds_up --exact --nocapture --include-ignored");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_folder_that_pins_a_nightly_runs_plain_cargo_miri(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = runnables_fixture(cx, "miri-pinned", json!({})) else { return };
+    std::fs::write(f.root.join("rust-toolchain.toml"), "[toolchain]\nchannel = \"nightly-2026-12-01\"\n").unwrap();
+    miri_installed(&mut f, crate::rust_toolchain::tools::Tool::MiriPinned, true);
+    run_first_miri_row(&mut f);
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the task", |cx| wb.read_with(cx, |wb, _| wb.last_task_for_test()).is_some());
+    let (_, command) = f.wb.read_with(f.cx, |wb, _| wb.last_task_for_test()).unwrap();
+    assert!(command.starts_with("cargo miri test --package demo"), "{command}");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_missing_miri_runs_nothing_and_shows_how_to_install_it(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(mut f) = runnables_fixture(cx, "miri-missing", json!({})) else { return };
+    miri_installed(&mut f, crate::rust_toolchain::tools::Tool::Miri, false);
+    run_first_miri_row(&mut f);
+    let wb = f.wb.clone();
+    wait_ticking(f.cx, "the notice", |cx| wb.read_with(cx, |wb, _| wb.notice_text()).is_some_and(|t| t.contains("Miri is not installed")));
+    let text = f.wb.read_with(f.cx, |wb, _| wb.notice_text()).unwrap();
+    assert!(text.contains("`rustup +nightly component add miri`"), "{text}");
+    assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.last_task_for_test()), None);
 }

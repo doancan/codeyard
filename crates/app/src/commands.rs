@@ -292,6 +292,7 @@ registry! {
     "cargo.updateAllLatest" => wb::rust_glue::cargo::UpdateAllLatest,
     "cargo.checkDependencyUpdates" => wb::rust_glue::cargo::CheckDependencyUpdates,
     "rust.runRunnable" => wb::rust_glue::RustRunRunnable,
+    "rust.runWithMiri" => wb::rust_glue::RustRunMiri,
     "rust.hoverActions" => wb::rust_glue::RustHoverActions,
     "rust.selectTarget" => wb::rust_glue::RustSelectTarget,
     "rust.selectFeatures" => wb::rust_glue::RustSelectFeatures,

@@ -6,6 +6,10 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
     LlvmCov,
+    /// Miri on `+nightly` (the folder pins no toolchain).
+    Miri,
+    /// Miri on the nightly the folder pins.
+    MiriPinned,
 }
 
 impl Tool {
@@ -13,12 +17,15 @@ impl Tool {
     pub fn probe(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Tool::LlvmCov => ("cargo", &["llvm-cov", "--version"]),
+            Tool::Miri => ("cargo", &["+nightly", "miri", "--version"]),
+            Tool::MiriPinned => ("cargo", &["miri", "--version"]),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Tool::LlvmCov => "cargo-llvm-cov",
+            Tool::Miri | Tool::MiriPinned => "Miri",
         }
     }
 
@@ -26,6 +33,8 @@ impl Tool {
     pub fn install(self) -> &'static str {
         match self {
             Tool::LlvmCov => "cargo install cargo-llvm-cov",
+            Tool::Miri => "rustup +nightly component add miri",
+            Tool::MiriPinned => "rustup component add miri",
         }
     }
 }

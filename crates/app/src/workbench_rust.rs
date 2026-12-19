@@ -27,7 +27,7 @@ mod views;
 pub use explain::RustExplainError;
 pub use hover::RustHoverActions;
 pub(super) use nextest::use_nextest;
-pub use runnables::RustRunRunnable;
+pub use runnables::{RustRunMiri, RustRunRunnable};
 
 /// What a Rust picker is choosing between.
 pub(super) enum Choice {

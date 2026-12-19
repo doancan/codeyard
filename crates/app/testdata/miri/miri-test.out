@@ -1,0 +1,16 @@
+   Compiling mi v0.1.0 (/work/mi)
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.34s
+     Running unittests src/lib.rs (/work/mi/target/miri/aarch64-apple-darwin/debug/build/mi/fe3d93a4534085e9/out/mi-fe3d93a4534085e9)
+
+running 1 test
+test tests::adds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.16s
+
+     Running unittests src/main.rs (/work/mi/target/miri/aarch64-apple-darwin/debug/build/mi/9aa50072f1ff6d08/out/mi-9aa50072f1ff6d08)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+exit=0

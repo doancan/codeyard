@@ -56,6 +56,38 @@ fn nextest_is_not_looked_for_in_a_folder_that_is_not_trusted(cx: &mut TestAppCon
     assert!(!probed("rust-untrusted-project"), "the gutter and the palette do not look for nextest either");
 }
 
+/// *Rust: Run with Miri at Cursor* asks for trust before it looks for Miri (Cargo reads the folder's pinned toolchain and
+/// aliases) and runs nothing until it is given.
+#[gpui::test]
+fn miri_is_not_looked_for_in_a_folder_that_is_not_trusted(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let config = qa_dir("miri-untrusted-config");
+    std::fs::write(config.join("settings.jsonc"), r#"{ "security.workspaceTrust.enabled": true }"#).unwrap();
+    cx.update(|cx| {
+        crate::bind_keys(cx);
+        cx.set_global(ActiveTheme(theme::DARK));
+        cx.set_global(Settings { workspace_trust: true, ..Settings::default() });
+    });
+    let (wb, cx) = cx.add_window_view(move |window, cx| Workbench::with_state(state::State::in_memory().ok(), Some(config), window, cx));
+    wb.update_in(cx, |wb, window, cx| window.focus(&wb.focus_handle(cx)));
+    let dir = qa_dir("miri-untrusted-project");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {}\n}\n").unwrap();
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    let lib = crate::ui::local_path(&dir.join("src/lib.rs"));
+    wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(lib.clone(), window, cx));
+    wait_ticking(cx, "lib.rs", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)).as_deref() == Some(lib.as_str()));
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    ed.update(cx, |e, cx| e.set_cursor_line_col_for_test(3, 8, cx));
+
+    wb.update_in(cx, |wb, window, cx| wb.rust_run_miri(&super::RustRunMiri, window, cx));
+    wait_ticking(cx, "the trust question", |cx| cx.has_pending_prompt());
+    let looked = crate::workbench::tool_probe_glue::PROBED.lock().unwrap().iter().any(|root| root.contains("miri-untrusted-project"));
+    assert!(!looked, "the trust question comes before anything of the folder runs");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.last_task_for_test()), None);
+}
+
 /// The same run in a trusted folder does look, once, and says so in words while it waits.
 #[gpui::test]
 fn nextest_is_looked_for_once_in_a_trusted_folder(cx: &mut TestAppContext) {

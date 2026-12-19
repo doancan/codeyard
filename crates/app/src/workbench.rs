@@ -311,6 +311,8 @@ mod continuous_glue;
 mod testing_glue;
 #[path = "workbench_test_explorer.rs"]
 mod tests_glue;
+#[path = "workbench_tool_probe.rs"]
+mod tool_probe_glue;
 #[path = "workbench_views.rs"]
 mod views_glue;
 #[cfg(test)]

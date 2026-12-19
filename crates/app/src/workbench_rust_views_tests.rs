@@ -176,10 +176,13 @@ fn related_tests_are_listed_as_runnables(cx: &mut TestAppContext) {
         [
             "Run test adds_from_outside",
             "Debug test adds_from_outside",
+            "Run test adds_from_outside under Miri",
             "Run test tests::adds_up",
             "Debug test tests::adds_up",
+            "Run test tests::adds_up under Miri",
             "Run test tests::fails_on_purpose",
             "Debug test tests::fails_on_purpose",
+            "Run test tests::fails_on_purpose under Miri",
         ]
     );
     let runnables = crate::lsp::parse_runnables(&Value::Array(answer.as_array().unwrap().iter().map(|t| t["runnable"].clone()).collect()));

@@ -10,9 +10,11 @@ use super::super::tasks::Task;
 use super::super::*;
 use crate::i18n::{t, tf};
 use crate::picker::{PickItem, Picker, Source as PickSource};
+use crate::rust_toolchain::miri;
 use crate::rust_toolchain::runnables as run;
+use crate::rust_toolchain::tools::Tool;
 
-gpui::actions!(workbench, [RustRunRunnable]);
+gpui::actions!(workbench, [RustRunRunnable, RustRunMiri]);
 
 /// How long the server has to list the runnables of a file.
 const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -30,6 +32,8 @@ enum Place {
 pub(in super::super) enum Action {
     Run,
     Debug,
+    /// Interpreted by Miri, which reports undefined behaviour (nightly only).
+    Miri,
 }
 
 /// One row of the list: a runnable and what to do with it.
@@ -45,6 +49,7 @@ impl Entry {
     fn detail(&self, windows: bool) -> String {
         match (self.action, &self.item.debug) {
             (Action::Debug, Some(plan)) => plan.describe(windows),
+            (Action::Miri, _) => self.item.miri.as_deref().map(|command| miri::on_toolchain(command, false)).unwrap_or_default(),
             _ => self.item.command.clone(),
         }
     }
@@ -53,6 +58,7 @@ impl Entry {
         match self.action {
             Action::Run => tf("Run {}", &[&self.item.label]),
             Action::Debug => tf("Debug {}", &[&self.item.label]),
+            Action::Miri => tf("Run {} under Miri", &[&self.item.label]),
         }
     }
 }
@@ -63,10 +69,19 @@ fn entries(items: Vec<run::Item>, root: &str) -> Vec<Entry> {
         .into_iter()
         .flat_map(|item| {
             let debug = item.debug.is_some().then(|| Entry { item: item.clone(), action: Action::Debug, root: root.to_string() });
-            [Some(Entry { item, action: Action::Run, root: root.to_string() }), debug]
+            let miri = item.miri.is_some().then(|| Entry { item: item.clone(), action: Action::Miri, root: root.to_string() });
+            [Some(Entry { item, action: Action::Run, root: root.to_string() }), debug, miri]
         })
         .flatten()
         .collect()
+}
+
+/// Whether the folder pins a nightly toolchain (`rust-toolchain.toml`, or the older `rust-toolchain`).
+fn pins_nightly(host: &dyn Host, root: &str) -> bool {
+    ["rust-toolchain.toml", "rust-toolchain"]
+        .iter()
+        .find_map(|name| host.read(&ui::join(root, name)).ok())
+        .is_some_and(|(data, _)| miri::pins_nightly(&String::from_utf8_lossy(&data)))
 }
 
 /// What the server and the text said about the file.
@@ -90,15 +105,26 @@ impl Workbench {
             cx.notify();
             return;
         };
-        self.offer_runnables(editor, Place::Cursor, window, cx);
+        self.offer_runnables(editor, Place::Cursor, Action::Run, window, cx);
+    }
+
+    /// *Rust: Run with Miri at Cursor*.
+    pub(in super::super) fn rust_run_miri(&mut self, _: &RustRunMiri, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.active_editor().cloned().filter(|ed| ed.read(cx).language() == "Rust") else {
+            self.notify(NoticeSource::Language, Notice::Info(t("Open a Rust file first").into()));
+            cx.notify();
+            return;
+        };
+        self.offer_runnables(editor, Place::Cursor, Action::Miri, window, cx);
     }
 
     /// The gutter mark of `line` in `editor` was pressed.
     pub(in super::super) fn run_mark_pressed(&mut self, editor: &Entity<EditorView>, line: u32, window: &mut Window, cx: &mut Context<Self>) {
-        self.offer_runnables(editor.clone(), Place::Line(line), window, cx);
+        self.offer_runnables(editor.clone(), Place::Line(line), Action::Run, window, cx);
     }
 
-    fn offer_runnables(&mut self, editor: Entity<EditorView>, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lists what can run at `place`. `prefer` is what the person asked for: `Run` offers every row, `Miri` only those under Miri.
+    fn offer_runnables(&mut self, editor: Entity<EditorView>, place: Place, prefer: Action, window: &mut Window, cx: &mut Context<Self>) {
         let path = editor.read(cx).path.clone();
         let Some(root) = self.root_of(&path, cx) else {
             self.notify(NoticeSource::Language, Notice::Info(t("Open a file inside a folder to run it.").into()));
@@ -165,26 +191,30 @@ impl Workbench {
                     (Offer::Text(items), Place::Cursor) => run::fallback_at(items, &text, cursor.0),
                     (Offer::Text(items), Place::Line(line)) => items.into_iter().filter(|i| i.line == line).collect(),
                 };
-                this.present_runnables(items, root, place, window, cx);
+                this.present_runnables(items, root, place, prefer, window, cx);
             })
             .ok();
         })
         .detach();
     }
 
-    fn present_runnables(&mut self, items: Vec<run::Item>, root: String, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        if items.is_empty() {
-            let message = match place {
-                Place::Cursor => t("Nothing to run at the cursor: put it inside a test or main."),
-                Place::Line(_) => t("Nothing to run on this line."),
+    fn present_runnables(&mut self, items: Vec<run::Item>, root: String, place: Place, prefer: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let mut rows = entries(items, &root);
+        if prefer == Action::Miri {
+            rows.retain(|e| e.action == Action::Miri);
+        }
+        if rows.is_empty() {
+            let message = match (place, prefer) {
+                (Place::Cursor, Action::Miri) => t("Nothing to run under Miri at the cursor: put it inside a test or main."),
+                (Place::Cursor, _) => t("Nothing to run at the cursor: put it inside a test or main."),
+                (Place::Line(_), _) => t("Nothing to run on this line."),
             };
             self.notify(NoticeSource::Language, Notice::Info(message.into()));
             cx.notify();
             return;
         }
-        let rows = entries(items, &root);
         // The palette command runs the nearest runnable; the list is for choosing between several, or for debugging.
-        if place == Place::Cursor && rows.iter().filter(|e| e.action == Action::Run).count() == 1 {
+        if place == Place::Cursor && rows.iter().filter(|e| e.action == prefer).count() == 1 {
             let first = rows[0].clone();
             return self.start_runnable(first, window, cx);
         }
@@ -261,19 +291,61 @@ impl Workbench {
                     self.notify(NoticeSource::Language, Notice::Info(crate::rust_toolchain::nextest::notice().into()));
                     cx.notify();
                 }
-                #[cfg(test)]
-                self.lsp.rust.ran.push((entry.item.label.clone(), entry.item.command.clone()));
-                #[cfg(not(test))]
-                {
-                    let source = if entry.item.kind == crate::lsp::RunnableKind::Run { "run" } else { "test" };
-                    self.run_task(Task::shell(entry.item.label.clone(), entry.item.command.clone(), source), window, cx);
-                }
+                self.start_cargo_task(&entry.item, entry.item.command.clone(), window, cx);
+            }
+            Action::Miri => {
+                let root = entry.root.clone();
+                self.require_trust_for(Some(root), window, cx, move |this, window, cx| this.start_miri_trusted(entry, window, cx));
             }
             Action::Debug => {
                 let root = entry.root.clone();
                 self.require_trust_for(Some(root), window, cx, move |this, window, cx| this.debug_runnable_trusted(entry, window, cx));
             }
         }
+    }
+
+    /// Runs `command` for `item` as a task in the task terminal. Tests record it instead of starting Cargo.
+    fn start_cargo_task(&mut self, item: &run::Item, command: String, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        {
+            let _ = (&window, &cx);
+            self.lsp.rust.ran.push((item.label.clone(), command));
+        }
+        #[cfg(not(test))]
+        {
+            let source = if item.kind == crate::lsp::RunnableKind::Run { "run" } else { "test" };
+            self.run_task(Task::shell(item.label.clone(), command, source), window, cx);
+        }
+    }
+
+    /// Runs the runnable under Miri when it is installed on the machine that holds the project; says how to install it when it
+    /// is not (nothing is installed from here: Miri, the nightly toolchain and its sources all download). Cargo reads the
+    /// folder's configuration, so this runs only in a folder the user trusts.
+    fn start_miri_trusted(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(command) = entry.item.miri.clone() else { return };
+        let (host, root, generation) = (self.remote.host.clone(), entry.root.clone(), self.lsp.generation);
+        cx.spawn_in(window, async move |this, cx| {
+            let (pin_host, pin_root) = (host.clone(), root.clone());
+            let pinned = cx.background_executor().spawn(async move { pins_nightly(pin_host.as_ref(), &pin_root) }).await;
+            let tool = if pinned { Tool::MiriPinned } else { Tool::Miri };
+            if !super::super::tool_probe_glue::tool_installed(&this, cx, &root, tool).await {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                if this.lsp.generation != generation {
+                    return;
+                }
+                this.notify(
+                    NoticeSource::Language,
+                    Notice::Info(t("Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.").into()),
+                );
+                cx.notify();
+                let command = miri::on_toolchain(&command, pinned);
+                this.start_cargo_task(&entry.item, command, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Saves, builds with Cargo and starts the executable the build reported under the debugger.

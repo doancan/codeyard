@@ -8,6 +8,8 @@ pub mod explain;
 pub mod features;
 #[path = "rust_hints.rs"]
 pub mod hints;
+#[path = "rust_miri.rs"]
+pub mod miri;
 #[path = "rust_nextest.rs"]
 pub mod nextest;
 #[path = "rust_probe.rs"]

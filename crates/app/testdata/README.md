@@ -124,6 +124,17 @@ and `Unused`, and one-test Jest and Vitest projects. The project path is replace
 - `jest-coverage.txt`: `npx jest --coverage`; `vitest-missing-coverage.txt`: `npx vitest run --coverage` without the
   provider package (it exits 1 at once and does not wait for input; with `--coverage` alone Vitest writes no LCOV).
 
+## `miri/`
+
+Miri (`miri 0.1.0 (f80689d74e 2026-12-18)`, nightly rustc, rustup) on a crate `mi` with `add`, a `read_oob` that reads past
+an array, and tests `adds` and `undefined` (`rust_miri_tests.rs`). The project path is replaced by `/work/mi`.
+
+- `miri-test.out`: `cargo +nightly miri test adds`; `miri-ub.out`: `cargo +nightly miri test --lib`, where `undefined` stops
+  with `error: Undefined Behavior` on the same line as `test tests::undefined ...`; `miri-run.out`: `cargo +nightly miri run`.
+- `miri-version.out`: `cargo +nightly miri --version`. `miri-no-rustup.out` (`cargo +nightly miri --version`) and
+  `miri-plain-no-rustup.out` (`cargo miri --version`) come from Homebrew's cargo, which has no rustup; `miri-stable.out` is
+  `cargo +stable miri --version` with the component missing. All three are what the probe sees when Miri cannot run.
+
 ## `ps/`
 
 The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o user= -o args=` (`*-users-args.txt`) and

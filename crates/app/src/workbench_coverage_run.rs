@@ -5,6 +5,7 @@
 
 use gpui::{Context, Window};
 
+use super::tool_probe_glue::tool_installed;
 use super::*;
 use crate::coverage_run::{self, Missing};
 use crate::i18n::{t, tf};
@@ -12,65 +13,6 @@ use crate::rust_toolchain::tools::Tool;
 use crate::testexp::{Job, Kind};
 
 gpui::actions!(workbench, [RunTestsWithCoverage]);
-
-/// Folders `probe` was asked about, for tests that check nothing is looked for in a folder that is not trusted.
-#[cfg(test)]
-pub(super) static PROBED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Whether `tool` runs on the machine behind `host`, within `rust_probe::LIMIT`. Cargo reads the folder's configuration
-/// (aliases, a pinned toolchain), so this runs only in a folder the user trusts.
-fn probe(host: Arc<dyn Host>, root: &str, tool: Tool) -> bool {
-    #[cfg(test)]
-    PROBED.lock().unwrap().push(root.to_string());
-    let root = root.to_string();
-    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
-        let (program, args) = tool.probe();
-        host.exec_cancellable(program, args, Some(&root), None, cancel).is_ok_and(|output| output.ok())
-    })
-    .unwrap_or(false)
-}
-
-/// What `tool_installed` found out in one look at the workbench.
-enum Plan {
-    Known(bool),
-    Ask(gpui::Task<bool>),
-}
-
-/// Whether `tool` is installed on the machine that runs the tests of `root`. Asked off the UI thread, the answer remembered; a
-/// missing tool is said so with the command that installs it, which is shown and never run (it downloads).
-async fn tool_installed(this: &gpui::WeakEntity<Workbench>, cx: &mut gpui::AsyncApp, root: &str, tool: Tool) -> bool {
-    let asked = root.to_string();
-    let Ok(plan) = this.update(cx, |this, cx| match this.lsp.rust.tools.known(tool, &asked, std::time::Instant::now()) {
-        Some(found) => Plan::Known(found),
-        None => {
-            this.notify(NoticeSource::Language, Notice::Info(tf("Looking for {}…", &[&tool.name()]).into()));
-            cx.notify();
-            let host = this.remote.host.clone();
-            Plan::Ask(cx.background_executor().spawn(async move { probe(host, &asked, tool) }))
-        }
-    }) else {
-        return false;
-    };
-    let (found, probed) = match plan {
-        Plan::Known(found) => (found, false),
-        Plan::Ask(task) => (task.await, true),
-    };
-    let remembered = root.to_string();
-    this.update(cx, |this, cx| {
-        if probed {
-            this.lsp.rust.tools.remember(tool, &remembered, found, std::time::Instant::now());
-            this.dismiss_notice();
-        }
-        if !found {
-            let host = this.remote.host.label();
-            let text = tf("{0} is not installed on {1}. Install it with `{2}`.", &[&tool.name(), &host, &tool.install()]);
-            this.notify(NoticeSource::Language, Notice::Warning(text.into()));
-        }
-        cx.notify();
-    })
-    .ok();
-    found
-}
 
 impl Workbench {
     /// The coverage variants of the jobs, and the jobs left out: those of a runner with no known coverage flags, and the Rust
