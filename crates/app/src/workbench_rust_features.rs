@@ -33,7 +33,9 @@ fn list_features(
     cancel: &AtomicBool,
 ) -> Result<(Vec<Row>, Vec<PackageFeatures>), String> {
     let packages = crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host, root, cancel)?)?;
-    let manifest = manifest_of(host, root, file);
+    // Cargo names the manifests in the host's own form (backslashes on Windows); the active file's is in the workspace's.
+    let manifest = manifest_of(host, root, file)
+        .and_then(|active| packages.iter().find(|p| super::cargo::audit::host_path(host, &p.manifest) == active).map(|p| p.manifest.clone()));
     let rows = match features::pick_package(&packages, manifest.as_deref()) {
         Ok(package) => features::rows(package, current),
         Err(NoPackage::Empty) => return Err(t("This Cargo workspace has no package").to_string()),
