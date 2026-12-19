@@ -2281,6 +2281,17 @@ library. Like Debug it asks for trust in the folder first. Miri needs rustup and
 `cargo miri` is not there Codeyard shows `rustup +nightly component add miri` and does not run it, since the toolchain, the
 component and the standard library sources all download. Over SSH it runs on the remote machine.
 
+**Profile a test or program.** Tests and programs (not benchmarks or documentation tests) also have a *Profile …* row, and *Rust:
+Profile Runnable at Cursor* offers only those. Codeyard builds the runnable in release mode with debug information, records it
+with samply (`samply record --save-only`, which needs no administrator rights on macOS) and opens the result with `samply load`,
+which serves it on 127.0.0.1 and opens the Firefox Profiler in your browser. The profiler page itself loads from
+profiler.firefox.com, so it needs the network; the profile does not leave your machine. Everything shows in a *Profile* terminal,
+and closing it stops the run and the viewer. Profiles are saved in `target/codeyard-profile/`. Like Debug it asks for trust in the
+folder first. Over SSH the program is recorded on the remote machine, then the profile and its symbols are copied to a temporary
+folder here and opened by the samply on this computer. When samply is not installed Codeyard shows `cargo install --locked samply`
+and does not run it. On Linux, recording can be refused until `perf_event_paranoid` is lowered, and on Windows samply needs an
+elevated terminal; Codeyard shows the tool's own message in the terminal.
+
 **Is rust-analyzer well?** The status bar shows the server's own opinion: a check mark when it is ready, a spinner while it
 loads the workspace or runs `cargo check` / Clippy (the target being compiled is in the tooltip), a warning or an error
 sign when it reports a problem (a proc macro that did not load, a workspace that failed). Click it for a page with the

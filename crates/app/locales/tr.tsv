@@ -5103,3 +5103,18 @@ Miri is slow and cannot call foreign code. Its first run also builds its own cop
 Nothing to run under Miri at the cursor: put it inside a test or main.	İmlecin olduğu yerde Miri ile çalıştırılacak bir şey yok: imleci bir testin ya da main'in içine koyun.
 Run {} under Miri	{} öğesini Miri altında çalıştır
 Rust: Run with Miri at Cursor	Rust: İmleçteki Öğeyi Miri ile Çalıştır
+A name in the command cannot be written for this machine's shell, so it was not profiled.	Komuttaki bir ad bu makinenin kabuğu için yazılamıyor, bu yüzden profil alınmadı.
+Building for profiling…	Profil için derleniyor…
+Cargo did not report a program to profile	Cargo, profili alınacak bir program bildirmedi
+Could not copy the profile: {}	Profil kopyalanamadı: {}
+Could not make the folder for the profile: {}	Profil klasörü oluşturulamadı: {}
+Could not start the profiler: {}	Profil aracı başlatılamadı: {}
+Nothing to profile at the cursor: put it inside a test or main.	İmleçte profili alınacak bir şey yok: imleci bir testin ya da main'in içine koyun.
+Profile	Profil
+Profile saved to {}. Opening it in samply; the profiler page loads from profiler.firefox.com.	Profil {} konumuna kaydedildi. samply ile açılıyor; profil sayfası profiler.firefox.com adresinden yüklenir.
+Profile {}	{} için profil al
+Rust: Profile Runnable at Cursor	Rust: İmleçteki Çalıştırılabiliri Profille
+The build failed. See the Profile terminal for the compiler errors.	Derleme başarısız oldu. Derleyici hataları için Profil terminaline bakın.
+The profile's path cannot be written for this machine's shell.	Profilin yolu bu makinenin kabuğu için yazılamıyor.
+The program did not finish, so there is no profile. See the Profile terminal.	Program tamamlanmadı, bu yüzden profil yok. Profil terminaline bakın.
+samply could not open the profile. Install it here with `{}` if it is not installed.	samply profili açamadı. Kurulu değilse burada `{}` ile kurun.

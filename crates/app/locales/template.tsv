@@ -33,6 +33,7 @@ A key that types text cannot be a shortcut on its own. Add Ctrl, Alt or Cmd, or 
 A merge commit cannot be part of the run, or above it	
 A merge commit is created unless it can fast-forward. Conflicts are resolved in Source Control.	
 A merge, rebase or cherry-pick is waiting for its conflicts to be resolved: resolve and stage the files, or abort it, then try again.	
+A name in the command cannot be written for this machine's shell, so it was not profiled.	
 A new name cannot start with a slash or go up with two dots.	
 A part of the path is a file, not a folder.	
 A path dependency: not looked up on crates.io.	
@@ -262,6 +263,7 @@ Build and Open
 Build failed: {}	
 Build for target	
 Build without the default Cargo features of the package	
+Building for profiling…	
 Building the tests…	
 Building…	
 Builds	
@@ -312,6 +314,7 @@ Cargo dependency
 Cargo did not answer within 15 seconds	
 Cargo did not answer within 30 seconds	
 Cargo did not report a Rust test executable	
+Cargo did not report a program to profile	
 Cargo did not report an executable to debug	
 Cargo features to build with	
 Cargo features: {}	
@@ -688,6 +691,7 @@ Could not connect to {}: nothing is listening there, or a firewall blocks it (th
 Could not connect to {}: {}	
 Could not continue the session on that account: {}	
 Could not copy session context: {}	
+Could not copy the profile: {}	
 Could not create a Claude Code session ID.	
 Could not create the extension: {}	
 Could not create the scratch file: {}	
@@ -723,6 +727,7 @@ Could not list worktrees: {}
 Could not list: {}	
 Could not load: {}	
 Could not look for tests: {}	
+Could not make the folder for the profile: {}	
 Could not minify: {}	
 Could not open the Antigravity account: {}	
 Could not open the debug session: {}	
@@ -786,6 +791,7 @@ Could not start a shell: {}
 Could not start debugging: {}	
 Could not start the debug adapter: {}	
 Could not start the debug session: {}	
+Could not start the profiler: {}	
 Could not start the test runner: {}	
 Could not switch profile: {}	
 Could not switch the Antigravity account: {}	
@@ -2181,6 +2187,7 @@ Nothing selected.
 Nothing to choose from.	
 Nothing to commit	
 Nothing to do: it is already so.	
+Nothing to profile at the cursor: put it inside a test or main.	
 Nothing to rename here	
 Nothing to replace: the files no longer contain matches.	
 Nothing to run at the cursor: put it inside a test or main.	
@@ -2480,7 +2487,10 @@ Process ended. Press any key to close.
 Process exited with code {}	
 Process exited with code {}. Press any key to close.	
 Processes	
+Profile	
 Profile new terminals use	
+Profile saved to {}. Opening it in samply; the profiler page loads from profiler.firefox.com.	
+Profile {}	
 Profile “{0}” is now “{1}”.	
 Profile “{}” deleted.	
 Profile “{}” is active.	
@@ -2921,6 +2931,7 @@ Rust: Hover Actions…
 Rust: Locate Parent Module	
 Rust: Open Cargo.toml	
 Rust: Open Documentation	
+Rust: Profile Runnable at Cursor	
 Rust: Rebuild Proc Macros	
 Rust: Reload Workspace	
 Rust: Restart rust-analyzer	
@@ -3430,6 +3441,7 @@ The branch moved while the question was open. Nothing was changed.
 The branch name {0} clashes with {1}: a branch cannot also be a folder of branches. Delete or rename one of them (on the remote too), then fetch again.	
 The branch {} is checked out in another worktree, so its commits cannot be rewritten here.	
 The build failed. See Output and Problems for the compiler errors.	
+The build failed. See the Profile terminal for the compiler errors.	
 The bundled service catalogue is invalid. Reinstall Codeyard before retrying.	
 The changes are too large for one patch.	
 The changes could not be read.	
@@ -3539,6 +3551,8 @@ The preLaunchTask “{0}” did not succeed ({1}), so debugging was not started.
 The problem matcher of “{}” skipped a line it could not read (too long, or the pattern took too long). Problems from that task may be missing.	
 The profile “{}” cannot be read now. The default profile is active until it can.	
 The profile “{}” is missing or cannot be used. The default profile is active.	
+The profile's path cannot be written for this machine's shell.	
+The program did not finish, so there is no profile. See the Profile terminal.	
 The program finished without stopping at any breakpoint. The debugger matches breakpoints to the debug info by file path: build with debug info (-g) from this folder, and check that the breakpoint is on a line with code.	
 The program is running: pause it first, or set a breakpoint.	
 The project's Rust toolchain is not installed. Run `rustup toolchain install` in the project folder.	
@@ -4344,6 +4358,7 @@ rust-analyzer: warning
 rust.semanticModifiers: unknown modifier {} ({})	
 rust.target: {} is not a target triple (letters, digits, - _ .)	
 rustc not found	
+samply could not open the profile. Install it here with `{}` if it is not installed.	
 seconds	
 section	
 selected	
