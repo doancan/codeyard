@@ -192,3 +192,15 @@ fn a_finding_no_manifest_can_place_is_marked_on_the_first_line_of_the_lock_file(
     let broken = placed(&[finding("smallvec")], LOCK, &[manifest("/p/Cargo.toml", "[package")]);
     assert_eq!(broken.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["/p/Cargo.lock"]);
 }
+
+#[test]
+fn a_database_is_called_out_only_when_it_is_older_than_the_limit() {
+    let day = 24 * 60 * 60 * 1000;
+    let now = 1_800_000_000_000;
+    assert_eq!(stale_database_days(now - STALE_DATABASE_DAYS as i64 * day, now), None);
+    assert_eq!(stale_database_days(now - 45 * day - day / 2, now), Some(45));
+    assert_eq!(stale_database_days(now - 2 * day, now), None);
+    // No time known, or one in the future (a skewed clock): nothing to say.
+    assert_eq!(stale_database_days(0, now), None);
+    assert_eq!(stale_database_days(now + 90 * day, now), None);
+}

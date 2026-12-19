@@ -32,7 +32,7 @@ pub use tree::{ShowDuplicateDependencies, WhyDependency};
 
 /// `cargo audit`: the advisories that hit the lock file, as problems on the manifests' dependency lines.
 #[path = "workbench_cargo_audit.rs"]
-mod audit;
+pub(in crate::workbench) mod audit;
 pub use audit::AuditDependencies;
 
 gpui::actions!(cargo_deps, [AddDependency, RemoveDependency, UpdateDependency, UpdateAllCompatible, UpdateAllLatest, CheckDependencyUpdates]);

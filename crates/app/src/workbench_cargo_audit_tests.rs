@@ -6,7 +6,7 @@ use gpui::{BorrowAppContext, TestAppContext};
 use super::*;
 use crate::lsp::Diagnostic;
 use crate::workbench::rust_glue::cargo::AuditDependencies;
-use crate::workbench::rust_glue::cargo::audit::{Outcome, locate, manifests, marked};
+use crate::workbench::rust_glue::cargo::audit::{Outcome, database_fetched_ms, locate, manifests, marked};
 
 const LOCK: &str = include_str!("../testdata/cargo_audit/Cargo.lock");
 const MANIFEST: &str =
@@ -161,10 +161,10 @@ fn the_notice_counts_advisories_not_marked_lines() {
     let member = |name: &str| format!("[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\ndependencies = [\n \"smallvec\",\n]\n\n");
     let smallvec = "[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
     let lock = format!("version = 3\n\n{}{}{}{smallvec}", member("a"), member("b"), member("c"));
-    let Outcome::Marked { problems, advisories } = marked(&unplaced_findings(1), "/w/Cargo.lock", &lock, &manifests) else { panic!("marked") };
+    let Outcome::Marked { problems, advisories, .. } = marked(&unplaced_findings(1), "/w/Cargo.lock", &lock, &manifests, None) else { panic!("marked") };
     assert_eq!((advisories, problems.len()), (1, 3), "one advisory, marked in each of the three manifests");
     assert!(problems.iter().all(|(path, _)| path.ends_with("/Cargo.toml")), "{problems:?}");
-    let Outcome::Marked { problems, advisories } = marked(&unplaced_findings(2), "/w/Cargo.lock", LOCK, &[]) else { panic!("marked") };
+    let Outcome::Marked { problems, advisories, .. } = marked(&unplaced_findings(2), "/w/Cargo.lock", LOCK, &[], None) else { panic!("marked") };
     assert_eq!((advisories, problems.len()), (2, 2), "no manifest to read: the lock file carries them");
     assert!(problems.iter().all(|(path, _)| path == "/w/Cargo.lock"));
 }
@@ -173,7 +173,7 @@ fn the_notice_counts_advisories_not_marked_lines() {
 fn an_unreadable_manifest_still_tells_the_user_what_was_found(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let f = fixture(cx, "audit-count", MANIFEST, "{}", fake_registry(), false);
-    let outcome = marked(&unplaced_findings(2), "/w/Cargo.lock", LOCK, &[]);
+    let outcome = marked(&unplaced_findings(2), "/w/Cargo.lock", LOCK, &[], None);
     f.wb.update(f.cx, |wb, cx| wb.finish_cargo_audit(outcome, cx));
     assert_eq!(notice(&f.wb, f.cx), "2 audit findings in Problems");
     assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.jobs.audit.len()), 2);
@@ -199,4 +199,58 @@ fn the_workspace_root_is_found_from_a_member_folder_and_from_a_parent_of_the_wor
     // A folder that is no Cargo project stands for itself.
     let plain = crate::ui::local_path(&dir);
     assert_eq!(locate(&host, &plain), (plain, None));
+}
+
+/// With `--stale` an old database still answers "no vulnerabilities": the notice says how old it is.
+#[gpui::test]
+fn an_old_database_is_named_in_the_notice(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let f = fixture(cx, "audit-old-db", MANIFEST, "{}", fake_registry(), false);
+    f.wb.update(f.cx, |wb, cx| wb.finish_cargo_audit(marked(&[], "/w/Cargo.lock", LOCK, &[], Some(45)), cx));
+    assert_eq!(notice(&f.wb, f.cx), "No known vulnerabilities or warnings in Cargo.lock. The advisory database is 45 days old: run `cargo audit update-db`");
+    f.wb.update(f.cx, |wb, cx| wb.finish_cargo_audit(marked(&unplaced_findings(1), "/w/Cargo.lock", LOCK, &[], None), cx));
+    assert_eq!(notice(&f.wb, f.cx), "1 audit finding in Problems");
+}
+
+/// The age comes from the checkout's `FETCH_HEAD` on the host; a folder without one says nothing about the age.
+#[test]
+fn the_database_age_is_the_time_of_its_last_fetch() {
+    let dir = crate::qa_integration_tests::qa_dir("audit-db-age");
+    let database = crate::ui::local_path(&dir);
+    let host = host::local();
+    assert_eq!(database_fetched_ms(&host, &database), None);
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    let fetch_head = std::fs::File::create(dir.join(".git/FETCH_HEAD")).unwrap();
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    fetch_head.set_modified(long_ago).unwrap();
+    assert_eq!(database_fetched_ms(&host, &database), Some(1_700_000_000_000));
+}
+
+/// The marks stand on the manifest they are on and on the lock file they were read from: when one changes on disk they are
+/// out of date and go (a rerun marks again); an unrelated file changing leaves them alone.
+#[gpui::test]
+fn marks_go_when_their_manifest_or_the_lock_file_changes_on_disk(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "audit-stale", MANIFEST, "{}", fake_registry(), false);
+    let (path, other, lock) = (f.path.clone(), "/w/other/Cargo.toml".to_string(), "/w/Cargo.lock".to_string());
+    let outcome = Outcome::Marked {
+        problems: vec![(path.clone(), problem(7, "first")), (other.clone(), problem(5, "second"))],
+        lock_path: lock.clone(),
+        advisories: 2,
+        stale_database_days: None,
+    };
+    f.wb.update(f.cx, |wb, cx| wb.finish_cargo_audit(outcome, cx));
+    let watched: Vec<String> = f.wb.read_with(f.cx, |wb, _| wb.audit_watch_paths().cloned().collect());
+    assert!(watched.contains(&lock) && watched.contains(&path) && watched.contains(&other), "{watched:?}");
+    let changed = |f: &mut Fixture<'_>, paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        f.wb.update(f.cx, |wb, cx| wb.audit_inputs_changed(&paths, cx));
+    };
+    changed(&mut f, &["/w/README.md", "/w/other/Cargo.lock"]);
+    assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.jobs.audit.len()), 2);
+    changed(&mut f, &[&path]);
+    assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.jobs.audit.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()), std::slice::from_ref(&other));
+    assert!(f.ed.read_with(f.cx, |e, _| e.diagnostics().is_empty()), "the editor of the changed manifest lost its squiggle");
+    changed(&mut f, &[&lock]);
+    assert!(f.wb.read_with(f.cx, |wb, _| wb.jobs.audit.is_empty()));
+    assert_eq!(f.wb.read_with(f.cx, |wb, _| wb.audit_watch_paths().count()), 0, "nothing marked, nothing to watch");
 }

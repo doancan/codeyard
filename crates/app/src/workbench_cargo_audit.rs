@@ -21,7 +21,11 @@ pub(in crate::workbench) enum Outcome {
     /// The marks to show, and how many advisories they stand for (one advisory can be marked on several lines).
     Marked {
         problems: Vec<(String, crate::lsp::Diagnostic)>,
+        /// The lock file the findings are about.
+        lock_path: String,
         advisories: usize,
+        /// How old the advisory database is, when it is older than the limit (`audit::STALE_DATABASE_DAYS`).
+        stale_database_days: Option<u64>,
     },
     NoLock,
     Failed(AuditError),
@@ -34,7 +38,7 @@ fn read_text(host: &dyn Host, path: &str) -> Option<String> {
 }
 
 /// A path as `cargo metadata` prints it, in the form the host's files are named by (a Windows host prints backslashes).
-fn host_path(host: &dyn Host, path: &str) -> String {
+pub(in crate::workbench) fn host_path(host: &dyn Host, path: &str) -> String {
     if host.info().os == "windows" { path.replace('\\', "/") } else { path.to_string() }
 }
 
@@ -61,8 +65,31 @@ pub(in crate::workbench) fn manifests(host: &dyn Host, workspace: &str, metadata
 
 /// The marks for `findings`: every advisory counts once, however many lines it is marked on, and one that no manifest can
 /// place (none readable) is marked on the first line of the lock file, which was read, so it is never lost.
-pub(in crate::workbench) fn marked(findings: &[audit::Finding], lock_path: &str, lock: &str, manifests: &[ManifestFile]) -> Outcome {
-    Outcome::Marked { problems: audit::place(findings, lock_path, lock, manifests), advisories: findings.len() }
+pub(in crate::workbench) fn marked(
+    findings: &[audit::Finding],
+    lock_path: &str,
+    lock: &str,
+    manifests: &[ManifestFile],
+    stale_database_days: Option<u64>,
+) -> Outcome {
+    Outcome::Marked {
+        problems: audit::place(findings, lock_path, lock, manifests),
+        lock_path: lock_path.to_string(),
+        advisories: findings.len(),
+        stale_database_days,
+    }
+}
+
+/// When the tool's advisory database (`~/.cargo/advisory-db`, a git checkout) was last fetched: the time of its `FETCH_HEAD`, which
+/// every fetch writes, even one that brought nothing new. Read offline; `None` when it is not there.
+pub(in crate::workbench) fn database_fetched_ms(host: &dyn Host, database: &str) -> Option<i64> {
+    host.stat(&ui::join(database, ".git/FETCH_HEAD")).ok().map(|meta| meta.mtime_ms)
+}
+
+fn stale_database_days(host: &dyn Host) -> Option<u64> {
+    let fetched = database_fetched_ms(host, &ui::join(&host.info().home, ".cargo/advisory-db"))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+    audit::stale_database_days(fetched, i64::try_from(now.as_millis()).ok()?)
 }
 
 fn run_audit(host: &dyn Host, root: &str) -> Outcome {
@@ -75,7 +102,7 @@ fn run_audit(host: &dyn Host, root: &str) -> Outcome {
         Err(e) => return Outcome::Failed(AuditError::Failed(crate::cargo_project::explain_failure(&e.to_string()))),
     };
     match audit::interpret(&output.stdout_str(), &output.stderr_str()) {
-        Ok(findings) => marked(&findings, &lock_path, &lock, &manifests(host, &workspace, metadata.as_deref())),
+        Ok(findings) => marked(&findings, &lock_path, &lock, &manifests(host, &workspace, metadata.as_deref()), stale_database_days(host)),
         Err(e) => Outcome::Failed(e),
     }
 }
@@ -110,12 +137,16 @@ impl Workbench {
 
     pub(in crate::workbench) fn finish_cargo_audit(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         match outcome {
-            Outcome::Marked { problems, advisories } => {
-                let message = match advisories {
+            Outcome::Marked { problems, lock_path, advisories, stale_database_days } => {
+                let mut message = match advisories {
                     0 => t("No known vulnerabilities or warnings in Cargo.lock").to_string(),
                     n => tn("{} audit finding in Problems", "{} audit findings in Problems", n, &[]),
                 };
+                if let Some(days) = stale_database_days {
+                    message = format!("{message}. {}", tf("The advisory database is {} days old: run `cargo audit update-db`", &[&days]));
+                }
                 self.set_audit_problems(problems, cx);
+                self.jobs.audit_lock = Some(lock_path);
                 notify(self, message, cx);
             }
             Outcome::NoLock => notify(self, t("No Cargo.lock: run a build first"), cx),
@@ -138,5 +169,25 @@ impl Workbench {
         let touched: std::collections::BTreeSet<String> = self.jobs.audit.iter().chain(&new).map(|(p, _)| p.clone()).collect();
         self.jobs.audit = new;
         self.refresh_diagnostics_in(&touched, cx);
+    }
+
+    /// Files changed on disk: marks that are about a changed file are out of date (the dependencies they stand on may have moved
+    /// or gone), so they are cleared; *Rust: Audit Dependencies* marks again. A changed manifest clears its own marks, a changed
+    /// `Cargo.lock` (`cargo update`, a checkout) all of them.
+    pub(in crate::workbench) fn audit_inputs_changed(&mut self, changed: &[String], cx: &mut Context<Self>) {
+        if self.jobs.audit.is_empty() {
+            return;
+        }
+        let lock_changed = self.jobs.audit_lock.as_ref().is_some_and(|lock| changed.contains(lock));
+        if lock_changed {
+            return self.set_audit_problems(Vec::new(), cx);
+        }
+        let kept: Vec<_> = self.jobs.audit.iter().filter(|(path, _)| !changed.contains(path)).cloned().collect();
+        self.set_audit_problems(kept, cx);
+    }
+
+    /// What the marks stand on: the files whose change makes them out of date (`audit_inputs_changed`).
+    pub(in crate::workbench) fn audit_watch_paths(&self) -> impl Iterator<Item = &String> {
+        self.jobs.audit.iter().map(|(path, _)| path).chain(self.jobs.audit_lock.as_ref().filter(|_| !self.jobs.audit.is_empty()))
     }
 }

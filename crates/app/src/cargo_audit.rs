@@ -34,6 +34,21 @@ pub enum AuditError {
     Failed(String),
 }
 
+/// An advisory database last fetched longer ago than this is called out: a scan against it can miss what was found since.
+pub const STALE_DATABASE_DAYS: u64 = 30;
+
+const MS_PER_DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// How many days old the database is when it is older than `STALE_DATABASE_DAYS`: `fetched_ms` is when it was last fetched (Unix
+/// epoch milliseconds, 0 when the file system keeps none), `now_ms` is now.
+pub fn stale_database_days(fetched_ms: i64, now_ms: i64) -> Option<u64> {
+    if fetched_ms <= 0 {
+        return None;
+    }
+    let days = u64::try_from((now_ms - fetched_ms) / MS_PER_DAY).ok()?;
+    (days > STALE_DATABASE_DAYS).then_some(days)
+}
+
 /// A manifest of the workspace: where it is and what it says.
 pub struct ManifestFile {
     pub path: String,
