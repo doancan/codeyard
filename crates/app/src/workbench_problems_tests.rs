@@ -155,7 +155,9 @@ fn problem_rows_keep_their_columns_and_the_copy_button_covers_only_the_position(
     };
     wb.update(cx, |wb, _| {
         wb.lsp.diagnostics.insert(main.clone(), vec![with(1, 11, "rustc", "E0308"), with(1, 120, "rustc", "E0425")]);
-        wb.lsp.diagnostics.insert(readme.clone(), vec![with(2, 0, "cargo audit", "RUSTSEC-2020-0159")]);
+        // A problem without a code has no Explain button: its row keeps the button's place empty.
+        let uncoded = Diagnostic { code: None, ..with(1, 40, "rustc", "") };
+        wb.lsp.diagnostics.insert(readme.clone(), vec![with(2, 0, "cargo audit", "RUSTSEC-2020-0159"), uncoded]);
     });
     wb.update_in(cx, |wb, window, cx| wb.show_problems(&ShowProblems, window, cx));
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
@@ -163,13 +165,20 @@ fn problem_rows_keep_their_columns_and_the_copy_button_covers_only_the_position(
     let problems: Vec<usize> = wb.read_with(cx, |wb, cx| {
         wb.problem_rows_for_test(cx).iter().enumerate().filter(|(_, r)| matches!(r, ProblemRow::Problem { .. })).map(|(i, _)| i).collect()
     });
-    assert_eq!(problems.len(), 3);
+    assert_eq!(problems.len(), 4);
+    let explained: Vec<bool> = wb.read_with(cx, |wb, cx| {
+        wb.problem_rows_for_test(cx)
+            .into_iter()
+            .filter_map(|r| if let ProblemRow::Problem { explain, .. } = r { Some(explain.is_some()) } else { None })
+            .collect()
+    });
+    assert!(explained.contains(&true) && explained.contains(&false), "rows with and without an Explain button: {explained:?}");
     let cell = |cx: &mut VisualTestContext, what: &str, ix: usize| {
         let selector: &'static str = format!("problem-{what}-{ix}").leak();
         cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"))
     };
     let warning = problems[0];
-    for what in ["code", "source", "position"] {
+    for what in ["message", "code", "source", "position"] {
         let (left, right) = {
             let b = cell(cx, what, warning);
             (b.left(), b.right())

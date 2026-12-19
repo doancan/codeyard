@@ -5,7 +5,7 @@ use super::*;
 use crate::i18n::t;
 
 #[path = "workbench_rust_explain.rs"]
-mod explain;
+pub(super) mod explain;
 #[path = "workbench_rust_features.rs"]
 mod features;
 #[path = "workbench_rust_hover.rs"]

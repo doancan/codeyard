@@ -9,6 +9,9 @@ use crate::rust_toolchain::explain::{self, Explain};
 
 gpui::actions!(workbench, [RustExplainError]);
 
+/// The Explain button's width; a Problems row without one keeps its place empty this wide, so the columns line up.
+pub(in super::super) const EXPLAIN_BUTTON_W: f32 = 20.;
+
 impl Workbench {
     /// *Rust: Explain Error at Cursor*: the most severe problem under the cursor that has an error code.
     pub(in super::super) fn rust_explain_error(&mut self, _: &RustExplainError, window: &mut Window, cx: &mut Context<Self>) {
@@ -34,7 +37,7 @@ impl Workbench {
             .id(("explain", row))
             .relative()
             .flex_none()
-            .size(px(20.))
+            .size(px(EXPLAIN_BUTTON_W))
             .flex()
             .items_center()
             .justify_center()

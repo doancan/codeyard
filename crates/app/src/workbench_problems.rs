@@ -23,8 +23,6 @@ const CODE_W: f32 = 140.;
 const SOURCE_W: f32 = 90.;
 /// Wide enough for `12345:123`, and for the copy button that takes the position's place while the row is hovered.
 const POSITION_W: f32 = 70.;
-/// The Explain button's width (`explain_button`); rows without one keep its place empty.
-const EXPLAIN_W: f32 = 20.;
 /// The message keeps this much before the columns give way.
 const MESSAGE_MIN_W: f32 = 120.;
 
@@ -485,11 +483,19 @@ impl Workbench {
                 let row = base(theme::SPACE[8]);
                 let explain = match explain.clone() {
                     Some((code, href)) => Some(self.explain_button(ix, code, href, p, cx)),
-                    None => columns.explain.then(|| div().flex_none().w(px(EXPLAIN_W)).into_any_element()),
+                    None => columns.explain.then(|| div().flex_none().w(px(rust_glue::explain::EXPLAIN_BUTTON_W)).into_any_element()),
                 };
                 row.group(group)
                     .child(icon(glyph, 14., color))
-                    .child(div().flex_1().min_w(px(MESSAGE_MIN_W)).overflow_hidden().text_ellipsis().child(message.clone()))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("problem-message-{ix}"))
+                            .flex_1()
+                            .min_w(px(MESSAGE_MIN_W))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(message.clone()),
+                    )
                     // Room for an advisory id (`RUSTSEC-2020-0159`), not only a compiler code.
                     .when(columns.code, |d| d.child(column(CODE_W, "code").child(code.clone())))
                     .when(columns.source, |d| d.child(column(SOURCE_W, "source").child(source.clone())))
