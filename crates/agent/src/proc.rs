@@ -115,11 +115,6 @@ pub const EXEC_TIMEOUT: Duration = Duration::from_secs(600);
 /// background maintenance) may keep the pipes open: if we waited for EOF, `exec` would wait as long as that process lives.
 const DRAIN_GRACE: Duration = Duration::from_millis(100);
 
-/// Run and wait for it to finish. If `stdin` is given, it is written and closed.
-pub fn exec(program: &str, args: &[String], cwd: Option<&str>, stdin: Option<Vec<u8>>) -> io::Result<Output> {
-    exec_with_timeout(program, args, cwd, stdin, EXEC_TIMEOUT)
-}
-
 /// A stdio handle requested with `Stdio::piped()`; `None` is not expected, but is an error rather than a panic.
 fn piped<T>(handle: Option<T>) -> io::Result<T> {
     handle.ok_or_else(|| io::Error::other("child stdio was not piped"))
@@ -147,12 +142,9 @@ fn stop_group(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-pub fn exec_with_timeout(program: &str, args: &[String], cwd: Option<&str>, stdin: Option<Vec<u8>>, timeout: Duration) -> io::Result<Output> {
-    exec_cancellable(program, args, cwd, stdin, timeout, &AtomicBool::new(false))
-}
-
-/// `exec_with_timeout` that also stops when `cancel` is set (the client gave up waiting): the command and what it started are
-/// stopped as on a timeout, and the error is `Interrupted`.
+/// Run and wait for it to finish. If `stdin` is given, it is written and closed. The command is stopped (with what it started)
+/// when `timeout` passes, which is an error of kind `TimedOut`, or when `cancel` is set (the client gave up waiting), which is
+/// an error of kind `Interrupted`.
 pub fn exec_cancellable(
     program: &str,
     args: &[String],
