@@ -36,7 +36,6 @@ struct Project<'a> {
 
 /// A project whose `src/lib.rs` reads `UNSORTED`; `actions(uri)` is what the server offers for it.
 fn project<'a>(cx: &'a mut TestAppContext, name: &str, actions: impl FnOnce(&str) -> Value) -> Option<Project<'a>> {
-    let _en = crate::i18n::LangGuard::set("en");
     let d = dir(&format!("action-kinds-{name}"));
     let root = d.join("project");
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -78,6 +77,7 @@ fn organize(uri: &str) -> Value {
 
 #[gpui::test]
 fn organize_imports_asks_for_the_whole_file_and_applies_the_clean_up_as_one_undo(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let Some(mut p) = project(cx, "organize", |uri| json!([{ "title": "Add missing semicolon", "kind": "quickfix" }, organize(uri)])) else { return };
     p.run(ActionKind::OrganizeImports);
     let (context, range_asked) = p.asked();
@@ -92,6 +92,7 @@ fn organize_imports_asks_for_the_whole_file_and_applies_the_clean_up_as_one_undo
 
 #[gpui::test]
 fn without_a_clean_up_the_file_stays_and_the_status_bar_says_so(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let Some(mut p) = project(cx, "organize-none", |_| json!([{ "title": "Extract function", "kind": "refactor.extract" }])) else { return };
     p.run(ActionKind::OrganizeImports);
     p.asked();
@@ -103,6 +104,7 @@ fn without_a_clean_up_the_file_stays_and_the_status_bar_says_so(cx: &mut TestApp
 
 #[gpui::test]
 fn refactor_lists_only_refactorings_for_the_selection(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let Some(mut p) = project(
         cx,
         "refactor",
@@ -123,6 +125,7 @@ fn refactor_lists_only_refactorings_for_the_selection(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn source_action_lists_the_file_wide_actions_even_a_lone_one(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let Some(mut p) = project(cx, "source", |uri| json!([organize(uri)])) else { return };
     p.run(ActionKind::Source);
     let (context, _) = p.asked();

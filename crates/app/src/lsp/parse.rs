@@ -350,20 +350,30 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
     fn name_end(chars: &[char], from: usize) -> usize {
         chars[from..].iter().position(|c| !(c.is_ascii_alphanumeric() || *c == '_')).map_or(chars.len(), |n| from + n)
     }
-    /// The `}` closing the `${` whose body starts at `from` (nested `${…}` and `\}` skipped).
+    /// The `}` closing the `${` whose body starts at `from` (nested `${…}`, `\${` and `\}` skipped).
     fn closing_brace(chars: &[char], from: usize) -> usize {
-        let (mut j, mut depth) = (from, 0usize);
+        let (mut j, mut depth, mut after_dollar) = (from, 0usize, false);
         while j < chars.len() {
-            match chars[j] {
+            let c = chars[j];
+            match c {
                 '\\' => j += 1,
-                '{' if j > 0 && chars[j - 1] == '$' => depth += 1,
+                '{' if after_dollar => depth += 1,
                 '}' if depth == 0 => return j,
                 '}' => depth -= 1,
                 _ => {}
             }
+            after_dollar = c == '$';
             j += 1;
         }
         chars.len()
+    }
+    /// Past the regular expression of a transform that starts at `from` (on its `/`): it may hold `{` and `}` of its own.
+    fn past_regex(chars: &[char], from: usize) -> usize {
+        let mut j = from + 1;
+        while j < chars.len() && chars[j] != '/' {
+            j += if chars[j] == '\\' { 2 } else { 1 };
+        }
+        j
     }
     struct Out<'v> {
         text: String,
@@ -437,6 +447,7 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
                             out.push_str(&value);
                             *i = closing_brace(chars, end) + 1;
                         }
+                        (Some('/'), _) => *i = closing_brace(chars, past_regex(chars, end)) + 1,
                         _ => *i = closing_brace(chars, end) + 1,
                     }
                     continue;
@@ -964,6 +975,8 @@ mod tests {
         assert_eq!(with("${TM_FILENAME:${1:x}} $1"), ("şablon.rs ".into(), vec![(1, 10..10)]), "a skipped default's stops are skipped");
         assert_eq!(with("echo $HOME ${HOME} ${HOME:ev}"), ("echo $HOME  ev".into(), vec![]), "unknown names");
         assert_eq!(with("${TM_FILENAME/(.*)/${1:/upcase}/}."), (".".into(), vec![]), "a transform writes nothing");
+        assert_eq!(with("${TM_FILENAME/(.{3}).*/$1/g}.$1"), (".".into(), vec![(1, 1..1)]), "braces in the expression");
+        assert_eq!(with("${TM_FILENAME:a\\${b} c"), ("şablon.rs c".into(), vec![]), "an escaped dollar opens nothing");
         assert_eq!(with("\\$TM_FILENAME $"), ("$TM_FILENAME $".into(), vec![]), "an escaped or lone `$` is text");
         assert_eq!(parse_snippet("${TM_FILENAME:ad} $TM_FILENAME"), ("ad $TM_FILENAME".into(), vec![]), "without variables");
     }

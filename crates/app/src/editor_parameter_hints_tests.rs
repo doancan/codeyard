@@ -26,7 +26,6 @@ fn project<'a>(
     capabilities: Value,
     answer: Value,
 ) -> Option<(&'a mut VisualTestContext, Entity<Workbench>, Entity<EditorView>, FakeServer)> {
-    let _en = crate::i18n::LangGuard::set("en");
     let d = dir(&format!("parameter-hints-{name}"));
     let root = d.join("project");
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -55,6 +54,7 @@ fn with_hints() -> Value {
 
 #[gpui::test]
 fn the_signature_of_the_call_around_the_caret_comes_back_by_hand(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let Some((cx, _, ed, fake)) = project(cx, "shown", with_hints(), signature()) else { return };
     assert_eq!(ed.read_with(cx, |e, _| e.signature_text()), None);
     trigger(&ed, cx);
@@ -66,6 +66,7 @@ fn the_signature_of_the_call_around_the_caret_comes_back_by_hand(cx: &mut TestAp
 
 #[gpui::test]
 fn outside_a_call_the_status_bar_says_there_is_no_hint(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let Some((cx, wb, ed, _)) = project(cx, "none", with_hints(), Value::Null) else { return };
     trigger(&ed, cx);
     wait_ticking(cx, "the notice", |cx| notice(&wb, cx) == "No parameter hints here");
@@ -74,6 +75,7 @@ fn outside_a_call_the_status_bar_says_there_is_no_hint(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_server_without_signature_help_is_not_asked(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
     let capabilities = json!({ "textDocumentSync": { "openClose": true, "change": 1 } });
     let Some((cx, wb, ed, fake)) = project(cx, "unsupported", capabilities, signature()) else { return };
     trigger(&ed, cx);
