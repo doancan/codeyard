@@ -70,6 +70,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Problems | ⇧⌘M | Ctrl+Shift+M |
 | Go to definition | F12 or ⌘-click (⌥-click with `ctrlCmd`) | F12 or Ctrl+click (Alt+click with `ctrlCmd`) |
 | Suggestions / hover | ⌃Space / ⌘K ⌘I | Ctrl+Space / Ctrl+K Ctrl+I |
+| Parameter hints of the call around the caret (they open by themselves at `(` and `,`) | ⇧⌘Space | Ctrl+Shift+Space |
 | Next / previous change (diff) | F7 / ⇧F7 | F7 / Shift+F7 |
 | Pick the change / stage or unstage the picked lines (diff) | Space / ↵ | Space / Enter |
 | Collapse unchanged lines / ignore whitespace (diff) | ⌘K ⌘O / ⌘K ⌘H | Ctrl+K Ctrl+O / Ctrl+K Ctrl+H |

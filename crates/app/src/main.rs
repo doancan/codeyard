@@ -621,6 +621,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-enter", find::SelectAllMatches, Some("FindBar")),
         KeyBinding::new("alt-secondary-enter", find::ReplaceAll, Some("FindBar")),
         KeyBinding::new("ctrl-space", TriggerCompletion, ed),
+        KeyBinding::new("secondary-shift-space", TriggerParameterHints, ed),
         KeyBinding::new("f12", GoToDefinition, ed),
         KeyBinding::new("f2", RenameSymbol, ed),
         KeyBinding::new("shift-f12", FindReferences, ed),

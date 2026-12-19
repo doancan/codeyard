@@ -1157,6 +1157,7 @@ Editor: Transform to camelCase
 Editor: Transform to kebab-case	
 Editor: Transform to snake_case	
 Editor: Transpose Characters	
+Editor: Trigger Parameter Hints	
 Editor: Trigger Suggest	
 Editor: Trim Trailing Whitespace	
 Editor: URL Decode	
@@ -2091,6 +2092,7 @@ No other project was open when Codeyard last quit.
 No outgoing calls found	
 No outline for this file type.	
 No output yet. Language server logs appear here.	
+No parameter hints here	
 No parent module found	
 No pods	
 No port is forwarded yet.	

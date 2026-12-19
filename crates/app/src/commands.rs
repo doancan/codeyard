@@ -718,6 +718,7 @@ registry! {
     "editor.addCursorBelow" => ed::AddCursorBelow,
     "editor.addNextOccurrence" => ed::SelectNextOccurrence,
     "editor.triggerSuggest" => ed::TriggerCompletion,
+    "editor.triggerParameterHints" => ed::TriggerParameterHints,
     "editor.acceptSuggestion" => ed::CompletionAccept,
     "editor.goToDefinition" => ed::GoToDefinition,
     "editor.openDefinitionToSide" => ed::GoToDefinitionToSide,

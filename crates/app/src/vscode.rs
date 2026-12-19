@@ -389,6 +389,7 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.action.sourceAction" => "editor.sourceAction",
         "editor.action.refactor" => "editor.refactor",
         "editor.action.triggerSuggest" => "editor.triggerSuggest",
+        "editor.action.triggerParameterHints" => "editor.triggerParameterHints",
         "editor.action.showHover" => "editor.showHover",
         "cursorWordLeft" => "editor.cursorWordLeft",
         "cursorWordRight" => "editor.cursorWordRight",

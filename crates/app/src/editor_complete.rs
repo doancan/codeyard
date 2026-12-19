@@ -197,15 +197,37 @@ impl EditorView {
     }
 
     pub(crate) fn request_signature(&mut self, cx: &mut Context<Self>) {
+        self.ask_signature(false, cx);
+    }
+
+    /// *Trigger Parameter Hints*: the signature of the call around the caret, asked for by hand (moving the caret closes
+    /// it, and typing only opens it at `(` and `,`).
+    pub(super) fn trigger_parameter_hints(&mut self, _: &TriggerParameterHints, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.lsp.as_ref().is_some_and(|c| c.capabilities["signatureHelpProvider"].is_object()) {
+            return cx.emit(EditorEvent::Message(crate::i18n::t("No parameter hints here").into()));
+        }
+        self.ask_signature(true, cx);
+    }
+
+    /// Ask the server for the signature at the caret. Asked `by_hand`, an empty answer or a failure is said in the status
+    /// bar; while typing they only leave the hint closed.
+    fn ask_signature(&mut self, by_hand: bool, cx: &mut Context<Self>) {
         let Some(client) = self.lsp.clone() else { return };
         self.sync_lsp();
         let (line, col) = self.buffer.lsp_position(self.buffer.cursor());
         let params = serde_json::json!({ "textDocument": { "uri": crate::lsp::path_to_uri(&self.path) }, "position": { "line": line, "character": col } });
         let task = cx.background_executor().spawn(async move { client.request("textDocument/signatureHelp", params, SIGNATURE_TIMEOUT) });
         self.signature_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(v) = task.await else { return };
+            let answer = task.await;
             this.update(cx, |e, cx| {
-                e.signature = crate::lsp::parse_signature(&v);
+                match answer {
+                    Ok(v) => e.signature = crate::lsp::parse_signature(&v),
+                    Err(error) if by_hand => return cx.emit(EditorEvent::Message(error)),
+                    Err(_) => return,
+                }
+                if by_hand && e.signature.is_none() {
+                    cx.emit(EditorEvent::Message(crate::i18n::t("No parameter hints here").into()));
+                }
                 cx.notify();
             })
             .ok();
@@ -470,3 +492,7 @@ impl EditorView {
 
     // --- Hover and go to definition ---
 }
+
+#[cfg(test)]
+#[path = "editor_parameter_hints_tests.rs"]
+mod parameter_hints_tests;

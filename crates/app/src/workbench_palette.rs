@@ -370,6 +370,7 @@ impl Workbench {
             Command::action("Go: Back", GoBack),
             Command::action("Go: Forward", GoForward),
             Command::action("Editor: Trigger Suggest", editor::TriggerCompletion),
+            Command::action("Editor: Trigger Parameter Hints", editor::TriggerParameterHints),
             Command::action("Editor: Show Hover", editor::ShowHover),
             Command::action("Editor: Add Cursor Above", editor::AddCursorAbove),
             Command::action("Editor: Add Cursor Below", editor::AddCursorBelow),
