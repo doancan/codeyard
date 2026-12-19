@@ -8,6 +8,8 @@
 mod chrome;
 #[path = "changes_list.rs"]
 pub(crate) mod list;
+#[path = "changes_read.rs"]
+mod read;
 #[cfg(test)]
 #[path = "changes_view_tests.rs"]
 mod tests;

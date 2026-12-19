@@ -299,6 +299,7 @@ Cannot open this link: {}
 Cannot parse {} as a number	
 Cannot reach the server: check the network connection (and a proxy or VPN, if you use one).	
 Cannot read {0}: {1}	
+Cannot read: {0}	
 Cannot show this extension's details: {}	
 Cannot tell which remote {} belongs to	
 Cannot update {0}: {1}	
@@ -4293,6 +4294,7 @@ passed
 path branch (new branch is created if it does not exist)	
 pause	
 paused on {}	
+permission denied	
 pinned	
 port, e.g. 3000 or 3000:8080	
 port, user, key file, jump host	

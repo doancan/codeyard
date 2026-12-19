@@ -13,7 +13,7 @@ use crate::diff::guard::Unsupported;
 use crate::diff::model::DiffModel;
 use crate::diff::whitespace::Whitespace;
 use crate::git::{Mark, Status};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 
 /// The page reads the texts of at most this many files ...
 pub(crate) const MAX_FILES: usize = 300;
@@ -42,7 +42,7 @@ impl Section {
 }
 
 /// Why a file shows its header only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Skip {
     Binary,
     Image,
@@ -57,11 +57,13 @@ pub enum Skip {
     NoLineChanges,
     /// Past the page's limits.
     OverCap,
+    /// The working file exists but could not be read (permission, I/O): why, short.
+    Unreadable(String),
 }
 
 impl Skip {
-    pub(crate) fn reason(self) -> &'static str {
-        match self {
+    pub(crate) fn reason(&self) -> String {
+        let fixed = match self {
             Skip::Binary => t("Binary file"),
             Skip::Image => t("Image file"),
             Skip::TooLarge => t("Too large to show here"),
@@ -71,7 +73,9 @@ impl Skip {
             Skip::Deleted => t("Deleted"),
             Skip::NoLineChanges => t("No line changes (line endings or file mode)"),
             Skip::OverCap => t("Not loaded"),
-        }
+            Skip::Unreadable(why) => return tf("Cannot read: {0}", &[why]),
+        };
+        fixed.to_string()
     }
 }
 
@@ -145,8 +149,8 @@ impl FileDiff {
         }
     }
 
-    pub(crate) fn skip(&self) -> Option<Skip> {
-        match self.body {
+    pub(crate) fn skip(&self) -> Option<&Skip> {
+        match &self.body {
             Body::Skipped(skip) => Some(skip),
             Body::Text(_) => None,
         }
@@ -270,9 +274,13 @@ pub(crate) fn load(host: &dyn Host, root: &str, files: Vec<Listed>, mut budget: 
                 None if budget.is_full() => Body::Skipped(Skip::OverCap),
                 None => {
                     let orig = file.orig.as_deref().unwrap_or(&file.path);
-                    let (old, new) = crate::diff_stage::load_texts(host, root, &file.path, orig, file.section.staged());
-                    let size = old.as_ref().map_or(0, String::len) + new.as_ref().map_or(0, String::len);
-                    if budget.take(size) { body_of(old.as_deref(), new.as_deref()) } else { Body::Skipped(Skip::OverCap) }
+                    match super::read::read_texts(host, root, &file.path, orig, file.section.staged()) {
+                        Err(skip) => Body::Skipped(skip),
+                        Ok((old, new)) => {
+                            let size = old.as_ref().map_or(0, String::len) + new.as_ref().map_or(0, String::len);
+                            if budget.take(size) { body_of(old.as_deref(), new.as_deref()) } else { Body::Skipped(Skip::OverCap) }
+                        }
+                    }
                 }
             };
             FileDiff::new(file.section, file.path, file.mark, body)
@@ -286,7 +294,11 @@ pub(crate) fn reload(host: &dyn Host, root: &str, path: &str) -> Vec<(Section, O
     [Section::Staged, Section::Changes]
         .into_iter()
         .map(|section| {
-            let (old, new) = crate::diff_stage::load_texts(host, root, path, path, section.staged());
+            let (old, new) = match super::read::read_texts(host, root, path, path, section.staged()) {
+                Ok(texts) => texts,
+                // A file that is there but cannot be read is still a change, whatever its text is.
+                Err(skip) => return (section, Some((Mark::Modified, Body::Skipped(skip)))),
+            };
             if old == new {
                 return (section, None);
             }
@@ -357,10 +369,10 @@ pub(crate) fn flatten(files: &[FileDiff]) -> Flat {
         let section = files[at].section;
         let end = files[at..].iter().position(|f| f.section != section).map_or(files.len(), |n| at + n);
         flat.lines.push(Line::Section(section, end - at));
-        let over = files[at..end].iter().filter(|f| f.skip() == Some(Skip::OverCap)).count();
+        let over = files[at..end].iter().filter(|f| matches!(f.skip(), Some(Skip::OverCap))).count();
         let mut noted = false;
         for (ix, file) in files.iter().enumerate().take(end).skip(at) {
-            if !noted && file.skip() == Some(Skip::OverCap) {
+            if !noted && matches!(file.skip(), Some(Skip::OverCap)) {
                 flat.lines.push(Line::More(over));
                 noted = true;
             }

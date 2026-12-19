@@ -40,7 +40,7 @@ pub fn load_texts(host: &dyn Host, root: &str, rel: &str, orig: &str, staged: bo
     }
 }
 
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     text.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 

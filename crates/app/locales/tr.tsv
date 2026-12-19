@@ -2945,6 +2945,8 @@ Roll Back	Geri Al
 Go back to version {}	{} sürümüne geri dön
 Verify Files	Dosyaları Doğrula
 Cannot read {0}: {1}	{0} okunamadı: {1}
+Cannot read: {0}	Okunamadı: {0}
+permission denied	erişim izni yok
 Cannot install the extension: {}	Eklenti kurulamadı: {}
 Cannot install {0}: {1}	{0} kurulamadı: {1}
 Installed {0} {1}.	{0} {1} kuruldu.

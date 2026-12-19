@@ -362,6 +362,7 @@ impl host::Host for Mapped {
     fn call(&self, req: proto::Request) -> host::Result<proto::Response> {
         let req = match req {
             proto::Request::Read { path } => proto::Request::Read { path: self.map(path) },
+            proto::Request::Stat { path } => proto::Request::Stat { path: self.map(path) },
             proto::Request::Exec { program, args, cwd, stdin } => proto::Request::Exec { program, args, cwd: cwd.map(|c| self.map(c)), stdin },
             other => other,
         };
@@ -459,7 +460,7 @@ fn a_file_read_again_replaces_its_header_unless_it_is_a_rename_or_a_conflict(cx:
     assert_eq!(blocks_of(&view, Section::Changes, "crlf.txt", cx), Some(1), "the header-only entry shows the new change");
     view.update(cx, |v, _| v.files[crlf].body = Body::Skipped(Skip::Conflict));
     view.update(cx, |v, _| v.replace_file("crlf.txt", changed()));
-    assert_eq!(view.read_with(cx, |v, _| v.files[crlf].skip()), Some(Skip::Conflict), "a conflict is resolved in its own diff");
+    assert_eq!(view.read_with(cx, |v, _| v.files[crlf].skip().cloned()), Some(Skip::Conflict), "a conflict is resolved in its own diff");
 }
 
 #[gpui::test]
@@ -548,4 +549,54 @@ fn folding_a_file_leaves_the_page_where_it_is(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.toggle_file(lib, cx));
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| v.scroll_top()), 0., "folding a file does not jump to F7's change");
+}
+
+fn listed(section: Section, path: &str, mark: Mark) -> list::Listed {
+    list::Listed { section, path: path.into(), orig: None, mark }
+}
+
+fn load_one(host: &dyn host::Host, dir: &Path, file: list::Listed) -> FileDiff {
+    let mut files = list::load(host, &crate::ui::local_path(dir), vec![file], Budget::new(list::MAX_FILES, list::MAX_BYTES));
+    files.pop().unwrap()
+}
+
+/// Makes `path` unreadable; `false` when this account reads it anyway (root).
+#[cfg(unix)]
+fn make_unreadable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::read(path).is_err()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_shows_why_and_is_not_a_deletion() {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = repo("changes-page-unreadable");
+    std::fs::write(dir.join("src/lib.rs"), numbered_lib(&[3])).unwrap();
+    if !make_unreadable(&dir.join("src/lib.rs")) {
+        return;
+    }
+    let file = load_one(&host::local(), &dir, listed(Section::Changes, "src/lib.rs", Mark::Modified));
+    let reason = file.skip().map(|skip| skip.reason()).unwrap_or_default();
+    assert!(reason.starts_with("Cannot read: ") && reason.contains("permission denied"), "the header says why: {reason:?}");
+    assert_ne!(file.skip(), Some(&Skip::Deleted));
+    // After a stage the page reads the file again: the same reason, not a deletion.
+    let reloaded = list::reload(&host::local(), &crate::ui::local_path(&dir), "src/lib.rs");
+    let Some((_, Some((mark, body)))) = reloaded.into_iter().find(|(section, _)| *section == Section::Changes) else { panic!("a change") };
+    assert_ne!(mark, Mark::Deleted);
+    assert!(matches!(body, Body::Skipped(Skip::Unreadable(_))), "a file read again that cannot be read is not shown as deleted");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_missing_on_disk_is_still_a_deletion_and_a_folder_is_not_an_error() {
+    let dir = repo("changes-page-gone-vs-folder");
+    std::fs::remove_file(dir.join("README.md")).unwrap();
+    let file = load_one(&host::local(), &dir, listed(Section::Changes, "README.md", Mark::Deleted));
+    assert_eq!(file.skip(), Some(&Skip::Deleted));
+    // A path that is a folder on disk (a submodule's) has no text to read and no error to show.
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let file = load_one(&host::local(), &dir, listed(Section::Changes, "sub", Mark::Modified));
+    assert!(!matches!(file.skip(), Some(Skip::Unreadable(_))));
 }
