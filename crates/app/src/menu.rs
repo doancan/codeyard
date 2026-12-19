@@ -9,6 +9,10 @@ use crate::ui::{c, ca, palette};
 const MAX_W: f32 = 480.;
 /// How much shorter a heading is than a row.
 const HEADING_SHRINK: f32 = 4.;
+/// The room a menu leaves between itself and the window's edges when it would otherwise touch them.
+pub const WINDOW_MARGIN: f32 = 8.;
+/// The height of the arrow at the edge of a menu that scrolls, where more items are.
+const SCROLL_CUE_H: f32 = 16.;
 
 actions!(menu, [MenuPrev, MenuNext, MenuConfirm, MenuDismiss, MenuLeft, MenuRight, ShowContextMenu]);
 
@@ -225,6 +229,11 @@ pub struct ContextMenu {
     /// The menu stays below this line (an application menu under its bar): a longer one scrolls instead of being pushed up
     /// over the bar to fit the window.
     stay_below: Option<gpui::Pixels>,
+    /// The scroll arrows drawn in the last frame: (more above, more below).
+    cues: (bool, bool),
+    /// A left button release chooses an item only once the pointer has hovered or pressed in the menu: the release of the
+    /// click that opened it, over an item that appeared under the pointer, is not a choice.
+    armed: bool,
 }
 
 impl EventEmitter<MenuEvent> for ContextMenu {}
@@ -246,6 +255,8 @@ impl ContextMenu {
             scroll: gpui::ScrollHandle::new(),
             bounds: Default::default(),
             stay_below: None,
+            cues: (false, false),
+            armed: false,
         }
     }
 
@@ -254,9 +265,27 @@ impl ContextMenu {
         self.stay_below = Some(y);
     }
 
-    /// The tallest the menu may be in a window `viewport` high: the window less a margin, or the room under `stay_below`.
+    /// The tallest the menu may be in a window `viewport` high: the window less its margins, or the room under
+    /// `stay_below` less the bottom margin.
     pub fn max_height(&self, viewport: gpui::Pixels) -> gpui::Pixels {
-        (viewport - self.stay_below.unwrap_or(px(0.)) - px(16.)).max(px(24.))
+        (viewport - self.stay_below.unwrap_or(px(WINDOW_MARGIN)) - px(WINDOW_MARGIN)).max(px(24.))
+    }
+
+    /// Whether items are scrolled out of view above and below, as laid out in the last frame.
+    fn overflow(&self) -> (bool, bool) {
+        let scrolled = -self.scroll.offset().y;
+        let max = self.scroll.max_offset().height;
+        (scrolled > px(0.5), max - scrolled > px(0.5))
+    }
+
+    /// Scrolls by a page (the visible items less one row), as a click on a scroll arrow does.
+    fn page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let row = px(self.flavor.metrics().row_h);
+        let step = (self.scroll.bounds().size.height - row).max(row);
+        let offset = self.scroll.offset();
+        let y = if down { offset.y - step } else { offset.y + step };
+        self.scroll.set_offset(point(offset.x, y.clamp(-self.scroll.max_offset().height, px(0.))));
+        cx.notify();
     }
 
     /// The painted, visible bounds of the first `count` items (physical pixels; `None` while scrolled out of view).
@@ -304,6 +333,12 @@ impl ContextMenu {
     #[cfg(test)]
     pub fn enabled_for_test(&self, label: &str) -> Option<bool> {
         Some(self.items.iter().find(|i| i.label == label)?.enabled)
+    }
+
+    /// The scroll arrows drawn in the last frame: (more above, more below).
+    #[cfg(test)]
+    pub fn scroll_cues_for_test(&self) -> (bool, bool) {
+        self.cues
     }
 
     /// Before which item there is a separator line (tests verify the grouping).
@@ -386,38 +421,14 @@ impl Render for ContextMenu {
         // Items record where they are painted in this frame.
         self.bounds.borrow_mut().clear();
         let bounds = self.bounds.clone();
-        div()
-            .id("context-menu")
-            .debug_selector(|| "context-menu".into())
-            .key_context("ContextMenu")
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::prev))
-            .on_action(cx.listener(Self::next))
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::dismiss))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .occlude()
-            .min_w(px(m.min_w))
-            .max_w(px(MAX_W))
-            .max_h(self.max_height(window.viewport_size().height))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .p(px(m.pad))
-            .flex()
-            .flex_col()
-            .bg(c(p.surface_raised))
-            .border_1()
-            .border_color(c(p.border))
-            .rounded(px(m.radius))
-            .shadow(vec![BoxShadow {
-                color: ca(0x000000, m.shadow_alpha).into(),
-                offset: point(px(0.), px(m.shadow_dy)),
-                blur_radius: px(m.shadow_blur),
-                spread_radius: px(0.),
-            }])
-            .text_size(px(m.font))
-            .children(self.items.iter().enumerate().map(|(i, item)| {
+        // The arrows follow the last frame's scroll position; `cue_check` asks for another frame when this one moved it.
+        self.cues = self.overflow();
+        let (more_above, more_below) = self.cues;
+        let items = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
                 let separator = item.separator && i > 0;
                 let line = div().h(px(1.)).mx(px(m.sep_inset)).my(px(m.sep_my)).bg(c(p.border));
                 let wrap = div().flex().flex_none().flex_col().when(separator, |d| d.child(line));
@@ -452,12 +463,15 @@ impl Render for ContextMenu {
                         .text_color(c(label_color))
                         .when(active, |d| d.bg(c(if m.accent_highlight { p.accent } else { p.surface_hover })))
                         .when(item.enabled, |d| {
-                            d.cursor_pointer().on_mouse_move(cx.listener(move |this, _, _, cx| {
-                                if this.selected != Some(i) {
-                                    this.selected = Some(i);
-                                    cx.notify();
-                                }
-                            }))
+                            d.cursor_pointer()
+                                .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                                    this.armed |= event.pressed_button.is_none();
+                                    if this.selected != Some(i) {
+                                        this.selected = Some(i);
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.armed = true))
                         })
                         .child(
                             div()
@@ -499,13 +513,109 @@ impl Render for ContextMenu {
                             )
                         })
                         .when(item.submenu, |d| d.child(crate::ui::icon("chevron-right", 12., shortcut_color)))
-                        .when(item.enabled, |d| d.on_mouse_up(MouseButton::Left, cx.listener(move |_, _, _, cx| cx.emit(MenuEvent::Select(i))))),
+                        .when(item.enabled, |d| {
+                            d.on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.armed {
+                                        cx.emit(MenuEvent::Select(i));
+                                    }
+                                }),
+                            )
+                        }),
                 )
-            }))
+            })
+            .collect::<Vec<_>>();
+        div()
+            .id("context-menu")
+            .debug_selector(|| "context-menu".into())
+            .key_context("ContextMenu")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::prev))
+            .on_action(cx.listener(Self::next))
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::left))
+            .on_action(cx.listener(Self::right))
+            .occlude()
+            .min_w(px(m.min_w))
+            .max_w(px(MAX_W))
+            .max_h(self.max_height(window.viewport_size().height))
+            .p(px(m.pad))
+            .flex()
+            .flex_col()
+            .bg(c(p.surface_raised))
+            .border_1()
+            .border_color(c(p.border))
+            .rounded(px(m.radius))
+            .shadow(vec![BoxShadow {
+                color: ca(0x000000, m.shadow_alpha).into(),
+                offset: point(px(0.), px(m.shadow_dy)),
+                blur_radius: px(m.shadow_blur),
+                spread_radius: px(0.),
+            }])
+            .text_size(px(m.font))
+            .when(more_above, |d| d.child(self.scroll_cue(false, &p, cx)))
+            .child(
+                div()
+                    .id("context-menu-items")
+                    .debug_selector(|| "context-menu-items".into())
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .flex_shrink()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(items),
+            )
+            .when(more_below, |d| d.child(self.scroll_cue(true, &p, cx)))
+            .child(self.cue_check(cx))
     }
 }
 
 impl ContextMenu {
+    /// The arrow at the top (`down` false) or bottom edge of a menu that has more items that way: a click scrolls a page.
+    fn scroll_cue(&self, down: bool, p: &crate::ui::Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = if down { "menu-more-below" } else { "menu-more-above" };
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_none()
+            .h(px(SCROLL_CUE_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            // Full text color: a thin 12-14 px chevron in the muted color stays under 3:1 against the menu.
+            .child(crate::ui::icon(if down { "chevron-down" } else { "chevron-up" }, 14., p.text))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.page(down, cx);
+                }),
+            )
+    }
+
+    /// Asks for another frame when this frame's layout or keyboard scrolling changed which arrows are due: the scroll
+    /// position and range are known only once the items are laid out.
+    fn cue_check(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (scroll, drawn, view) = (self.scroll.clone(), self.cues, cx.entity_id());
+        gpui::canvas(
+            move |_, _, cx| {
+                let scrolled = -scroll.offset().y;
+                let due = (scrolled > px(0.5), scroll.max_offset().height - scrolled > px(0.5));
+                if due != drawn {
+                    // A notification during drawing is dropped: it is sent once this frame is done.
+                    cx.defer(move |cx| cx.notify(view));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// A group's title: smaller, dim and semibold, shorter than a row; no highlight, no pointer, no click.
     fn heading_row(i: usize, item: &MenuItem, bounds: &crate::painted::RowBounds<usize>, m: &Metrics, p: &crate::ui::Palette) -> gpui::Div {
         div()

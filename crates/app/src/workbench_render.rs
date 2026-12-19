@@ -278,6 +278,9 @@ impl Workbench {
             deferred(
                 div()
                     .id("menu-backdrop")
+                    // While a menu is open what lies under it takes no hover: no highlight and no tooltip, not even from
+                    // the button that opened it.
+                    .occlude()
                     .absolute()
                     .top(px(top))
                     .left_0()
@@ -295,7 +298,15 @@ impl Workbench {
                             this.close_menu(window, cx);
                         }),
                     )
-                    .child(gpui::anchored().position(position).anchor(anchor).snap_to_window().child(menu)),
+                    .child(
+                        // Opens the other way where that fits (upward from a pointer near the bottom), otherwise moves back
+                        // inside the window; a menu taller than the window scrolls (`ContextMenu::max_height`).
+                        gpui::anchored()
+                            .position(position)
+                            .anchor(anchor)
+                            .switch_anchor_with_margin(gpui::Edges::all(px(crate::menu::WINDOW_MARGIN)))
+                            .child(menu),
+                    ),
             )
             .into_any_element(),
         )

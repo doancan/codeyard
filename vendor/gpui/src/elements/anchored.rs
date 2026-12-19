@@ -75,6 +75,13 @@ impl Anchored {
         self.fit_mode = AnchoredFitMode::SnapToWindowWithMargin(edges.into());
         self
     }
+
+    /// Keep `edges` of room inside the window: switch to the other corner along an axis where that fits, otherwise move
+    /// the element back inside the room (to its top left when it is larger than the room).
+    pub fn switch_anchor_with_margin(mut self, edges: impl Into<Edges<Pixels>>) -> Self {
+        self.fit_mode = AnchoredFitMode::SwitchAnchorWithMargin(edges.into());
+        self
+    }
 }
 
 impl ParentElement for Anchored {
@@ -155,55 +162,28 @@ impl Element for Anchored {
         };
 
         if self.fit_mode == AnchoredFitMode::SwitchAnchor {
-            let mut anchor_corner = self.anchor_corner;
-
-            if desired.left() < limits.left() || desired.right() > limits.right() {
-                let switched = Bounds::from_corner_and_size(
-                    anchor_corner.other_side_corner_along(Axis::Horizontal),
-                    origin,
-                    size,
-                );
-                if !(switched.left() < limits.left() || switched.right() > limits.right()) {
-                    anchor_corner = anchor_corner.other_side_corner_along(Axis::Horizontal);
-                    desired = switched
-                }
-            }
-
-            if desired.top() < limits.top() || desired.bottom() > limits.bottom() {
-                let switched = Bounds::from_corner_and_size(
-                    anchor_corner.other_side_corner_along(Axis::Vertical),
-                    origin,
-                    size,
-                );
-                if !(switched.top() < limits.top() || switched.bottom() > limits.bottom()) {
-                    desired = switched;
-                }
-            }
+            desired = switch_to_fit(self.anchor_corner, origin, size, desired, limits);
         }
 
         let client_inset = window.client_inset.unwrap_or(px(0.));
-        let edges = match self.fit_mode {
-            AnchoredFitMode::SnapToWindowWithMargin(edges) => edges,
-            _ => Edges::default(),
-        }
-        .map(|edge| *edge + client_inset);
-
-        // Snap the horizontal edges of the anchored element to the horizontal edges of the window if
-        // its horizontal bounds overflow, aligning to the left if it is wider than the limits.
-        if desired.right() > limits.right() {
-            desired.origin.x -= desired.right() - limits.right() + edges.right;
-        }
-        if desired.left() < limits.left() {
-            desired.origin.x = limits.origin.x + edges.left;
-        }
-
-        // Snap the vertical edges of the anchored element to the vertical edges of the window if
-        // its vertical bounds overflow, aligning to the top if it is taller than the limits.
-        if desired.bottom() > limits.bottom() {
-            desired.origin.y -= desired.bottom() - limits.bottom() + edges.bottom;
-        }
-        if desired.top() < limits.top() {
-            desired.origin.y = limits.origin.y + edges.top;
+        if let AnchoredFitMode::SwitchAnchorWithMargin(edges) = self.fit_mode {
+            let edges = edges.map(|edge| *edge + client_inset);
+            let room = Bounds::from_corners(
+                point(limits.left() + edges.left, limits.top() + edges.top),
+                point(limits.right() - edges.right, limits.bottom() - edges.bottom),
+            );
+            desired = snap_inside(
+                switch_to_fit(self.anchor_corner, origin, size, desired, room),
+                room,
+                Edges::default(),
+            );
+        } else {
+            let edges = match self.fit_mode {
+                AnchoredFitMode::SnapToWindowWithMargin(edges) => edges,
+                _ => Edges::default(),
+            }
+            .map(|edge| *edge + client_inset);
+            desired = snap_inside(desired, limits, edges);
         }
 
         let offset = desired.origin - bounds.origin;
@@ -249,6 +229,64 @@ pub enum AnchoredFitMode {
     SnapToWindowWithMargin(Edges<Pixels>),
     /// Switch which corner anchor this anchored element is attached to.
     SwitchAnchor,
+    /// Switch the corner where that fits inside the window less these margins, otherwise move inside them.
+    SwitchAnchorWithMargin(Edges<Pixels>),
+}
+
+/// `desired` (attached at `origin` by `corner`) switched to the other corner along each axis on which it overflows
+/// `limits` and the switched bounds do not.
+fn switch_to_fit(
+    corner: Corner,
+    origin: Point<Pixels>,
+    size: Size<Pixels>,
+    mut desired: Bounds<Pixels>,
+    limits: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let mut corner = corner;
+    if desired.left() < limits.left() || desired.right() > limits.right() {
+        let switched = Bounds::from_corner_and_size(
+            corner.other_side_corner_along(Axis::Horizontal),
+            origin,
+            size,
+        );
+        if !(switched.left() < limits.left() || switched.right() > limits.right()) {
+            corner = corner.other_side_corner_along(Axis::Horizontal);
+            desired = switched
+        }
+    }
+    if desired.top() < limits.top() || desired.bottom() > limits.bottom() {
+        let switched = Bounds::from_corner_and_size(
+            corner.other_side_corner_along(Axis::Vertical),
+            origin,
+            size,
+        );
+        if !(switched.top() < limits.top() || switched.bottom() > limits.bottom()) {
+            desired = switched;
+        }
+    }
+    desired
+}
+
+/// Snap the edges of `desired` that overflow `limits` to them, `edges` further in; aligned to the top left when it is
+/// larger than the limits.
+fn snap_inside(
+    mut desired: Bounds<Pixels>,
+    limits: Bounds<Pixels>,
+    edges: Edges<Pixels>,
+) -> Bounds<Pixels> {
+    if desired.right() > limits.right() {
+        desired.origin.x -= desired.right() - limits.right() + edges.right;
+    }
+    if desired.left() < limits.left() {
+        desired.origin.x = limits.origin.x + edges.left;
+    }
+    if desired.bottom() > limits.bottom() {
+        desired.origin.y -= desired.bottom() - limits.bottom() + edges.bottom;
+    }
+    if desired.top() < limits.top() {
+        desired.origin.y = limits.origin.y + edges.top;
+    }
+    desired
 }
 
 /// Which algorithm to use when positioning the anchored element.

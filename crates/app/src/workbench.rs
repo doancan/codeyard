@@ -311,6 +311,9 @@ mod continuous_glue;
 #[path = "workbench_explorer_header.rs"]
 mod explorer_header_glue;
 #[cfg(test)]
+#[path = "workbench_menu_fit_tests.rs"]
+mod menu_fit_tests;
+#[cfg(test)]
 #[path = "workbench_side_headers_tests.rs"]
 mod side_headers_tests;
 #[path = "workbench_test_header.rs"]
