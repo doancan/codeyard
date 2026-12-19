@@ -150,6 +150,18 @@ fn a_workspace_table_and_each_member_that_names_the_crate_are_marked() {
 }
 
 #[test]
+fn a_crate_named_in_several_tables_of_one_manifest_is_marked_in_each() {
+    let text = format!("{MANIFEST}\n[target.'cfg(unix)'.dependencies]\nsmallvec = \"1\"\n\n[build-dependencies]\nsmallvec = \"1\"\n");
+    let out = placed(&[finding("smallvec")], LOCK, &[manifest("/p/Cargo.toml", &text)]);
+    let mut lines: Vec<u32> = out.iter().map(|(_, d)| d.start.0).collect();
+    lines.sort();
+    assert_eq!(lines, [7, 10, 13]);
+    // The fallback that goes by name alone (a lock file that cannot be read) marks them all too.
+    let by_name = placed(&[finding("smallvec")], "not toml [[", &[manifest("/p/Cargo.toml", &text)]);
+    assert_eq!(by_name.len(), 3);
+}
+
+#[test]
 fn a_renamed_dependency_is_found_by_the_crate_it_names() {
     let text = "[package]\nname = \"audit-demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nsv = { package = \"smallvec\", version = \"1\" }\n";
     let out = placed(&[finding("smallvec")], LOCK, &[manifest("/p/Cargo.toml", text)]);

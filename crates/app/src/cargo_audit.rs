@@ -206,7 +206,7 @@ pub fn place(findings: &[Finding], lock_path: &str, lock_text: &str, manifests: 
                 .iter()
                 .enumerate()
                 .flat_map(|(manifest, p)| {
-                    p.deps.iter().position(|d| d.package == finding.package).map(|dep| Hit { manifest, dep: Some(dep), chain: vec![finding.package.clone()] })
+                    entries_naming(&p.deps, &finding.package, false).map(move |dep| Hit { manifest, dep: Some(dep), chain: vec![finding.package.clone()] })
                 })
                 .collect();
         }
@@ -228,6 +228,12 @@ pub fn place(findings: &[Finding], lock_path: &str, lock_text: &str, manifests: 
     out
 }
 
+/// The entries of `deps` that name `package`: one per table it is in (`[dependencies]`, a `[target.…]` table, dev, build), or only
+/// the shared `[workspace.dependencies]` one.
+fn entries_naming<'a>(deps: &'a [Dep], package: &'a str, workspace_table_only: bool) -> impl Iterator<Item = usize> + 'a {
+    deps.iter().enumerate().filter(move |(_, d)| d.package == package && (!workspace_table_only || d.in_workspace_table)).map(|(i, _)| i)
+}
+
 fn hits_by_lock(finding: &Finding, graph: &Graph, parsed: &[Parsed<'_>]) -> Vec<Hit> {
     let targets = graph.find(&finding.package, &finding.version);
     let next = graph.steps_towards(&targets);
@@ -237,10 +243,9 @@ fn hits_by_lock(finding: &Finding, graph: &Graph, parsed: &[Parsed<'_>]) -> Vec<
         for &direct in node.deps.iter().filter(|d| targets.contains(d) || next.contains_key(d)) {
             let chain = graph.chain(direct, &next);
             let name = &graph.nodes[direct].name;
-            let own = parsed[manifest].deps.iter().position(|d| d.package == *name).map(|dep| (manifest, dep));
+            let own = entries_naming(&parsed[manifest].deps, name, false).map(move |dep| (manifest, dep));
             // The shared `[workspace.dependencies]` entry is the other place the crate is named.
-            let shared =
-                parsed.iter().enumerate().flat_map(|(m, p)| p.deps.iter().position(|d| d.in_workspace_table && d.package == *name).map(|dep| (m, dep)));
+            let shared = parsed.iter().enumerate().flat_map(|(m, p)| entries_naming(&p.deps, name, true).map(move |dep| (m, dep)));
             hits.extend(own.into_iter().chain(shared).map(|(manifest, dep)| Hit { manifest, dep: Some(dep), chain: chain.clone() }));
         }
     }
