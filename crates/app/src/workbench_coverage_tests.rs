@@ -8,7 +8,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::coverage::LineCoverage;
-use crate::qa_integration_tests::{qa_dir, setup_with, wait_secs};
+use crate::qa_integration_tests::{qa_dir, setup_with, wait_secs_describing};
 
 const SOURCE: &str = "fn a() {}\nfn b() {}\nfn c() {}\n";
 const HALF: &str = "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\n";
@@ -50,10 +50,16 @@ fn rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
 /// Waits for `want` rows, letting the file watcher (real time) and the reload delay (the test clock) pass.
 fn wait_rows(wb: &Entity<Workbench>, cx: &mut VisualTestContext, want: &[&str]) {
     let what = format!("coverage rows {want:?}");
-    wait_secs(cx, 20, &what, |cx| {
-        cx.executor().advance_clock(RELOAD_DELAY);
-        rows(wb, cx) == want
-    });
+    wait_secs_describing(
+        cx,
+        20,
+        &what,
+        |cx| format!("rows now {:?}", rows(wb, cx)),
+        |cx| {
+            cx.executor().advance_clock(RELOAD_DELAY);
+            rows(wb, cx) == want
+        },
+    );
 }
 
 fn marks(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<Option<(LineCoverage, bool)>> {
@@ -193,9 +199,12 @@ fn only_the_first_files_of_a_report_are_checked_for_being_newer() {
 #[gpui::test]
 fn the_explorer_shows_the_percentages_of_its_own_folder(cx: &mut TestAppContext) {
     let report = "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\nSF:src/şube/ünye.rs\nDA:1,1\nend_of_record\n";
-    let dir = project("coverage-explorer", Some(report));
+    let dir = project("coverage-explorer", None);
     std::fs::create_dir_all(dir.join("src/şube")).unwrap();
     std::fs::write(dir.join("src/şube/ünye.rs"), "fn ü() {}\n").unwrap();
+    // The report is written after every file it covers, as a coverage run does; written first, a file whose time stamp
+    // lands in a later tick would rightly count as changed after the report (stale).
+    std::fs::write(dir.join("lcov.info"), report).unwrap();
     let (wb, cx) = setup(cx);
     open(&wb, &dir, "src/lib.rs", cx);
     let root = ui::local_path(&dir);
