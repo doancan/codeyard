@@ -1864,11 +1864,16 @@ so the two differ in shape as well as colour. Lines a report does not measure (c
 the file changed after the report was written, or has unsaved edits, the marks are dimmed: its lines may have moved.
 
 The Testing view gets a **Coverage** row with the total, and under it every file of the report with its percentage
-(rounded down; a file changed since the report is dimmed). Click a file to open it. A report is read again when it
+(rounded down; a file changed since the report is set in italic). Click a file to open it. A report is read again when it
 changes on disk, so running your coverage command again updates the view. Reports over 32 MB are not read. On a remote folder only the
-first 500 files of a report (by path) are checked against the report's time to be dimmed, to spare the connection a round
+first 500 files of a report (by path) are checked against the report's time to be shown as changed, to spare the connection a round
 trip per file. Go test
 files have no coverage of their own: the percentage of a package is on its source files.
+
+The Explorer shows the same percentage beside each file of the report, in grey before the git letter, in italic when the
+file changed since the report. Folders and files the report does not list show none, and neither does a folder added to the
+workspace (coverage is read for the first folder). In an Explorer narrower than 232 px the percentages are left out so
+file names keep their room; a screen reader still hears them with the file ("87% covered").
 
 ### Continuous test run
 
