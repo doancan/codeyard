@@ -86,8 +86,20 @@ pub(in crate::workbench) fn database_fetched_ms(host: &dyn Host, database: &str)
     host.stat(&ui::join(database, ".git/FETCH_HEAD")).ok().map(|meta| meta.mtime_ms)
 }
 
+/// Cargo's home on the host, where `cargo audit` keeps its database: `CARGO_HOME` when it is set, else `~/.cargo`.
+fn cargo_home(host: &dyn Host) -> String {
+    let default = ui::join(&host.info().home, ".cargo");
+    let asked = if host.info().os == "windows" {
+        host.exec("cmd", &["/d", "/c", "echo %CARGO_HOME%"], None, None)
+    } else {
+        host.exec("sh", &["-c", "printf %s \"$CARGO_HOME\""], None, None)
+    };
+    let set = asked.ok().filter(|out| out.ok()).map(|out| out.stdout_str().trim().to_string());
+    set.filter(|dir| !dir.is_empty() && dir != "%CARGO_HOME%").unwrap_or(default)
+}
+
 fn stale_database_days(host: &dyn Host) -> Option<u64> {
-    let fetched = database_fetched_ms(host, &ui::join(&host.info().home, ".cargo/advisory-db"))?;
+    let fetched = database_fetched_ms(host, &ui::join(&cargo_home(host), "advisory-db"))?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
     audit::stale_database_days(fetched, i64::try_from(now.as_millis()).ok()?)
 }
