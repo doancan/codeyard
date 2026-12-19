@@ -46,7 +46,7 @@ impl SnippetContext {
             "TM_LINE_INDEX" => self.line_index.to_string(),
             "TM_LINE_NUMBER" => (self.line_index + 1).to_string(),
             "TM_FILENAME" => file.to_string(),
-            "TM_FILENAME_BASE" => file.split_once('.').filter(|(base, _)| !base.is_empty()).map_or(file, |(base, _)| base).to_string(),
+            "TM_FILENAME_BASE" => file.rsplit_once('.').filter(|(base, _)| !base.is_empty()).map_or(file, |(base, _)| base).to_string(),
             "TM_DIRECTORY" => dir.to_string(),
             "TM_FILEPATH" => self.path.clone(),
             "CLIPBOARD" => self.clipboard.clone(),
@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn file_variables_split_the_path() {
         assert_eq!(value("TM_FILENAME"), "şablon.test.ts");
-        assert_eq!(value("TM_FILENAME_BASE"), "şablon", "everything after the first dot goes");
+        assert_eq!(value("TM_FILENAME_BASE"), "şablon.test", "only the last extension goes");
         assert_eq!(value("TM_DIRECTORY"), "/home/ayşe/proje/src");
         assert_eq!(value("TM_FILEPATH"), "/home/ayşe/proje/src/şablon.test.ts");
         let dotfile = SnippetContext { path: "C:\\proje\\.env".into(), ..context() };
