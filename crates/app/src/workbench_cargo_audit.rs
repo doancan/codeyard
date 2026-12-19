@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::cargo_project::audit::{self, AuditError, ManifestFile};
+use std::sync::atomic::AtomicBool;
 
 gpui::actions!(cargo_audit, [AuditDependencies]);
 
@@ -44,8 +45,8 @@ pub(in crate::workbench) fn host_path(host: &dyn Host, path: &str) -> String {
 
 /// The workspace root and what Cargo says about the workspace (`cargo metadata`, members only, offline). The folder opened may
 /// be a member's, or hold the workspace in a subfolder; when Cargo cannot answer, the folder itself stands in.
-pub(in crate::workbench) fn locate(host: &dyn Host, root: &str) -> (String, Option<String>) {
-    let metadata = crate::cargo_project::read_metadata(host, root).ok();
+pub(in crate::workbench) fn locate(host: &dyn Host, root: &str, cancel: &AtomicBool) -> (String, Option<String>) {
+    let metadata = crate::cargo_project::read_metadata(host, root, cancel).ok();
     let workspace = metadata.as_deref().and_then(crate::cargo_project::parse_workspace_root).map_or_else(|| root.to_string(), |dir| host_path(host, &dir));
     (workspace, metadata)
 }
@@ -87,34 +88,34 @@ pub(in crate::workbench) fn database_fetched_ms(host: &dyn Host, database: &str)
 }
 
 /// Cargo's home on the host, where `cargo audit` keeps its database: `CARGO_HOME` when it is set, else `~/.cargo`.
-fn cargo_home(host: &dyn Host) -> String {
+fn cargo_home(host: &dyn Host, cancel: &AtomicBool) -> String {
     let default = ui::join(&host.info().home, ".cargo");
     let asked = if host.info().os == "windows" {
-        host.exec("cmd", &["/d", "/c", "echo %CARGO_HOME%"], None, None)
+        host.exec_cancellable("cmd", &["/d", "/c", "echo %CARGO_HOME%"], None, None, cancel)
     } else {
-        host.exec("sh", &["-c", "printf %s \"$CARGO_HOME\""], None, None)
+        host.exec_cancellable("sh", &["-c", "printf %s \"$CARGO_HOME\""], None, None, cancel)
     };
     let set = asked.ok().filter(|out| out.ok()).map(|out| out.stdout_str().trim().to_string());
     set.filter(|dir| !dir.is_empty() && dir != "%CARGO_HOME%").unwrap_or(default)
 }
 
-fn stale_database_days(host: &dyn Host) -> Option<u64> {
-    let fetched = database_fetched_ms(host, &ui::join(&cargo_home(host), "advisory-db"))?;
+fn stale_database_days(host: &dyn Host, cancel: &AtomicBool) -> Option<u64> {
+    let fetched = database_fetched_ms(host, &ui::join(&cargo_home(host, cancel), "advisory-db"))?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
     audit::stale_database_days(fetched, i64::try_from(now.as_millis()).ok()?)
 }
 
-fn run_audit(host: &dyn Host, root: &str) -> Outcome {
-    let (workspace, metadata) = locate(host, root);
+fn run_audit(host: &dyn Host, root: &str, cancel: &AtomicBool) -> Outcome {
+    let (workspace, metadata) = locate(host, root, cancel);
     // The tool would write a lock file when there is none, and that may ask the network for versions.
     let lock_path = ui::join(&workspace, "Cargo.lock");
     let Some(lock) = read_text(host, &lock_path) else { return Outcome::NoLock };
-    let output = match host.exec("cargo", &AUDIT_ARGS, Some(&workspace), None) {
+    let output = match host.exec_cancellable("cargo", &AUDIT_ARGS, Some(&workspace), None, cancel) {
         Ok(output) => output,
         Err(e) => return Outcome::Failed(AuditError::Failed(crate::cargo_project::explain_failure(&e.to_string()))),
     };
     match audit::interpret(&output.stdout_str(), &output.stderr_str()) {
-        Ok(findings) => marked(&findings, &lock_path, &lock, &manifests(host, &workspace, metadata.as_deref()), stale_database_days(host)),
+        Ok(findings) => marked(&findings, &lock_path, &lock, &manifests(host, &workspace, metadata.as_deref()), stale_database_days(host, cancel)),
         Err(e) => Outcome::Failed(e),
     }
 }
@@ -133,7 +134,7 @@ impl Workbench {
         notify(self, t("Auditing dependencies…"), cx);
         let host = self.remote.host.clone();
         let task = cx.background_executor().spawn(async move {
-            crate::rust_toolchain::probe::within(AUDIT_LIMIT, move || run_audit(host.as_ref(), &root))
+            crate::rust_toolchain::probe::within(AUDIT_LIMIT, move |cancel| run_audit(host.as_ref(), &root, cancel))
                 .unwrap_or_else(|| Outcome::Failed(AuditError::Failed(tf("cargo audit did not answer within {} seconds", &[&AUDIT_LIMIT.as_secs()]))))
         });
         cx.spawn(async move |this, cx| {

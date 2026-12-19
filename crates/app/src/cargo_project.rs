@@ -3,6 +3,7 @@
 
 use host::Host;
 use serde_json::Value;
+use std::sync::atomic::AtomicBool;
 
 /// `cargo audit` findings as problems on the `Cargo.toml` lines that bring a vulnerable crate in.
 #[path = "cargo_audit.rs"]
@@ -239,9 +240,11 @@ pub fn explain_failure(text: &str) -> String {
 
 /// `cargo metadata` of the workspace at `root` as text: members only, no dependency resolution, no network. Targets and
 /// features are read from it (`discover`, `parse_features`).
-pub fn read_metadata(host: &dyn Host, root: &str) -> Result<String, String> {
-    let output =
-        host.exec("cargo", &["metadata", "--no-deps", "--format-version=1", "--offline"], Some(root), None).map_err(|e| explain_failure(&e.to_string()))?;
+/// Cargo stops when `cancel` is set (the caller gave up waiting).
+pub fn read_metadata(host: &dyn Host, root: &str, cancel: &AtomicBool) -> Result<String, String> {
+    let output = host
+        .exec_cancellable("cargo", &["metadata", "--no-deps", "--format-version=1", "--offline"], Some(root), None, cancel)
+        .map_err(|e| explain_failure(&e.to_string()))?;
     if !output.ok() {
         return Err(explain_failure(&format!("{}{}", output.stdout_str(), output.stderr_str())));
     }
@@ -256,7 +259,7 @@ pub fn parse_workspace_root(text: &str) -> Option<String> {
 }
 
 pub fn discover(host: &dyn Host, root: &str) -> Result<Vec<CargoTarget>, String> {
-    parse_metadata(&read_metadata(host, root)?)
+    parse_metadata(&read_metadata(host, root, &AtomicBool::new(false))?)
 }
 
 /// One Cargo feature of a package and what turning it on enables (other features, `dep:` entries, optional dependencies).

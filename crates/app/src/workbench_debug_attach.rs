@@ -17,7 +17,7 @@ const PROGRAM_NAMES: &[&str] = &["-A", "-ww", "-o", "pid=", "-o", "comm="];
 /// Runs a listing command on the host and returns what it printed; an answer that is too slow, or an error, says why.
 fn print_of(host: &Arc<dyn Host>, program: &'static str, args: &'static [&'static str]) -> Result<String, String> {
     let host = host.clone();
-    match probe::within(probe::LIMIT * 2, move || host.exec(program, args, None, None)) {
+    match probe::within(probe::LIMIT * 2, move |cancel| host.exec_cancellable(program, args, None, None, cancel)) {
         None => Err(crate::i18n::tf("{} did not answer in time", &[&program])),
         Some(Err(error)) => Err(error.to_string()),
         Some(Ok(output)) if output.ok() => Ok(output.stdout_str()),

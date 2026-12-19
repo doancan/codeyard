@@ -289,8 +289,8 @@ fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<
     // The list must open even when Cargo waits (a toolchain being installed, a lock): after the limit the plain tasks stand in.
     let windows = host.info().os == "windows";
     let (host, root) = (host.clone(), root.to_string());
-    let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
-        let text = crate::cargo_project::read_metadata(host.as_ref(), &root)?;
+    let read = crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
+        let text = crate::cargo_project::read_metadata(host.as_ref(), &root, cancel)?;
         Ok::<_, String>((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?))
     });
     let Some(Ok((targets, packages))) = read else { return (plain(true), 0) };

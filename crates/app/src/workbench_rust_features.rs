@@ -11,6 +11,7 @@ use crate::cargo_project::PackageFeatures;
 use crate::i18n::{t, tf};
 use crate::picker::{PickItem, Picker, Source as PickSource};
 use crate::rust_toolchain::features::{self, NoPackage, Row, RowKind, Selection};
+use std::sync::atomic::AtomicBool;
 
 gpui::actions!(workbench, [RustSelectFeatures]);
 
@@ -24,8 +25,14 @@ fn manifest_of(host: &dyn Host, root: &str, file: Option<&str>) -> Option<String
 }
 
 /// The picker's rows, and the workspace's packages they came from.
-fn list_features(host: &dyn Host, root: &str, file: Option<&str>, current: &Selection) -> Result<(Vec<Row>, Vec<PackageFeatures>), String> {
-    let packages = crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host, root)?)?;
+fn list_features(
+    host: &dyn Host,
+    root: &str,
+    file: Option<&str>,
+    current: &Selection,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Row>, Vec<PackageFeatures>), String> {
+    let packages = crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host, root, cancel)?)?;
     let manifest = manifest_of(host, root, file);
     let rows = match features::pick_package(&packages, manifest.as_deref()) {
         Ok(package) => features::rows(package, current),
@@ -59,7 +66,7 @@ impl Workbench {
         let file = self.active_editor().map(|ed| ed.read(cx).path.clone());
         let current = current_selection(cx);
         let listing = cx.background_executor().spawn(async move {
-            crate::rust_toolchain::probe::within(METADATA_LIMIT, move || list_features(host.as_ref(), &root, file.as_deref(), &current))
+            crate::rust_toolchain::probe::within(METADATA_LIMIT, move |cancel| list_features(host.as_ref(), &root, file.as_deref(), &current, cancel))
                 .unwrap_or_else(|| Err(t("Cargo did not answer within 15 seconds").to_string()))
         });
         cx.spawn_in(window, async move |this, cx| {

@@ -32,8 +32,8 @@ pub(super) static READ_ROOTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::
 /// The workspace's packages, or `None` when Cargo failed or did not answer in time (the server then keeps its own features).
 fn read_members(host: Arc<dyn Host>, root: &str) -> Option<Members> {
     let root = root.to_string();
-    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || {
-        crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host.as_ref(), &root)?)
+    crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| {
+        crate::cargo_project::parse_features(&crate::cargo_project::read_metadata(host.as_ref(), &root, cancel)?)
     })?
     .ok()
     .map(Into::into)
