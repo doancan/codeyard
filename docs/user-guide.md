@@ -184,6 +184,11 @@ jump to the next name that starts with them. OPEN EDITORS lists the open files a
 Right-click also has Duplicate, Open to the Side, Select for Compare / Compare with Selected
 (two files side by side) and Open in Integrated Terminal (in that folder).
 
+**The "…" menu.** The Explorer header ends with a "…" button (*More Actions…*) whose menu lists New File…, New Folder…,
+Filter Files…, Refresh Explorer, Expand Folders and Collapse Folders, with their key bindings. In a narrow side bar the
+header's buttons give way from the end, each one whole instead of cut at the edge, and the menu holds all of them, so
+nothing is out of reach at any width.
+
 **Filter the tree.** The funnel button in the Explorer header (or ⌘F with the tree focused, or *Files: Filter Files in
 Explorer*) opens a box above the tree. Type part of a name and the tree shows only the files and folders whose name
 contains it, with the folders that lead to them, and marks the matching text. Case does not matter, and the Turkish
@@ -1810,6 +1815,12 @@ The flask icon in the activity bar (*View: Testing*) lists the tests of the open
 - `it` / `test` cases in `*.test.*`, `*.spec.*` and `__tests__` files (Vitest, Jest or the package's `test` script)
 
 Tests are read from the files in the background. Build output and dependency folders are skipped, and ↻ looks again.
+
+**The "…" menu.** The Testing header ends with a "…" button (*More Actions…*) whose menu lists every action of the header:
+Run All Tests (Stop while a run is going), Run All Tests with Coverage, Run Failed Tests, Show Only Failed Tests and Show
+Coverage (both with a check mark while on), Refresh Tests and Collapse All, with their key bindings. When the side bar is
+narrow the buttons before it give way from the end, each one whole, so the menu is where to find the ones that moved; at
+any width it reaches all of them from the keyboard too.
 
 Hover a file or a test for ▶ (run it); the header has *Run All Tests*, *Run Failed Tests*, *Show Only Failed Tests*,
 *Refresh Tests* and *Collapse All*, and ■ stops a run (the programs the runner started stop with it). Tests run with the

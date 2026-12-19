@@ -5107,6 +5107,7 @@ Run {} under Miri	{} öğesini Miri altında çalıştır
 Rust: Run with Miri at Cursor	Rust: İmleçteki Öğeyi Miri ile Çalıştır
 A name in the command cannot be written for this machine's shell, so it was not profiled.	Komuttaki bir ad bu makinenin kabuğu için yazılamıyor, bu yüzden profil alınmadı.
 Building for profiling…	Profil için derleniyor…
+Profiling is not supported on a Windows host yet	Windows sunucusunda profilleme henüz desteklenmiyor
 Cargo did not report a program to profile	Cargo, profili alınacak bir program bildirmedi
 Could not copy the profile: {}	Profil kopyalanamadı: {}
 Could not make the folder for the profile: {}	Profil klasörü oluşturulamadı: {}

@@ -23,13 +23,23 @@ the network), or draw a flamegraph inside Codeyard. The second is a viewer of ou
   with debug information (`cargo build|test --release --config profile.release.debug=true --message-format=json`), then
   `samply record --save-only --unstable-presymbolicate` on the executable Cargo reports. The profile is saved in
   `target/codeyard-profile/<runnable>.json.gz`, inside `target`, which Git already ignores.
-- **The viewer runs on this computer:** `samply load <file>` serves the profile on 127.0.0.1 and opens the browser. Over SSH the
+- **The viewer runs on this computer:** `samply load --address 127.0.0.1 <file>` serves the profile on the loopback address only, stated
+  explicitly instead of relying on samply's default, and opens the browser. Over SSH the
   profile and its symbols sidecar are first copied to a folder of its own under the temporary folder. The profiler page itself
-  loads from profiler.firefox.com (network); the profile never leaves the machine. The docs say so.
+  loads from profiler.firefox.com (network); the profile never leaves the machine. The docs say so. Copies are not kept for
+  ever: each run first removes the copies of earlier runs that were last written more than 24 hours ago (its own are never
+  touched). A viewer that another Codeyard instance has had open for more than a day may therefore lose its copy and stop
+  being able to load symbols; profile again to get a fresh one.
 - **A missing samply is detected** by `samply --version` on the host that records (and a `samply load` that fails on this computer says to
   install it with the same command). Codeyard shows `cargo install --locked samply` in a notice and never runs it.
 - Profiling builds the project (build scripts and proc macros run), so it asks for trust in the folder first, like Debug.
 - Everything shows in one "Profile" terminal; closing it stops the build, the recording or the viewer's server.
+- **Stop is final, also while a process is still starting.** Stop (or closing the terminal) kills the process the run waits on
+  and takes the "Building for profiling…" notice away. When Stop lands while the host is still starting the build or the
+  recording, the process is killed the moment it exists, so no orphan keeps running. A build that cannot start at all (for
+  example `cargo` is not on the PATH) is reported once, with the usual cargo hint, not as a failed build.
+- **Not on a Windows host over SSH:** the commands run through `sh`, which such a host does not have, so Codeyard says
+  "Profiling is not supported on a Windows host yet" before running anything. A local Windows machine uses `cmd`.
 
 ## Consequences
 
