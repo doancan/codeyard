@@ -187,3 +187,34 @@ fn only_the_first_files_of_a_report_are_checked_for_being_newer() {
     assert_eq!(stale(1), [true, false], "the second file was not asked about");
     assert_eq!(stale(0), [false, false]);
 }
+
+/// The Explorer of the report's folder gets each file's percentage, stale when the file changed after the report, and
+/// loses them when coverage is hidden; a folder added to the workspace shows none, even when it lies inside the first one.
+#[gpui::test]
+fn the_explorer_shows_the_percentages_of_its_own_folder(cx: &mut TestAppContext) {
+    let report = "SF:src/lib.rs\nDA:1,1\nDA:2,0\nend_of_record\nSF:src/şube/ünye.rs\nDA:1,1\nend_of_record\n";
+    let dir = project("coverage-explorer", Some(report));
+    std::fs::create_dir_all(dir.join("src/şube")).unwrap();
+    std::fs::write(dir.join("src/şube/ünye.rs"), "fn ü() {}\n").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, "src/lib.rs", cx);
+    let root = ui::local_path(&dir);
+    let inner = ui::local_path(&dir.join("src"));
+    wb.update_in(cx, |wb, window, cx| assert!(wb.add_workspace_folder_now(inner.clone(), window, cx)));
+    cx.run_until_parked();
+    let of = |cx: &mut VisualTestContext, tree: usize, rel: &str| {
+        let path = ui::join(&root, rel);
+        wb.read_with(cx, |wb, cx| wb.all_trees()[tree].read(cx).coverage_of(&path))
+    };
+    let mark = |percent, stale| Some(crate::tree::CoverageMark { percent, stale });
+    toggle(&wb, cx);
+    wait_rows(&wb, cx, &["coverage:Some(66)", "src/lib.rs:Some(50)", "src/şube/ünye.rs:Some(100)"]);
+    assert_eq!(of(cx, 0, "src/lib.rs"), mark(50, false));
+    assert_eq!(of(cx, 0, "src/şube/ünye.rs"), mark(100, false), "a Turkish path is keyed like the tree's rows");
+    assert_eq!(of(cx, 0, "lcov.info"), None, "a file absent from the report has none");
+    assert_eq!(of(cx, 1, "src/lib.rs"), None, "the added folder shows none");
+    wb.update(cx, |wb, cx| wb.mark_coverage_stale(&[ui::join(&root, "src/lib.rs")], cx));
+    assert_eq!(of(cx, 0, "src/lib.rs"), mark(50, true), "changed after the report");
+    toggle(&wb, cx);
+    assert_eq!(of(cx, 0, "src/lib.rs"), None, "hidden: no percentages");
+}

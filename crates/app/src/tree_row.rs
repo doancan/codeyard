@@ -7,6 +7,9 @@ use gpui::{AnyElement, Context, MouseButton, SharedString, div, prelude::*, px};
 use super::{DraggedEntry, FileTree, ROW_GAP, ROW_H, ROW_PAD_L, ROW_PAD_R, TreeEvent, chain_folders};
 use crate::ui::{self, Palette, c, icon, layout};
 
+/// Width of a file's git letter.
+const GIT_LETTER_W: f32 = 12.;
+
 /// What every row drawn in one frame shares.
 pub(super) struct RowFrame {
     pub(super) p: Palette,
@@ -31,6 +34,7 @@ impl FileTree {
             _ => None,
         };
         let expanded = self.row_expanded(row);
+        let coverage = !row.is_dir && self.coverage_column();
         // Folder: arrow + folder icon. File: spacing the width of the arrow + icon by type. A theme without
         // folder icons puts the file's icon in the arrow's column instead, so every name in a level lines up.
         let folder_icons = crate::icon_theme::current().folder_icons();
@@ -121,6 +125,8 @@ impl FileTree {
                     .whitespace_nowrap()
                     .when_some(mark, |d, m| d.text_color(c(m.color(&p))))
                     .when(mark == Some(crate::git::Mark::Deleted), |d| d.line_through())
+                    // Beside the coverage column a cut name ends with an ellipsis, so it never runs into the number.
+                    .when(coverage, |d| d.text_ellipsis())
                     .child(if self.filter.is_active() {
                         self.highlighted_name(&row.name, &p)
                     } else if row.chain {
@@ -173,12 +179,17 @@ impl FileTree {
                 d.child(div().flex_none().text_size(px(crate::ui::text::XS.0)).text_color(c(p.text_muted)).child(format!("+{}", row.nested_files())))
             })
             .when_some(held_mark, |d, m| d.child(div().flex_none().mr(px(theme::SPACE[2])).size(px(7.)).rounded_full().bg(c(m.color(&p)))))
-            .when_some(self.git.get(&row.path).copied(), |d, m| {
-                // File: letter (M orange, N green, D red…); folder: a dot meaning it contains changes.
-                if row.is_dir {
-                    d.child(div().flex_none().mr(px(theme::SPACE[2])).size(px(7.)).rounded_full().bg(c(m.color(&p))))
-                } else {
-                    d.child(div().flex_none().w(px(12.)).text_size(px(crate::ui::text::XS.0)).text_color(c(m.color(&p))).child(m.letter()))
+            .when(coverage, |d| d.child(self.coverage_cell(row, &p)))
+            .map(|d| {
+                // File: letter (M orange, N green, D red…), its place kept empty beside a coverage column so the letters
+                // line up; folder: a dot meaning it contains changes.
+                let path = row.path.clone();
+                let letter = || div().debug_selector(move || format!("tree-git:{path}")).flex_none().w(px(GIT_LETTER_W)).text_size(px(crate::ui::text::XS.0));
+                match (self.git.get(&row.path).copied(), row.is_dir) {
+                    (Some(m), true) => d.child(div().flex_none().mr(px(theme::SPACE[2])).size(px(7.)).rounded_full().bg(c(m.color(&p)))),
+                    (Some(m), false) => d.child(letter().text_color(c(m.color(&p))).child(m.letter())),
+                    (None, _) if coverage => d.child(letter()),
+                    (None, _) => d,
                 }
             })
             .when_some(row.error.clone(), |d, e| d.child(div().ml_auto().text_color(c(p.danger)).child(e)))

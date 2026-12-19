@@ -12,6 +12,9 @@ use proto::DirEntry;
 
 use crate::ui::{self, c, palette};
 
+#[path = "tree_coverage.rs"]
+mod coverage;
+pub use coverage::{CoverageMark, CoverageMarks};
 #[path = "tree_filter.rs"]
 mod filter;
 pub use filter::key_bindings as filter_key_bindings;
@@ -286,6 +289,8 @@ pub struct FileTree {
     nests: nest_rows::NestState,
     /// The filter box and what it leaves of the tree (`filter.rs`).
     filter: filter::FilterState,
+    /// Line coverage beside the files (`coverage.rs`).
+    coverage: coverage::CoverageColumn,
 }
 
 impl EventEmitter<TreeEvent> for FileTree {}
@@ -323,6 +328,7 @@ impl FileTree {
             git: Arc::default(),
             nests: Default::default(),
             filter: Default::default(),
+            coverage: Default::default(),
             opts: cx.try_global::<crate::settings::Settings>().map_or_else(ViewOptions::default, ViewOptions::from_settings),
             type_ahead: (String::new(), None),
             root_selected: false,
@@ -1224,7 +1230,15 @@ impl Render for FileTree {
                 gpui::canvas(
                     |bounds, window, _| bounds.intersect(&window.content_mask().bounds),
                     move |_, bounds, _, cx| {
-                        tree.update(cx, |t, _| t.bounds = Some(bounds)).ok();
+                        tree.update(cx, |t, cx| {
+                            t.bounds = Some(bounds);
+                            // The coverage column comes or goes with the width: draw again once, from a task that runs
+                            // after this frame (the frame being painted cannot be asked to draw again).
+                            if t.coverage_fits(bounds.size.width / px(1.)) {
+                                cx.spawn(async move |tree, cx| tree.update(cx, |_, cx| cx.notify()).ok()).detach();
+                            }
+                        })
+                        .ok();
                     },
                 )
                 .absolute()

@@ -274,7 +274,8 @@ impl Workbench {
         c.report = None;
         c.watch.clear();
         c.task = None;
-        if c.shown {
+        self.apply_coverage_to_trees(cx);
+        if self.jobs.coverage.shown {
             self.load_coverage(false, Duration::ZERO, cx);
         }
     }
@@ -346,6 +347,24 @@ impl Workbench {
     fn apply_coverage_all(&mut self, cx: &mut Context<Self>) {
         for ed in self.all_editors() {
             self.apply_coverage_to(&ed, cx);
+        }
+        self.apply_coverage_to_trees(cx);
+    }
+
+    /// The Explorer's percentages: each file of the report that has one, keyed like the tree's rows, for the tree of the
+    /// report's folder only (coverage is read for the first folder; an added one shows none, even inside it).
+    fn apply_coverage_to_trees(&self, cx: &mut Context<Self>) {
+        let report = self.jobs.coverage.report.as_ref().filter(|_| self.jobs.coverage.shown);
+        let marks: crate::tree::CoverageMarks = Arc::new(report.map_or_else(Default::default, |r| {
+            r.files
+                .iter()
+                .filter_map(|e| Some((ui::join(&r.root, &e.rel), crate::tree::CoverageMark { percent: e.lines.percent()?, stale: e.stale })))
+                .collect()
+        }));
+        for tree in self.all_trees() {
+            let own = report.is_some_and(|r| tree.read(cx).root() == Some(r.root.as_str()));
+            let marks = if own { marks.clone() } else { Arc::default() };
+            tree.update(cx, |t, cx| t.set_coverage(marks, cx));
         }
     }
 

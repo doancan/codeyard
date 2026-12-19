@@ -449,3 +449,81 @@ fn right_clicking_a_name_of_a_compacted_row_targets_that_folder(cx: &mut gpui::T
         assert_eq!(menus.borrow_mut().drain(..).collect::<Vec<_>>(), [(format!("{root}/{folder}"), true)], "right-clicked {folder}");
     }
 }
+
+/// Draws a frame, then the one the coverage column asks for when the width moved it across `COVERAGE_MIN_TREE_W`.
+fn settle(cx: &mut gpui::VisualTestContext) {
+    for _ in 0..2 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+}
+
+/// The bounds of the element drawn with `selector`, if it is drawn.
+fn drawn(cx: &mut gpui::VisualTestContext, selector: String) -> Option<gpui::Bounds<gpui::Pixels>> {
+    cx.debug_bounds(selector.leak())
+}
+
+/// Coverage beside the files: a percentage for each file of the report, an empty place for the others so the
+/// percentages and the git letters line up, nothing on folders, none for a deleted file, and no column at all while the
+/// tree is narrower than `COVERAGE_MIN_TREE_W` or the display is off.
+#[gpui::test]
+fn coverage_lines_up_beside_files_and_leaves_a_narrow_tree(cx: &mut gpui::TestAppContext) {
+    use coverage::{COVERAGE_MIN_TREE_W, CoverageMark};
+    let root = project("coverage-column", &["src/lib.rs", "src/şube_ünye.rs", "src/gone.rs", "src/plain.rs"]);
+    let (tree, cx) = open_tree(cx, &root);
+    tree.update(cx, |t, cx| t.reveal(&format!("{root}/src"), cx));
+    press(&tree, cx, "right");
+    wait(cx, "src to load", |cx| names(&tree, cx).len() == 5);
+    let path = |name: &str| format!("{root}/src/{name}");
+    let mut git = HashMap::new();
+    git.insert(path("lib.rs"), crate::git::Mark::Modified);
+    git.insert(path("gone.rs"), crate::git::Mark::Deleted);
+    let mut marks = HashMap::new();
+    marks.insert(path("lib.rs"), CoverageMark { percent: 87, stale: false });
+    marks.insert(path("şube_ünye.rs"), CoverageMark { percent: 40, stale: true });
+    marks.insert(path("gone.rs"), CoverageMark { percent: 10, stale: false });
+    tree.update(cx, |t, cx| {
+        t.set_git(Arc::new(git), cx);
+        t.set_coverage(Arc::new(marks), cx);
+    });
+    let wide = COVERAGE_MIN_TREE_W + 8.;
+    cx.simulate_resize(gpui::size(px(wide), px(600.)));
+    settle(cx);
+
+    let of = |cx: &mut gpui::VisualTestContext, name: &str| tree.read_with(cx, |t, _| t.coverage_of(&path(name)));
+    assert_eq!(of(cx, "lib.rs"), Some(CoverageMark { percent: 87, stale: false }));
+    assert_eq!(of(cx, "şube_ünye.rs"), Some(CoverageMark { percent: 40, stale: true }), "Turkish names keep their value");
+    assert_eq!(of(cx, "gone.rs"), None, "a deleted file shows no percentage");
+    assert_eq!(of(cx, "plain.rs"), None, "a file absent from the report shows none");
+
+    let cells: Vec<_> = ["lib.rs", "şube_ünye.rs", "gone.rs", "plain.rs"]
+        .iter()
+        .map(|name| drawn(cx, format!("tree-coverage:{}", path(name))).unwrap_or_else(|| panic!("the coverage place of {name}")))
+        .collect();
+    assert!(cells.iter().all(|b| b.right() == cells[0].right()), "the percentages line up: {cells:?}");
+    let letters: Vec<_> = ["lib.rs", "plain.rs"]
+        .iter()
+        .map(|name| drawn(cx, format!("tree-git:{}", path(name))).unwrap_or_else(|| panic!("the git-letter place of {name}")))
+        .collect();
+    assert_eq!(letters[0].left(), letters[1].left(), "a letter and an empty letter place line up");
+    assert!(cells[0].right() <= letters[0].left(), "the percentage comes before the git letter");
+    assert!(drawn(cx, format!("tree-coverage:{root}/src")).is_none(), "folders show nothing");
+
+    // A test window keeps the bounds of elements it no longer draws, so what is left out is read from the tree.
+    let column = |cx: &mut gpui::VisualTestContext| tree.read_with(cx, |t, _| t.coverage_column());
+    cx.simulate_resize(gpui::size(px(COVERAGE_MIN_TREE_W - 32.), px(600.)));
+    settle(cx);
+    assert!(!column(cx), "a narrow tree leaves the column out");
+    assert_eq!(of(cx, "lib.rs"), Some(CoverageMark { percent: 87, stale: false }), "but still says it");
+
+    cx.simulate_resize(gpui::size(px(wide), px(600.)));
+    settle(cx);
+    assert!(column(cx), "the column comes back");
+    let back = drawn(cx, format!("tree-coverage:{}", path("lib.rs"))).expect("drawn again");
+    assert_eq!(back.right(), cells[0].right(), "in the same place");
+
+    tree.update(cx, |t, cx| t.set_coverage(Arc::default(), cx));
+    settle(cx);
+    assert!(!column(cx), "coverage off: no column and no empty letter places");
+    assert_eq!(of(cx, "lib.rs"), None);
+}
