@@ -164,4 +164,40 @@ mod tests {
             assert!(ended, "process {pid} of the exited helper's terminal is still running");
         }
     }
+
+    /// A terminal closed before anything answered its console host's start-up cursor question (closed at once, or never
+    /// shown) ends with its console host: before, the host waited for an answer that never came and, once the shell was
+    /// killed, spun at a full core.
+    #[test]
+    fn an_unanswered_terminal_ends_with_its_console_host() {
+        use std::io::Read;
+        use std::time::{Duration, Instant};
+        for wait in [Duration::ZERO, Duration::from_millis(500)] {
+            let before = console_hosts();
+            let (pty, mut reader) = super::super::spawn_with(super::super::Spawn {
+                cols: 80,
+                rows: 24,
+                shell: Some("cmd.exe".into()),
+                args: Some(vec!["/q".into(), "/k".into()]),
+                ..Default::default()
+            })
+            .expect("spawn a terminal");
+            let hosts: Vec<u32> = console_hosts().difference(&before).copied().collect();
+            assert!(!hosts.is_empty(), "the pseudo console runs in a console host this process started");
+            let (done, ended) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+                let _ = done.send(());
+            });
+            std::thread::sleep(wait);
+            drop(pty);
+            assert!(ended.recv_timeout(Duration::from_secs(10)).is_ok(), "closed after {wait:?}: the output ends");
+            let start = Instant::now();
+            while hosts.iter().any(|h| console_hosts().contains(h)) {
+                assert!(start.elapsed() < Duration::from_secs(10), "closed after {wait:?}: console hosts {hosts:?} still running");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
 }
