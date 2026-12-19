@@ -233,9 +233,14 @@ fn scm_large_status_is_a_bounded_range_that_scrolls(cx: &mut TestAppContext) {
     let (focus, last) = node(&snap, "new-1199.txt").unwrap();
     assert_eq!(snap.to_tree().focus, focus);
     assert_eq!((last.position_in_set(), last.size_of_set()), (Some(1_200), Some(1_200)));
-    // Scrolling up by pages: the range follows the rows on screen.
-    for _ in 0..60 {
+    // Scrolling up by pages: the range follows the rows on screen. A page is as many rows as the panel shows, which differs
+    // between platforms, so it pages until the list is at its top (at most one page per row).
+    let scm = wb.read_with(cx, |wb, _| wb.scm_panel());
+    for _ in 0..view.lines_total {
         let snap = snapshot(&wb, cx);
+        if scm.read_with(cx, |s, _| s.change_scroll_top()) == 0. {
+            break;
+        }
         act_on(&wb, cx, &snap, SCM_CHANGES, Action::ScrollUp);
     }
     let snap = snapshot(&wb, cx);
