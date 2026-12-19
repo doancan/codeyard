@@ -663,3 +663,22 @@ fn files_under_the_cap_are_still_read_and_a_file_in_neither_side_stays_empty() {
     );
     assert!(files.iter().all(|f| f.text().is_some_and(|t| t.model.blocks.len() == 1)), "an untracked file with a space and a Turkish letter has no object yet");
 }
+
+#[test]
+fn a_file_read_again_is_shown_only_in_the_sections_git_lists_it_in() {
+    let dir = repo("changes-page-reload-unchanged-big");
+    let big = "x".repeat(crate::diff::guard::MAX_BYTES + 1);
+    std::fs::write(dir.join("big.txt"), &big).unwrap();
+    git_in(&dir, &["add", "big.txt"]);
+    git_in(&dir, &["commit", "-q", "-m", "big"]);
+    let root = crate::ui::local_path(&dir);
+    // Unchanged in both sections: the size cap must not make up a change that is too large to show.
+    let reloaded = list::reload(&host::local(), &root, "big.txt");
+    assert!(reloaded.iter().all(|(_, entry)| entry.is_none()), "nothing changed: {:?}", reloaded.iter().map(|(s, e)| (*s, e.is_some())).collect::<Vec<_>>());
+    // Changed only in the working tree: the Changes section says it is too large, Staged stays empty.
+    std::fs::write(dir.join("big.txt"), format!("{big}y")).unwrap();
+    let reloaded = list::reload(&host::local(), &root, "big.txt");
+    let entry = |section| reloaded.iter().find(|(s, _)| *s == section).and_then(|(_, e)| e.as_ref());
+    assert!(entry(Section::Staged).is_none());
+    assert!(matches!(entry(Section::Changes), Some((Mark::Modified, Body::Skipped(Skip::TooLarge)))));
+}

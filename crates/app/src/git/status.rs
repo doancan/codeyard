@@ -284,6 +284,8 @@ pub fn show(host: &dyn Host, root: &str, rev: &str, rel: &str) -> Option<String>
 
 /// The size in bytes of each object `specs` name (`rev:path`, or `:path` for the index), `None` for one that is not there, from one
 /// `git cat-file --batch-check`: no content is read, so a huge file can be refused before it travels over a connection.
+/// The specs go one per line, so a path with a line break in it makes the count differ and the call fail: the caller then
+/// reads without the cap, as it would without git.
 pub fn blob_sizes(host: &dyn Host, root: &str, specs: &[&str]) -> Result<Vec<Option<u64>>, String> {
     let mut input = specs.join("\n");
     input.push('\n');
@@ -298,6 +300,14 @@ pub fn blob_sizes(host: &dyn Host, root: &str, specs: &[&str]) -> Result<Vec<Opt
         .map(|line| if line.ends_with(" missing") { None } else { line.split(' ').nth(2).and_then(|size| size.parse().ok()) })
         .collect();
     if sizes.len() == specs.len() { Ok(sizes) } else { Err(format!("git cat-file answered {} of {} objects", sizes.len(), specs.len())) }
+}
+
+/// How git lists one file: its staged and unstaged marks, or `None` when it has no change. Neither side is read by the
+/// client, so a file too large to show is still placed in the right sections.
+pub fn path_status(host: &dyn Host, root: &str, rel: &str) -> Result<Option<Change>, String> {
+    let args = [LITERAL_PATHSPECS, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", rel];
+    let out = git_ok(host, root, &args)?;
+    Ok(parse_status(root, out.as_bytes()).changes.into_iter().find(|change| change.path == rel))
 }
 
 /// Like [`show`], but a failure of git is not the same as "not there": `Ok(None)` is a file that does not exist in that revision (it was

@@ -289,11 +289,18 @@ pub(crate) fn load(host: &dyn Host, root: &str, files: Vec<Listed>, mut budget: 
 }
 
 /// A file read again in both sections after a stage: its mark and body there, or `None` when that section no longer
-/// has a line change in it. Runs on a worker.
+/// has a line change in it. Git says first which sections list the file (when it can), so a side that is too large or
+/// cannot be read does not make up a change. Runs on a worker.
 pub(crate) fn reload(host: &dyn Host, root: &str, path: &str) -> Vec<(Section, Option<(Mark, Body)>)> {
+    let listed = crate::git::path_status(host, root, path).ok().map(|change| change.map_or((false, false), |c| (c.staged.is_some(), c.unstaged.is_some())));
     [Section::Staged, Section::Changes]
         .into_iter()
         .map(|section| {
+            if let Some((staged, unstaged)) = listed
+                && !if section.staged() { staged } else { unstaged }
+            {
+                return (section, None);
+            }
             let (old, new) = match super::read::read_texts(host, root, path, path, section.staged()) {
                 Ok(texts) => texts,
                 // A file that is there but cannot be read is still a change, whatever its text is.
