@@ -114,7 +114,8 @@ impl Host for ProfileHost {
     }
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> host::Result<host::Proc> {
         let line = args.last().cloned().unwrap_or_default();
-        let command = line.strip_prefix("exec ").and_then(|c| c.strip_suffix(" 2>&1")).unwrap_or(&line).to_string();
+        // The command inside its shell: `sh -c "exec … 2>&1"`, or `cmd /C "… 2>&1"` on local Windows.
+        let command = line.strip_suffix(" 2>&1").map_or(line.as_str(), |c| c.strip_prefix("exec ").unwrap_or(c)).to_string();
         if !command.starts_with("samply ") && !command.starts_with("cargo ") {
             return self.inner.proc_spawn(program, args, cwd);
         }

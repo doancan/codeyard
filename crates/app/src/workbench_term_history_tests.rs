@@ -74,7 +74,10 @@ fn a_recent_command_or_folder_is_typed_and_not_run(cx: &mut gpui::TestAppContext
     assert!(wb.read_with(cx, |wb, _| wb.overlay.is_none()));
     wb.update_in(cx, |wb, window, cx| wb.pick_recent_directory(&GoToRecentDirectory, window, cx));
     confirm(&wb, 0, cx);
-    assert!(term.read_with(cx, |t, _| String::from_utf8_lossy(t.recorded_input()).ends_with("cd '/tmp/my dir'")));
+    // A terminal that does not name its shell runs the platform's: PowerShell on Windows.
+    let cd = if cfg!(windows) { "Set-Location -LiteralPath '/tmp/my dir'" } else { "cd '/tmp/my dir'" };
+    let typed = term.read_with(cx, |t, _| String::from_utf8_lossy(t.recorded_input()).into_owned());
+    assert!(typed.ends_with(cd), "{typed}");
 }
 
 #[gpui::test]
