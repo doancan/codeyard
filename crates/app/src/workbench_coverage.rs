@@ -448,8 +448,7 @@ impl Workbench {
                     if stale { crate::i18n::t("The file changed after the coverage report was written.").into() } else { rel.to_string().into() };
                 let file = *file;
                 base(1.)
-                    // Italic, as in the Explorer: dimmed, the row's text would be too faint to read.
-                    .when(stale, |d| d.italic())
+                    .map(|d| stale_style(d, stale))
                     .child(div().flex_none().child(name.to_string()))
                     .child(div().flex_shrink().min_w_0().truncate().text_color(c(p.text_muted)).text_size(px(text::XS.0)).child(dir.to_string()))
                     .child(div().flex_1())
@@ -476,6 +475,11 @@ impl Workbench {
             })
             .collect()
     }
+}
+
+/// A file changed after the report is set in italic, as in the Explorer. Not dimmed: the row's text would be too faint to read.
+fn stale_style<E: gpui::Styled>(element: E, stale: bool) -> E {
+    if stale { element.italic() } else { element }
 }
 
 #[cfg(test)]

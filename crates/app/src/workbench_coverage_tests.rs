@@ -227,3 +227,14 @@ fn the_explorer_shows_the_percentages_of_its_own_folder(cx: &mut TestAppContext)
     toggle(&wb, cx);
     assert_eq!(of(cx, 0, "src/lib.rs"), None, "hidden: no percentages");
 }
+
+/// Dimming a stale row left its text below the contrast needed to read it, so it is italic at full colour.
+#[test]
+fn a_stale_row_is_italic_and_not_dimmed() {
+    use gpui::{FontStyle, Styled, div};
+    let mut stale = stale_style(div(), true);
+    assert_eq!(stale.text_style().as_ref().and_then(|text| text.font_style), Some(FontStyle::Italic));
+    assert_eq!(stale.style().opacity, None);
+    let mut fresh = stale_style(div(), false);
+    assert_eq!((fresh.text_style().as_ref().and_then(|text| text.font_style), fresh.style().opacity), (None, None));
+}

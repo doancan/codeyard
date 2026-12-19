@@ -981,6 +981,20 @@ mod resize_tests {
         assert_eq!(wb.read_with(cx, |wb, _| wb.chrome.sidebar_w), x);
     }
 
+    /// The projects list sits at the window's right edge, so with it open the side bar's edge still follows the pointer.
+    #[gpui::test]
+    fn a_drag_with_the_projects_list_open_follows_the_pointer(cx: &mut TestAppContext) {
+        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        wb.update_in(cx, |wb, window, cx| wb.toggle_project_rail(&ToggleProjectRail, window, cx));
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| Workbench::projects_open(cx)), "the list is open");
+        let x = layout::ACTIVITYBAR_W + layout::SIDEBAR_W + 40.;
+        drag_side_bar_to(&wb, x, cx);
+        let side = cx.debug_bounds("primary-side-bar").expect("the side bar is drawn");
+        assert_eq!(side.right() / px(1.), x, "the edge sits under the pointer");
+    }
+
     #[test]
     fn a_side_bar_shares_what_the_editor_does_not_need() {
         let (min, wanted) = (layout::SIDEBAR_MIN, layout::SIDEBAR_W);
