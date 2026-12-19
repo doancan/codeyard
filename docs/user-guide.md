@@ -677,7 +677,14 @@ Make it yours:
 - **Snippets:** type a prefix and press Tab (`fn`, `for`, `def`, `html5`…); "Snippets: Insert
   Snippet…" lists them. "Preferences: Configure User Snippets" opens
   `~/.config/codeyard/snippets/<language>.json` in the common JSON snippet format (`global.json`
-  applies to every file).
+  applies to every file). Bodies may use variables: `$TM_SELECTED_TEXT` (what "Insert Snippet…" replaces, so a snippet
+  can wrap the selection), `$TM_CURRENT_LINE`, `$TM_CURRENT_WORD`, `$TM_LINE_NUMBER`, `$TM_LINE_INDEX`, `$TM_FILENAME`,
+  `$TM_FILENAME_BASE`, `$TM_DIRECTORY`, `$TM_FILEPATH`, `$CLIPBOARD`, `$CURRENT_YEAR` (and `_SHORT`), `$CURRENT_MONTH`
+  (`_NAME`, `_NAME_SHORT`), `$CURRENT_DATE`, `$CURRENT_DAY_NAME` (`_SHORT`), `$CURRENT_HOUR`, `$CURRENT_MINUTE`,
+  `$CURRENT_SECOND`, `$CURRENT_SECONDS_UNIX`, `$CURRENT_TIMEZONE_OFFSET` (local time), `$UUID`, `$RANDOM`, `$RANDOM_HEX`,
+  `$LINE_COMMENT`, `$BLOCK_COMMENT_START` and `$BLOCK_COMMENT_END`. `${TM_SELECTED_TEXT:default}` writes the default
+  when the value is empty; a value is inserted as plain text. Any other `$NAME` stays as written; transforms
+  (`${NAME/…/…/}`) are not supported and write nothing.
 - **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
   step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
   it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element

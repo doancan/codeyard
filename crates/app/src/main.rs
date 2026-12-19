@@ -255,6 +255,7 @@ mod settings_docs;
 mod settings_help;
 mod settings_page;
 mod shortcuts_page;
+mod snippet_vars;
 mod snippets;
 #[cfg(test)]
 mod text_scale_tests;

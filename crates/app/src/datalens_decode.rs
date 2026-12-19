@@ -129,7 +129,7 @@ fn civil(secs: i64) -> String {
 
 /// Seconds east of UTC at that moment in the user's time zone (daylight saving included).
 #[cfg(unix)]
-fn local_offset(secs: i64) -> Option<i64> {
+pub(crate) fn local_offset(secs: i64) -> Option<i64> {
     let at = libc::time_t::try_from(secs).ok()?;
     // SAFETY: `localtime_r` writes only into the `tm` we pass and reads `at`; both live for the call.
     unsafe {
@@ -141,7 +141,7 @@ fn local_offset(secs: i64) -> Option<i64> {
 /// Seconds east of UTC at that moment in the user's time zone. `SystemTimeToTzSpecificLocalTimeEx` applies the
 /// daylight saving rule of that year (dynamic time zones), as `localtime_r` does; Windows dates start in 1601.
 #[cfg(windows)]
-fn local_offset(secs: i64) -> Option<i64> {
+pub(crate) fn local_offset(secs: i64) -> Option<i64> {
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx};
     const EPOCH_1601: i64 = 11_644_473_600;
@@ -161,7 +161,7 @@ fn local_offset(secs: i64) -> Option<i64> {
 
 /// No portable way without another dependency: the UTC row is shown alone.
 #[cfg(not(any(unix, windows)))]
-fn local_offset(_: i64) -> Option<i64> {
+pub(crate) fn local_offset(_: i64) -> Option<i64> {
     None
 }
 

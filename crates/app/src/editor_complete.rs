@@ -412,7 +412,8 @@ impl EditorView {
         let line = self.buffer.char_to_line(range.start);
         let lead: String = self.buffer.line(line).chars().take_while(|c| *c == ' ' || *c == '\t').collect();
         let indented = body.replace('\t', &self.indent).replace('\n', &format!("\n{lead}"));
-        let (text, mut stops) = crate::lsp::parse_snippet(&indented);
+        let context = self.snippet_context(body, range.clone(), cx);
+        let (text, mut stops) = crate::lsp::parse_snippet_with(&indented, &|name| context.value(name));
         let len = text.chars().count();
         if !stops.iter().any(|(n, _)| *n == 0) {
             stops.push((0, len..len));
@@ -429,6 +430,27 @@ impl EditorView {
             self.buffer.set_cursor(start + stops.first().map_or(len, |(_, r)| r.start), false);
         }
         self.after_edit(cx);
+    }
+
+    /// What the snippet `body`'s variables read when it replaces `range`: the selection only when `range` is the selection.
+    /// The clipboard and a fresh UUID are read only when the body names them.
+    fn snippet_context(&self, body: &str, range: Range<usize>, cx: &App) -> crate::snippet_vars::SnippetContext {
+        let line_index = self.buffer.char_to_line(range.start);
+        let selected = !range.is_empty() && self.buffer.selections().first() == Some(&range);
+        let unix_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        crate::snippet_vars::SnippetContext {
+            selected_text: if selected { self.buffer.text_range(range) } else { String::new() },
+            current_line: self.buffer.line(line_index),
+            line_index,
+            current_word: self.buffer.word_at(self.buffer.cursor()).map(|r| self.buffer.text_range(r)).unwrap_or_default(),
+            path: self.path.clone(),
+            clipboard: if body.contains("CLIPBOARD") { cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default() } else { String::new() },
+            unix_secs,
+            utc_offset_secs: crate::datalens_decode::local_offset(unix_secs).unwrap_or(0),
+            uuid: if body.contains("UUID") || body.contains("RANDOM") { crate::texttools::uuid_v4() } else { String::new() },
+            line_comment: comment_token(&self.path),
+            block_comment: block_delims(&self.path),
+        }
     }
 
     /// "Insert Snippet…": in place of the selection (or the cursor if none).
@@ -496,3 +518,6 @@ impl EditorView {
 #[cfg(test)]
 #[path = "editor_parameter_hints_tests.rs"]
 mod parameter_hints_tests;
+#[cfg(test)]
+#[path = "editor_snippet_vars_tests.rs"]
+mod snippet_vars_tests;
