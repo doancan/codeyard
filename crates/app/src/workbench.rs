@@ -140,6 +140,7 @@ mod app_menu_glue;
 mod http_glue;
 #[path = "workbench_lsp.rs"]
 mod lsp_glue;
+pub use lsp_glue::action_kinds::{OrganizeImports, ShowRefactorActions, ShowSourceActions};
 #[path = "workbench_menus.rs"]
 mod menus_glue;
 #[path = "workbench_nav.rs"]

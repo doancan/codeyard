@@ -627,6 +627,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-shift-o", GoToSymbol, ed),
         KeyBinding::new("secondary-t", GoToWorkspaceSymbol, None),
         KeyBinding::new("secondary-.", CodeActions, ed),
+        KeyBinding::new("shift-alt-o", OrganizeImports, ed),
+        KeyBinding::new("ctrl-shift-r", ShowRefactorActions, ed),
         KeyBinding::new("shift-alt-f", FormatDocument, ed),
         KeyBinding::new("secondary-k secondary-f", FormatSelection, ed),
         KeyBinding::new("secondary-k secondary-k", DeleteAllRight, ed),

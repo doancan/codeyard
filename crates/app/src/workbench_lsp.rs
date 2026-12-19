@@ -21,6 +21,9 @@ use crate::ui;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+#[path = "workbench_code_action_kinds.rs"]
+pub(super) mod action_kinds;
+
 /// At most this many `workspace/symbol` results are shown.
 const MAX_WORKSPACE_SYMBOLS: usize = 300;
 
@@ -938,15 +941,20 @@ impl Workbench {
                     cx.notify();
                     return;
                 }
-                let items = actions
-                    .iter()
-                    .map(|a| PickItem { label: a.title.clone().into(), detail: (!a.kind.is_empty()).then(|| a.kind.clone().into()), keys: None })
-                    .collect();
-                let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], t("Quick fix"), "", None, cx));
-                this.show_overlay(picker, OverlayKind::CodeActions { actions, client: c }, window, cx);
+                this.show_code_actions(actions, c, t("Quick fix"), window, cx);
             },
             window,
         );
+    }
+
+    /// The server's code actions in a list titled `title`; the chosen one runs.
+    fn show_code_actions(&mut self, actions: Vec<lsp::CodeAction>, client: Arc<Client>, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let items = actions
+            .iter()
+            .map(|a| PickItem { label: a.title.clone().into(), detail: (!a.kind.is_empty()).then(|| a.kind.clone().into()), keys: None })
+            .collect();
+        let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], title, "", None, cx));
+        self.show_overlay(picker, OverlayKind::CodeActions { actions, client }, window, cx);
     }
 
     /// If it has no edit, `codeAction/resolve` first; then the edit and/or command.

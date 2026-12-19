@@ -98,6 +98,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Go to symbol in file | ⇧⌘O | Ctrl+Shift+O |
 | Go to symbol in workspace (or `#` in ⌘P) | ⌘T | Ctrl+T |
 | Quick fix | ⌘. | Ctrl+. |
+| Organize imports / refactor… (source actions: palette or right-click) | ⇧⌥O / ⌃⇧R | Shift+Alt+O / Ctrl+Shift+R |
 | Format document | ⇧⌥F | Shift+Alt+F |
 | Save all | ⌥⌘S | Ctrl+Alt+S |
 | Save without formatting (no format on save, no code actions on save) | ⌘K S | Ctrl+K S |
@@ -2056,7 +2057,9 @@ remembered for each workspace.
 
 Besides errors, suggestions, hover and definition: rename (F2), references (⇧F12), symbols
 in the file (⇧⌘O), quick fixes (⌘.), format (⇧⌥F, or `"editor.formatOnSave": true`) and
-parameter hints while typing a call. `"editor.codeActionsOnSave": { "source.organizeImports":
+parameter hints while typing a call. *Organize Imports* (⇧⌥O) applies the server's import clean-up for the whole file
+in one undo step; *Refactor…* (⌃⇧R) lists the server's refactorings for the selection (extract, inline…) and *Source
+Action…* the file-wide ones (organize imports, fix all…); both are also in the editor's right-click menu. `"editor.codeActionsOnSave": { "source.organizeImports":
 "explicit" }` runs those actions on save, before formatting (each step gives up after 2 s and the
 file is saved anyway). Invisible characters (zero-width spaces, bidi controls) and Cyrillic / Greek
 letters inside Latin words are boxed (`"editor.unicodeHighlight.enabled"`), which exposes

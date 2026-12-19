@@ -1116,10 +1116,12 @@ Editor: Move Last Selection to Next Find Match
 Editor: Move Line Down	
 Editor: Move Line Up	
 Editor: Open Definition to the Side	
+Editor: Organize Imports	
 Editor: Peek Definition	
 Editor: Pick Color…	
 Editor: Quick Fix…	
 Editor: Redo	
+Editor: Refactor…	
 Editor: Remove Blank Lines	
 Editor: Remove Brackets	
 Editor: Remove Line Comment	
@@ -1142,6 +1144,7 @@ Editor: Sort Lines (Case-Insensitive)
 Editor: Sort Lines (Natural)	
 Editor: Sort Lines Ascending	
 Editor: Sort Lines Descending	
+Editor: Source Action…	
 Editor: Toggle Block Comment	
 Editor: Toggle Fold	
 Editor: Toggle Line Comment	
@@ -2056,6 +2059,7 @@ No git changes to revert
 No hosts in ~/.ssh/config. Add one with +.	
 No images	
 No implementations found	
+No import changes for this file	
 No incoming calls found	
 No installed extension matches the search.	
 No known vulnerabilities or warnings in Cargo.lock	
@@ -2108,6 +2112,7 @@ No recent commands yet: shell integration records the commands you run.
 No recent folders	
 No recent folders yet: shell integration records the folders your shell is in.	
 No recently opened files	
+No refactorings here	
 No references found	
 No results	
 No results in {} file.|No results in {} files.	
@@ -2120,6 +2125,7 @@ No settings folder on this machine.
 No settings from another editor found on this machine	
 No shared VM capacity reported	
 No shortcut	
+No source actions here	
 No standalone containers. Run an image to create one.	
 No subtypes found	
 No supertypes found	
@@ -2353,6 +2359,7 @@ Opens the Cargo feature picker
 Opens the Testing view	
 Opens the rust-analyzer status page	
 Order of files and folders in the explorer	
+Organize imports	
 Origin	
 Other Claude Code accounts will be able to open this conversation for this project.	
 Outline	
@@ -2668,7 +2675,9 @@ Recover this session into shared history?
 Recoverable session	
 Red	
 Redo	
+Refactor	
 Refactor Preview	
+Refactor…	
 Refresh	
 Refresh Explorer	
 Refresh Tests	
@@ -3210,10 +3219,12 @@ Sort: Name
 Sort: Position	
 Sort: Severity	
 Source	
+Source Action…	
 Source Control	
 Source Control (⌃⇧G)	
 Source Control graph view: graph (branch lanes), compact (one line per commit) or dates (grouped by day)	
 Source Control: Open All Changes	
+Source action	
 Source control	
 Source control: {0} (folders with {1})	
 Source on server	
