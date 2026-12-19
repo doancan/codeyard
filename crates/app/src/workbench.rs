@@ -315,6 +315,8 @@ mod testing_glue;
 mod tests_glue;
 #[path = "workbench_tool_probe.rs"]
 mod tool_probe_glue;
+#[path = "workbench_view_header.rs"]
+mod view_header_glue;
 #[path = "workbench_views.rs"]
 mod views_glue;
 #[cfg(test)]

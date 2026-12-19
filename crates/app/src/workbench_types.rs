@@ -550,8 +550,8 @@ pub(super) enum MenuCmd {
     ScmFile(crate::scm::FileAction),
     /// A view or filter choice of the GRAPH section's "…" menu.
     Graph(crate::scm::GraphOption),
-    /// A choice of the Testing view's "…" menu that is not an action of its own.
-    Testing(super::test_header_glue::TestingOption),
+    /// A line of a side bar view header's "…" menu.
+    Run(super::view_header_glue::HeaderRun),
     /// Send the action in `MenuState::actions` to the focused item.
     Dispatch(usize),
     /// Start the terminal at this index of `Workbench::term_launches` (the New Terminal button's menu).
