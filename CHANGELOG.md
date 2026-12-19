@@ -52,9 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Building for profiling…" notice closes in every case; on a Windows SSH host it says up front that it is not supported
   yet.
 - Menus: a menu longer than the window (Source Control's "…" in a short window) stays a margin inside it and scrolls,
-  with an arrow at the edge that has more (a click on it scrolls a page) and the highlighted item kept in view; a
-  context menu near the bottom or right edge opens upward or to the left of the pointer. The button's tooltip no longer
-  covers the menu it opened, and releasing the click that opened a menu no longer chooses the item under the pointer.
+  with an arrow at the edge that has more (resting on it scrolls, a click scrolls a page) and the highlighted item kept
+  in view; a context menu near the bottom or right edge opens upward or to the left of the pointer. The button's
+  tooltip no longer covers the menu it opened, and releasing the click that opened a menu no longer chooses the item
+  under the pointer (press, drag onto an item and release still does).
 
 ## [0.22.1] - 2026-12-19
 

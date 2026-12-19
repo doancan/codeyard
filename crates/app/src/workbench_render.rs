@@ -273,7 +273,14 @@ impl Workbench {
 
     /// The open context menu over the window, from `top` down (a click outside closes it).
     pub(super) fn menu_layer(&self, top: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (menu, position, anchor) = self.menu.as_ref().map(|m| (m.menu.clone(), m.position, m.menu.read(cx).anchor()))?;
+        let (menu, position, anchor, under_bar) =
+            self.menu.as_ref().map(|m| (m.menu.clone(), m.position, m.menu.read(cx).anchor(), m.menu.read(cx).stays_below()))?;
+        let margin = gpui::Edges::all(px(crate::menu::WINDOW_MARGIN));
+        // A menu opened at the pointer opens the other way where that fits (upward from a pointer near the bottom, to
+        // the left near the right edge); a menu under its bar's title only moves back inside the window. A menu taller
+        // than the window scrolls (`ContextMenu::max_height`).
+        let popup = gpui::anchored().position(position).anchor(anchor);
+        let popup = if under_bar { popup.snap_to_window_with_margin(margin) } else { popup.switch_anchor_with_margin(margin) };
         Some(
             deferred(
                 div()
@@ -298,15 +305,7 @@ impl Workbench {
                             this.close_menu(window, cx);
                         }),
                     )
-                    .child(
-                        // Opens the other way where that fits (upward from a pointer near the bottom), otherwise moves back
-                        // inside the window; a menu taller than the window scrolls (`ContextMenu::max_height`).
-                        gpui::anchored()
-                            .position(position)
-                            .anchor(anchor)
-                            .switch_anchor_with_margin(gpui::Edges::all(px(crate::menu::WINDOW_MARGIN)))
-                            .child(menu),
-                    ),
+                    .child(popup.child(menu)),
             )
             .into_any_element(),
         )

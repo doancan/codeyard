@@ -332,6 +332,8 @@ impl Workbench {
             return;
         }
         let menu = cx.new(|cx| ContextMenu::new(items, cx));
+        let pointer = window.mouse_position();
+        menu.update(cx, |menu, _| menu.opened_at(pointer));
         let sub = cx.subscribe_in(&menu, window, |this, _, event: &MenuEvent, window, cx| {
             if let MenuEvent::Horizontal(forward) = event {
                 this.move_application_menu(*forward, window, cx);

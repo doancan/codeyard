@@ -13,6 +13,10 @@ const HEADING_SHRINK: f32 = 4.;
 pub const WINDOW_MARGIN: f32 = 8.;
 /// The height of the arrow at the edge of a menu that scrolls, where more items are.
 const SCROLL_CUE_H: f32 = 16.;
+/// How often a menu scrolls by a row while the pointer rests on one of its arrows.
+const HOVER_SCROLL_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+/// How far a pointer held down since the menu opened must move before a release over an item chooses it.
+const DRAG_TO_CHOOSE: f32 = 4.;
 
 actions!(menu, [MenuPrev, MenuNext, MenuConfirm, MenuDismiss, MenuLeft, MenuRight, ShowContextMenu]);
 
@@ -231,9 +235,14 @@ pub struct ContextMenu {
     stay_below: Option<gpui::Pixels>,
     /// The scroll arrows drawn in the last frame: (more above, more below).
     cues: (bool, bool),
-    /// A left button release chooses an item only once the pointer has hovered or pressed in the menu: the release of the
-    /// click that opened it, over an item that appeared under the pointer, is not a choice.
+    /// A left button release chooses an item only once the pointer has hovered, pressed, or been dragged `DRAG_TO_CHOOSE`
+    /// in the menu: the release of the click that opened it, over an item that appeared under the pointer, is not a choice.
     armed: bool,
+    /// Where the press that opened the menu was (or, when not given, where the pointer was first seen over an item with
+    /// the button held).
+    pressed_at: Option<gpui::Point<gpui::Pixels>>,
+    /// Scrolls by a row every `HOVER_SCROLL_EVERY` while the pointer rests on an arrow; dropped when it leaves.
+    hover_scroll: Option<gpui::Task<()>>,
 }
 
 impl EventEmitter<MenuEvent> for ContextMenu {}
@@ -257,6 +266,8 @@ impl ContextMenu {
             stay_below: None,
             cues: (false, false),
             armed: false,
+            pressed_at: None,
+            hover_scroll: None,
         }
     }
 
@@ -265,10 +276,21 @@ impl ContextMenu {
         self.stay_below = Some(y);
     }
 
-    /// The tallest the menu may be in a window `viewport` high: the window less its margins, or the room under
-    /// `stay_below` less the bottom margin.
-    pub fn max_height(&self, viewport: gpui::Pixels) -> gpui::Pixels {
-        (viewport - self.stay_below.unwrap_or(px(WINDOW_MARGIN)) - px(WINDOW_MARGIN)).max(px(24.))
+    /// The pointer was at `at` when the menu opened: a drag from there chooses on release (`pointer_moved`).
+    pub fn opened_at(&mut self, at: gpui::Point<gpui::Pixels>) {
+        self.pressed_at = Some(at);
+    }
+
+    /// Whether the menu is kept below a line (an application menu under its bar).
+    pub fn stays_below(&self) -> bool {
+        self.stay_below.is_some()
+    }
+
+    /// The tallest the menu may be in a window `viewport` high whose client area is `inset` in from its edges (Linux
+    /// client-side decorations): the window less its margins, or the room under `stay_below` less the bottom margin.
+    pub fn max_height(&self, viewport: gpui::Pixels, inset: gpui::Pixels) -> gpui::Pixels {
+        let top = self.stay_below.unwrap_or(inset + px(WINDOW_MARGIN));
+        (viewport - top - inset - px(WINDOW_MARGIN)).max(px(24.))
     }
 
     /// Whether items are scrolled out of view above and below, as laid out in the last frame.
@@ -281,11 +303,49 @@ impl ContextMenu {
     /// Scrolls by a page (the visible items less one row), as a click on a scroll arrow does.
     fn page(&mut self, down: bool, cx: &mut Context<Self>) {
         let row = px(self.flavor.metrics().row_h);
-        let step = (self.scroll.bounds().size.height - row).max(row);
+        self.scroll_by((self.scroll.bounds().size.height - row).max(row), down, cx);
+    }
+
+    /// Scrolls `step` down or up, within the items; whether there is more that way afterwards.
+    fn scroll_by(&mut self, step: gpui::Pixels, down: bool, cx: &mut Context<Self>) -> bool {
         let offset = self.scroll.offset();
-        let y = if down { offset.y - step } else { offset.y + step };
-        self.scroll.set_offset(point(offset.x, y.clamp(-self.scroll.max_offset().height, px(0.))));
+        let max = self.scroll.max_offset().height;
+        let y = (if down { offset.y - step } else { offset.y + step }).clamp(-max, px(0.));
+        self.scroll.set_offset(point(offset.x, y));
         cx.notify();
+        if down { -y < max } else { y < px(0.) }
+    }
+
+    /// While the pointer rests on an arrow the menu scrolls a row at a time that way, as a native menu does.
+    fn hover_arrow(&mut self, down: bool, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            self.hover_scroll = None;
+            return;
+        }
+        let row = px(self.flavor.metrics().row_h);
+        self.hover_scroll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(HOVER_SCROLL_EVERY).await;
+                let more = this.update(cx, |this, cx| this.scroll_by(row, down, cx)).unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// A pointer moved over an item: a plain hover arms the menu; with the button still held from the press that opened
+    /// it, a drag of `DRAG_TO_CHOOSE` does (press, drag, release chooses; a slight shake does not).
+    fn pointer_moved(&mut self, event: &gpui::MouseMoveEvent) {
+        if event.pressed_button.is_none() {
+            self.armed = true;
+            return;
+        }
+        let since = *self.pressed_at.get_or_insert(event.position);
+        let moved = event.position - since;
+        if moved.x.abs().max(moved.y.abs()) >= px(DRAG_TO_CHOOSE) {
+            self.armed = true;
+        }
     }
 
     /// The painted, visible bounds of the first `count` items (physical pixels; `None` while scrolled out of view).
@@ -465,7 +525,7 @@ impl Render for ContextMenu {
                         .when(item.enabled, |d| {
                             d.cursor_pointer()
                                 .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                                    this.armed |= event.pressed_button.is_none();
+                                    this.pointer_moved(event);
                                     if this.selected != Some(i) {
                                         this.selected = Some(i);
                                         cx.notify();
@@ -540,7 +600,7 @@ impl Render for ContextMenu {
             .occlude()
             .min_w(px(m.min_w))
             .max_w(px(MAX_W))
-            .max_h(self.max_height(window.viewport_size().height))
+            .max_h(self.max_height(window.viewport_size().height, window.client_inset().unwrap_or_default()))
             .p(px(m.pad))
             .flex()
             .flex_col()
@@ -574,7 +634,8 @@ impl Render for ContextMenu {
 }
 
 impl ContextMenu {
-    /// The arrow at the top (`down` false) or bottom edge of a menu that has more items that way: a click scrolls a page.
+    /// The arrow at the top (`down` false) or bottom edge of a menu that has more items that way: resting on it scrolls a
+    /// row at a time, a click scrolls a page.
     fn scroll_cue(&self, down: bool, p: &crate::ui::Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let id = if down { "menu-more-below" } else { "menu-more-above" };
         div()
@@ -588,6 +649,7 @@ impl ContextMenu {
             .cursor_pointer()
             // Full text color: a thin 12-14 px chevron in the muted color stays under 3:1 against the menu.
             .child(crate::ui::icon(if down { "chevron-down" } else { "chevron-up" }, 14., p.text))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_arrow(down, *hovered, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -657,6 +719,38 @@ mod tests {
         let bounds = cx.debug_bounds("context-menu").unwrap();
         assert_eq!(last.size.height, px(height));
         assert!(last.bottom() <= bounds.bottom() && last.top() >= bounds.top(), "selected item must be visible: {last:?} inside {bounds:?}");
+    }
+
+    /// With the button still held from the press that opened the menu, a shake under `DRAG_TO_CHOOSE` over an item that
+    /// appeared under the pointer chooses nothing on release; a drag from the press does.
+    #[gpui::test]
+    fn a_release_chooses_only_after_a_drag_from_the_opening_press(cx: &mut gpui::TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+        crate::qa_workbench_tests::globals(cx);
+        let (menu, cx) = cx.add_window_view(|_, cx| ContextMenu::new((0..3).map(|i| MenuItem::new(&format!("Item {i}"))).collect(), cx));
+        cx.run_until_parked();
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let sink = chosen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&menu, move |_, event: &MenuEvent, _| {
+                if let MenuEvent::Select(i) = event {
+                    sink.borrow_mut().push(*i);
+                }
+            })
+            .detach()
+        });
+        let item = cx.debug_bounds("menu-item-1").unwrap().center();
+        menu.update(cx, |menu, _| menu.opened_at(item));
+        let held = |cx: &mut gpui::VisualTestContext, at| cx.simulate_mouse_move(at, MouseButton::Left, gpui::Modifiers::none());
+        held(cx, item + point(px(1.), px(0.)));
+        held(cx, item + point(px(DRAG_TO_CHOOSE - 1.), px(0.)));
+        cx.simulate_mouse_up(item, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(chosen.borrow().is_empty(), "a shake is not a choice");
+        held(cx, item + point(px(DRAG_TO_CHOOSE + 2.), px(0.)));
+        cx.simulate_mouse_up(item, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(*chosen.borrow(), [1], "a drag from the press chooses on release");
     }
 
     /// A heading is skipped by the keyboard and cannot be chosen; a row's long detail is cut short instead of widening the menu

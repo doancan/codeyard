@@ -134,7 +134,8 @@ fn a_context_menu_near_the_bottom_opens_upward_from_the_pointer(cx: &mut TestApp
     assert!(inside_window_with_margin(bounds), "{bounds:?}");
 }
 
-/// The press that opens a menu over its own button is not a choice when it is released: the menu stays open.
+/// The press that opens a menu over its own button is not a choice when it is released: the menu stays open (a shake
+/// with the button held is covered in `menu.rs`).
 #[gpui::test]
 fn the_release_of_the_opening_click_chooses_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = source_control(cx, "menu-fit-release");
@@ -150,6 +151,60 @@ fn the_release_of_the_opening_click_chooses_nothing(cx: &mut TestAppContext) {
     cx.simulate_click(first.center(), Modifiers::none());
     cx.run_until_parked();
     assert!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)).is_none(), "a click on an item chooses it and closes the menu");
+}
+
+/// Press on the "…", drag onto an item and release there: the item is chosen, as in a native menu.
+#[gpui::test]
+fn press_drag_and_release_chooses_an_item(cx: &mut TestAppContext) {
+    let (wb, cx) = source_control(cx, "menu-fit-drag");
+    let more = cx.debug_bounds("scm-more").expect("the Source Control \"…\"");
+    cx.simulate_mouse_down(more.center(), gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)).is_some(), "the press opens the menu");
+    let first = item(cx, 0);
+    for x in [0., 3., 6., 9.] {
+        cx.simulate_mouse_move(first.center() + point(px(x), px(0.)), gpui::MouseButton::Left, Modifiers::none());
+    }
+    cx.simulate_mouse_up(first.center() + point(px(9.), px(0.)), gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, cx| wb.menu_labels(cx)).is_none(), "the release after the drag chose the item");
+}
+
+/// Resting the pointer on the "more below" arrow scrolls the menu a row at a time; leaving it stops the scrolling.
+#[gpui::test]
+fn resting_on_a_scroll_arrow_scrolls_until_the_pointer_leaves(cx: &mut TestAppContext) {
+    let (wb, cx) = source_control(cx, "menu-fit-hover");
+    open_more_actions(&wb, cx);
+    let below = cx.debug_bounds("menu-more-below").expect("the arrow");
+    let top = item(cx, 0).top();
+    cx.simulate_mouse_move(below.center(), None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(120));
+    cx.run_until_parked();
+    let scrolled = item(cx, 0).top();
+    assert!(scrolled < top, "resting on the arrow scrolled the menu: {scrolled:?} from {top:?}");
+    assert!(cues(&wb, cx).0, "the arrow above shows");
+    let away = item(cx, 5).center();
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    cx.run_until_parked();
+    let left_at = item(cx, 0).top();
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(item(cx, 0).top(), left_at, "it stops when the pointer leaves the arrow");
+}
+
+/// A menu under a title of the in-window menu bar, near the window's right edge, moves back inside the window and stays
+/// under its title instead of opening to the title's left.
+#[gpui::test]
+fn a_menu_bar_menu_near_the_right_edge_shifts_instead_of_flipping(cx: &mut TestAppContext) {
+    let (wb, cx) = source_control(cx, "menu-fit-bar");
+    let at = point(WINDOW.width - px(40.), px(32.));
+    let last = crate::menus::desktop_menus(&[]).len() - 1;
+    wb.update_in(cx, |wb, window, cx| wb.open_application_menu(vec![last], at, window, cx));
+    cx.run_until_parked();
+    let bounds = menu(cx);
+    assert!(bounds.right() <= WINDOW.width - px(WINDOW_MARGIN) + px(0.5), "inside the window: {bounds:?}");
+    assert!(bounds.right() > at.x + px(1.), "not flipped to the left of the title's edge {at:?}: {bounds:?}");
+    assert!(bounds.top() >= at.y - px(0.5), "still under the bar: {bounds:?}");
 }
 
 /// Rests the pointer on the Source Control "…" for `hover`, clicks it there (the menu opens at the pointer) and waits longer
