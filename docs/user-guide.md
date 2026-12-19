@@ -2068,7 +2068,7 @@ Besides errors, suggestions, hover and definition: rename (F2), references (⇧F
 in the file (⇧⌘O), quick fixes (⌘.), format (⇧⌥F, or `"editor.formatOnSave": true`) and
 parameter hints while typing a call. *Organize Imports* (⇧⌥O) applies the server's import clean-up for the whole file
 in one undo step; *Refactor…* (⌃⇧R) lists the server's refactorings for the selection (extract, inline…) and *Source
-Action…* the file-wide ones (organize imports, fix all…); both are also in the editor's right-click menu. `"editor.codeActionsOnSave": { "source.organizeImports":
+Action…* the file-wide ones (organize imports, fix all…); all three are also in the editor's right-click menu. `"editor.codeActionsOnSave": { "source.organizeImports":
 "explicit" }` runs those actions on save, before formatting (each step gives up after 2 s and the
 file is saved anyway). Invisible characters (zero-width spaces, bidi controls) and Cyrillic / Greek
 letters inside Latin words are boxed (`"editor.unicodeHighlight.enabled"`), which exposes

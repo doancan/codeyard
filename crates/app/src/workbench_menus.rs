@@ -182,6 +182,7 @@ impl Workbench {
             (crate::i18n::t("Quick Fix…"), Box::new(CodeActions), false),
             (crate::i18n::t("Refactor…"), Box::new(ShowRefactorActions), false),
             (crate::i18n::t("Source Action…"), Box::new(ShowSourceActions), false),
+            (crate::i18n::t("Organize Imports"), Box::new(OrganizeImports), false),
             (crate::i18n::t("Cut"), Box::new(e::Cut), true),
             (crate::i18n::t("Copy"), Box::new(e::Copy), false),
             (crate::i18n::t("Paste"), Box::new(e::Paste), false),

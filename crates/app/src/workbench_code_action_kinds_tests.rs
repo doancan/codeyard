@@ -135,3 +135,25 @@ fn source_action_lists_the_file_wide_actions_even_a_lone_one(cx: &mut TestAppCon
     assert_eq!(p.wb.read_with(p.cx, |wb, cx| wb.overlay_labels(cx)), Some(vec!["Organize imports".to_string()]));
     assert_eq!(p.text(), UNSORTED);
 }
+
+/// The editor's context menu offers Organize Imports next to Refactor… and Source Action…, with its key, and choosing it
+/// there applies the server's clean-up.
+#[gpui::test]
+fn organize_imports_is_in_the_editor_context_menu_with_its_key(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let Some(p) = project(cx, "organize-menu", |uri| json!([organize(uri)])) else { return };
+    p.wb.update_in(p.cx, |wb, window, cx| wb.open_editor_menu_for_test(window, cx));
+    let items = p.wb.read_with(p.cx, |wb, cx| wb.menu.as_ref().expect("the menu opens").menu.read(cx).items().to_vec());
+    let at = items.iter().position(|i| i.label == "Source Action…").expect("Source Action… is in the menu");
+    assert_eq!(items[at - 1].label.as_ref(), "Refactor…");
+    let organize_item = &items[at + 1];
+    assert_eq!(organize_item.label.as_ref(), "Organize Imports", "right after Source Action…");
+    assert!(!organize_item.separator, "in the same group");
+    let key: &str = organize_item.shortcut.as_ref().map(|k| k.as_ref()).expect("its key is shown like the others'");
+    if cfg!(target_os = "macos") {
+        assert_eq!(key, "⌥⇧O", "in the order macOS menus use");
+    }
+    p.wb.update(p.cx, |wb, cx| wb.select_menu_for_test("Organize Imports", cx));
+    let ed = p.ed.clone();
+    wait_ticking(p.cx, "the clean-up", |cx| ed.read_with(cx, |e, _| e.text()) == SORTED);
+}
