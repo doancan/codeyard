@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editor: a hover closed as the pointer moved onto it, so its clickable lines (a problem's related places) could not be
+  clicked.
 - Sidebar sections (Explorer, Source Control, Run and Debug) are divided by one 1 px line again; a folded section's header
   showed its 2 px focus edge as a thick line below and beside it.
 - Workspace Trust: trusting a folder from the palette or Manage Workspace Trust closes the open trust question, and its footer names the command as the palette does.
