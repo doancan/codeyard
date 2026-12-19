@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still hear it. A report older than the file is shown in italic, as in the Testing view.
 - Rust: Run with Miri at Cursor runs a test or the program under Miri, and undefined behaviour it finds lands in Problems.
 - Rust: Profile Runnable at Cursor records a test or the program with samply; the report opens in samply's local
-  viewer. Recording needs no administrator rights; the viewer page itself loads from profiler.firefox.com.
+  viewer. On macOS recording needs no administrator rights; Linux may refuse it under a strict
+  `perf_event_paranoid` and Windows needs an elevated terminal. The viewer page itself loads from profiler.firefox.com.
 
 ### Fixed
 
