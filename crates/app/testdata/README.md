@@ -116,7 +116,9 @@ The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o use
 - The Windows `tasklist /fo csv /nh /v` sample is written by hand in the tests, from the columns Microsoft documents.
 - `windows-tasklist-turkish.csv`: written by hand, not captured (no Windows machine was at hand): the columns Microsoft documents
   for `tasklist /fo csv /nh /v`, with Turkish names (`İ`, `ş`, `ğ`) in the user, image and window title columns, in UTF-8 as
-  `chcp 65001` makes `tasklist` print them.
+  `chcp 65001` makes `tasklist` print them. The real thing is checked on a Windows runner by `a_real_tasklist_keeps_a_turkish_program_name`
+  (it lists a copy of `ping.exe` named `Çalışma Günlüğü.exe`; without `chcp` the name comes back garbled), but that runner's output was
+  not saved here.
 
 ## `cargo_audit/`
 
