@@ -5,6 +5,7 @@
 //! copied to a temporary folder here first, and the viewer runs here.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use gpui::{Context, Entity, Window};
 
@@ -19,14 +20,46 @@ use crate::rust_toolchain::tools::Tool;
 #[derive(Default)]
 pub(in super::super) struct ProfileState {
     run: Option<gpui::Task<()>>,
-    running: Option<(Arc<dyn Host>, u32)>,
+    /// Shared with the threads that start the processes, so a Stop that lands while one is starting still reaches it.
+    control: Arc<Mutex<Control>>,
+    /// "Building for profiling…" is on screen and is this run's to take away.
+    building_notice: bool,
     output: Option<Entity<TerminalView>>,
+}
+
+/// What Stop needs to know about the current profile run.
+#[derive(Default)]
+struct Control {
+    /// Stop was asked for: a process that starts from now on is killed at once.
+    stopped: bool,
+    /// The process the run is waiting on (the build, the recording or the viewer).
+    running: Option<(Arc<dyn Host>, u32)>,
+}
+
+/// Starts `line` on `host` and records it as the process the run waits on. When Stop was asked for meanwhile (it can land while
+/// the host is still starting the process, when there was nothing to kill yet) the process is killed at once and `None` returns.
+fn start_process(host: &Arc<dyn Host>, control: &Mutex<Control>, line: String, cwd: String) -> host::Result<Option<host::Proc>> {
+    let (program, args) = super::super::tests_glue::shell(&**host, &line);
+    let proc = host.proc_spawn(program, args, Some(cwd))?;
+    let mut control = lock(control);
+    if control.stopped {
+        host.proc_kill(proc.id);
+        return Ok(None);
+    }
+    control.running = Some((host.clone(), proc.id));
+    Ok(Some(proc))
+}
+
+fn lock(control: &Mutex<Control>) -> std::sync::MutexGuard<'_, Control> {
+    control.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Why a profile did not get as far as the viewer.
 enum Stopped {
     /// The window or the workbench went away: nothing is left to tell.
     Gone,
+    /// A process could not be started: the host's own words, for the step to put in context.
+    NotStarted(String),
     /// Said in the terminal and in a notice.
     Failed(String),
 }
@@ -54,17 +87,25 @@ impl Workbench {
             self.save_before_debug(root.clone(), cx, Box::new(move |this, window, cx| this.start_profile_trusted(entry, window, cx)));
             return;
         }
+        if host_cannot_run_profile(&*self.remote.host) {
+            self.notify(NoticeSource::Language, Notice::Error(t("Profiling is not supported on a Windows host yet").into()));
+            cx.notify();
+            return;
+        }
         self.stop_profile();
+        self.lsp.rust.profile.control = Arc::default();
         let out = self.profile_output(window, cx);
         let (host, local) = (self.remote.host.clone(), self.remote.local_host.clone());
         let windows = host.info().os == "windows";
         let generation = self.lsp.generation;
         let label = entry.item.label.clone();
+        let control = self.lsp.rust.profile.control.clone();
         self.lsp.rust.profile.run = Some(cx.spawn(async move |this, cx| {
-            let stopped = profile_pipeline(&this, cx, &out, host, local, &root, &label, &plan, windows).await;
+            let stopped = profile_pipeline(&this, cx, &out, &control, host, local, &root, &label, &plan, windows).await;
             this.update(cx, |this, cx| {
+                this.dismiss_profile_notice();
                 this.lsp.rust.profile.run = None;
-                this.lsp.rust.profile.running = None;
+                lock(&this.lsp.rust.profile.control).running = None;
                 if let Err(Stopped::Failed(why)) = stopped
                     && this.lsp.generation == generation
                 {
@@ -82,8 +123,19 @@ impl Workbench {
     pub(super) fn stop_profile(&mut self) {
         let state = &mut self.lsp.rust.profile;
         state.run = None;
-        if let Some((host, id)) = state.running.take() {
+        let mut control = lock(&state.control);
+        control.stopped = true;
+        if let Some((host, id)) = control.running.take() {
             host.proc_kill(id);
+        }
+        drop(control);
+        self.dismiss_profile_notice();
+    }
+
+    /// Takes "Building for profiling…" away when this run put it up: it is dropped with the run, so no later step would.
+    fn dismiss_profile_notice(&mut self) {
+        if std::mem::take(&mut self.lsp.rust.profile.building_notice) {
+            self.dismiss_notice();
         }
     }
 
@@ -132,39 +184,26 @@ fn say(out: &Entity<TerminalView>, cx: &mut gpui::AsyncApp, line: &str) {
     out.update(cx, |t, cx| t.append(format!("{line}\n").as_bytes(), cx)).ok();
 }
 
-/// Runs `command` on `host` in `cwd` with its output in `out`; its exit code (`None` when it did not start or was cut off).
+/// Runs `command` on `host` in `cwd` with its output in `out`; its exit code (`None` when it was cut off).
 /// With `build`, cargo's JSON lines go there instead of into `out`. The process is the one the profile waits on, so Stop (or
 /// closing the terminal) kills it.
 async fn run_shown(
-    this: &gpui::WeakEntity<Workbench>,
     cx: &mut gpui::AsyncApp,
     out: &Entity<TerminalView>,
+    control: &Arc<Mutex<Control>>,
     host: &Arc<dyn Host>,
     command: String,
     cwd: String,
     mut build: Option<&mut profile::BuildOutput>,
 ) -> Result<Option<i32>, Stopped> {
     say(out, cx, &format!("\x1b[1m$ {command}\x1b[0m"));
-    let (h, line) = (host.clone(), command);
-    let spawned = cx
-        .background_executor()
-        .spawn(async move {
-            let (program, args) = super::super::tests_glue::shell(&*h, &line);
-            h.proc_spawn(program, args, Some(cwd))
-        })
-        .await;
+    let (h, c) = (host.clone(), control.clone());
+    let spawned = cx.background_executor().spawn(async move { start_process(&h, &c, command, cwd) }).await;
     let proc = match spawned {
-        Ok(proc) => proc,
-        Err(e) => {
-            say(out, cx, &tf("Could not start the profiler: {}", &[&e]));
-            return Ok(None);
-        }
+        Ok(Some(proc)) => proc,
+        Ok(None) => return Err(Stopped::Gone),
+        Err(e) => return Err(Stopped::NotStarted(e.to_string())),
     };
-    let id = proc.id;
-    if this.update(cx, |this, _| this.lsp.rust.profile.running = Some((host.clone(), id))).is_err() {
-        host.proc_kill(id);
-        return Err(Stopped::Gone);
-    }
     let mut events = ui::bridge(proc.events);
     let mut exit = None;
     while let Some(event) = futures::StreamExt::next(&mut events).await {
@@ -183,7 +222,7 @@ async fn run_shown(
         let rest = build.finish();
         out.update(cx, |t, cx| t.append(&rest, cx)).ok();
     }
-    this.update(cx, |this, _| this.lsp.rust.profile.running = None).ok();
+    lock(control).running = None;
     Ok(exit)
 }
 
@@ -221,11 +260,24 @@ fn local_copy(host: &dyn Host, remote_file: &str) -> Result<PathBuf, String> {
     Ok(local)
 }
 
+/// Profiling builds and records through `sh`, which a Windows machine over SSH does not have.
+fn host_cannot_run_profile(host: &dyn Host) -> bool {
+    host.is_remote() && host.info().os == "windows"
+}
+
+fn profiler_not_started(stopped: Stopped) -> Stopped {
+    match stopped {
+        Stopped::NotStarted(e) => Stopped::Failed(tf("Could not start the profiler: {}", &[&e])),
+        other => other,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn profile_pipeline(
     this: &gpui::WeakEntity<Workbench>,
     cx: &mut gpui::AsyncApp,
     out: &Entity<TerminalView>,
+    control: &Arc<Mutex<Control>>,
     host: Arc<dyn Host>,
     local: Arc<dyn Host>,
     root: &str,
@@ -243,14 +295,18 @@ async fn profile_pipeline(
         .ok_or_else(|| Stopped::Failed(t("A name in the command cannot be written for this machine's shell, so it was not profiled.").to_string()))?;
     this.update(cx, |this, cx| {
         this.notify(NoticeSource::Language, Notice::Info(t("Building for profiling…").into()));
+        this.lsp.rust.profile.building_notice = true;
         cx.notify();
     })
     .map_err(|_| Stopped::Gone)?;
     // A process of its own, not one command call: a first release build can take longer than any call may wait, and Stop kills it.
     let mut build = profile::BuildOutput::default();
-    let exit = run_shown(this, cx, out, &host, command, root.to_string(), Some(&mut build)).await;
-    this.update(cx, |this, _| this.dismiss_notice()).ok();
-    let exit = exit?;
+    let exit = run_shown(cx, out, control, &host, command, root.to_string(), Some(&mut build)).await;
+    this.update(cx, |this, _| this.dismiss_profile_notice()).ok();
+    let exit = exit.map_err(|stopped| match stopped {
+        Stopped::NotStarted(e) => Stopped::Failed(crate::cargo_project::explain_failure(&e)),
+        other => other,
+    })?;
     let text = build.json();
     if exit != Some(0) || !crate::cargo_project::build_finished(text) {
         say(out, cx, &crate::cargo_project::diagnostics(text));
@@ -276,7 +332,7 @@ async fn profile_pipeline(
     let cwd = plan.cwd.as_deref().map(|c| if ui::is_absolute_path(c) { c.to_string() } else { ui::join(root, c) });
     let record = profile::record_command(&program.path, &plan.program_args, &file, windows)
         .ok_or_else(|| Stopped::Failed(t("A name in the command cannot be written for this machine's shell, so it was not profiled.").to_string()))?;
-    let exit = run_shown(this, cx, out, &host, record, cwd.unwrap_or_else(|| root.to_string()), None).await?;
+    let exit = run_shown(cx, out, control, &host, record, cwd.unwrap_or_else(|| root.to_string()), None).await.map_err(profiler_not_started)?;
     if exit != Some(0) {
         return Err(Stopped::Failed(t("The program did not finish, so there is no profile. See the Profile terminal.").to_string()));
     }
@@ -298,7 +354,7 @@ async fn profile_pipeline(
     })
     .map_err(|_| Stopped::Gone)?;
     let folder = if remote { std::env::temp_dir().to_string_lossy().into_owned() } else { root.to_string() };
-    let exit = run_shown(this, cx, out, &local, load, folder, None).await?;
+    let exit = run_shown(cx, out, control, &local, load, folder, None).await.map_err(profiler_not_started)?;
     match exit {
         Some(0) | None => Ok(()),
         Some(_) => Err(Stopped::Failed(tf("samply could not open the profile. Install it here with `{}` if it is not installed.", &[&Tool::Samply.install()]))),

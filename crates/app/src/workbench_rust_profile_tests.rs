@@ -31,6 +31,11 @@ struct ProfileHost {
     build: (i32, String),
     /// The build never ends on its own: only `proc_kill` ends it, as a long first release build would run on.
     hang_build: bool,
+    /// Starting the build fails, as when the host cannot run anything.
+    build_cannot_start: bool,
+    /// Stop lands while a process is starting: the run's control is told to stop from inside `proc_spawn`.
+    stop_during_spawn: Mutex<Option<Arc<Mutex<Control>>>>,
+    info: proto::HostInfo,
     killed: Mutex<Vec<u32>>,
     hung: Mutex<Option<Sender<ProcEvent>>>,
     execs: Mutex<Vec<String>>,
@@ -40,12 +45,17 @@ struct ProfileHost {
 
 impl ProfileHost {
     fn new(remote: bool, samply: bool, build: (i32, String)) -> Arc<Self> {
+        let inner = host::local();
+        let info = inner.info().clone();
         Arc::new(Self {
-            inner: host::local(),
+            inner,
+            info,
             remote,
             samply,
             build,
             hang_build: false,
+            build_cannot_start: false,
+            stop_during_spawn: Mutex::default(),
             killed: Mutex::default(),
             hung: Mutex::default(),
             execs: Mutex::default(),
@@ -57,6 +67,12 @@ impl ProfileHost {
     fn hanging() -> Arc<Self> {
         let mut host = Arc::try_unwrap(Self::ok()).ok().unwrap();
         host.hang_build = true;
+        Arc::new(host)
+    }
+
+    fn with(configure: impl FnOnce(&mut Self)) -> Arc<Self> {
+        let mut host = Arc::try_unwrap(Self::ok()).ok().unwrap();
+        configure(&mut host);
         Arc::new(host)
     }
 
@@ -79,7 +95,7 @@ impl ProfileHost {
 
 impl Host for ProfileHost {
     fn info(&self) -> &proto::HostInfo {
-        self.inner.info()
+        &self.info
     }
     fn label(&self) -> String {
         "Build machine".into()
@@ -102,7 +118,13 @@ impl Host for ProfileHost {
         if !command.starts_with("samply ") && !command.starts_with("cargo ") {
             return self.inner.proc_spawn(program, args, cwd);
         }
+        if self.build_cannot_start && command.starts_with("cargo ") {
+            return Err(host::HostError::Disconnected("not found: cargo: No such file or directory (os error 2)".into()));
+        }
         self.spawned.lock().unwrap().push(command.clone());
+        if let Some(control) = self.stop_during_spawn.lock().unwrap().as_ref() {
+            lock(control).stopped = true;
+        }
         let (tx, events) = mpsc::channel();
         if command.starts_with("cargo ") {
             tx.send(ProcEvent::Output(b"   Compiling t v0.1.0\n".to_vec())).unwrap();
@@ -208,6 +230,10 @@ fn profile(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update_in(cx, |wb, window, cx| wb.rust_profile_runnable(&RustProfileRunnable, window, cx));
 }
 
+fn waiting_on_a_process(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    wb.read_with(cx, |wb, _| wb.lsp.rust.profile.control.lock().unwrap().running.is_some())
+}
+
 fn terminal_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |wb, cx| wb.lsp.rust.profile.output.as_ref().map(|t| t.read(cx).screen_text()).unwrap_or_default())
 }
@@ -289,10 +315,10 @@ fn stopping_a_build_that_is_still_running_kills_it_and_frees_the_state(cx: &mut 
     let (wb, _dir, cx) = open(cx, "profile-stop-build", Settings::default(), machine.clone(), ProfileHost::ok());
     profile(&wb, cx);
     wait_secs(cx, 20, "the build", |cx| terminal_text(&wb, cx).contains("Compiling t v0.1.0"));
-    assert!(wb.read_with(cx, |wb, _| wb.lsp.rust.profile.running.is_some()), "the build is the process the profile waits on");
+    assert!(waiting_on_a_process(&wb, cx), "the build is the process the profile waits on");
     wb.update(cx, |wb, _| wb.stop_profile());
     assert_eq!(machine.killed(), [BUILD_ID]);
-    wb.read_with(cx, |wb, _| assert!(wb.lsp.rust.profile.run.is_none() && wb.lsp.rust.profile.running.is_none()));
+    wb.read_with(cx, |wb, _| assert!(wb.lsp.rust.profile.run.is_none() && wb.lsp.rust.profile.control.lock().unwrap().running.is_none()));
     assert!(machine.spawned().iter().all(|command| !command.starts_with("samply ")), "nothing was recorded after the stop");
 }
 
@@ -305,6 +331,71 @@ fn closing_the_profile_terminal_during_the_build_kills_the_build(cx: &mut TestAp
     let term = wb.read_with(cx, |wb, _| wb.lsp.rust.profile.output.clone()).unwrap();
     wb.update(cx, |wb, _| wb.profile_terminal_closed(&term));
     assert_eq!(machine.killed(), [BUILD_ID]);
+}
+
+#[gpui::test]
+fn a_build_that_cannot_start_says_so_once_and_in_cargo_terms(cx: &mut TestAppContext) {
+    let machine = ProfileHost::with(|h| h.build_cannot_start = true);
+    let (wb, _dir, cx) = open(cx, "profile-no-cargo", Settings::default(), machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the notice", |cx| wb.read_with(cx, |wb, _| wb.notice_text()).is_some_and(|t| t.contains("Cargo was not found")));
+    let text = wb.read_with(cx, |wb, _| wb.notice_text()).unwrap();
+    assert!(!text.contains("The build failed"), "{text}");
+    let shown = terminal_text(&wb, cx);
+    assert!(!shown.contains("Could not start the profiler") && !shown.contains("compiler errors"), "{shown}");
+    assert!(machine.spawned().is_empty());
+}
+
+#[gpui::test]
+fn the_building_notice_goes_when_the_profile_is_stopped(cx: &mut TestAppContext) {
+    let machine = ProfileHost::hanging();
+    let (wb, _dir, cx) = open(cx, "profile-notice-stop", Settings::default(), machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the build", |cx| terminal_text(&wb, cx).contains("Compiling t v0.1.0"));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()).as_deref(), Some("Building for profiling…"));
+    wb.update(cx, |wb, _| wb.stop_profile());
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()), None);
+}
+
+#[gpui::test]
+fn the_building_notice_goes_when_the_terminal_is_closed(cx: &mut TestAppContext) {
+    let machine = ProfileHost::hanging();
+    let (wb, _dir, cx) = open(cx, "profile-notice-close", Settings::default(), machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the build", |cx| terminal_text(&wb, cx).contains("Compiling t v0.1.0"));
+    let term = wb.read_with(cx, |wb, _| wb.lsp.rust.profile.output.clone()).unwrap();
+    wb.update(cx, |wb, _| wb.profile_terminal_closed(&term));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_text()), None);
+}
+
+#[test]
+fn a_process_that_starts_after_stop_is_killed_at_once_and_one_that_starts_before_is_kept() {
+    let machine = ProfileHost::with(|h| h.hang_build = true);
+    let host: Arc<dyn Host> = machine.clone();
+    let control = Arc::new(Mutex::new(Control::default()));
+    let proc = start_process(&host, &control, "cargo build".into(), "/".into()).unwrap();
+    assert_eq!(proc.map(|p| p.id), Some(BUILD_ID));
+    assert!(machine.killed().is_empty() && lock(&control).running.as_ref().is_some_and(|(_, id)| *id == BUILD_ID));
+
+    let late = ProfileHost::with(|h| h.hang_build = true);
+    let late_host: Arc<dyn Host> = late.clone();
+    let control = Arc::new(Mutex::new(Control::default()));
+    *late.stop_during_spawn.lock().unwrap() = Some(control.clone());
+    assert!(start_process(&late_host, &control, "cargo build".into(), "/".into()).unwrap().is_none(), "nothing to wait on after a stop");
+    assert_eq!(late.killed(), [BUILD_ID]);
+    assert!(lock(&control).running.is_none());
+}
+
+#[gpui::test]
+fn a_windows_machine_over_ssh_is_not_profiled_and_the_notice_says_so(cx: &mut TestAppContext) {
+    let machine = ProfileHost::with(|h| {
+        h.remote = true;
+        h.info.os = "windows".into();
+    });
+    let (wb, _dir, cx) = open(cx, "profile-remote-windows", Settings::default(), machine.clone(), ProfileHost::ok());
+    profile(&wb, cx);
+    wait_secs(cx, 20, "the notice", |cx| wb.read_with(cx, |wb, _| wb.notice_text()).as_deref() == Some("Profiling is not supported on a Windows host yet"));
+    assert!(machine.execs().is_empty() && machine.spawned().is_empty());
 }
 
 #[gpui::test]
