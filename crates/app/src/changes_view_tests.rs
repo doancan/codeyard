@@ -338,6 +338,8 @@ struct Mapped {
     inner: host::RemoteHost,
     fake: String,
     real: String,
+    /// What went through the host: `read <path>` and `exec <program> <args>`.
+    log: std::sync::Mutex<Vec<String>>,
 }
 
 impl Mapped {
@@ -361,9 +363,15 @@ impl host::Host for Mapped {
     }
     fn call(&self, req: proto::Request) -> host::Result<proto::Response> {
         let req = match req {
-            proto::Request::Read { path } => proto::Request::Read { path: self.map(path) },
+            proto::Request::Read { path } => {
+                self.log.lock().unwrap().push(format!("read {path}"));
+                proto::Request::Read { path: self.map(path) }
+            }
             proto::Request::Stat { path } => proto::Request::Stat { path: self.map(path) },
-            proto::Request::Exec { program, args, cwd, stdin } => proto::Request::Exec { program, args, cwd: cwd.map(|c| self.map(c)), stdin },
+            proto::Request::Exec { program, args, cwd, stdin } => {
+                self.log.lock().unwrap().push(format!("exec {program} {}", args.join(" ")));
+                proto::Request::Exec { program, args, cwd: cwd.map(|c| self.map(c)), stdin }
+            }
             other => other,
         };
         self.inner.call(req)
@@ -417,7 +425,7 @@ fn over_a_remote_host_the_page_reads_and_stages_through_the_host_only(cx: &mut T
     let fake = "/codeyard-remote-only/repo".to_string();
     assert!(!Path::new(&fake).exists());
     let real = crate::ui::local_path(&dir);
-    let mapped: Arc<dyn host::Host> = Arc::new(Mapped { inner: host::local(), fake: fake.clone(), real });
+    let mapped: Arc<dyn host::Host> = Arc::new(Mapped { inner: host::local(), fake: fake.clone(), real, log: Default::default() });
     let files = vec![
         list::Listed { section: Section::Changes, path: "src/lib.rs".into(), orig: None, mark: Mark::Modified },
         list::Listed { section: Section::Changes, path: "notlar/çalışma ğüş.md".into(), orig: None, mark: Mark::Untracked },
@@ -599,4 +607,59 @@ fn a_file_missing_on_disk_is_still_a_deletion_and_a_folder_is_not_an_error() {
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     let file = load_one(&host::local(), &dir, listed(Section::Changes, "sub", Mark::Modified));
     assert!(!matches!(file.skip(), Some(Skip::Unreadable(_))));
+}
+
+fn mapped(dir: &Path) -> (Arc<Mapped>, String) {
+    let fake = "/codeyard-remote-only/size".to_string();
+    let host = Arc::new(Mapped { inner: host::local(), fake: fake.clone(), real: crate::ui::local_path(dir), log: Default::default() });
+    (host, fake)
+}
+
+fn over_the_cap() -> String {
+    "x\n".repeat(crate::diff::guard::MAX_BYTES / 2 + 1)
+}
+
+#[test]
+fn a_working_file_over_the_cap_is_not_read_at_all() {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = repo("changes-page-big-working");
+    std::fs::write(dir.join("src/lib.rs"), over_the_cap()).unwrap();
+    let (host, fake) = mapped(&dir);
+    let mut files = list::load(host.as_ref(), &fake, vec![listed(Section::Changes, "src/lib.rs", Mark::Modified)], Budget::new(10, list::MAX_BYTES));
+    assert_eq!(files.pop().unwrap().skip(), Some(&Skip::TooLarge));
+    let log = host.log.lock().unwrap().clone();
+    assert!(!log.iter().any(|call| call.starts_with("read ")), "the working file was fetched: {log:?}");
+    assert!(!log.iter().any(|call| call.starts_with("exec git show")), "an object was fetched: {log:?}");
+}
+
+#[test]
+fn a_staged_or_committed_object_over_the_cap_is_not_read_at_all() {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = repo("changes-page-big-index");
+    std::fs::write(dir.join("src/lib.rs"), over_the_cap()).unwrap();
+    git_in(&dir, &["add", "src/lib.rs"]);
+    let (host, fake) = mapped(&dir);
+    let mut files = list::load(host.as_ref(), &fake, vec![listed(Section::Staged, "src/lib.rs", Mark::Modified)], Budget::new(10, list::MAX_BYTES));
+    assert_eq!(files.pop().unwrap().skip(), Some(&Skip::TooLarge), "the staged side");
+    assert!(!host.log.lock().unwrap().iter().any(|call| call.starts_with("exec git show")), "an object was fetched");
+    // The index side of the unstaged section is the same big object, with a small file on disk.
+    std::fs::write(dir.join("src/lib.rs"), "small\n").unwrap();
+    let mut files = list::load(host.as_ref(), &fake, vec![listed(Section::Changes, "src/lib.rs", Mark::Modified)], Budget::new(10, list::MAX_BYTES));
+    assert_eq!(files.pop().unwrap().skip(), Some(&Skip::TooLarge), "the index side");
+    assert!(!host.log.lock().unwrap().iter().any(|call| call.starts_with("exec git show")), "an object was fetched");
+}
+
+#[test]
+fn files_under_the_cap_are_still_read_and_a_file_in_neither_side_stays_empty() {
+    let dir = repo("changes-page-under-cap");
+    std::fs::write(dir.join("src/lib.rs"), numbered_lib(&[3])).unwrap();
+    std::fs::write(dir.join("yeni dosya ü.txt"), "merhaba\n").unwrap();
+    let (host, fake) = mapped(&dir);
+    let files = list::load(
+        host.as_ref(),
+        &fake,
+        vec![listed(Section::Changes, "src/lib.rs", Mark::Modified), listed(Section::Changes, "yeni dosya ü.txt", Mark::Untracked)],
+        Budget::new(10, list::MAX_BYTES),
+    );
+    assert!(files.iter().all(|f| f.text().is_some_and(|t| t.model.blocks.len() == 1)), "an untracked file with a space and a Turkish letter has no object yet");
 }

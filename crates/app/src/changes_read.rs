@@ -1,14 +1,26 @@
-//! Reading the two texts of a changed file for the page. A working file that is there but cannot be read says why
-//! instead of passing for a deletion.
+//! Reading the two texts of a changed file for the page. Every side is measured before it is read (`git cat-file
+//! --batch-check` for the index and HEAD, a stat for the working file), so a file over the cap is never fetched: over
+//! SSH its bytes would cross the connection only to be thrown away. A working file that is there but cannot be read
+//! says why instead of passing for a deletion.
 
 use host::{Host, HostError};
 use proto::{Error, Kind};
 
 use super::list::Skip;
+use crate::diff::guard::MAX_BYTES;
 use crate::git;
 use crate::i18n::t;
 
 type Texts = (Option<String>, Option<String>);
+
+fn over_cap(size: Option<u64>) -> bool {
+    size.is_some_and(|bytes| bytes > MAX_BYTES as u64)
+}
+
+/// The sizes of the git objects, for the ones git could tell (a git that fails leaves the reading to fail on its own).
+fn object_sizes(host: &dyn Host, root: &str, specs: &[&str]) -> Vec<Option<u64>> {
+    git::blob_sizes(host, root, specs).unwrap_or_else(|_| vec![None; specs.len()])
+}
 
 /// The working file's text with the way a read can end: `Ok(None)` when it is not there (or is not a file: a submodule's
 /// folder), `Err` when it is too big or could not be read.
@@ -21,6 +33,9 @@ fn working_text(host: &dyn Host, root: &str, rel: &str) -> Result<Option<String>
     };
     if meta.kind != Kind::File {
         return Ok(None);
+    }
+    if over_cap(Some(meta.size)) {
+        return Err(Skip::TooLarge);
     }
     match host.read(&path) {
         Ok((bytes, _)) => Ok(Some(crate::diff_stage::normalize(&String::from_utf8_lossy(&bytes)))),
@@ -41,7 +56,14 @@ fn unreadable(error: &HostError) -> Skip {
 /// in `HEAD`), or why it shows its header only.
 pub(crate) fn read_texts(host: &dyn Host, root: &str, rel: &str, orig: &str, staged: bool) -> Result<Texts, Skip> {
     if staged {
+        let (head, index) = (format!("HEAD:{orig}"), format!(":{rel}"));
+        if object_sizes(host, root, &[&head, &index]).into_iter().any(over_cap) {
+            return Err(Skip::TooLarge);
+        }
         return Ok((git::show(host, root, "HEAD", orig), git::show(host, root, "", rel)));
+    }
+    if over_cap(object_sizes(host, root, &[&format!(":{rel}")])[0]) {
+        return Err(Skip::TooLarge);
     }
     let disk = working_text(host, root, rel)?;
     Ok((git::show(host, root, "", rel), disk))

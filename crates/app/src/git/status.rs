@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use host::Host;
 
-use super::{failure_text, git, git_ok};
+use super::{failure_text, git, git_ok, git_stdin};
 use crate::ui::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -280,6 +280,24 @@ pub fn show(host: &dyn Host, root: &str, rev: &str, rel: &str) -> Option<String>
     let out = git(host, root, &["show", "--no-textconv", &spec]).ok()?;
     // The editor does not put the BOM into the text: line 0 must not always look different in the comparison.
     out.ok().then(|| String::from_utf8_lossy(&out.stdout).trim_start_matches('\u{feff}').replace("\r\n", "\n"))
+}
+
+/// The size in bytes of each object `specs` name (`rev:path`, or `:path` for the index), `None` for one that is not there, from one
+/// `git cat-file --batch-check`: no content is read, so a huge file can be refused before it travels over a connection.
+pub fn blob_sizes(host: &dyn Host, root: &str, specs: &[&str]) -> Result<Vec<Option<u64>>, String> {
+    let mut input = specs.join("\n");
+    input.push('\n');
+    let out = git_stdin(host, root, &["cat-file", "--batch-check"], Some(input.into_bytes()))?;
+    if !out.ok() {
+        return Err(failure_text(&out));
+    }
+    // `<oid> <type> <size>` for an object, `<spec> missing` for none.
+    let sizes: Vec<Option<u64>> = out
+        .stdout_str()
+        .lines()
+        .map(|line| if line.ends_with(" missing") { None } else { line.split(' ').nth(2).and_then(|size| size.parse().ok()) })
+        .collect();
+    if sizes.len() == specs.len() { Ok(sizes) } else { Err(format!("git cat-file answered {} of {} objects", sizes.len(), specs.len())) }
 }
 
 /// Like [`show`], but a failure of git is not the same as "not there": `Ok(None)` is a file that does not exist in that revision (it was
