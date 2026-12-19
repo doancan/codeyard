@@ -25,7 +25,7 @@ fn manifest_of(host: &dyn Host, root: &str, file: Option<&str>) -> Option<String
 }
 
 /// The picker's rows, and the workspace's packages they came from.
-fn list_features(
+pub(super) fn list_features(
     host: &dyn Host,
     root: &str,
     file: Option<&str>,

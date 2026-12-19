@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - File watching shares one budget across folders and keeps open files and each folder's Cargo files when it is full.
 - A side bar drag saves the width that is drawn and follows the pointer, also with the activity bar hidden.
 - Problems: the empty Explain place takes the button's own width.
+- Terminal: on Windows, a terminal closed before its shell started no longer leaves its console host spinning a whole
+  CPU core.
+- Terminal: when a tab's title arrives and widens it, the tab in front stays in view (unless the strip was scrolled by
+  hand).
+- Rust: on Windows, Select Features… in a workspace of several packages finds the package of the open file.
 - Profiling: Stop also stops the release build before recording, a build that cannot start is reported once, and the
   "Building for profiling…" notice closes in every case; on a Windows SSH host it says up front that it is not supported
   yet.
