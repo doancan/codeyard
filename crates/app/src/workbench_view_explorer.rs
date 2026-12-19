@@ -544,7 +544,7 @@ impl Workbench {
                     },
                 ),
             );
-            sections::header(SharedString::from(format!("sec-{id}")), title, count, open, top, p)
+            sections::header(SharedString::from(format!("sec-{id}")), title, count, open, top, p, crate::ui::keyboard_focus(cx))
                 .relative()
                 .child(toggle)
                 .debug_selector(move || format!("sec-{id}"))

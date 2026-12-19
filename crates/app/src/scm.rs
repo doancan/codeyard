@@ -1319,27 +1319,35 @@ impl ScmPanel {
         }
         let p = *palette(cx);
         let open = self.sections.is_open("stashes", false);
-        let header = sections::header("scm-stash-header", crate::i18n::t("Stashes"), Some(self.stashes.len()), open, sections::Top::Rule, &p)
-            .relative()
-            .child(crate::a11y_controls::control(
-                crate::a11y_controls::Control::button(
-                    crate::i18n::t("Stashes"),
-                    "header",
-                    format!("{} ({})", crate::i18n::t("Stashes"), self.stashes.len()),
-                    |_, _| {},
-                )
-                .expanded(open)
-                .on_entity(cx.entity().downgrade(), |this: &mut Self, _, cx| {
-                    this.sections.toggle("stashes", false);
-                    this.emit_sections(cx);
-                    cx.notify();
-                }),
-            ))
-            .on_click(cx.listener(|this, _, _, cx| {
+        let header = sections::header(
+            "scm-stash-header",
+            crate::i18n::t("Stashes"),
+            Some(self.stashes.len()),
+            open,
+            sections::Top::Rule,
+            &p,
+            crate::ui::keyboard_focus(cx),
+        )
+        .relative()
+        .child(crate::a11y_controls::control(
+            crate::a11y_controls::Control::button(
+                crate::i18n::t("Stashes"),
+                "header",
+                format!("{} ({})", crate::i18n::t("Stashes"), self.stashes.len()),
+                |_, _| {},
+            )
+            .expanded(open)
+            .on_entity(cx.entity().downgrade(), |this: &mut Self, _, cx| {
                 this.sections.toggle("stashes", false);
                 this.emit_sections(cx);
                 cx.notify();
-            }));
+            }),
+        ))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.sections.toggle("stashes", false);
+            this.emit_sections(cx);
+            cx.notify();
+        }));
         let rows: Vec<_> = self
             .stashes
             .iter()

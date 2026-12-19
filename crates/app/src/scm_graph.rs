@@ -671,7 +671,7 @@ impl ScmPanel {
         // The remote round-trip (fetch, pull, push) first, then refresh and the "…" menu.
         let probe = |part: HistoryFrame| crate::painted::probe(&self.a11y_frames, AccessFrame::History(part));
         let seen = self.header_seen.clone();
-        let header = sections::header("scm-graph-header", crate::i18n::t("Graph"), count, open, sections::Top::Rule, &p)
+        let header = sections::header("scm-graph-header", crate::i18n::t("Graph"), count, open, sections::Top::Rule, &p, crate::ui::keyboard_focus(cx))
             .debug_selector(|| "scm-graph-header".into())
             .relative()
             .child(probe(HistoryFrame::Header("graph")))
@@ -689,7 +689,7 @@ impl ScmPanel {
                     .child(
                         ui::icon_button("scm-graph-search", "search", crate::i18n::t("Search commits"), &p)
                             .relative()
-                            .map(|d| if seen.shows("search") { sections::tabbable(d, &p) } else { d })
+                            .map(|d| if seen.shows("search") { sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)) } else { d })
                             .child(seen.probe("search"))
                             .child(probe(HistoryFrame::Button("search")))
                             .when(self.search_open, |d| d.bg(c(p.surface_active)))
@@ -702,7 +702,7 @@ impl ScmPanel {
                         d.child(
                             ui::icon_button("scm-graph-fetch", "cloud-download", crate::i18n::t("Fetch from all remotes"), &p)
                                 .relative()
-                                .map(|d| if seen.shows("fetch") { sections::tabbable(d, &p) } else { d })
+                                .map(|d| if seen.shows("fetch") { sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)) } else { d })
                                 .child(seen.probe("fetch"))
                                 .child(probe(HistoryFrame::Button("fetch")))
                                 .on_click(dispatch(Box::new(crate::workbench::GitFetchAll))),
@@ -710,7 +710,7 @@ impl ScmPanel {
                         .child(
                             count_button("scm-graph-pull", "arrow-down", behind, crate::i18n::t("Pull"), &p)
                                 .relative()
-                                .map(|d| if seen.shows("pull") { sections::tabbable(d, &p) } else { d })
+                                .map(|d| if seen.shows("pull") { sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)) } else { d })
                                 .child(seen.probe("pull"))
                                 .child(probe(HistoryFrame::Button("pull")))
                                 .on_click(dispatch(Box::new(crate::workbench::GitPull))),
@@ -718,7 +718,7 @@ impl ScmPanel {
                         .child(
                             count_button("scm-graph-push", "arrow-up", ahead, crate::i18n::t("Push"), &p)
                                 .relative()
-                                .map(|d| if seen.shows("push") { sections::tabbable(d, &p) } else { d })
+                                .map(|d| if seen.shows("push") { sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)) } else { d })
                                 .child(seen.probe("push"))
                                 .child(probe(HistoryFrame::Button("push")))
                                 .on_click(dispatch(Box::new(crate::workbench::GitPush))),
@@ -740,7 +740,7 @@ impl ScmPanel {
             } else {
                 ui::icon_button("scm-graph-refresh", "refresh-cw", crate::i18n::t("Reload history"), &p)
                     .relative()
-                    .map(|d| sections::tabbable(d, &p))
+                    .map(|d| sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)))
                     .child(probe(HistoryFrame::Button("refresh")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
@@ -751,7 +751,7 @@ impl ScmPanel {
                 ui::icon_button("scm-graph-more", "ellipsis", crate::i18n::t("More Actions…"), &p)
                     .debug_selector(|| "scm-graph-more".into())
                     .relative()
-                    .map(|d| sections::tabbable(d, &p))
+                    .map(|d| sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)))
                     .child(probe(HistoryFrame::Button("more")))
                     .on_click(cx.listener(|_, ev: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -920,7 +920,7 @@ impl ScmPanel {
                                 .cursor_pointer()
                                 .text_color(c(ui::ensure_contrast(p.accent, p.text, &[p.bg, p.surface], 4.6)))
                                 .hover(|d| d.underline())
-                                .map(|d| sections::tabbable(d, &p))
+                                .map(|d| sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)))
                                 .child(t("Load more"))
                                 .on_click(cx.listener(|this, _, _, cx| this.load_more_commits(cx))),
                         ),

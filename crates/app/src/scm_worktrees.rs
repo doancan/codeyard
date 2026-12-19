@@ -250,37 +250,45 @@ impl ScmPanel {
         let p = *palette(cx);
         let open = self.sections.is_open("worktrees", true);
         let probe = |part: HistoryFrame| crate::painted::probe(&self.a11y_frames, AccessFrame::History(part));
-        let header = crate::sections::header("scm-worktree-header", t("Worktrees"), Some(self.worktrees.entries.len()), open, crate::sections::Top::Rule, &p)
-            .relative()
-            .child(probe(HistoryFrame::Header("worktrees")))
-            .debug_selector(|| "scm-worktree-header".into())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_worktrees(cx)))
-            .child(
-                ui::icon_button("scm-worktree-add", "plus", t("Add worktree"), &p)
-                    .relative()
-                    .child(probe(HistoryFrame::Button("worktree-add")))
-                    .map(|d| crate::sections::tabbable(d, &p))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(ScmEvent::AddWorktree);
-                    })),
-            )
-            .child(
-                ui::icon_button("scm-worktree-refresh", "refresh-cw", t("Refresh"), &p)
-                    .relative()
-                    .child(probe(HistoryFrame::Button("worktree-refresh")))
-                    .debug_selector(|| "scm-worktree-refresh".into())
-                    .map(|d| crate::sections::tabbable(d, &p))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.sections.set_open("worktrees", true);
-                        this.emit_sections(cx);
-                        this.refresh_worktrees(cx);
-                        // The button asks for fresh marks too, not the ones that are not yet stale.
-                        this.refresh_worktree_dirty(true, cx);
-                        cx.notify();
-                    })),
-            );
+        let header = crate::sections::header(
+            "scm-worktree-header",
+            t("Worktrees"),
+            Some(self.worktrees.entries.len()),
+            open,
+            crate::sections::Top::Rule,
+            &p,
+            crate::ui::keyboard_focus(cx),
+        )
+        .relative()
+        .child(probe(HistoryFrame::Header("worktrees")))
+        .debug_selector(|| "scm-worktree-header".into())
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_worktrees(cx)))
+        .child(
+            ui::icon_button("scm-worktree-add", "plus", t("Add worktree"), &p)
+                .relative()
+                .child(probe(HistoryFrame::Button("worktree-add")))
+                .map(|d| crate::sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(ScmEvent::AddWorktree);
+                })),
+        )
+        .child(
+            ui::icon_button("scm-worktree-refresh", "refresh-cw", t("Refresh"), &p)
+                .relative()
+                .child(probe(HistoryFrame::Button("worktree-refresh")))
+                .debug_selector(|| "scm-worktree-refresh".into())
+                .map(|d| crate::sections::tabbable(d, &p, crate::ui::keyboard_focus(cx)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.sections.set_open("worktrees", true);
+                    this.emit_sections(cx);
+                    this.refresh_worktrees(cx);
+                    // The button asks for fresh marks too, not the ones that are not yet stale.
+                    this.refresh_worktree_dirty(true, cx);
+                    cx.notify();
+                })),
+        );
         div().flex().flex_col().min_h_0().relative().child(probe(HistoryFrame::Section("worktrees"))).child(header).when(open, |d| {
             let mut body = div()
                 .id("scm-worktrees")

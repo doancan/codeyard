@@ -441,7 +441,7 @@ impl ChangesView {
             (None, None) => String::new(),
         };
         let open_diff = a11y_controls::press_on(
-            crate::sections::tabbable(div().id(SharedString::from(format!("changes-open-{file}"))), &p)
+            crate::sections::tabbable(div().id(SharedString::from(format!("changes-open-{file}"))), &p, crate::ui::keyboard_focus(cx))
                 .flex_none()
                 .h(px(CHIP_H.min(st.line_h - 2.)))
                 .flex()
@@ -463,7 +463,7 @@ impl ChangesView {
         );
         let control = Control::button(SURFACE, format!("file-{file}"), label, |_, _| {}).description(summary.clone());
         let control = if foldable { control.expanded(open) } else { control };
-        let row = crate::sections::tabbable(div().id(SharedString::from(format!("changes-file-{file}"))), &p)
+        let row = crate::sections::tabbable(div().id(SharedString::from(format!("changes-file-{file}"))), &p, crate::ui::keyboard_focus(cx))
             .w_full()
             .h(px(st.line_h))
             .flex()
@@ -564,7 +564,7 @@ impl ChangesView {
         let scope = self.files[file].text().and_then(|t| t.model.fold_scope(start, len));
         let label = tn("{} unchanged line", "{} unchanged lines", len, &[]);
         let id = SharedString::from(format!("changes-fold-{file}-{start}"));
-        let el = crate::sections::tabbable(cells::fold_line(id, len, scope, fr.mono.clone(), st.line_h, st.p), &st.p);
+        let el = crate::sections::tabbable(cells::fold_line(id, len, scope, fr.mono.clone(), st.line_h, st.p), &st.p, crate::ui::keyboard_focus(cx));
         a11y_controls::press_on(
             el,
             Control::button(SURFACE, format!("fold-{file}-{start}"), label, |_, _| {}).description(t("Show these lines")),

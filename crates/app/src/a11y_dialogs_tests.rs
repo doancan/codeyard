@@ -142,3 +142,21 @@ fn the_consent_sheet_exposes_the_id_field(cx: &mut TestAppContext) {
     review(&wb, cx, "you.dawn");
     assert_eq!(snapshot(&wb, cx).views.consent.and_then(|c| c.typed), None);
 }
+
+/// Tab and Shift+Tab move the keyboard between the sheet's buttons and never to what is behind the sheet.
+#[gpui::test]
+fn tab_stays_in_the_consent_sheet(cx: &mut TestAppContext) {
+    let root = dir("a11y-consent-tab");
+    let (_r, _fetch) = registry(&root, "consent-tab", crate::ext_registry::now());
+    let (wb, cx) = setup(cx, &root.join("cfg"));
+    review(&wb, cx, "you.dawn");
+    let focus = |cx: &mut VisualTestContext| snapshot(&wb, cx).to_tree().focus;
+    assert_eq!(focus(cx), CONSENT_INSTALL);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focus(cx), CONSENT_CANCEL, "Tab goes from Install to Cancel");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focus(cx), CONSENT_INSTALL, "Tab on the last button goes round to the first");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focus(cx), CONSENT_CANCEL, "Shift+Tab goes back round");
+    assert!(sheet(&wb, cx).is_some(), "the sheet is still open");
+}

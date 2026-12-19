@@ -15,6 +15,33 @@ fn side_bar_width(wanted: f32, room: f32, sides: usize) -> f32 {
 }
 
 impl Workbench {
+    fn tab_moves_focus(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = ev.keystroke.modifiers;
+        if ev.keystroke.key != "tab" || m.control || m.alt || m.platform || m.function {
+            return;
+        }
+        // A picker, a menu or the commit message dialog is left with Escape, not by Tab moving the keyboard out from under it.
+        if self.overlay.is_some() || self.menu.is_some() || self.vcs.message_dialog.is_some() {
+            return;
+        }
+        if let Some(stops) = self.consent_tab_stops(cx) {
+            let at = stops.iter().position(|h| h.is_focused(window));
+            let next = match (at, m.shift) {
+                (Some(i), false) => (i + 1) % stops.len(),
+                (Some(i), true) => (i + stops.len() - 1) % stops.len(),
+                (None, false) => 0,
+                (None, true) => stops.len() - 1,
+            };
+            window.focus(&stops[next]);
+        } else if m.shift {
+            window.focus_prev();
+        } else {
+            window.focus_next();
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// While the SSH connection is down: a bar at the top of the window that stays until it is back (a notice can be closed or
     /// replaced; this cannot be missed). *Reconnect* connects again and brings the folder, its tabs, the terminals that kept
     /// running on the server and the forwards back where they were.
@@ -413,6 +440,9 @@ impl Render for Workbench {
                 ui::set_keyboard_focus(false, cx);
                 this.leave_editor_window();
             }))
+            // Tab and Shift+Tab that nothing on the way took (the editor, the terminal, a field, a picker or a dialog keep
+            // them) move the keyboard to the next or previous control, in the order they are drawn.
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.tab_moves_focus(ev, window, cx)))
             .size_full()
             .flex()
             .flex_col()

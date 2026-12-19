@@ -51,7 +51,9 @@ impl Workbench {
             .text_color(c(p.text))
             .child(crate::i18n::heading(crate::i18n::t("Extensions")))
             .when(!off, |d| {
-                let tool = |id: &'static str, glyph: &'static str, tip: &'static str| crate::sections::tabbable(ui::icon_button(id, glyph, tip, p), p);
+                let tool = |id: &'static str, glyph: &'static str, tip: &'static str| {
+                    crate::sections::tabbable(ui::icon_button(id, glyph, tip, p), p, crate::ui::keyboard_focus(cx))
+                };
                 d.child(
                     div()
                         .flex()
