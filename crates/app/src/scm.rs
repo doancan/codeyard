@@ -1090,7 +1090,6 @@ fn status_color(status: char, p: &ui::Palette) -> u32 {
     }
 }
 
-/// Commit matches on subject, author, short/full hash.
 /// The paths a change group's "all" button and *Git: Stage / Unstage All Changes* act on: every staged change, or the
 /// unstaged ones of the Changes group (`merge`: of the Merge Changes group, the conflicts).
 pub(crate) fn group_paths(st: &Status, staged: bool, merge: bool) -> Vec<String> {
@@ -1100,6 +1099,7 @@ pub(crate) fn group_paths(st: &Status, staged: bool, merge: bool) -> Vec<String>
     st.unstaged().filter(|c| (c.unstaged == Some(Mark::Conflict)) == merge).map(|c| c.path.clone()).collect()
 }
 
+/// Commit matches on subject, author, short/full hash.
 pub fn commit_matches(c: &GraphCommit, query: &str) -> bool {
     let q = fold_case(query.trim());
     q.is_empty()

@@ -432,7 +432,7 @@ Edits and undo belong to the shared document.
 **Editor groups** form a nested grid. ⌘\ (Ctrl+\ on Windows/Linux) adds a group to the right;
 use **View: Split Editor Left**, **Up**, or **Down** in the command palette for the other directions.
 Drag a divider to resize its two regions; **View: Reset Editor Group Sizes** gives the groups of each row the same
-width and those of each column the same height again. Drag a tab within a group to reorder it, or onto another
+width and those of each column the same height again (exactly even up to ten groups in a row or column; with more, the first ones stay slightly larger). Drag a tab within a group to reorder it, or onto another
 group to move it; closing a group's last document removes the empty group. **View: Close Empty
 Editor Group** also closes an explicitly opened empty group and cancels its pending file opening.
 The final group remains available for opening files.
