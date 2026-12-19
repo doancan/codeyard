@@ -25,12 +25,13 @@ struct ToolHost {
     installed: bool,
     output: String,
     report: Option<&'static str>,
+    exit: i32,
     started: Mutex<Vec<String>>,
 }
 
 impl ToolHost {
-    fn new(installed: bool, output: &str, report: Option<&'static str>) -> Arc<Self> {
-        Arc::new(Self { inner: host::local(), installed, output: output.into(), report, started: Mutex::default() })
+    fn new(installed: bool, output: &str, report: Option<&'static str>, exit: i32) -> Arc<Self> {
+        Arc::new(Self { inner: host::local(), installed, output: output.into(), report, exit, started: Mutex::default() })
     }
 
     fn started(&self) -> Vec<String> {
@@ -69,7 +70,7 @@ impl Host for ToolHost {
         }
         let (tx, events) = mpsc::channel();
         tx.send(ProcEvent::Output(self.output.clone().into_bytes())).unwrap();
-        tx.send(ProcEvent::Exit(Some(0))).unwrap();
+        tx.send(ProcEvent::Exit(Some(self.exit))).unwrap();
         Ok(host::Proc { id: 7, events })
     }
     fn proc_input(&self, proc: u32, data: Vec<u8>) {
@@ -147,7 +148,7 @@ fn rows(f: &Fixture, cx: &mut VisualTestContext) -> Vec<String> {
 
 #[gpui::test]
 fn the_run_leaves_a_report_and_the_view_shows_it_without_toggling(cx: &mut TestAppContext) {
-    let host = ToolHost::new(true, &sample("llvm-cov-libtest.txt"), Some(REPORT));
+    let host = ToolHost::new(true, &sample("llvm-cov-libtest.txt"), Some(REPORT), 0);
     let (f, cx) = open(cx, "kapsama-şğü", Settings::default(), host);
     assert!(rows(&f, cx).is_empty());
     run(&f, cx);
@@ -158,7 +159,7 @@ fn the_run_leaves_a_report_and_the_view_shows_it_without_toggling(cx: &mut TestA
 
 #[gpui::test]
 fn a_missing_cargo_llvm_cov_runs_nothing_and_names_the_install_command(cx: &mut TestAppContext) {
-    let host = ToolHost::new(false, "", None);
+    let host = ToolHost::new(false, "", None, 0);
     let (f, cx) = open(cx, "coverage-absent", Settings::default(), host);
     run(&f, cx);
     wait_finished(&f, cx);
@@ -172,16 +173,18 @@ fn a_missing_cargo_llvm_cov_runs_nothing_and_names_the_install_command(cx: &mut 
 
 #[gpui::test]
 fn the_missing_llvm_tools_component_is_named_from_the_tools_own_words(cx: &mut TestAppContext) {
-    let host = ToolHost::new(true, &sample("llvm-cov-missing-tools.txt"), None);
+    let host = ToolHost::new(true, &sample("llvm-cov-missing-tools.txt"), None, 1);
     let (f, cx) = open(cx, "coverage-components", Settings::default(), host);
     run(&f, cx);
     wait_finished(&f, cx);
     wait_secs(cx, 20, "the hint", |cx| f.wb.read_with(cx, |wb, _| wb.notice_text().is_some_and(|t| t.contains("rustup component add llvm-tools-preview"))));
+    // The tests never ran: they are not reported as failed because the tool could not start.
+    assert_eq!(f.wb.read_with(cx, |wb, _| wb.jobs.tests.results.len()), 0);
 }
 
 #[gpui::test]
 fn a_report_the_coverage_files_setting_does_not_list_is_said_so(cx: &mut TestAppContext) {
-    let host = ToolHost::new(true, &sample("llvm-cov-libtest.txt"), Some(REPORT));
+    let host = ToolHost::new(true, &sample("llvm-cov-libtest.txt"), Some(REPORT), 0);
     let settings = Settings { testing_coverage_files: vec!["reports/*.info".into()], ..Settings::default() };
     let (f, cx) = open(cx, "coverage-unlisted", settings, host);
     run(&f, cx);
@@ -192,7 +195,7 @@ fn a_report_the_coverage_files_setting_does_not_list_is_said_so(cx: &mut TestApp
 
 #[gpui::test]
 fn a_folder_that_is_not_trusted_starts_and_probes_nothing(cx: &mut TestAppContext) {
-    let host = ToolHost::new(true, "", None);
+    let host = ToolHost::new(true, "", None, 0);
     let settings = Settings { workspace_trust: true, ..Settings::default() };
     let (f, cx) = open(cx, "coverage-untrusted", settings, host);
     run(&f, cx);

@@ -319,11 +319,14 @@ impl Workbench {
                     }
                 }
                 let text = String::from_utf8_lossy(&output).into_owned();
-                missing.extend(crate::coverage_run::missing_in(&text).filter(|_| run_for == RunFor::Coverage));
+                // A tool that could not start says nothing about the tests: they keep what they had.
+                let tool_missing = crate::coverage_run::missing_in(&text).filter(|_| run_for == RunFor::Coverage);
+                missing.extend(tool_missing);
                 let applied = this.update(cx, |this, cx| {
                     let t = &mut this.jobs.tests;
                     t.running = None;
-                    for (key, r) in testexp::outcomes(&job, &text, exit) {
+                    let reported = if tool_missing.is_some() { Vec::new() } else { testexp::outcomes(&job, &text, exit) };
+                    for (key, r) in reported {
                         if r.outcome == Outcome::Failed {
                             t.expanded.insert(key.0.clone());
                         }
