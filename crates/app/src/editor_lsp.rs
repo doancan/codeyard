@@ -708,24 +708,49 @@ impl EditorView {
             self.hover_task = None;
             return;
         }
-        // On the way to the hover's links the pointer leaves the text: over the hover itself, it stays.
+        // On the way to the hover's links the pointer leaves the word. Over the hover itself it stays. Over the rest of the
+        // word's line right above it (crossed on the way down to a link further right) it stays too, but a word the pointer
+        // rests on there for the hover delay gets its own hover: a glide passes, a rest asks.
         if self.hover.is_some() && self.over_hover(position) {
+            self.keep_hover();
             return;
         }
+        let crossing = self.hover.as_ref().is_some_and(|h| self.toward_hover(h.at, position));
         let Some(ix) = self.index_for_position(position).filter(|&ix| self.over_text(position, ix)) else {
-            self.hover = None;
-            self.hover_task = None;
+            if crossing {
+                self.keep_hover();
+            } else {
+                self.hover = None;
+                self.hover_task = None;
+            }
             return;
         };
         let word = self.buffer.word_at(ix);
         if let Some(h) = &self.hover {
             if word.as_ref().is_some_and(|w| w.contains(&h.at)) || h.at == ix {
+                self.keep_hover();
                 return; // same word: leave it
             }
-            self.hover = None;
-            cx.notify();
+            if h.replacing.is_some_and(|r| r == ix || word.as_ref().is_some_and(|w| w.contains(&r))) {
+                return; // already asked about this word: the delay is not started again
+            }
+            if !crossing {
+                self.hover = None;
+                cx.notify();
+            }
         }
         self.schedule_hover_at(ix, position, cx);
+        if let Some(h) = self.hover.as_mut() {
+            h.replacing = self.hover_task.is_some().then_some(ix);
+        }
+    }
+
+    /// The pointer is back on the shown hover, its word or the way to it: a hover asked for on the way is not wanted.
+    fn keep_hover(&mut self) {
+        if let Some(h) = self.hover.as_mut().filter(|h| h.replacing.is_some()) {
+            h.replacing = None;
+            self.hover_task = None;
+        }
     }
 
     /// Show info about the character at `ix` after the hover delay; `position` is where the popup opens.
@@ -783,8 +808,10 @@ impl EditorView {
             };
             this.update(cx, |e, cx| {
                 if text.is_some() || !diagnostics.is_empty() {
-                    e.hover = Some(Hover { at: ix, diagnostics, text, position, ext: Vec::new(), actions });
+                    e.hover = Some(Hover { at: ix, diagnostics, text, position, ext: Vec::new(), actions, replacing: None });
                     cx.notify();
+                } else if let Some(h) = e.hover.as_mut().filter(|h| h.replacing == Some(ix)) {
+                    h.replacing = None; // nothing to say about it: the shown hover stays
                 }
             })
             .ok();
@@ -794,12 +821,20 @@ impl EditorView {
         }));
     }
 
-    /// Is the position over text in the line (not whitespace to the right of the line end).
     /// Whether `position` is on the hover as it was last painted.
     fn over_hover(&self, position: Point<Pixels>) -> bool {
         self.a11y_popups.borrow().get(&(self.slot, popups_glue::PopupFrame::Hover)).is_some_and(|painted| painted.contains(&position))
     }
 
+    /// Whether `position` is on the line of the hovered character `at`, between the hover's left and right edges as last
+    /// painted: the hover opens right under that line, so this is the strip the pointer crosses to reach it.
+    fn toward_hover(&self, at: usize, position: Point<Pixels>) -> bool {
+        let Some(painted) = self.a11y_popups.borrow().get(&(self.slot, popups_glue::PopupFrame::Hover)).copied() else { return false };
+        let Some((line, _)) = self.screen_pos(at) else { return false };
+        (line.bounds.top()..=painted.top()).contains(&position.y) && (painted.left()..=painted.right()).contains(&position.x)
+    }
+
+    /// Is the position over text in the line (not whitespace to the right of the line end).
     pub(super) fn over_text(&self, position: Point<Pixels>, ix: usize) -> bool {
         self.visible
             .iter()

@@ -129,7 +129,15 @@ impl EditorView {
         while let Some((ext, answer)) = reply.answers.next().await {
             let ExtAnswer::Hover(text) = answer else { continue };
             let shown = this.update(cx, |e, cx| {
-                let h = e.hover.get_or_insert_with(|| Hover { at, diagnostics: Vec::new(), text: None, position, ext: Vec::new(), actions: Vec::new() });
+                let h = e.hover.get_or_insert_with(|| Hover {
+                    at,
+                    diagnostics: Vec::new(),
+                    text: None,
+                    position,
+                    ext: Vec::new(),
+                    actions: Vec::new(),
+                    replacing: None,
+                });
                 if h.at != at {
                     return false;
                 }
@@ -352,6 +360,12 @@ impl EditorView {
     pub fn hover_at_for_test(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.hover = None;
         self.schedule_hover_at(ix, Point::default(), cx);
+    }
+
+    /// The character the shown hover is about.
+    #[cfg(test)]
+    pub fn hover_anchor_for_test(&self) -> Option<usize> {
+        self.hover.as_ref().map(|h| h.at)
     }
 
     /// Where the character at `ix` was last painted, in window coordinates (for a test's pointer).

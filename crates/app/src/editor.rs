@@ -331,6 +331,8 @@ struct Hover {
     /// What extensions said about it: (extension, text) (editor_ext_lang.rs).
     ext: Vec<(String, String)>,
     actions: Vec<crate::lsp::HoverAction>,
+    /// The other character the pointer rests on, whose hover is on its way (`hover_task`); this one stays until it comes.
+    replacing: Option<usize>,
 }
 
 /// "Peek Definition": a few lines around the target, shown as a card under the cursor.
