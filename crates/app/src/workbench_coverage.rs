@@ -448,7 +448,8 @@ impl Workbench {
                     if stale { crate::i18n::t("The file changed after the coverage report was written.").into() } else { rel.to_string().into() };
                 let file = *file;
                 base(1.)
-                    .when(stale, |d| d.opacity(0.6))
+                    // Italic, as in the Explorer: dimmed, the row's text would be too faint to read.
+                    .when(stale, |d| d.italic())
                     .child(div().flex_none().child(name.to_string()))
                     .child(div().flex_shrink().min_w_0().truncate().text_color(c(p.text_muted)).text_size(px(text::XS.0)).child(dir.to_string()))
                     .child(div().flex_1())
