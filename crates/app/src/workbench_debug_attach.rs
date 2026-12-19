@@ -13,7 +13,6 @@ use crate::rust_toolchain::probe;
 
 const USERS_AND_COMMAND_LINES: &[&str] = &["-A", "-ww", "-o", "pid=", "-o", "user=", "-o", "args="];
 const PROGRAM_NAMES: &[&str] = &["-A", "-ww", "-o", "pid=", "-o", "comm="];
-const TASKLIST: &[&str] = &["/fo", "csv", "/nh", "/v"];
 
 /// Runs a listing command on the host and returns what it printed; an answer that is too slow, or an error, says why.
 fn print_of(host: &Arc<dyn Host>, program: &'static str, args: &'static [&'static str]) -> Result<String, String> {
@@ -29,12 +28,12 @@ fn print_of(host: &Arc<dyn Host>, program: &'static str, args: &'static [&'stati
     }
 }
 
-/// The processes of the host: `ps` on macOS and Linux (also on an SSH server), `tasklist` where there is no `ps`.
+/// The processes of the host: `ps` on macOS and Linux (also on an SSH server), `tasklist` (through `cmd`, which makes it print UTF-8) where there is no `ps`.
 fn read_processes(host: &Arc<dyn Host>, workspace_target: Option<&str>) -> Result<Vec<Process>, String> {
     let found = match print_of(host, "ps", USERS_AND_COMMAND_LINES) {
         // Without the names the command lines still say what each program is.
         Ok(users_and_commands) => process_list::parse_ps(&users_and_commands, &print_of(host, "ps", PROGRAM_NAMES).unwrap_or_default()),
-        Err(ps_error) => process_list::parse_tasklist_csv(&print_of(host, "tasklist", TASKLIST).map_err(|_| ps_error)?),
+        Err(ps_error) => process_list::parse_tasklist_csv(&print_of(host, "cmd", process_list::TASKLIST_UTF8).map_err(|_| ps_error)?),
     };
     Ok(process_list::listed(found, (!host.is_remote()).then(std::process::id), workspace_target))
 }
