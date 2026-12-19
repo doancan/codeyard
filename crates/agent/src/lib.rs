@@ -378,11 +378,20 @@ impl Session {
                 reply(Response::Done)
             }
             Request::Exec { program, args, cwd, stdin } => {
-                let out = self.out.clone();
+                // `Cancel` stops it (and what it started) like its own timeout does: the client no longer waits for the answer.
+                let cancel = Arc::new(AtomicBool::new(false));
+                if id != 0 {
+                    self.cancels.locked().insert(id, cancel.clone());
+                }
+                let (out, cancels) = (self.out.clone(), self.cancels.clone());
                 std::thread::spawn(move || {
                     let cwd = cwd.map(|c| expand(&c).to_string_lossy().into_owned());
-                    let body = match proc::exec(&program, &args, cwd.as_deref(), stdin) {
+                    let result = proc::exec_cancellable(&program, &args, cwd.as_deref(), stdin, proc::EXEC_TIMEOUT, &cancel);
+                    // Taken out before the answer, so a cancel that comes after it finds nothing to stop.
+                    cancels.locked().remove(&id);
+                    let body = match result {
                         Ok(o) => Response::Exited { code: o.code, stdout: o.stdout, stderr: o.stderr },
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted && cancel.load(Ordering::Acquire) => Response::Error(Error::Cancelled),
                         Err(e) => Response::Error(Error::NotFound(format!("{program}: {e}"))),
                     };
                     if id != 0 {

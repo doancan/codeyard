@@ -729,6 +729,116 @@ fn a_process_that_never_reads_its_input_is_ended_when_the_queue_overflows() {
     }
 }
 
+/// Whether a process still runs (a zombie that was not reaped yet does not count as running).
+#[cfg(unix)]
+fn running(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    let state =
+        std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    state.is_ok_and(|state| !state.is_empty() && !state.starts_with('Z'))
+}
+
+#[cfg(unix)]
+fn gone_within(pid: libc::pid_t, limit: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while running(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    !running(pid)
+}
+
+/// Starts `script` as an exec and cancels it once it has written the pids it starts to `pids` (one per line).
+#[cfg(unix)]
+fn cancel_exec(script: &str, pids: &Path) -> (Frame<Response>, std::time::Duration, Vec<libc::pid_t>) {
+    let mut c = Client::new();
+    c.send(7, Request::Exec { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], cwd: None, stdin: None });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while fs::read_to_string(pids).map_or(0, |text| text.lines().count()) < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let started = std::time::Instant::now();
+    c.send(8, Request::Cancel { id: 7 });
+    let mut answers = Vec::new();
+    while answers.len() < 2 {
+        answers.push(c.recv());
+    }
+    let waited = started.elapsed();
+    let answer = answers.into_iter().find(|f| f.id == 7).expect("an answer to the exec");
+    let pids = fs::read_to_string(pids).unwrap().lines().filter_map(|line| line.trim().parse().ok()).collect();
+    (answer, waited, pids)
+}
+
+/// `Cancel` stops an exec that is still running: it answers `Cancelled` at once, and the command and what it started are gone.
+#[cfg(unix)]
+#[test]
+fn cancel_stops_an_exec_and_everything_it_started() {
+    let pids = tmpdir("cancel-exec").join("pids");
+    let script = format!("echo $$ > '{0}'; sleep 30 & echo $! >> '{0}'; wait", pids.display());
+    let (answer, waited, pids) = cancel_exec(&script, &pids);
+    assert!(matches!(answer.body, Response::Error(Error::Cancelled)), "{:?}", answer.body);
+    assert!(waited < std::time::Duration::from_secs(8), "answered after {waited:?}");
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    for pid in pids {
+        assert!(gone_within(pid, std::time::Duration::from_secs(5)), "process {pid} is still running");
+    }
+}
+
+/// Windows: `Cancel` ends the job of the exec, so the program `cmd` started goes with it. `ping` is copied under a name of
+/// its own to tell it from every other one in the process list.
+#[cfg(windows)]
+#[test]
+fn cancel_stops_an_exec_and_the_program_its_shell_started() {
+    let dir = tmpdir("cancel-exec-windows");
+    let name = format!("codeyard-cancel-{}.exe", std::process::id());
+    let system = std::env::var_os("SystemRoot").expect("SystemRoot is set on Windows");
+    fs::copy(Path::new(&system).join("System32").join("PING.EXE"), dir.join(&name)).unwrap();
+    let listed = || {
+        let out = std::process::Command::new("tasklist").args(["/fi", &format!("imagename eq {name}"), "/fo", "csv", "/nh"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&name)
+    };
+    let mut c = Client::new();
+    let line = format!("\"{}\" -n 30 127.0.0.1 >nul", dir.join(&name).display());
+    c.send(7, Request::Exec { program: "cmd".into(), args: vec!["/c".into(), line], cwd: None, stdin: None });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !listed() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(listed(), "the program did not start");
+    c.send(8, Request::Cancel { id: 7 });
+    let mut answers = vec![c.recv(), c.recv()];
+    answers.retain(|f| f.id == 7);
+    assert!(matches!(answers.pop().map(|f| f.body), Some(Response::Error(Error::Cancelled))));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while listed() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!listed(), "the program the shell started survived the cancel");
+}
+
+/// A cancel for a request the agent does not know (one that already finished, or an agent from before exec could be
+/// cancelled) is a no-op that is answered: the app relies on it when it cancels an exec on an older agent.
+#[test]
+fn cancelling_an_unknown_request_is_answered_and_changes_nothing() {
+    let mut c = Client::new();
+    c.send(3, Request::Cancel { id: 99 });
+    assert!(matches!(c.recv(), Frame { id: 3, body: Response::Done }));
+}
+
+/// An exec that finished before the cancel arrived keeps its own answer, and only that one.
+#[cfg(unix)]
+#[test]
+fn a_cancel_after_the_exec_finished_changes_nothing() {
+    let mut c = Client::new();
+    c.send(4, Request::Exec { program: "/bin/sh".into(), args: vec!["-c".into(), "echo done".into()], cwd: None, stdin: None });
+    let first = c.recv();
+    assert!(matches!(first, Frame { id: 4, body: Response::Exited { code: Some(0), .. } }), "{first:?}");
+    c.send(5, Request::Cancel { id: 4 });
+    assert!(matches!(c.recv(), Frame { id: 5, body: Response::Done }));
+}
+
 #[test]
 fn hello_rejects_other_version() {
     assert!(matches!(handle(Request::Hello { client_version: 999, session: None }), Response::Error(Error::VersionMismatch { .. })));

@@ -29,6 +29,7 @@ fn snap() -> Snapshot {
                     nested: 0,
                     selected: false,
                     frame: None,
+                    coverage: None,
                 },
                 RowSnap {
                     id: row_id("/d/src/main.rs").0,
@@ -40,6 +41,7 @@ fn snap() -> Snapshot {
                     nested: 0,
                     selected: true,
                     frame: None,
+                    coverage: None,
                 },
             ],
             rows_total: 2,
@@ -268,6 +270,7 @@ fn every_folder_of_the_workspace_has_its_own_tree() {
         nested: 0,
         selected: true,
         frame: None,
+        coverage: None,
     };
     s.explorers.push(ExplorerSnap { name: "e".into(), focused: Some(row.id), rows: vec![row], rows_total: 1, first: 0 });
     s.focus = FocusSnap::Explorer(1);
@@ -319,4 +322,24 @@ fn right_to_left_text_reports_where_each_character_is_drawn() {
     assert_eq!(bounds((3, 5)), vec![(42., 70.)]);
     assert_eq!(bounds((1, 4)), vec![(14., 42.), (56., 70.)]);
     assert_eq!(bounds((5, 6)), vec![(70., 78.)], "the line break, right of the line");
+}
+
+/// A file row's description says its coverage, after its nested files, and why a stale value may be wrong.
+#[test]
+fn a_file_row_says_its_coverage() {
+    let _en = crate::i18n::LangGuard::set("en");
+    let described = |s: &Snapshot| {
+        let tree = accesskit_consumer::Tree::new(s.to_tree(), true);
+        let state = tree.state();
+        state.focus().unwrap().description()
+    };
+    let mut s = snap();
+    s.focus = FocusSnap::Explorer(0);
+    assert_eq!(described(&s), None, "no coverage, no nested files");
+    s.explorers[0].rows[1].coverage = Some(crate::tree::CoverageMark { percent: 87, stale: false });
+    assert_eq!(described(&s).as_deref(), Some("87% covered"));
+    s.explorers[0].rows[1].nested = 2;
+    assert_eq!(described(&s).as_deref(), Some("2 nested files, 87% covered"));
+    s.explorers[0].rows[1].coverage = Some(crate::tree::CoverageMark { percent: 0, stale: true });
+    assert_eq!(described(&s).as_deref(), Some("2 nested files, 0% covered. The file changed after the coverage report was written."));
 }

@@ -72,6 +72,7 @@ actions!(
         DeleteWordPartLeft,
         DeleteWordPartRight,
         TriggerCompletion,
+        TriggerParameterHints,
         CompletionNext,
         CompletionPrev,
         CompletionAccept,

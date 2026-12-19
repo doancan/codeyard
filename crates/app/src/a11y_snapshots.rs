@@ -25,6 +25,8 @@ pub struct RowSnap {
     pub selected: bool,
     /// Where the row was painted (`None`: scrolled out of view).
     pub frame: Option<accesskit::Rect>,
+    /// The file's line coverage while coverage is shown.
+    pub coverage: Option<crate::tree::CoverageMark>,
 }
 
 /// A text run: a slice of a single line (at most RUN_CHARS characters).

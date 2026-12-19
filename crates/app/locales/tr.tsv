@@ -115,6 +115,8 @@ Go to Implementations	Uygulamalara Git
 Go to References	Başvurulara Git
 Next Problem	Sonraki Sorun
 Previous Problem	Önceki Sorun
+Next Problem in Files	Dosyalardaki Sonraki Sorun
+Previous Problem in Files	Dosyalardaki Önceki Sorun
 
 # ---- Menu bar: Terminal and Window ----
 New Terminal	Yeni Terminal
@@ -235,6 +237,8 @@ Editor: Delete Duplicate Lines	Düzenleyici: Yinelenen Satırları Sil
 Editor: Transform to Lowercase	Düzenleyici: Küçük Harfe Dönüştür
 Go: Next Problem	Gezin: Sonraki Sorun
 Go: Previous Problem	Gezin: Önceki Sorun
+Go: Next Problem in Files	Gezin: Dosyalardaki Sonraki Sorun
+Go: Previous Problem in Files	Gezin: Dosyalardaki Önceki Sorun
 Editor: Go to Type Definition	Düzenleyici: Tür Tanımına Git
 Editor: Go to Implementations	Düzenleyici: Uygulamalara Git
 File: Revert File	Dosya: Dosyayı Geri Döndür
@@ -247,6 +251,20 @@ Editor: Find All References	Düzenleyici: Tüm Başvuruları Bul
 Go: Symbol in File…	Gezin: Dosyadaki Sembol…
 Go: Symbol in Workspace…	Gezin: Çalışma Alanındaki Sembol…
 Editor: Quick Fix…	Düzenleyici: Hızlı Düzeltme…
+Editor: Trigger Parameter Hints	Düzenleyici: Parametre İpuçlarını Göster
+No parameter hints here	Burada parametre ipucu yok
+Editor: Organize Imports	Düzenleyici: İçe Aktarmaları Düzenle
+Editor: Source Action…	Düzenleyici: Kaynak Eylemi…
+Editor: Refactor…	Düzenleyici: Yeniden Düzenle…
+Refactor…	Yeniden Düzenle…
+Source Action…	Kaynak Eylemi…
+Organize Imports	İçe Aktarmaları Düzenle
+Organize imports	İçe aktarmaları düzenle
+Source action	Kaynak eylemi
+Refactor	Yeniden düzenle
+No import changes for this file	Bu dosyanın içe aktarmalarında değişiklik yok
+No source actions here	Burada kaynak eylemi yok
+No refactorings here	Burada yeniden düzenleme yok
 Editor: Format Document	Düzenleyici: Belgeyi Biçimlendir
 Editor: Format Selection	Düzenleyici: Seçimi Biçimlendir
 File: Save All	Dosya: Tümünü Kaydet
@@ -721,6 +739,7 @@ New File… (⌘N)	Yeni Dosya… (⌘N)
 Refresh Explorer	Gezgini Yenile
 Expand Folders (the selected one, or the open file's folders)	Klasörleri Genişlet (seçili olanı ya da açık dosyanın klasörlerini)
 Collapse Folders	Klasörleri Daralt
+Expand Folders	Klasörleri Genişlet
 Open Editors ({})	Açık Düzenleyiciler ({})
 ★ Favorites	★ Sık Kullanılanlar
 Outline	Anahat
@@ -4495,6 +4514,7 @@ There is no agent session in this project to mark.	İşaretlenecek bir ajan otur
 {}: connection lost	{}: bağlantı koptu
 Open Project	Projeyi Aç
 {}% left	%{} kaldı
+{}% covered	%{} kapsanıyor
 Checking usage…	Kullanım kontrol ediliyor…
 Sign in to view usage	Kullanımı görmek için giriş yap
 Usage unavailable	Kullanım bilgisi alınamadı
@@ -5091,3 +5111,38 @@ Too large to show here	Burada gösterilemeyecek kadar büyük
 {0}, change {1} of {2}, {3}	{0}, değişiklik {1} / {2}, {3}
 Image file	Görsel dosyası
 The advisory database is {} days old: run `cargo audit update-db`	Güvenlik bildirimi veritabanı {} gündür güncellenmedi: `cargo audit update-db` çalıştırın
+Coverage was written to {}, which testing.coverageFiles does not include.	Kapsama raporu {} dosyasına yazıldı, ancak testing.coverageFiles bunu içermiyor.
+Looking for {}…	{} aranıyor…
+Run All Tests with Coverage	Tüm Testleri Kapsamla Çalıştır
+Test: Run All Tests with Coverage	Test: Tüm Testleri Kapsamla Çalıştır
+There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	Bu testler için kapsama aracı yok. Rust (cargo-llvm-cov), Go, Jest ve Vitest desteklenir.
+Vitest needs a coverage provider. Install it with `npm install -D @vitest/coverage-v8`.	Vitest bir kapsama sağlayıcısı gerektirir. `npm install -D @vitest/coverage-v8` ile kurun.
+cargo-llvm-cov needs the llvm-tools component. Install it with `rustup component add llvm-tools-preview`.	cargo-llvm-cov, llvm-tools bileşenini gerektirir. `rustup component add llvm-tools-preview` ile kurun.
+{0} is not installed on {1}. Install it with `{2}`.	{0}, {1} üzerinde kurulu değil. `{2}` ile kurun.
+Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.	Miri yavaştır ve yabancı kodu çağıramaz. İlk çalıştırmada standart kütüphanenin kendi kopyasını da derler.
+Nothing to run under Miri at the cursor: put it inside a test or main.	İmlecin olduğu yerde Miri ile çalıştırılacak bir şey yok: imleci bir testin ya da main'in içine koyun.
+Run {} under Miri	{} öğesini Miri altında çalıştır
+Rust: Run with Miri at Cursor	Rust: İmleçteki Öğeyi Miri ile Çalıştır
+A name in the command cannot be written for this machine's shell, so it was not profiled.	Komuttaki bir ad bu makinenin kabuğu için yazılamıyor, bu yüzden profil alınmadı.
+Building for profiling…	Profil için derleniyor…
+Profiling is not supported on a Windows host yet	Windows sunucusunda profilleme henüz desteklenmiyor
+Cargo did not report a program to profile	Cargo, profili alınacak bir program bildirmedi
+Could not copy the profile: {}	Profil kopyalanamadı: {}
+Could not make the folder for the profile: {}	Profil klasörü oluşturulamadı: {}
+Could not start the profiler: {}	Profil aracı başlatılamadı: {}
+Nothing to profile at the cursor: put it inside a test or main.	İmleçte profili alınacak bir şey yok: imleci bir testin ya da main'in içine koyun.
+Profile	Profil
+Profile saved to {}. Opening it in samply; the profiler page loads from profiler.firefox.com.	Profil {} konumuna kaydedildi. samply ile açılıyor; profil sayfası profiler.firefox.com adresinden yüklenir.
+Profile {}	{} için profil al
+Rust: Profile Runnable at Cursor	Rust: İmleçteki Çalıştırılabiliri Profille
+The build failed. See the Profile terminal for the compiler errors.	Derleme başarısız oldu. Derleyici hataları için Profil terminaline bakın.
+The profile's path cannot be written for this machine's shell.	Profilin yolu bu makinenin kabuğu için yazılamıyor.
+The program did not finish, so there is no profile. See the Profile terminal.	Program tamamlanmadı, bu yüzden profil yok. Profil terminaline bakın.
+samply could not open the profile. Install it here with `{}` if it is not installed.	samply profili açamadı. Kurulu değilse burada `{}` ile kurun.
+Terminal font (empty: the editor's font)	Terminal yazı tipi (boş: düzenleyicinin yazı tipi)
+Tasks: Run Test Task	Görevler: Test Görevini Çalıştır
+View: Reset Editor Group Sizes	Görünüm: Düzenleyici Grubu Boyutlarını Sıfırla
+Git: Stage All Changes	Git: Tüm Değişiklikleri Stage'e Al
+Git: Unstage All Changes	Git: Tüm Değişiklikleri Stage'den Çıkar
+Stage All Changes	Tüm Değişiklikleri Stage'e Al
+Unstage All Changes	Tüm Değişiklikleri Stage'den Çıkar

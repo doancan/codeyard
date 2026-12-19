@@ -367,16 +367,15 @@ impl Workbench {
 
     pub(in crate::workbench) fn run_debug_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let header = ui::pane_header(p)
+            .debug_selector(|| "debug-header".into())
             .gap(px(theme::SPACE[1]))
             .pl(px(theme::SPACE[6]))
             .pr(px(theme::SPACE[3]))
             .child(
-                div()
-                    .flex_1()
+                super::super::view_header_glue::yielding_title(crate::i18n::t("Run and Debug"))
                     .text_size(px(text::SM.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(c(p.text))
-                    .child(crate::i18n::heading(crate::i18n::t("Run and Debug"))),
+                    .text_color(c(p.text)),
             )
             .child(
                 ui::icon_button("dbg-open-launch", "settings", crate::i18n::t("Open Launch Configuration"), p)
@@ -463,7 +462,8 @@ impl Workbench {
                 sections::Top::Rule,
                 p,
                 crate::ui::keyboard_focus(cx),
-            );
+            )
+            .debug_selector(move || format!("sec-{id}"));
             head = match id {
                 "dbg-watch" => {
                     head.child(ui::icon_button("dbg-watch-add", "plus", crate::i18n::t("Add Expression…"), p).on_click(cx.listener(|this, _, w, cx| {

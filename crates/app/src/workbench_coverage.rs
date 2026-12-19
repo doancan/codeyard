@@ -1,6 +1,6 @@
 //! Workbench: test coverage from the reports the project's tools already wrote (`testing.coverageFiles`). While coverage is
 //! shown (`testing.toggleCoverage`) the reports are found and parsed in the background, read again when one changes on
-//! disk, and shown as gutter marks in the editors and as percentages in the Testing view. Nothing is run to make them.
+//! disk, and shown as gutter marks in the editors and as percentages in the Testing view. Nothing is run to make them here: `workbench_coverage_run.rs` runs the tools.
 
 use std::collections::BTreeMap;
 
@@ -224,7 +224,7 @@ impl Workbench {
 
     /// Reads the reports after `delay`, replacing a reading in progress. `asked`: the person turned coverage on, so finding
     /// no report is said.
-    fn load_coverage(&mut self, asked: bool, delay: Duration, cx: &mut Context<Self>) {
+    pub(super) fn load_coverage(&mut self, asked: bool, delay: Duration, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx) else {
             self.jobs.coverage.report = None;
             self.jobs.coverage.watch.clear();
@@ -264,7 +264,7 @@ impl Workbench {
     }
 
     /// `testing.coverageFiles`.
-    fn coverage_entries(&self, cx: &App) -> Vec<String> {
+    pub(super) fn coverage_entries(&self, cx: &App) -> Vec<String> {
         cx.global::<Settings>().testing_coverage_files.clone()
     }
 
@@ -274,7 +274,8 @@ impl Workbench {
         c.report = None;
         c.watch.clear();
         c.task = None;
-        if c.shown {
+        self.apply_coverage_to_trees(cx);
+        if self.jobs.coverage.shown {
             self.load_coverage(false, Duration::ZERO, cx);
         }
     }
@@ -346,6 +347,24 @@ impl Workbench {
     fn apply_coverage_all(&mut self, cx: &mut Context<Self>) {
         for ed in self.all_editors() {
             self.apply_coverage_to(&ed, cx);
+        }
+        self.apply_coverage_to_trees(cx);
+    }
+
+    /// The Explorer's percentages: each file of the report that has one, keyed like the tree's rows, for the tree of the
+    /// report's folder only (coverage is read for the first folder; an added one shows none, even inside it).
+    fn apply_coverage_to_trees(&self, cx: &mut Context<Self>) {
+        let report = self.jobs.coverage.report.as_ref().filter(|_| self.jobs.coverage.shown);
+        let marks: crate::tree::CoverageMarks = Arc::new(report.map_or_else(Default::default, |r| {
+            r.files
+                .iter()
+                .filter_map(|e| Some((ui::join(&r.root, &e.rel), crate::tree::CoverageMark { percent: e.lines.percent()?, stale: e.stale })))
+                .collect()
+        }));
+        for tree in self.all_trees() {
+            let own = report.is_some_and(|r| tree.read(cx).root() == Some(r.root.as_str()));
+            let marks = if own { marks.clone() } else { Arc::default() };
+            tree.update(cx, |t, cx| t.set_coverage(marks, cx));
         }
     }
 
@@ -429,7 +448,7 @@ impl Workbench {
                     if stale { crate::i18n::t("The file changed after the coverage report was written.").into() } else { rel.to_string().into() };
                 let file = *file;
                 base(1.)
-                    .when(stale, |d| d.opacity(0.6))
+                    .map(|d| stale_style(d, stale))
                     .child(div().flex_none().child(name.to_string()))
                     .child(div().flex_shrink().min_w_0().truncate().text_color(c(p.text_muted)).text_size(px(text::XS.0)).child(dir.to_string()))
                     .child(div().flex_1())
@@ -456,6 +475,11 @@ impl Workbench {
             })
             .collect()
     }
+}
+
+/// A file changed after the report is set in italic, as in the Explorer. Not dimmed: the row's text would be too faint to read.
+fn stale_style<E: gpui::Styled>(element: E, stale: bool) -> E {
+    if stale { element.italic() } else { element }
 }
 
 #[cfg(test)]

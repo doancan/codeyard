@@ -56,6 +56,8 @@ mod container_monitor_glue;
 mod container_overview_glue;
 #[path = "workbench_coverage.rs"]
 mod coverage_glue;
+#[path = "workbench_coverage_run.rs"]
+mod coverage_run_glue;
 #[path = "workbench_docker.rs"]
 mod docker_glue;
 #[cfg(target_os = "linux")]
@@ -138,6 +140,7 @@ mod app_menu_glue;
 mod http_glue;
 #[path = "workbench_lsp.rs"]
 mod lsp_glue;
+pub use lsp_glue::action_kinds::{OrganizeImports, ShowRefactorActions, ShowSourceActions};
 #[path = "workbench_menus.rs"]
 mod menus_glue;
 #[path = "workbench_nav.rs"]
@@ -257,6 +260,7 @@ mod screencast_glue;
 pub use screencast_glue::ToggleKeystrokeDisplay;
 #[path = "workbench_state.rs"]
 mod state_glue;
+use state_glue::AfterReveal;
 #[path = "workbench_structural.rs"]
 mod structural_glue;
 #[path = "workbench_sync.rs"]
@@ -304,11 +308,25 @@ mod trust_glue;
 pub use trust_glue::{ManageWorkspaceTrust, TrustDialogConfirm, TrustDialogDismiss, TrustDialogNext, TrustDialogPrev};
 #[path = "workbench_test_continuous.rs"]
 mod continuous_glue;
+#[path = "workbench_explorer_header.rs"]
+mod explorer_header_glue;
+#[cfg(test)]
+#[path = "workbench_menu_fit_tests.rs"]
+mod menu_fit_tests;
+#[cfg(test)]
+#[path = "workbench_side_headers_tests.rs"]
+mod side_headers_tests;
+#[path = "workbench_test_header.rs"]
+mod test_header_glue;
 #[cfg(test)]
 #[path = "workbench_testing.rs"]
 mod testing_glue;
 #[path = "workbench_test_explorer.rs"]
 mod tests_glue;
+#[path = "workbench_tool_probe.rs"]
+mod tool_probe_glue;
+#[path = "workbench_view_header.rs"]
+mod view_header_glue;
 #[path = "workbench_views.rs"]
 mod views_glue;
 #[cfg(test)]
@@ -404,6 +422,7 @@ actions!(
         SplitEditor,
         SplitEditorLeft,
         SplitEditorUp,
+        ResetEditorGroupSizes,
         SplitEditorDown,
         CloseEmptyEditorGroup,
         MoveEditorToOtherGroup,
@@ -457,6 +476,7 @@ actions!(
         ListBookmarks,
         RunTask,
         RunBuildTask,
+        RunTestTask,
         RerunLastTask,
         TerminateTask,
         RestartRunningTask,
@@ -580,6 +600,8 @@ actions!(
         GitRemoveWorktree,
         GitPruneWorktrees,
         GitDiscardAll,
+        GitStageAll,
+        GitUnstageAll,
         RestartLanguageServers,
         ManageLanguageServices,
         CopyFullDiagnostic,
@@ -752,6 +774,7 @@ pub struct OpenEditorAt {
 }
 pub use continuous_glue::ToggleContinuousRun;
 pub use coverage_glue::ToggleCoverage;
+pub use coverage_run_glue::RunTestsWithCoverage;
 pub use remote_glue::ShowRemoteExplorer;
 pub use terminals_glue::{
     ChangeTerminalColor, ChangeTerminalIcon, ConfigureTerminalSettings, FocusNextTerminal, FocusPreviousTerminal, KillAllTerminals, KillOtherTerminals,
@@ -2142,12 +2165,12 @@ impl Workbench {
         if cx.global::<Settings>().auto_reveal {
             self.reveal_in_trees(&path, cx);
         }
-        if let Some((p, line, col, fix)) = self.lsp.pending_reveal.take()
+        if let Some((p, line, col, after)) = self.lsp.pending_reveal.take()
             && p == path
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            self.reveal_location(ed.clone(), (line, col), fix, window, cx);
+            self.reveal_location(ed.clone(), (line, col), after, window, cx);
             self.select_for_extension(&ed, cx);
             self.persist_session(cx);
             cx.notify();

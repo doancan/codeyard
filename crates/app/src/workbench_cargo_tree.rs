@@ -6,6 +6,7 @@ use super::*;
 use crate::cargo_project::deps::manifest::Kind;
 use crate::cargo_project::deps::tree::{self, Answer};
 use crate::rust_toolchain::views;
+use std::sync::atomic::AtomicBool;
 
 gpui::actions!(cargo_deps, [WhyDependency, ShowDuplicateDependencies]);
 
@@ -54,17 +55,17 @@ impl Question {
         }
     }
 
-    fn exec(&self, args: &[String]) -> Answer {
+    fn exec(&self, args: &[String], cancel: &AtomicBool) -> Answer {
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-        match self.host.exec("cargo", &argv, Some(&self.root), None) {
+        match self.host.exec_cancellable("cargo", &argv, Some(&self.root), None, cancel) {
             Ok(out) => tree::answer(out.ok(), &out.stdout_str(), &out.stderr_str()),
             Err(e) => Answer::Failed(crate::cargo_project::explain_failure(&e.to_string())),
         }
     }
 
     /// Cargo's answer; a crate in several versions is asked by each version and the answers put together.
-    fn run(&self, args: &[String]) -> Answer {
-        let answer = self.exec(args);
+    fn run(&self, args: &[String], cancel: &AtomicBool) -> Answer {
+        let answer = self.exec(args, cancel);
         if self.crate_name.is_none() {
             return answer;
         }
@@ -72,8 +73,12 @@ impl Question {
             Answer::Failed(text) => match tree::ambiguous_specs(text) {
                 specs if specs.is_empty() => answer,
                 specs => {
-                    let each =
-                        specs.iter().take(MAX_VERSIONS).filter_map(|spec| self.args(Some(spec))).map(|args| tree::why_answer(self.exec(&args))).collect();
+                    let each = specs
+                        .iter()
+                        .take(MAX_VERSIONS)
+                        .filter_map(|spec| self.args(Some(spec)))
+                        .map(|args| tree::why_answer(self.exec(&args, cancel)))
+                        .collect();
                     tree::combine(each)
                 }
             },
@@ -133,7 +138,7 @@ impl Workbench {
         notify(self, t("Asking Cargo…"), cx);
         let (title, nothing) = (question.title(), question.nothing_message());
         let task = cx.background_executor().spawn(async move {
-            crate::rust_toolchain::probe::within(TREE_LIMIT, move || question.run(&args))
+            crate::rust_toolchain::probe::within(TREE_LIMIT, move |cancel| question.run(&args, cancel))
                 .unwrap_or_else(|| Answer::Failed(t("Cargo did not answer within 30 seconds").to_string()))
         });
         cx.spawn_in(window, async move |this, cx| {

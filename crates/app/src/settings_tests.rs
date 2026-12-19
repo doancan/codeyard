@@ -675,3 +675,23 @@ fn highlighting_modified_tabs_is_off_by_default() {
     let (s, w) = parse_layers(r#"{ "workbench.editor.highlightModifiedTabs": "yes" }"#, &[]).unwrap();
     assert!(!s.highlight_modified_tabs && w.len() == 1, "{w:?}");
 }
+
+/// The terminal draws in `terminal.fontFamily`; without it the terminal follows the editor's font, then the built-in one
+/// (a prompt that needs a patched font only has to name it once for the editor and the terminal).
+#[test]
+fn terminal_font_family_falls_back_to_the_editor_font_then_the_built_in_one() {
+    let (s, w) = parse_layers("{}", &[]).unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(s.terminal_font().as_ref(), crate::ui::MONO_FONT);
+    let (s, _) = parse_layers(r#"{ "editor.fontFamily": "JetBrains Mono" }"#, &[]).unwrap();
+    assert_eq!(s.terminal_font().as_ref(), "JetBrains Mono");
+    let (s, w) = parse_layers(r#"{ "editor.fontFamily": "JetBrains Mono", "terminal.fontFamily": "MesloLGS NF Ğüş" }"#, &[]).unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(s.terminal_font().as_ref(), "MesloLGS NF Ğüş");
+    // Blank means unset; a value of the wrong type keeps the default and says so.
+    let (s, _) = parse_layers(r#"{ "terminal.fontFamily": "   " }"#, &[]).unwrap();
+    assert_eq!(s.terminal_font().as_ref(), crate::ui::MONO_FONT);
+    let (s, w) = parse_layers(r#"{ "terminal.fontFamily": 12 }"#, &[]).unwrap();
+    assert_eq!(s.terminal_font().as_ref(), crate::ui::MONO_FONT);
+    assert!(w.iter().any(|w| w.contains("terminal.fontFamily")), "{w:?}");
+}

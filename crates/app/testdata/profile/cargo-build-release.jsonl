@@ -1,0 +1,2 @@
+{"reason":"compiler-artifact","package_id":"path+file:///work/sp#0.1.0","manifest_path":"/work/sp/Cargo.toml","target":{"kind":["bin"],"crate_types":["bin"],"name":"sp","src_path":"/work/sp/src/main.rs","edition":"2021","doc":true,"doctest":false,"test":true},"profile":{"opt_level":"3","debuginfo":2,"debug_assertions":false,"overflow_checks":false,"test":false},"features":[],"filenames":["/work/sp/target/release/sp"],"executable":"/work/sp/target/release/sp","fresh":false}
+{"reason":"build-finished","success":true}

@@ -144,6 +144,13 @@ pub fn parse_output(text: &str, root: &str) -> Vec<(String, Diagnostic)> {
         {
             continue;
         }
+        // The libtest harness prints a test's name and ` ... ` before a diagnostic that interrupts it (Miri's `test t ... error:
+        // Undefined Behavior`).
+        if let Some(rest) = line.strip_prefix("test ").and_then(|r| r.split_once(" ... ")).map(|(_, rest)| rest)
+            && consume(rest, &mut st, &mut push)
+        {
+            continue;
+        }
         // eslint file header: an unindented, space-free line with an extension.
         st.stylish_file = (!line.starts_with(char::is_whitespace) && looks_like_path(line)).then(|| resolve(root, line));
     }

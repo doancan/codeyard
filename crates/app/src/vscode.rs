@@ -135,6 +135,13 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 set("editor.indentGuides", v.clone());
                 true
             }
+            "terminal.integrated.fontFamily" => match v.as_str().and_then(first_font) {
+                Some(f) => {
+                    set("terminal.fontFamily", json!(f));
+                    true
+                }
+                None => false,
+            },
             "terminal.integrated.fontSize" => {
                 set("terminal.fontSize", v.clone());
                 true
@@ -309,6 +316,8 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "workbench.action.positionPanelRight" | "workbench.action.positionPanelBottom" => "workbench.togglePanelPosition",
         "workbench.action.toggleMaximizedPanel" => "workbench.toggleMaximizedPanel",
         "workbench.action.tasks.build" => "tasks.build",
+        "workbench.action.tasks.test" => "tasks.test",
+        "workbench.action.evenEditorWidths" => "workbench.resetEditorGroupSizes",
         "workbench.action.tasks.reRunTask" => "tasks.rerun",
         "workbench.action.tasks.configureTaskRunner" => "tasks.configure",
         "workbench.action.openRecent" | "projectManager.listProjects" => "projects.switch",
@@ -325,6 +334,8 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "git.pull" => "git.pull",
         "git.push" => "git.push",
         "git.fetch" => "git.fetch",
+        "git.stageAll" => "git.stageAll",
+        "git.unstageAll" => "git.unstageAll",
         "git.sync" => "git.sync",
         "editor.action.selectHighlights" => "editor.selectAllOccurrences",
         "editor.action.smartSelect.expand" => "editor.expandSelection",
@@ -335,8 +346,10 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.action.sortLinesDescending" => "editor.sortLinesDescending",
         "editor.action.transformToUppercase" => "editor.transformToUppercase",
         "editor.action.transformToLowercase" => "editor.transformToLowercase",
-        "editor.action.marker.nextInFiles" | "editor.action.marker.next" => "editor.nextProblem",
-        "editor.action.marker.prevInFiles" | "editor.action.marker.prev" => "editor.previousProblem",
+        "editor.action.marker.next" => "editor.nextProblem",
+        "editor.action.marker.prev" => "editor.previousProblem",
+        "editor.action.marker.nextInFiles" => "editor.nextProblemInFiles",
+        "editor.action.marker.prevInFiles" => "editor.previousProblemInFiles",
         "editor.action.goToTypeDefinition" => "editor.goToTypeDefinition",
         "editor.action.goToImplementation" => "editor.goToImplementation",
         "workbench.action.files.revert" => "workbench.revertFile",
@@ -372,7 +385,11 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.action.rename" => "editor.rename",
         "editor.action.formatDocument" => "editor.formatDocument",
         "editor.action.quickFix" => "editor.quickFix",
+        "editor.action.organizeImports" => "editor.organizeImports",
+        "editor.action.sourceAction" => "editor.sourceAction",
+        "editor.action.refactor" => "editor.refactor",
         "editor.action.triggerSuggest" => "editor.triggerSuggest",
+        "editor.action.triggerParameterHints" => "editor.triggerParameterHints",
         "editor.action.showHover" => "editor.showHover",
         "cursorWordLeft" => "editor.cursorWordLeft",
         "cursorWordRight" => "editor.cursorWordRight",
@@ -567,7 +584,7 @@ mod tests {
             "editor.fontSize": 15, "editor.fontFamily": "'JetBrains Mono', Menlo, monospace",
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
-            "terminal.integrated.fontSize": 12, "editor.formatOnSaveMode": "modificationsIfAvailable",
+            "terminal.integrated.fontSize": 12, "terminal.integrated.fontFamily": "'MesloLGS NF', monospace", "editor.formatOnSaveMode": "modificationsIfAvailable",
             "editor.mouseWheelZoom": true, "editor.multiCursorModifier": "ctrlCmd",
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
@@ -581,6 +598,7 @@ mod tests {
         assert_eq!(get("theme"), Some(json!("studio-dark")));
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
+        assert_eq!(get("terminal.fontFamily"), Some(json!("MesloLGS NF")));
         assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
         assert_eq!(get("editor.mouseWheelZoom"), Some(json!(true)));
         assert_eq!(get("editor.multiCursorModifier"), Some(json!("ctrlCmd")));

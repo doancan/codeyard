@@ -430,6 +430,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     // --- testing ---
     "flask-conical",
     "circle-check",
+    "circle-play",
     "circle-dashed",
     "list-filter",
     "blocks",
@@ -637,8 +638,12 @@ pub fn toggle_button(id: impl Into<gpui::ElementId>, glyph: &'static str, tip: &
 
 pub fn icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, tip: &'static str, p: &Palette) -> gpui::Stateful<gpui::Div> {
     use gpui::{InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _};
+    let id = id.into();
+    // Tests find a button's bounds by its id (a no-op outside tests).
+    let selector = id.clone();
     gpui::div()
         .id(id)
+        .debug_selector(move || selector.to_string())
         .size(gpui::px(22.))
         .flex()
         .flex_none()

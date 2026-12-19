@@ -336,9 +336,62 @@ pub fn expand_snippet(s: &str) -> (String, Option<usize>) {
 
 /// Snippet → (text, tab stops). Stops are ordered: 1, 2, … then $0; each is a character range
 /// within the text (the placeholder's default text; empty for `$1`). Nested
-/// placeholders are resolved, and the first of the choices (`${1|a,b|}`) is written.
+/// placeholders are resolved, and the first of the choices (`${1|a,b|}`) is written. Variables are not known here:
+/// `${NAME:default}` writes its default, `${NAME}` nothing and `$NAME` stays as written.
 pub fn parse_snippet(s: &str) -> (String, Vec<(u32, std::ops::Range<usize>)>) {
-    fn parse(chars: &[char], i: &mut usize, out: &mut String, count: &mut usize, stops: &mut Vec<(u32, std::ops::Range<usize>)>, until_brace: bool) {
+    parse_snippet_with(s, &|_| None)
+}
+
+/// `parse_snippet` with variables: `variable(name)` is a variable's value, `None` when `name` is none. A value is written
+/// as it is (a `$1` or `}` in it stays text); an empty one gives way to the default of `${NAME:default}`. A variable with a
+/// transform (`${NAME/…/…/}`) writes nothing.
+pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) -> (String, Vec<(u32, std::ops::Range<usize>)>) {
+    /// Where the name starting at `from` ends: letters, digits and `_`.
+    fn name_end(chars: &[char], from: usize) -> usize {
+        chars[from..].iter().position(|c| !(c.is_ascii_alphanumeric() || *c == '_')).map_or(chars.len(), |n| from + n)
+    }
+    /// The `}` closing the `${` whose body starts at `from` (nested `${…}`, `\${` and `\}` skipped).
+    fn closing_brace(chars: &[char], from: usize) -> usize {
+        let (mut j, mut depth, mut after_dollar) = (from, 0usize, false);
+        while j < chars.len() {
+            let c = chars[j];
+            match c {
+                '\\' => j += 1,
+                '{' if after_dollar => depth += 1,
+                '}' if depth == 0 => return j,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            after_dollar = c == '$';
+            j += 1;
+        }
+        chars.len()
+    }
+    /// Past the regular expression of a transform that starts at `from` (on its `/`): it may hold `{` and `}` of its own.
+    fn past_regex(chars: &[char], from: usize) -> usize {
+        let mut j = from + 1;
+        while j < chars.len() && chars[j] != '/' {
+            j += if chars[j] == '\\' { 2 } else { 1 };
+        }
+        j
+    }
+    struct Out<'v> {
+        text: String,
+        count: usize,
+        stops: Vec<(u32, std::ops::Range<usize>)>,
+        variable: &'v dyn Fn(&str) -> Option<String>,
+    }
+    impl Out<'_> {
+        fn push(&mut self, c: char) {
+            self.text.push(c);
+            self.count += 1;
+        }
+        fn push_str(&mut self, s: &str) {
+            self.text.push_str(s);
+            self.count += s.chars().count();
+        }
+    }
+    fn parse(chars: &[char], i: &mut usize, out: &mut Out<'_>, until_brace: bool) {
         while *i < chars.len() {
             let c = chars[*i];
             if until_brace && c == '}' {
@@ -346,7 +399,6 @@ pub fn parse_snippet(s: &str) -> (String, Vec<(u32, std::ops::Range<usize>)>) {
             }
             if c == '\\' && *i + 1 < chars.len() {
                 out.push(chars[*i + 1]);
-                *count += 1;
                 *i += 2;
                 continue;
             }
@@ -357,9 +409,19 @@ pub fn parse_snippet(s: &str) -> (String, Vec<(u32, std::ops::Range<usize>)>) {
                     n = n * 10 + chars[j].to_digit(10).unwrap_or(0);
                     j += 1;
                 }
-                stops.push((n, *count..*count));
+                out.stops.push((n, out.count..out.count));
                 *i = j;
                 continue;
+            }
+            // `$NAME`: the variable's value; a name that is no variable stays as written.
+            if c == '$' && chars.get(*i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == '_') {
+                let end = name_end(chars, *i + 1);
+                let name: String = chars[*i + 1..end].iter().collect();
+                if let Some(value) = (out.variable)(&name) {
+                    out.push_str(&value);
+                    *i = end;
+                    continue;
+                }
             }
             if c == '$' && *i + 1 < chars.len() && chars[*i + 1] == '{' {
                 let mut j = *i + 2;
@@ -369,26 +431,37 @@ pub fn parse_snippet(s: &str) -> (String, Vec<(u32, std::ops::Range<usize>)>) {
                     n = n * 10 + chars[j].to_digit(10).unwrap_or(0);
                     j += 1;
                 }
-                let start = *count;
+                let start = out.count;
                 if j == digits {
-                    // ${name} variable: no default, skip.
-                    while j < chars.len() && chars[j] != '}' {
-                        j += 1;
+                    // `${NAME}`, `${NAME:default}` or `${NAME/transform/}`.
+                    let end = name_end(chars, j);
+                    let name: String = chars[j..end].iter().collect();
+                    let value = (out.variable)(&name).filter(|v| !v.is_empty());
+                    match (chars.get(end), value) {
+                        (Some(':'), None) => {
+                            *i = end + 1;
+                            parse(chars, i, out, true);
+                            *i += 1;
+                        }
+                        (Some(':' | '}'), Some(value)) => {
+                            out.push_str(&value);
+                            *i = closing_brace(chars, end) + 1;
+                        }
+                        (Some('/'), _) => *i = closing_brace(chars, past_regex(chars, end)) + 1,
+                        _ => *i = closing_brace(chars, end) + 1,
                     }
-                    *i = j + 1;
                     continue;
                 }
                 match chars.get(j) {
                     Some(':') => {
                         *i = j + 1;
-                        parse(chars, i, out, count, stops, true);
+                        parse(chars, i, out, true);
                         j = *i;
                     }
                     Some('|') => {
                         j += 1;
                         while j < chars.len() && chars[j] != ',' && chars[j] != '|' {
                             out.push(chars[j]);
-                            *count += 1;
                             j += 1;
                         }
                         while j < chars.len() && chars[j] != '}' {
@@ -397,23 +470,23 @@ pub fn parse_snippet(s: &str) -> (String, Vec<(u32, std::ops::Range<usize>)>) {
                     }
                     _ => {}
                 }
-                stops.push((n, start..*count));
+                out.stops.push((n, start..out.count));
                 *i = j + 1;
                 continue;
             }
             out.push(c);
-            *count += 1;
             *i += 1;
         }
     }
     let chars: Vec<char> = s.chars().collect();
-    let (mut out, mut count, mut stops, mut i) = (String::new(), 0usize, Vec::new(), 0usize);
-    parse(&chars, &mut i, &mut out, &mut count, &mut stops, false);
+    let mut out = Out { text: String::new(), count: 0, stops: Vec::new(), variable };
+    parse(&chars, &mut 0, &mut out, false);
+    let Out { text, mut stops, .. } = out;
     // The first of the stops with the same number; order is 1, 2, … , with 0 last.
     let mut seen = std::collections::HashSet::new();
     stops.retain(|(n, _)| seen.insert(*n));
     stops.sort_by_key(|(n, _)| if *n == 0 { u32::MAX } else { *n });
-    (out, stops)
+    (text, stops)
 }
 
 /// Hover contents → plain text (markdown markup is simplified).
@@ -883,6 +956,29 @@ mod tests {
         assert_eq!(stops, vec![(1, 6..11), (2, 13..18), (0, 19..19)]);
         let (text, stops) = parse_snippet("${1:outer ${2:inner}}");
         assert_eq!((text.as_str(), stops), ("outer inner", vec![(1, 0..11), (2, 6..11)]));
+    }
+
+    #[test]
+    fn snippet_variables_are_written_as_text_and_defaults_stand_in() {
+        let vars = |name: &str| match name {
+            "TM_FILENAME" => Some("şablon.rs".to_string()),
+            "TM_SELECTED_TEXT" => Some(String::new()),
+            "CLIPBOARD" => Some("a$1}b".to_string()),
+            _ => None,
+        };
+        let with = |s: &str| parse_snippet_with(s, &vars);
+        assert_eq!(with("// $TM_FILENAME: ${TM_FILENAME}"), ("// şablon.rs: şablon.rs".into(), vec![]));
+        assert_eq!(with("[$CLIPBOARD]$0"), ("[a$1}b]".into(), vec![(0, 7..7)]), "a value is not snippet syntax");
+        assert_eq!(with("${TM_SELECTED_TEXT:boş}"), ("boş".into(), vec![]), "an empty value gives way to the default");
+        assert_eq!(with("${TM_FILENAME:yok}!"), ("şablon.rs!".into(), vec![]));
+        assert_eq!(with("${1:${TM_SELECTED_TEXT:${2:iç}}}"), ("iç".into(), vec![(1, 0..2), (2, 0..2)]), "stops inside a default");
+        assert_eq!(with("${TM_FILENAME:${1:x}} $1"), ("şablon.rs ".into(), vec![(1, 10..10)]), "a skipped default's stops are skipped");
+        assert_eq!(with("echo $HOME ${HOME} ${HOME:ev}"), ("echo $HOME  ev".into(), vec![]), "unknown names");
+        assert_eq!(with("${TM_FILENAME/(.*)/${1:/upcase}/}."), (".".into(), vec![]), "a transform writes nothing");
+        assert_eq!(with("${TM_FILENAME/(.{3}).*/$1/g}.$1"), (".".into(), vec![(1, 1..1)]), "braces in the expression");
+        assert_eq!(with("${TM_FILENAME:a\\${b} c"), ("şablon.rs c".into(), vec![]), "an escaped dollar opens nothing");
+        assert_eq!(with("\\$TM_FILENAME $"), ("$TM_FILENAME $".into(), vec![]), "an escaped or lone `$` is text");
+        assert_eq!(parse_snippet("${TM_FILENAME:ad} $TM_FILENAME"), ("ad $TM_FILENAME".into(), vec![]), "without variables");
     }
 
     #[test]

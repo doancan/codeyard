@@ -237,15 +237,18 @@ impl Workbench {
         let rows = self.remote_rows(cx);
         // Same look as `view_header`, with the view's buttons on the right.
         let header = ui::pane_header(p)
-            .justify_between()
+            .debug_selector(|| "remote-header".into())
+            .gap(px(theme::SPACE[1]))
             .pl(px(theme::SPACE[6]))
             .pr(px(theme::SPACE[3]))
             .text_size(px(text::SM.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(c(p.text))
-            .child(crate::i18n::heading(crate::i18n::t("Remote Explorer")))
+            // The title gives way to the three buttons: too few to hide behind a "…" of their own.
+            .child(super::view_header_glue::yielding_title(crate::i18n::t("Remote Explorer")))
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE[1]))

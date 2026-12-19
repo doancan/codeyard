@@ -1,0 +1,5 @@
+=== RUN   TestAdd
+--- PASS: TestAdd (0.00s)
+PASS
+coverage: 50.0% of statements
+ok  	fx	0.224s	coverage: 50.0% of statements

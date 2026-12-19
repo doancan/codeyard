@@ -23,7 +23,7 @@ enum Listing {
 fn list_installed(host: Arc<dyn Host>, root: &str) -> Listing {
     let run = |program: &'static str, args: &'static [&'static str]| {
         let (host, root) = (host.clone(), root.to_string());
-        crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move || host.exec(program, args, Some(&root), None))
+        crate::rust_toolchain::probe::within(crate::rust_toolchain::probe::LIMIT, move |cancel| host.exec_cancellable(program, args, Some(&root), None, cancel))
     };
     let waited = || Listing::Failed(tf("{} did not answer within 5 seconds", &[&"rustup"]));
     match run("rustup", &["target", "list", "--installed"]) {

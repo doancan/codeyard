@@ -91,7 +91,8 @@ pub enum Request {
     },
     /// Search in files: `SearchChunk` parts, then `SearchDone`.
     Search(SearchQuery),
-    /// Stop a running stream (search).
+    /// Stop a running request: a stream (search, folder walk), a copy, or an exec (the command and what it started; it is answered
+    /// with `Cancelled`). An id the agent does not know (finished, or never started) is a no-op that is answered with `Done`.
     Cancel {
         id: u32,
     },

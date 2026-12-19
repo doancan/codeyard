@@ -21,7 +21,9 @@ Invoke-Cargo -CargoArgs @('clippy', '--locked', '--workspace', '--lib', '--bins'
 # have is decided inside the test, never by leaving it out here: code that exists only on Unix is `#[cfg(unix)]`, and
 # a test whose tool is missing on this machine (sshd, a POSIX shell, the exthost's OS sandbox) prints a SKIPPED line
 # with the reason (docs/testing.md, "Windows"). Every test binary runs even after one fails, so one run shows every failure.
-Invoke-Cargo -CargoArgs @('test', '--release', '--locked', '--workspace', '--no-fail-fast', '--', '--test-threads=1', '--nocapture')
+# `release-test` is `release` without LTO and with many codegen units: the same optimised code without debug assertions,
+# built in a fraction of the time (thin LTO over four codegen units made the test build alone take 47 minutes in CI).
+Invoke-Cargo -CargoArgs @('test', '--profile', 'release-test', '--locked', '--workspace', '--no-fail-fast', '--', '--test-threads=1', '--nocapture')
 if (-not $SkipStandalone) {
     Invoke-Cargo -CargoArgs @('build', '--release', '--locked', '-p', 'app')
     & "$PSScriptRoot/test-standalone-agents.ps1" -Executable 'target/release/codeyard.exe'

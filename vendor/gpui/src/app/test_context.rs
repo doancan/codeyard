@@ -865,6 +865,11 @@ impl VisualTestContext {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
     }
 
+    /// Whether the last frame drew a tooltip (`debug_bounds` keeps the bounds of elements no longer drawn).
+    pub fn tooltip_shown(&mut self) -> bool {
+        self.update(|window, _| window.rendered_frame.tooltip_requests.iter().any(Option::is_some))
+    }
+
     /// Draw an element to the window. Useful for simulating events or actions
     pub fn draw<E>(
         &mut self,

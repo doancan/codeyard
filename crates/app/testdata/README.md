@@ -103,6 +103,38 @@ Coverage reports for `coverage.rs`.
 - `lcov-absolute-crlf.info`: written by hand: absolute `SF` paths under `/work/proj` and outside it, a Windows separator
   and CRLF line ends, as reports made on another machine have them.
 
+### `coverage/run/`
+
+What the coverage tools print and write when Codeyard runs them (`coverage_run_tests.rs`), on a two-function crate `fx`
+(`add` covered, `unused` not; `tests::adds`, `tests::fails_on_purpose`, `tests::ignored_one`), a Go module with `Add`
+and `Unused`, and one-test Jest and Vitest projects. The project path is replaced by `/work/fx`.
+
+| Tool | Version |
+| --- | --- |
+| cargo-llvm-cov | 0.9.4, nightly rustc 1.100 (rustup, with `llvm-tools`) |
+| cargo-nextest | 0.9.154 |
+| Go | 1.27.5 |
+| Jest / Vitest | 29.7.0 / 2.1.9 (`@vitest/coverage-v8` 2.1.9), Node 26.15.1 |
+
+- `llvm-cov-libtest.txt`, `llvm-cov-nextest.txt`: a run where every test passes; `*-failing.txt`: one test fails and one is
+  ignored (`--ignore-run-fail`, without which no report is written when a test fails); `llvm-cov*.lcov`: the report.
+- `llvm-cov-missing-tools.txt`: the same command on a toolchain without the `llvm-tools` component (Homebrew cargo, no
+  rustup); `llvm-cov-not-installed.txt`: `cargo llvm-cov --version` where the tool is not installed.
+- `go-cover.txt`, `go-cover-failing.txt`, `go-cover.profile`: `go test -v -coverprofile=coverage.out ./...`.
+- `jest-coverage.txt`: `npx jest --coverage`; `vitest-missing-coverage.txt`: `npx vitest run --coverage` without the
+  provider package (it exits 1 at once and does not wait for input; with `--coverage` alone Vitest writes no LCOV).
+
+## `miri/`
+
+Miri (`miri 0.1.0 (f80689d74e 2026-12-18)`, nightly rustc, rustup) on a crate `mi` with `add`, a `read_oob` that reads past
+an array, and tests `adds` and `undefined` (`rust_miri_tests.rs`). The project path is replaced by `/work/mi`.
+
+- `miri-test.out`: `cargo +nightly miri test adds`; `miri-ub.out`: `cargo +nightly miri test --lib`, where `undefined` stops
+  with `error: Undefined Behavior` on the same line as `test tests::undefined ...`; `miri-run.out`: `cargo +nightly miri run`.
+- `miri-version.out`: `cargo +nightly miri --version`. `miri-no-rustup.out` (`cargo +nightly miri --version`) and
+  `miri-plain-no-rustup.out` (`cargo miri --version`) come from Homebrew's cargo, which has no rustup; `miri-stable.out` is
+  `cargo +stable miri --version` with the component missing. All three are what the probe sees when Miri cannot run.
+
 ## `ps/`
 
 The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o user= -o args=` (`*-users-args.txt`) and
@@ -116,7 +148,9 @@ The process list for "Debug: Attach to Process…", as `ps -A -ww -o pid= -o use
 - The Windows `tasklist /fo csv /nh /v` sample is written by hand in the tests, from the columns Microsoft documents.
 - `windows-tasklist-turkish.csv`: written by hand, not captured (no Windows machine was at hand): the columns Microsoft documents
   for `tasklist /fo csv /nh /v`, with Turkish names (`İ`, `ş`, `ğ`) in the user, image and window title columns, in UTF-8 as
-  `chcp 65001` makes `tasklist` print them.
+  `chcp 65001` makes `tasklist` print them. The real thing is checked on a Windows runner by `a_real_tasklist_keeps_a_turkish_program_name`
+  (it lists a copy of `ping.exe` named `Çalışma Günlüğü.exe`; without `chcp` the name comes back garbled), but that runner's output was
+  not saved here.
 
 ## `cargo_audit/`
 
@@ -135,3 +169,12 @@ For `cargo_audit.rs`, from `cargo-audit` 0.23.0 with the advisory database that 
 
 `rustc-explain-E0382.md`: `rustc --explain E0382`. Output of `rustup target list --installed` was not captured: rustup was not
 installed on the machine; the test for it uses a sample written by hand.
+
+## `profile/`
+
+samply 0.13.1 and cargo 1.100.1 on a crate `sp` that prints `fib(38)` (`rust_profile_tests.rs`, `workbench_rust_profile_tests.rs`):
+`cargo build --release --config profile.release.debug=true --message-format=json` and the same with `test --no-run`
+(`cargo-build-release.jsonl`, `cargo-test-build-release.jsonl`), `samply record --save-only --unstable-presymbolicate`
+(`samply-record.txt`) and `samply load -n` (`samply-load.txt`; the port and the token in its URLs are replaced). The project path
+is replaced by `/work/sp`.
+

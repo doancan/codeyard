@@ -1,0 +1,13 @@
+info: cargo-llvm-cov currently setting cfg(coverage) and cfg(coverage_nightly); you can opt-out it by passing --no-cfg-coverage and --no-cfg-coverage-nightly
+   Compiling fx v0.1.0 (/work/fx)
+    Finished `test` profile [unoptimized + partial debuginfo] target(s) in 0.58s
+     Running unittests src/lib.rs (/work/fx/target/llvm-cov-target/debug/build/fx/a18cb5ade4a5f329/out/fx-a18cb5ade4a5f329)
+
+running 2 tests
+test tests::adds ... ok
+test tests::also ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+    Finished report saved to lcov.info

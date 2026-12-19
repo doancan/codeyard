@@ -378,6 +378,8 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 sep(),
                 I::action(tr("Next Problem"), ed::NextProblem),
                 I::action(tr("Previous Problem"), ed::PreviousProblem),
+                I::action(tr("Next Problem in Files"), wb::panels_glue::NextProblemInFiles),
+                I::action(tr("Previous Problem in Files"), wb::panels_glue::PreviousProblemInFiles),
             ],
         },
         Menu {

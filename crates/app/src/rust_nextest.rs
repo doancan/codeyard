@@ -82,9 +82,9 @@ pub fn notice() -> String {
     crate::i18n::t("Running with cargo-nextest. Documentation tests are not run.").to_string()
 }
 
-/// What a command runs with.
+/// Whether a command's output is nextest's (`cargo nextest run`, or cargo-llvm-cov running nextest).
 pub fn is_nextest_command(command: &str) -> bool {
-    command.starts_with("cargo nextest ")
+    command.starts_with("cargo nextest ") || command.starts_with("cargo llvm-cov nextest ")
 }
 
 /// Arguments of the test binary that nextest accepts after `--`; the others (`--test-threads`, `--format`, …) are dropped.

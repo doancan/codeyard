@@ -267,3 +267,49 @@ fn a_new_terminal_is_in_view_when_the_strip_starts_to_overflow(cx: &mut TestAppC
         assert!(!hidden.contains(&active), "terminal {n}: the new one is out of sight ({hidden:?})");
     }
 }
+
+/// A title that arrives after a terminal opened (a Windows console sends the shell's path; a prompt may set its own) widens
+/// its tab and pushes the ones after it along: the tab in front stays in view.
+#[gpui::test]
+fn the_tab_in_front_stays_in_view_when_a_title_widens_a_tab(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(600.)));
+    for _ in 0..5 {
+        wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
+        cx.run_until_parked();
+    }
+    let in_view = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| (wb.active_terminal, wb.strip_hidden_for_test()));
+    let (active, hidden) = in_view(&wb, cx);
+    assert!(!hidden.is_empty() && !hidden.contains(&active), "the strip overflows with the new tab in view ({hidden:?})");
+    let terms = wb.read_with(cx, |wb, _| wb.terminals_for_test());
+    for ix in [active, 0] {
+        let title = format!("\x1b]0;C:\\Program Files\\PowerShell\\7\\pwsh.exe çalışıyor {ix}\x07");
+        terms[ix].update(cx, |t, cx| t.feed_and_report_for_test(title.as_bytes(), cx));
+        cx.run_until_parked();
+        let (now, hidden) = in_view(&wb, cx);
+        assert!(!hidden.contains(&now), "after tab {ix} got its title the tab in front is out of sight ({hidden:?})");
+    }
+}
+
+/// The strip scrolled away from the tab in front stays where it was when a title widens a tab.
+#[gpui::test]
+fn a_title_does_not_scroll_back_a_strip_scrolled_away_from_the_tab_in_front(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(700.), gpui::px(600.)));
+    for _ in 0..5 {
+        wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
+        cx.run_until_parked();
+    }
+    wb.update(cx, |wb, cx| {
+        wb.chrome.term_strip.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (active, hidden) = wb.read_with(cx, |wb, _| (wb.active_terminal, wb.strip_hidden_for_test()));
+    assert!(hidden.contains(&active), "scrolled to the start, the tab in front is out of sight ({hidden:?})");
+    let first = wb.read_with(cx, |wb, _| wb.terminals_for_test()[0].clone());
+    first.update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]0;C:\\Windows\\System32\\cmd.exe\x07", cx));
+    cx.run_until_parked();
+    let offset = wb.read_with(cx, |wb, _| wb.chrome.term_strip.offset().x);
+    assert_eq!(offset, gpui::px(0.), "the strip stays at its start");
+}

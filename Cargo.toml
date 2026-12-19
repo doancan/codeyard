@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.22.1"
+version = "0.23.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/doancan/codeyard"
@@ -21,10 +21,9 @@ lto = "thin"
 codegen-units = 4
 strip = true
 
-# Release-mode tests in the release workflow: `debug_assertions` stay off as in `release` (the install and update paths
-# behave as in the shipped app), but without LTO and with many codegen units, so the 4000-test executable builds in
-# minutes instead of the 84 the `release` profile took on a hosted macOS runner. The tests drive the built DMG; their own
-# speed does not matter.
+# Release-mode tests (the Windows test job, scripts/check-windows.ps1): `debug_assertions` stay off as in `release` (the
+# install and update paths behave as in the shipped app), but without LTO and with many codegen units, so the 4000-test
+# executable builds in minutes instead of the 84 the `release` profile took on a hosted macOS runner.
 [profile.release-test]
 inherits = "release"
 lto = "off"

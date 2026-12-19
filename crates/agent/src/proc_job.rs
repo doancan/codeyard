@@ -1,5 +1,5 @@
 //! An owned job contains a suspended process before its first instruction runs.
-//! Closing the non-inherited handle also terminates its descendants.
+//! Closing the non-inherited handle also terminates its descendants (unless the job was `release`d first).
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -25,24 +25,29 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
+fn set_limit_flags(job: &OwnedHandle, flags: u32) -> io::Result<()> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = flags;
+    // SAFETY: the job handle is live; the limits pointer has the exact declared size and lifetime.
+    if unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 impl Job {
     pub(super) fn attach(child: &Child) -> io::Result<Self> {
         // SAFETY: null attributes/name create an unnamed, non-inheritable job.
         let handle = owned(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })?;
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: both handles are live; the limits pointer has the exact declared size and lifetime.
-        if unsafe {
-            SetInformationJobObject(
-                handle.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                std::mem::size_of_val(&limits) as u32,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
+        set_limit_flags(&handle, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
         // SAFETY: the process was created suspended and is still owned by the caller.
         if unsafe { AssignProcessToJobObject(handle.as_raw_handle(), child.as_raw_handle()) } == 0 {
             return Err(io::Error::last_os_error());
@@ -50,6 +55,11 @@ impl Job {
         let job = Self { _handle: handle };
         resume(child.id())?;
         Ok(job)
+    }
+
+    /// Closes the job without ending what it holds: a command that finished on its own leaves its background helpers running.
+    pub(super) fn release(self) -> io::Result<()> {
+        set_limit_flags(&self._handle, 0)
     }
 }
 

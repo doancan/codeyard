@@ -436,3 +436,29 @@ fn editor_grid_command_line_file_open_preserves_the_saved_groups(cx: &mut TestAp
     assert!(new.read_with(cx, |wb, cx| wb.active_editor().unwrap().read(cx).is_dirty()));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello\n");
 }
+
+/// *View: Reset Editor Group Sizes* evens out groups whose dividers were dragged.
+#[gpui::test]
+fn editor_grid_reset_sizes_evens_out_dragged_groups(cx: &mut TestAppContext) {
+    let dir = fresh("editor-grid-reset-sizes");
+    let file = dir.join("notları.txt");
+    std::fs::write(&file, "bir\niki\n").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    open(&wb, &file, cx);
+    cx.simulate_keystrokes("cmd-\\");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-\\");
+    cx.run_until_parked();
+    let widths = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.tabs.layout.rects().into_iter().map(|(_, r)| r.width).collect::<Vec<_>>());
+    wb.update(cx, |wb, _| {
+        for id in 0..2 {
+            wb.tabs.layout.set_ratio(id, 0.85);
+        }
+    });
+    assert!(widths(cx).iter().any(|w| (w - 1. / 3.).abs() > 0.05), "dragged: {:?}", widths(cx));
+    run(&wb, "View: Reset Editor Group Sizes", cx);
+    let even = widths(cx);
+    assert_eq!(even.len(), 3);
+    assert!(even.iter().all(|w| (w - 1. / 3.).abs() < 0.0001), "{even:?}");
+}

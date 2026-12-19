@@ -294,7 +294,13 @@ impl Workbench {
 
 /// A side view's title row.
 pub(super) fn view_header(title: impl Into<SharedString>, p: &Palette) -> impl IntoElement {
-    ui::pane_header(p).px(px(theme::SPACE[6])).text_size(px(text::SM.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(c(p.text)).child(title.into())
+    ui::pane_header(p)
+        .debug_selector(|| "view-header".into())
+        .px(px(theme::SPACE[6]))
+        .text_size(px(text::SM.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(c(p.text))
+        .child(title.into())
 }
 
 impl Workbench {
@@ -581,79 +587,7 @@ impl Workbench {
             .flex()
             .flex_col()
             .size_full()
-            .child(
-                ui::pane_header(p)
-                    .debug_selector(|| "explorer-header".into())
-                    .gap(px(theme::SPACE[1]))
-                    .pl(px(theme::SPACE[6]))
-                    .pr(px(theme::SPACE[3]))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(text::SM.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c(p.text))
-                            .child(crate::i18n::heading(crate::i18n::t("Explorer"))),
-                    )
-                    .child(
-                        ui::icon_button("exp-new-file", "file-plus", crate::i18n::t("New File… (⌘N)"), p)
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Explorer"), "exp-new-file", crate::i18n::t("New File… (⌘N)"), cx, |this, w, cx| {
-                                this.new_file(&NewFile, w, cx)
-                            }))
-                            .on_click(cx.listener(|this, _, window, cx| this.new_file(&NewFile, window, cx))),
-                    )
-                    .child(
-                        ui::icon_button("exp-new-folder", "folder-plus", crate::i18n::t("New Folder…"), p)
-                            .relative()
-                            .child(
-                                self.ctl(crate::i18n::t("Explorer"), "exp-new-folder", crate::i18n::t("New Folder…"), cx, |this, w, cx| {
-                                    this.new_folder(w, cx)
-                                }),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx))),
-                    )
-                    .child(
-                        ui::icon_button("exp-filter", "list-filter", crate::i18n::t("Filter Files…"), p)
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Explorer"), "exp-filter", crate::i18n::t("Filter Files…"), cx, |this, w, cx| {
-                                this.roots.primary.update(cx, |t, cx| t.toggle_filter(w, cx))
-                            }))
-                            .on_click(cx.listener(|this, _, window, cx| this.roots.primary.update(cx, |t, cx| t.toggle_filter(window, cx)))),
-                    )
-                    .child(
-                        ui::icon_button("exp-refresh", "refresh-cw", crate::i18n::t("Refresh Explorer"), p)
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Explorer"), "exp-refresh", crate::i18n::t("Refresh Explorer"), cx, |this, _, cx| {
-                                this.refresh_explorer(cx)
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_explorer(cx))),
-                    )
-                    .child(
-                        ui::icon_button("exp-expand", "chevrons-up-down", crate::i18n::t("Expand Folders (the selected one, or the open file's folders)"), p)
-                            .relative()
-                            .child(self.ctl(
-                                crate::i18n::t("Explorer"),
-                                "exp-expand",
-                                crate::i18n::t("Expand Folders (the selected one, or the open file's folders)"),
-                                cx,
-                                |this, _, cx| this.roots.primary.update(cx, |t, cx| t.expand_selected_recursive(cx)),
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.roots.primary.update(cx, |t, cx| t.expand_selected_recursive(cx));
-                            })),
-                    )
-                    .child(
-                        ui::icon_button("exp-collapse", "square-minus", crate::i18n::t("Collapse Folders"), p)
-                            .relative()
-                            .child(self.ctl(crate::i18n::t("Explorer"), "exp-collapse", crate::i18n::t("Collapse Folders"), cx, |this, _, cx| {
-                                this.roots.primary.update(cx, |t, cx| t.collapse_all(cx))
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.roots.primary.update(cx, |t, cx| t.collapse_all(cx));
-                            })),
-                    ),
-            )
+            .child(self.explorer_header(p, cx))
             .when(open_count > 0, |d| {
                 d.child(head("open-editors", &crate::i18n::tf("Open Editors ({})", &[&open_count]), None, open_open, sections::Top::Flush, cx)).when(
                     open_open,

@@ -105,6 +105,9 @@ mod windows {
     use super::*;
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+    /// A cursor position report: the answer to the console host's start-up question (`ESC [ 6 n`).
+    const CURSOR_REPORT: &[u8] = b"\x1b[1;1R";
+
     fn size(cols: u16, rows: u16) -> PtySize {
         PtySize { cols: cols.max(1), rows: rows.max(1), pixel_width: 0, pixel_height: 0 }
     }
@@ -151,19 +154,6 @@ mod windows {
         let child = std::sync::Arc::new(std::sync::Mutex::new(child));
         drop(pair.slave);
         let master = std::sync::Arc::new(std::sync::Mutex::new(Some(pair.master)));
-        let (monitor_child, monitor_master) = (child.clone(), master.clone());
-        std::thread::spawn(move || {
-            loop {
-                if !matches!(monitor_child.locked().try_wait(), Ok(None)) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            // ConPTY keeps its output pipe open until the pseudo-console closes,
-            // even after the shell exits. Close it while the output thread drains.
-            let master = monitor_master.locked().take();
-            drop(master);
-        });
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(512);
         std::thread::spawn(move || {
             while let Ok(chunk) = rx.recv() {
@@ -172,7 +162,26 @@ mod windows {
                 }
             }
         });
-        Ok((Pty { master, input: Input::new(tx), child }, reader))
+        let input = Input::new(tx);
+        let (monitor_child, monitor_master, monitor_input) = (child.clone(), master.clone(), input.clone());
+        std::thread::spawn(move || {
+            loop {
+                if !matches!(monitor_child.locked().try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // The console host asks where the cursor is when it starts (the pseudo console inherits the cursor) and waits
+            // for the answer, which the terminal on the other end gives. A terminal closed before it answered (closed at
+            // once, or never shown) left a host that never ended; on Windows 10 and Server 2022 it then spun at a full
+            // core. The shell has ended here and the pseudo console closes next, so an answer it did not need is read by no one.
+            let _ = monitor_input.write_within(CURSOR_REPORT.to_vec(), std::time::Duration::from_millis(100));
+            // ConPTY keeps its output pipe open until the pseudo-console closes,
+            // even after the shell exits. Close it while the output thread drains.
+            let master = monitor_master.locked().take();
+            drop(master);
+        });
+        Ok((Pty { master, input, child }, reader))
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {

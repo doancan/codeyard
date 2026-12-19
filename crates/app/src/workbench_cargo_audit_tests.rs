@@ -192,13 +192,13 @@ fn the_workspace_root_is_found_from_a_member_folder_and_from_a_parent_of_the_wor
     std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n").unwrap();
     let host = host::local();
     let expected = crate::ui::local_path(&std::fs::canonicalize(&ws).unwrap());
-    let (found, metadata) = locate(&host, &crate::ui::local_path(&ws.join("a")));
+    let (found, metadata) = locate(&host, &crate::ui::local_path(&ws.join("a")), &Default::default());
     assert_eq!(std::fs::canonicalize(&found).unwrap(), std::fs::canonicalize(&expected).unwrap());
     let paths: Vec<String> = manifests(&host, &found, metadata.as_deref()).into_iter().map(|m| m.path).collect();
     assert_eq!(paths.len(), 3, "{paths:?}");
     // A folder that is no Cargo project stands for itself.
     let plain = crate::ui::local_path(&dir);
-    assert_eq!(locate(&host, &plain), (plain, None));
+    assert_eq!(locate(&host, &plain, &Default::default()), (plain, None));
 }
 
 /// With `--stale` an old database still answers "no vulnerabilities": the notice says how old it is.

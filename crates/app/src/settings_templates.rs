@@ -225,6 +225,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.shell": "/bin/zsh",
   // Default: 12 on macOS, 14 on Windows and Linux.
   // "terminal.fontSize": 12,
+  // Empty: the editor's font. Name a patched font here if the shell prompt draws icons.
+  // "terminal.fontFamily": "MesloLGS NF",
   // Row height as a multiple of the font size (1 to 2).
   "terminal.lineHeight": 1.2,
   "terminal.scrollback": 50000,

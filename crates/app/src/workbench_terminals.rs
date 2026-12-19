@@ -91,6 +91,12 @@ fn measured_strip_overflow(scroll: &gpui::ScrollHandle, count: usize) -> StripOv
     strip_overflow((x(view.left()), x(view.right())), x(scroll.offset().x), &tabs, STRIP_FADE_W)
 }
 
+/// The width of each of the `count` tabs as `scroll` last laid them out (any not laid out yet are left out). Unlike their
+/// places, widths do not move when the strip scrolls: a change means a tab's name changed.
+fn measured_strip_widths(scroll: &gpui::ScrollHandle, count: usize) -> Vec<gpui::Pixels> {
+    (0..count).map_while(|i| scroll.bounds_for_item(i)).map(|b| b.size.width).collect()
+}
+
 /// Frames a reveal may take to settle (the +N button appearing narrows the strip after the first one) before it gives up.
 const REVEAL_FRAMES: u8 = 4;
 
@@ -740,6 +746,10 @@ impl Workbench {
         let scroll = self.chrome.term_strip.clone();
         // Where the tabs were laid out last frame; the probe below redraws when this frame's layout says otherwise.
         let overflow = measured_strip_overflow(&scroll, rows.len());
+        // A title that comes after the reveal settled (a Windows console sends the shell's path) widens its tab and pushes
+        // the tab in front out of view: reveal it again, unless the user had already scrolled it out of view.
+        let (widths, front, front_in_view) =
+            (measured_strip_widths(&scroll, rows.len()), self.active_terminal, !overflow.hidden.contains(&self.active_terminal));
         let urgent = most_urgent(overflow.hidden.iter().filter_map(|&i| rows.get(i).map(|(row, _)| row)));
         let last = rows.len() - 1;
         let tabs: Vec<AnyElement> = rows.iter().enumerate().map(|(i, (row, paired))| self.terminal_tab(i, row, *paired, p, cx)).collect();
@@ -752,6 +762,9 @@ impl Workbench {
                     // placed with the old offset, so the next frame shows the new one. The reveal stays pending until a
                     // frame needs nothing more: the +N button it brings narrows the strip a frame later.
                     let changed = measured_strip_overflow(&scroll, count) != drawn;
+                    if front_in_view && reveal.get().is_none() && measured_strip_widths(&scroll, count) != widths {
+                        reveal.set(Some((front, REVEAL_FRAMES)));
+                    }
                     let moved = match reveal.get() {
                         Some((ix, frames)) => match reveal_strip_tab(&scroll, ix, count) {
                             None => false,
@@ -1183,6 +1196,7 @@ impl Workbench {
         term.read(cx).kill();
         self.task_terminal_closed(&term, cx);
         self.agent_terminal_closed(&term);
+        self.profile_terminal_closed(&term);
         self.persist_terminals(cx);
         if self.term_split.as_ref().is_some_and(|(l, r)| *l == term || *r == term) {
             self.term_split = None;

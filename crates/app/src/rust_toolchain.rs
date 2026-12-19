@@ -8,10 +8,14 @@ pub mod explain;
 pub mod features;
 #[path = "rust_hints.rs"]
 pub mod hints;
+#[path = "rust_miri.rs"]
+pub mod miri;
 #[path = "rust_nextest.rs"]
 pub mod nextest;
 #[path = "rust_probe.rs"]
 pub mod probe;
+#[path = "rust_profile.rs"]
+pub mod profile;
 #[path = "rust_runnables.rs"]
 pub mod runnables;
 #[path = "rust_status.rs"]
@@ -20,5 +24,7 @@ pub mod status;
 pub mod target;
 #[path = "rust_tasks.rs"]
 pub mod tasks;
+#[path = "rust_tools.rs"]
+pub mod tools;
 #[path = "rust_views.rs"]
 pub mod views;

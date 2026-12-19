@@ -8,7 +8,7 @@ use super::*;
 use crate::a11y_controls::{Control, press_on};
 use crate::input::{FieldEvent, TextField};
 
-gpui::actions!(problems, [CopyAllProblems, ToggleProblemsActiveFile]);
+gpui::actions!(problems, [CopyAllProblems, NextProblemInFiles, PreviousProblemInFiles, ToggleProblemsActiveFile]);
 
 /// The panel's filter and its text field (created when a folder opens or the panel is shown).
 #[derive(Default)]
@@ -23,8 +23,6 @@ const CODE_W: f32 = 140.;
 const SOURCE_W: f32 = 90.;
 /// Wide enough for `12345:123`, and for the copy button that takes the position's place while the row is hovered.
 const POSITION_W: f32 = 70.;
-/// The Explain button's width (`explain_button`); rows without one keep its place empty.
-const EXPLAIN_W: f32 = 20.;
 /// The message keeps this much before the columns give way.
 const MESSAGE_MIN_W: f32 = 120.;
 
@@ -195,9 +193,36 @@ impl Workbench {
         self.open_location(path.clone(), line, col, window, cx);
         match &mut self.lsp.pending_reveal {
             // Still opening: the fixes are asked for when it is in front.
-            Some((p, _, _, fix)) if *p == path => *fix = true,
+            Some((p, _, _, after)) if *p == path => *after = AfterReveal::QuickFix,
             _ => self.code_actions(&CodeActions, window, cx),
         }
+    }
+
+    /// *Go to Next Problem in Files*: the next problem after the caret, in this file or in the files after it.
+    pub(in crate::workbench) fn next_problem_in_files(&mut self, _: &NextProblemInFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_problem_in_files(true, window, cx);
+    }
+
+    /// *Go to Previous Problem in Files*.
+    pub(in crate::workbench) fn previous_problem_in_files(&mut self, _: &PreviousProblemInFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_problem_in_files(false, window, cx);
+    }
+
+    /// Every problem the Problems panel holds (its filter aside), by path and then position, wrapping at the ends; the
+    /// one found opens with its description, as F8 does in one file.
+    fn go_to_problem_in_files(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.active_editor().map(|e| {
+            let e = e.read(cx);
+            (e.path.clone(), e.cursor_lsp_position())
+        });
+        let problems = self.problems_shown();
+        let target = super::nav::step(&problems, from.as_ref().map(|(path, at)| (path.as_str(), *at)), forward).map(|(path, at)| (path.to_string(), at));
+        drop(problems);
+        let Some((path, at)) = target else {
+            self.notify(NoticeSource::Language, Notice::Info(crate::i18n::t("No problems.").into()));
+            return cx.notify();
+        };
+        self.open_location_then(path, at, AfterReveal::Describe, window, cx);
     }
 
     /// "Copy Problem" on row `i`.
@@ -485,11 +510,19 @@ impl Workbench {
                 let row = base(theme::SPACE[8]);
                 let explain = match explain.clone() {
                     Some((code, href)) => Some(self.explain_button(ix, code, href, p, cx)),
-                    None => columns.explain.then(|| div().flex_none().w(px(EXPLAIN_W)).into_any_element()),
+                    None => columns.explain.then(|| div().flex_none().w(px(rust_glue::explain::EXPLAIN_BUTTON_W)).into_any_element()),
                 };
                 row.group(group)
                     .child(icon(glyph, 14., color))
-                    .child(div().flex_1().min_w(px(MESSAGE_MIN_W)).overflow_hidden().text_ellipsis().child(message.clone()))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("problem-message-{ix}"))
+                            .flex_1()
+                            .min_w(px(MESSAGE_MIN_W))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(message.clone()),
+                    )
                     // Room for an advisory id (`RUSTSEC-2020-0159`), not only a compiler code.
                     .when(columns.code, |d| d.child(column(CODE_W, "code").child(code.clone())))
                     .when(columns.source, |d| d.child(column(SOURCE_W, "source").child(source.clone())))

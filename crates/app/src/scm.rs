@@ -153,6 +153,8 @@ pub struct ScmPanel {
     busy: HashSet<String>,
     /// The repositories of the workspace (from the workbench's inventory).
     repos: Arc<Vec<Repo>>,
+    /// Messages committed from the box in this session (↑ / ↓ bring them back).
+    message_history: message_history::MessageHistory,
     /// Commit message drafts of the repositories that are not selected (by worktree).
     drafts: HashMap<String, String>,
     /// The repository the message box text belongs to (with several repositories).
@@ -230,11 +232,14 @@ pub(crate) use access::{AccessExt, AccessFile, AccessFrame, AccessView, DISCARD_
 mod history_access;
 pub(crate) use changes_ui::ChangeKey;
 pub(crate) use history_access::{AccessGraphRow, AccessHistory, AccessWorktree, AccessWorktrees, HISTORY_ROWS, HistoryFrame};
+pub use message_history::{CommitMessageNewer, CommitMessageOlder};
 
 #[path = "scm_changes.rs"]
 mod changes_ui;
 #[path = "scm_detail.rs"]
 mod detail_ui;
+#[path = "scm_message_history.rs"]
+mod message_history;
 #[path = "scm_operation.rs"]
 mod operation_ui;
 #[path = "scm_ops.rs"]
@@ -281,6 +286,7 @@ impl ScmPanel {
             message,
             busy: HashSet::new(),
             repos: Arc::default(),
+            message_history: Default::default(),
             drafts: HashMap::new(),
             draft_root: None,
             history: None,
@@ -694,14 +700,7 @@ impl ScmPanel {
             Some(key) => format!("{id}-{key}").into(),
             None => id.into(),
         };
-        let paths: Vec<String> = match &self.status_of(repo) {
-            Some(st) if staged => st.staged().map(|c| c.path.clone()).collect(),
-            Some(st) => {
-                let merge = id == "scm-merge";
-                st.unstaged().filter(|c| (c.unstaged == Some(Mark::Conflict)) == merge).map(|c| c.path.clone()).collect()
-            }
-            None => Vec::new(),
-        };
+        let paths = self.status_of(repo).map(|st| group_paths(&st, staged, id == "scm-merge")).unwrap_or_default();
         let (glyph, tip) = match (staged, id == "scm-merge") {
             (true, _) => ("minus", crate::i18n::t("Unstage all")),
             (false, true) => ("check", crate::i18n::t("Mark all as resolved (stage)")),
@@ -775,6 +774,7 @@ impl Render for ScmPanel {
         }
         let p = *palette(cx);
         let header = ui::pane_header(&p)
+            .debug_selector(|| "scm-header".into())
             .px(px(theme::SPACE[6]))
             .text_size(px(text::SM.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -810,6 +810,7 @@ impl Render for ScmPanel {
             .child(
                 div()
                     .id("scm-more")
+                    .debug_selector(|| "scm-more".into())
                     .relative()
                     .child(crate::a11y_controls::button_on(
                         cx,
@@ -886,6 +887,9 @@ impl Render for ScmPanel {
         let list_is_short = st.changes.len() <= changes_ui::MAX_FIT_LINES && self.current_lines(&st).len() <= changes_ui::MAX_FIT_LINES;
         let graph_fills = !self.multi() && list_is_short && self.sections.is_open("graph", true);
         let field_box = ui::input_box("scm-message-box", &p, p.bg, self.message.focus_handle(cx).is_focused(window))
+            .key_context("ScmCommitMessage")
+            .on_action(cx.listener(|this, _: &CommitMessageOlder, _, cx| this.step_message_history(true, cx)))
+            .on_action(cx.listener(|this, _: &CommitMessageNewer, _, cx| this.step_message_history(false, cx)))
             .relative()
             .child(self.message.clone())
             .child(crate::painted::probe(&self.a11y_frames, AccessFrame::Message));
@@ -1084,6 +1088,15 @@ fn status_color(status: char, p: &ui::Palette) -> u32 {
         'R' | 'C' => crate::git::Mark::Renamed.color(p),
         _ => crate::git::Mark::Modified.color(p),
     }
+}
+
+/// The paths a change group's "all" button and *Git: Stage / Unstage All Changes* act on: every staged change, or the
+/// unstaged ones of the Changes group (`merge`: of the Merge Changes group, the conflicts).
+pub(crate) fn group_paths(st: &Status, staged: bool, merge: bool) -> Vec<String> {
+    if staged {
+        return st.staged().map(|c| c.path.clone()).collect();
+    }
+    st.unstaged().filter(|c| (c.unstaged == Some(Mark::Conflict)) == merge).map(|c| c.path.clone()).collect()
 }
 
 /// Commit matches on subject, author, short/full hash.

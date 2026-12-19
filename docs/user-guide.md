@@ -70,6 +70,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Problems | ⇧⌘M | Ctrl+Shift+M |
 | Go to definition | F12 or ⌘-click (⌥-click with `ctrlCmd`) | F12 or Ctrl+click (Alt+click with `ctrlCmd`) |
 | Suggestions / hover | ⌃Space / ⌘K ⌘I | Ctrl+Space / Ctrl+K Ctrl+I |
+| Parameter hints of the call around the caret (they open by themselves at `(` and `,`) | ⇧⌘Space | Ctrl+Shift+Space |
 | Next / previous change (diff) | F7 / ⇧F7 | F7 / Shift+F7 |
 | Pick the change / stage or unstage the picked lines (diff) | Space / ↵ | Space / Enter |
 | Collapse unchanged lines / ignore whitespace (diff) | ⌘K ⌘O / ⌘K ⌘H | Ctrl+K Ctrl+O / Ctrl+K Ctrl+H |
@@ -98,6 +99,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Go to symbol in file | ⇧⌘O | Ctrl+Shift+O |
 | Go to symbol in workspace (or `#` in ⌘P) | ⌘T | Ctrl+T |
 | Quick fix | ⌘. | Ctrl+. |
+| Organize imports / refactor… (source actions: palette or right-click) | ⇧⌥O / ⌃⇧R | Shift+Alt+O / Ctrl+Shift+R |
 | Format document | ⇧⌥F | Shift+Alt+F |
 | Save all | ⌥⌘S | Ctrl+Alt+S |
 | Save without formatting (no format on save, no code actions on save) | ⌘K S | Ctrl+K S |
@@ -114,6 +116,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Expand / shrink selection | ⌃⇧⌘→ / ⌃⇧⌘← | (rebind) |
 | Join lines | ⌃J | Ctrl+J |
 | Next / previous problem | F8 / ⇧F8 | F8 / Shift+F8 |
+| Next / previous problem in files (every problem in the Problems panel, by path then line, wrapping; opens the file and describes the problem) | ⌥F8 / ⇧⌥F8 | Alt+F8 / Shift+Alt+F8 |
 | Go to implementations | ⌘F12 | Ctrl+F12 |
 | Switch project | ⌃R | Ctrl+R |
 | Run build task | ⇧⌘B | Ctrl+Shift+B |
@@ -183,6 +186,11 @@ jump to the next name that starts with them. OPEN EDITORS lists the open files a
 (click to switch, × to close, a dot when unsaved; `"explorer.openEditors": false` hides it).
 Right-click also has Duplicate, Open to the Side, Select for Compare / Compare with Selected
 (two files side by side) and Open in Integrated Terminal (in that folder).
+
+**The "…" menu.** The Explorer header ends with a "…" button (*More Actions…*) whose menu lists New File…, New Folder…,
+Filter Files…, Refresh Explorer, Expand Folders and Collapse Folders, with their key bindings. In a narrow side bar the
+header's buttons give way from the end, each one whole instead of cut at the edge, and the menu holds all of them, so
+nothing is out of reach at any width.
 
 **Filter the tree.** The funnel button in the Explorer header (or ⌘F with the tree focused, or *Files: Filter Files in
 Explorer*) opens a box above the tree. Type part of a name and the tree shows only the files and folders whose name
@@ -426,7 +434,8 @@ Edits and undo belong to the shared document.
 
 **Editor groups** form a nested grid. ⌘\ (Ctrl+\ on Windows/Linux) adds a group to the right;
 use **View: Split Editor Left**, **Up**, or **Down** in the command palette for the other directions.
-Drag a divider to resize its two regions. Drag a tab within a group to reorder it, or onto another
+Drag a divider to resize its two regions; **View: Reset Editor Group Sizes** gives the groups of each row the same
+width and those of each column the same height again (exactly even up to ten groups in a row or column; with more, some stay slightly larger). Drag a tab within a group to reorder it, or onto another
 group to move it; closing a group's last document removes the empty group. **View: Close Empty
 Editor Group** also closes an explicitly opened empty group and cancels its pending file opening.
 The final group remains available for opening files.
@@ -668,7 +677,14 @@ Make it yours:
 - **Snippets:** type a prefix and press Tab (`fn`, `for`, `def`, `html5`…); "Snippets: Insert
   Snippet…" lists them. "Preferences: Configure User Snippets" opens
   `~/.config/codeyard/snippets/<language>.json` in the common JSON snippet format (`global.json`
-  applies to every file).
+  applies to every file). Bodies may use variables: `$TM_SELECTED_TEXT` (what "Insert Snippet…" replaces, so a snippet
+  can wrap the selection), `$TM_CURRENT_LINE`, `$TM_CURRENT_WORD`, `$TM_LINE_NUMBER`, `$TM_LINE_INDEX`, `$TM_FILENAME`,
+  `$TM_FILENAME_BASE`, `$TM_DIRECTORY`, `$TM_FILEPATH`, `$CLIPBOARD`, `$CURRENT_YEAR` (and `_SHORT`), `$CURRENT_MONTH`
+  (`_NAME`, `_NAME_SHORT`), `$CURRENT_DATE`, `$CURRENT_DAY_NAME` (`_SHORT`), `$CURRENT_HOUR`, `$CURRENT_MINUTE`,
+  `$CURRENT_SECOND`, `$CURRENT_SECONDS_UNIX`, `$CURRENT_TIMEZONE_OFFSET` (local time), `$UUID`, `$RANDOM`, `$RANDOM_HEX`,
+  `$LINE_COMMENT`, `$BLOCK_COMMENT_START` and `$BLOCK_COMMENT_END`. `${TM_SELECTED_TEXT:default}` writes the default
+  when the value is empty; a value is inserted as plain text. Any other `$NAME` stays as written; transforms
+  (`${NAME/…/…/}`) are not supported and write nothing.
 - **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
   step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
   it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element
@@ -1416,6 +1432,13 @@ menu on a changed line) do the same from the text: with a selection, only the se
 the line below it, where the gutter marks it, or to the last line of its change); with no selection, the whole change
 under the cursor. Revert puts the lines back as they are in `HEAD`, and undo brings them back.
 
+**Git: Stage All Changes** and **Git: Unstage All Changes** (palette, the Source Control "…" menu, or a key you bind) do
+what the + and − buttons on the Changes and Staged Changes headers do; files with conflicts are staged from Merge Changes.
+
+In the message box, ↑ brings back the messages committed earlier in this session in that repository, newest first, and
+↓ goes forward again; past the newest, the text you were typing comes back. A commit that fails (a hook refuses it) is not
+remembered.
+
 The change list also works from the keyboard: Tab moves to it from the message box, ↑/↓/Home/End
 move its cursor, ↵ opens the file's diff (or folds the group), Space stages or unstages the file,
 ← goes to the file's group (and folds it), → unfolds it and goes in, Delete (⌘⌫ on macOS)
@@ -1585,8 +1608,13 @@ section of the explorer and at the top of ⌘P. Bookmarks (⌥⌘K) mark lines; 
 shows them across the project.
 
 "Tasks: Run Task" finds `.codeyard/tasks.jsonc`, `.vscode/tasks.json`, the workspace file's tasks,
-package.json scripts (npm, pnpm, yarn or bun, by lock file), Makefile targets, Cargo and Go. ⇧⌘B runs
-the first task with "build" in its name.
+package.json scripts (npm, pnpm, yarn or bun, by lock file), Makefile targets, Cargo and Go.
+
+⇧⌘B (*Tasks: Run Build Task*) runs the task a task file marks as the default of the build group,
+`"group": { "kind": "build", "isDefault": true }`. Without a default it runs the group's only task, or lets you
+choose among the group's tasks; a project with no build group gets the first task whose label has the word "build"
+(`npm: build`, not `rebuild`), and
+otherwise the whole list. *Tasks: Run Test Task* does the same with the `test` group.
 
 A task from a task file runs as the file describes it, on the folder's machine (locally or on the SSH
 server):
@@ -1811,6 +1839,12 @@ The flask icon in the activity bar (*View: Testing*) lists the tests of the open
 
 Tests are read from the files in the background. Build output and dependency folders are skipped, and ↻ looks again.
 
+**The "…" menu.** The Testing header ends with a "…" button (*More Actions…*) whose menu lists every action of the header:
+Run All Tests (Stop while a run is going), Run All Tests with Coverage, Run Failed Tests, Show Only Failed Tests and Show
+Coverage (both with a check mark while on), Refresh Tests and Collapse All, with their key bindings. When the side bar is
+narrow the buttons before it give way from the end, each one whole, so the menu is where to find the ones that moved; at
+any width it reaches all of them from the keyboard too.
+
 Hover a file or a test for ▶ (run it); the header has *Run All Tests*, *Run Failed Tests*, *Show Only Failed Tests*,
 *Refresh Tests* and *Collapse All*, and ■ stops a run (the programs the runner started stop with it). Tests run with the
 project's own runner (`cargo test`, `go test -v`, `python3 -m pytest -rA`, the JavaScript runner) on the machine the folder
@@ -1839,7 +1873,20 @@ test individually for precise attribution.
 ### Coverage
 
 *Test: Toggle Coverage* (or the gauge button in the Testing view's header) shows the coverage your test tools already
-wrote; nothing is run to make it. The reports are read from the folder by `testing.coverageFiles` (default `lcov.info`,
+wrote; nothing is run to make it. *Test: Run All Tests with Coverage* (the button beside Run All, or `testing.runAllWithCoverage`)
+runs the tests through the coverage tools and shows what they write, with no toggling:
+
+- Rust: `cargo llvm-cov --workspace --ignore-run-fail --lcov --output-path lcov.info` (through nextest when it is in use). It needs
+  cargo-llvm-cov and rustc's `llvm-tools` component; when either is missing Codeyard shows the install command
+  (`cargo install cargo-llvm-cov`, `rustup component add llvm-tools-preview`) and does not run it, since both download.
+- Go: `go test -v -coverprofile=coverage.out ./...`.
+- Jest and Vitest: the runner with its coverage flags, writing `coverage/lcov.info`. Vitest needs `@vitest/coverage-v8`
+  (`npm install -D @vitest/coverage-v8`); Codeyard shows the command and does not run it. A project whose tests run through a plain
+  `npm test` script, or pytest, is not run for coverage.
+
+The tools run on the machine that holds the folder, local or over SSH. They write `lcov.info` or `coverage.out` into the
+folder, where they show in your Git status: add them to your own `.gitignore` if you do not want them. If
+`testing.coverageFiles` does not include a report the run wrote, Codeyard says which. The reports are read from the folder by `testing.coverageFiles` (default `lcov.info`,
 `coverage/lcov.info` and `coverage.out`; globs such as `coverage/**/lcov.info` work):
 
 - LCOV, as cargo-llvm-cov, Jest, Vitest, c8, Node and pytest-cov write it (`SF` and `DA` lines). Absolute paths are made
@@ -1851,11 +1898,16 @@ so the two differ in shape as well as colour. Lines a report does not measure (c
 the file changed after the report was written, or has unsaved edits, the marks are dimmed: its lines may have moved.
 
 The Testing view gets a **Coverage** row with the total, and under it every file of the report with its percentage
-(rounded down; a file changed since the report is dimmed). Click a file to open it. A report is read again when it
+(rounded down; a file changed since the report is set in italic). Click a file to open it. A report is read again when it
 changes on disk, so running your coverage command again updates the view. Reports over 32 MB are not read. On a remote folder only the
-first 500 files of a report (by path) are checked against the report's time to be dimmed, to spare the connection a round
+first 500 files of a report (by path) are checked against the report's time to be shown as changed, to spare the connection a round
 trip per file. Go test
 files have no coverage of their own: the percentage of a package is on its source files.
+
+The Explorer shows the same percentage beside each file of the report, in grey before the git letter, in italic when the
+file changed since the report. Folders and files the report does not list show none, and neither does a folder added to the
+workspace (coverage is read for the first folder). In an Explorer narrower than 232 px the percentages are left out so
+file names keep their room; a screen reader still hears them with the file ("87% covered").
 
 ### Continuous test run
 
@@ -2014,7 +2066,9 @@ remembered for each workspace.
 
 Besides errors, suggestions, hover and definition: rename (F2), references (⇧F12), symbols
 in the file (⇧⌘O), quick fixes (⌘.), format (⇧⌥F, or `"editor.formatOnSave": true`) and
-parameter hints while typing a call. `"editor.codeActionsOnSave": { "source.organizeImports":
+parameter hints while typing a call. *Organize Imports* (⇧⌥O) applies the server's import clean-up for the whole file
+in one undo step; *Refactor…* (⌃⇧R) lists the server's refactorings for the selection (extract, inline…) and *Source
+Action…* the file-wide ones (organize imports, fix all…); all three are also in the editor's right-click menu. `"editor.codeActionsOnSave": { "source.organizeImports":
 "explicit" }` runs those actions on save, before formatting (each step gives up after 2 s and the
 file is saved anyway). Invisible characters (zero-width spaces, bidi controls) and Cyrillic / Greek
 letters inside Latin words are boxed (`"editor.unicodeHighlight.enabled"`), which exposes
@@ -2258,6 +2312,26 @@ Without a running server the marks and commands come from reading the file: `fn 
 tests the Testing view finds. Documentation tests can be run but not debugged. On Windows the command goes to cmd or PowerShell: a name with spaces
 is double-quoted, and one with characters the two read differently (`"`, `%`, `&`, `$`…) is not run from the gutter. A
 debugged test runs in its package's folder, as `cargo test` runs it.
+
+**Run under Miri.** Tests and programs (not benchmarks or documentation tests) also have a *Run … under Miri* row, and *Rust:
+Run with Miri at Cursor* offers only those. Miri interprets the code and reports undefined behaviour; the report is a compiler-style
+error, so its place lands in Problems. It runs `cargo +nightly miri test …` or `cargo +nightly miri run …` (plain `cargo miri …`
+when the folder's `rust-toolchain.toml` already pins a nightly) in the task terminal, with `rust.target` kept (Miri then
+interprets the code for that target). It is slow, cannot call foreign code, and its first run builds its own copy of the standard
+library. Like Debug it asks for trust in the folder first. Miri needs rustup and a nightly toolchain with the `miri` component; when
+`cargo miri` is not there Codeyard shows `rustup +nightly component add miri` and does not run it, since the toolchain, the
+component and the standard library sources all download. Over SSH it runs on the remote machine.
+
+**Profile a test or program.** Tests and programs (not benchmarks or documentation tests) also have a *Profile …* row, and *Rust:
+Profile Runnable at Cursor* offers only those. Codeyard builds the runnable in release mode with debug information, records it
+with samply (`samply record --save-only`, which needs no administrator rights on macOS) and opens the result with `samply load`,
+which serves it on 127.0.0.1 and opens the Firefox Profiler in your browser. The profiler page itself loads from
+profiler.firefox.com, so it needs the network; the profile does not leave your machine. Everything shows in a *Profile* terminal,
+and closing it stops the run and the viewer. Profiles are saved in `target/codeyard-profile/`. Like Debug it asks for trust in the
+folder first. Over SSH the program is recorded on the remote machine, then the profile and its symbols are copied to a temporary
+folder here and opened by the samply on this computer. When samply is not installed Codeyard shows `cargo install --locked samply`
+and does not run it. On Linux, recording can be refused until `perf_event_paranoid` is lowered, and on Windows samply needs an
+elevated terminal; Codeyard shows the tool's own message in the terminal.
 
 **Is rust-analyzer well?** The status bar shows the server's own opinion: a check mark when it is ready, a spinner while it
 loads the workspace or runs `cargo check` / Clippy (the target being compiled is in the tooltip), a warning or an error
@@ -2537,6 +2611,9 @@ because every line costs memory and slows scrolling and search). A program that 
 the old frames into the history, and it cannot erase the history with `CSI 3 J` unless `terminal.allowClearHistory` is on.
 *Terminal: Clear* empties the history on purpose. The first terminal of a window opens maximized
 (`workbench.panel.firstTerminalMaximized`); the panel's size button restores it.
+
+**Font.** The terminal uses the editor's font (`editor.fontFamily`) unless `terminal.fontFamily` names another one, for
+example a patched font such as `MesloLGS NF` that draws the icons of a shell prompt. The change applies to open terminals at once.
 
 **Images over SSH.** Copy an image and press Ctrl+V in a remote terminal (⌘V on macOS). Codeyard saves it as a
 private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
