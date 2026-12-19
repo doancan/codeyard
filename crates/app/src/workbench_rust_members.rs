@@ -25,6 +25,10 @@ const MANIFEST_SETTLE: std::time::Duration = std::time::Duration::from_millis(50
 /// all (open files, expanded folders, git, settings, extensions): manifests are a small share of it.
 pub(in super::super) const MEMBER_BUDGET: usize = 512;
 
+/// The folders whose packages were read, one entry per read, for the test that checks a burst of changes is read once.
+#[cfg(test)]
+pub(super) static READ_ROOTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// The workspace's packages, or `None` when Cargo failed or did not answer in time (the server then keeps its own features).
 fn read_members(host: Arc<dyn Host>, root: &str) -> Option<Members> {
     let root = root.to_string();
@@ -89,6 +93,8 @@ impl Workbench {
 
     /// Read the packages of `root` again (in the background) and remember them.
     fn refresh_rust_members(&mut self, root: String, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        READ_ROOTS.lock().unwrap().push(root.clone());
         let host = self.remote.host.clone();
         let asked = root.clone();
         let read = cx.background_executor().spawn(async move { read_members(host, &asked) });

@@ -210,3 +210,27 @@ fn a_budget_is_shared_between_the_lists_in_turn() {
     assert!(super::members::share_budget(&lists, 0).is_empty());
     assert_eq!(super::members::share_budget(&lists, 5000).len(), 1010);
 }
+
+/// A burst of manifest changes restarts the settle timer: the workspace is not read while changes keep coming, and once after
+/// they stop. Time is driven by the test, and no Cargo is needed.
+#[gpui::test]
+fn a_burst_of_manifest_changes_is_read_once_after_it_settles(cx: &mut TestAppContext) {
+    let Some(mut f) = fixture(cx, "members-settle", json!({}), json!({})) else { return };
+    let root = crate::ui::local_path(&f.root);
+    let manifest = crate::ui::local_path(&f.root.join("Cargo.toml"));
+    let none: std::sync::Arc<[crate::cargo_project::PackageFeatures]> = std::sync::Arc::new([]);
+    f.wb.update(f.cx, |wb, cx| wb.rust_members_read(&root, none.clone(), cx));
+    let reads = || super::members::READ_ROOTS.lock().unwrap().iter().filter(|read| **read == root).count();
+    let change = |f: &mut Fixture<'_>| f.wb.update(f.cx, |wb, cx| wb.on_fs_changes(vec![(manifest.clone(), proto::ChangeKind::Modified)], cx));
+    let pass = |f: &mut Fixture<'_>, millis| {
+        f.cx.executor().advance_clock(std::time::Duration::from_millis(millis));
+        f.cx.run_until_parked();
+    };
+    change(&mut f);
+    pass(&mut f, 400);
+    change(&mut f);
+    pass(&mut f, 400);
+    assert_eq!(reads(), 0, "the second change restarted the timer");
+    pass(&mut f, 200);
+    assert_eq!(reads(), 1, "the burst is read once, after it settled");
+}
