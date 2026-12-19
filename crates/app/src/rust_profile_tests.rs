@@ -64,7 +64,7 @@ fn record_and_load_command_lines_quote_what_a_shell_reads() {
     );
     let spaced = record_command("/work/my app/sp", &[], "target/codeyard-profile/a b.json.gz", false).unwrap();
     assert!(spaced.contains("-o 'target/codeyard-profile/a b.json.gz' -- '/work/my app/sp'"), "{spaced}");
-    assert_eq!(load_command("target/codeyard-profile/a.json.gz", false).as_deref(), Some("samply load target/codeyard-profile/a.json.gz"));
+    assert_eq!(load_command("target/codeyard-profile/a.json.gz", false).as_deref(), Some("samply load --address 127.0.0.1 target/codeyard-profile/a.json.gz"));
     // Windows: double quotes, and a word cmd and PowerShell read differently is refused.
     let win = record_command(r"C:\work\my app\sp.exe", &[], r"target\codeyard-profile\a.json.gz", true).unwrap();
     assert!(win.contains(r#"-- "C:\work\my app\sp.exe""#), "{win}");
@@ -75,4 +75,28 @@ fn record_and_load_command_lines_quote_what_a_shell_reads() {
 fn the_symbols_sidecar_sits_beside_the_profile() {
     assert_eq!(symbols_file("target/codeyard-profile/a.json.gz"), "target/codeyard-profile/a.json.syms.json");
     assert_eq!(symbols_file("a.json"), "a.json.syms.json");
+}
+
+#[test]
+fn the_build_command_is_cargo_with_its_words_quoted() {
+    let args = words(&["test", "--release", "--config", "profile.release.debug=true", "--message-format=json"]);
+    assert_eq!(build_command(&args, false).as_deref(), Some("cargo test --release --config profile.release.debug=true --message-format=json"));
+    assert_eq!(
+        build_command(&words(&["build", "--manifest-path", "/work/my app/Cargo.toml"]), false).as_deref(),
+        Some("cargo build --manifest-path '/work/my app/Cargo.toml'")
+    );
+    assert_eq!(build_command(&words(&["build", "50%"]), true), None);
+}
+
+#[test]
+fn the_build_output_keeps_cargos_json_lines_apart_from_the_lines_people_read() {
+    let mut output = BuildOutput::default();
+    let mut shown = Vec::new();
+    // Chunks end anywhere: a line is told apart only when it is whole.
+    for chunk in ["   Compil", "ing t v0.1.0\n{\"reason\":\"compiler-art", "ifact\"}\nwarning: x\n{\"reason\":\"build-fin", "ished\"}"] {
+        shown.extend(output.push(chunk.as_bytes()));
+    }
+    shown.extend(output.finish());
+    assert_eq!(String::from_utf8(shown).unwrap(), "   Compiling t v0.1.0\nwarning: x\n");
+    assert_eq!(output.json(), "{\"reason\":\"compiler-artifact\"}\n{\"reason\":\"build-finished\"}\n");
 }

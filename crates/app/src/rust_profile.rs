@@ -47,9 +47,63 @@ pub fn record_command(program: &str, args: &[String], out: &str, windows: bool) 
     Some(words.join(" "))
 }
 
+/// The address samply's viewer serves a profile on: this machine only, whatever samply would pick by default.
+const VIEWER_ADDRESS: &str = "127.0.0.1";
+
 /// `samply load` for a saved profile: it serves the profile on 127.0.0.1 and opens the profiler in the browser.
 pub fn load_command(file: &str, windows: bool) -> Option<String> {
-    Some(format!("samply load {}", super::runnables::word_for(file, windows)?))
+    Some(format!("samply load --address {VIEWER_ADDRESS} {}", super::runnables::word_for(file, windows)?))
+}
+
+/// `cargo` with `args` as one command line for the shell. `None` when a word cannot be written for it.
+pub fn build_command(args: &[String], windows: bool) -> Option<String> {
+    let words: Option<Vec<String>> = args.iter().map(|arg| super::runnables::word_for(arg, windows)).collect();
+    Some(format!("cargo {}", words?.join(" ")))
+}
+
+/// What a build prints, told apart line by line: cargo's JSON messages (kept, for the program it built and its compiler errors)
+/// and everything else (what people read while it runs).
+#[derive(Default)]
+pub struct BuildOutput {
+    partial: Vec<u8>,
+    json: String,
+}
+
+impl BuildOutput {
+    /// Takes the next chunk of output; the whole lines of it that are for people, ready to show.
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+        self.partial.extend_from_slice(chunk);
+        let mut shown = Vec::new();
+        while let Some(end) = self.partial.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = self.partial.drain(..=end).collect();
+            self.sort(line, &mut shown);
+        }
+        shown
+    }
+
+    /// The last line, when the output ended without a newline.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let mut shown = Vec::new();
+        let line = std::mem::take(&mut self.partial);
+        if !line.is_empty() {
+            self.sort(line, &mut shown);
+        }
+        shown
+    }
+
+    /// Cargo's JSON messages, one per line.
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+
+    fn sort(&mut self, line: Vec<u8>, shown: &mut Vec<u8>) {
+        if line.starts_with(b"{") {
+            self.json.push_str(String::from_utf8_lossy(&line).trim_end());
+            self.json.push('\n');
+        } else {
+            shown.extend(line);
+        }
+    }
 }
 
 /// The file beside a profile that holds its symbols (`--unstable-presymbolicate`).

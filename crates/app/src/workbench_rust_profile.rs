@@ -4,7 +4,7 @@
 //! (the page itself comes from profiler.firefox.com; the profile stays on this machine). Over SSH the profile and its symbols are
 //! copied to a temporary folder here first, and the viewer runs here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, Window};
 
@@ -133,6 +133,8 @@ fn say(out: &Entity<TerminalView>, cx: &mut gpui::AsyncApp, line: &str) {
 }
 
 /// Runs `command` on `host` in `cwd` with its output in `out`; its exit code (`None` when it did not start or was cut off).
+/// With `build`, cargo's JSON lines go there instead of into `out`. The process is the one the profile waits on, so Stop (or
+/// closing the terminal) kills it.
 async fn run_shown(
     this: &gpui::WeakEntity<Workbench>,
     cx: &mut gpui::AsyncApp,
@@ -140,6 +142,7 @@ async fn run_shown(
     host: &Arc<dyn Host>,
     command: String,
     cwd: String,
+    mut build: Option<&mut profile::BuildOutput>,
 ) -> Result<Option<i32>, Stopped> {
     say(out, cx, &format!("\x1b[1m$ {command}\x1b[0m"));
     let (h, line) = (host.clone(), command);
@@ -167,7 +170,8 @@ async fn run_shown(
     while let Some(event) = futures::StreamExt::next(&mut events).await {
         match event {
             host::ProcEvent::Output(data) => {
-                out.update(cx, |t, cx| t.append(&data, cx)).ok();
+                let shown = build.as_deref_mut().map_or(data.clone(), |build| build.push(&data));
+                out.update(cx, |t, cx| t.append(&shown, cx)).ok();
             }
             host::ProcEvent::Exit(code) => {
                 exit = code;
@@ -175,15 +179,39 @@ async fn run_shown(
             }
         }
     }
+    if let Some(build) = build {
+        let rest = build.finish();
+        out.update(cx, |t, cx| t.append(&rest, cx)).ok();
+    }
     this.update(cx, |this, _| this.lsp.rust.profile.running = None).ok();
     Ok(exit)
 }
 
+/// How long a copy of a profile stays in the temporary folder: the viewer has read it long before.
+const COPY_KEEP: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Removes the copies of earlier runs (folders named after the process that made them) that were last written more than
+/// `keep` ago, and returns how many went. The folders of this process are left alone. A copy that cannot be removed stays for
+/// the next run: this is housekeeping, and the profile being opened does not depend on it.
+fn remove_old_copies(copies: &Path, keep: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(copies) else { return 0 };
+    let own = format!("{}-", std::process::id());
+    let now = std::time::SystemTime::now();
+    entries
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with(&own))
+        .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|written| now.duration_since(written).is_ok_and(|age| age > keep)))
+        .filter(|entry| std::fs::remove_dir_all(entry.path()).is_ok())
+        .count()
+}
+
 /// Where the profile of the viewer is: the file itself when the project is on this machine, otherwise a copy (with its symbols)
-/// in a folder of its own under the temporary folder.
+/// in a folder of its own under the temporary folder. Copies of earlier runs are cleared out first.
 fn local_copy(host: &dyn Host, remote_file: &str) -> Result<PathBuf, String> {
     let name = remote_file.rsplit('/').next().unwrap_or("profile.json.gz");
-    let dir = std::env::temp_dir().join("codeyard-profile").join(format!("{}-{}", std::process::id(), name.trim_end_matches(".json.gz")));
+    let copies = std::env::temp_dir().join("codeyard-profile");
+    remove_old_copies(&copies, COPY_KEEP);
+    let dir = copies.join(format!("{}-{}", std::process::id(), name.trim_end_matches(".json.gz")));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let local = dir.join(name);
     for (from, to) in [(remote_file.to_string(), local.clone()), (profile::symbols_file(remote_file), dir.join(profile::symbols_file(name)))] {
@@ -211,34 +239,27 @@ async fn profile_pipeline(
     // 1. The release build with debug information, and the program cargo reports.
     let mut args = profile::release_args(&plan.build_args);
     args.push("--message-format=json".into());
-    say(out, cx, &format!("\x1b[1m$ cargo {}\x1b[0m", args.join(" ")));
+    let command = profile::build_command(&args, windows)
+        .ok_or_else(|| Stopped::Failed(t("A name in the command cannot be written for this machine's shell, so it was not profiled.").to_string()))?;
     this.update(cx, |this, cx| {
         this.notify(NoticeSource::Language, Notice::Info(t("Building for profiling…").into()));
         cx.notify();
     })
     .map_err(|_| Stopped::Gone)?;
-    let (h, r, test) = (host.clone(), root.to_string(), plan.test);
-    let built = cx
-        .background_executor()
-        .spawn(async move {
-            let output = h
-                .exec("cargo", &args.iter().map(String::as_str).collect::<Vec<_>>(), Some(&r), None)
-                .map_err(|e| crate::cargo_project::explain_failure(&e.to_string()))?;
-            let text = format!("{}\n{}", output.stdout_str(), output.stderr_str());
-            if output.code != Some(0) || !crate::cargo_project::build_finished(&text) {
-                return Err(crate::cargo_project::diagnostics(&text));
-            }
-            Ok(run::built_executables(&text, test))
-        })
-        .await;
+    // A process of its own, not one command call: a first release build can take longer than any call may wait, and Stop kills it.
+    let mut build = profile::BuildOutput::default();
+    let exit = run_shown(this, cx, out, &host, command, root.to_string(), Some(&mut build)).await;
     this.update(cx, |this, _| this.dismiss_notice()).ok();
-    let program = match built {
-        Ok(list) => list.into_iter().next().ok_or_else(|| Stopped::Failed(t("Cargo did not report a program to profile").to_string()))?,
-        Err(output) => {
-            say(out, cx, &output);
-            return Err(Stopped::Failed(t("The build failed. See the Profile terminal for the compiler errors.").to_string()));
-        }
-    };
+    let exit = exit?;
+    let text = build.json();
+    if exit != Some(0) || !crate::cargo_project::build_finished(text) {
+        say(out, cx, &crate::cargo_project::diagnostics(text));
+        return Err(Stopped::Failed(t("The build failed. See the Profile terminal for the compiler errors.").to_string()));
+    }
+    let program = run::built_executables(text, plan.test)
+        .into_iter()
+        .next()
+        .ok_or_else(|| Stopped::Failed(t("Cargo did not report a program to profile").to_string()))?;
     // 2. Record it. samply writes nothing into a folder that is not there, and says so only after the program has run.
     let file = format!("{}/{}.json.gz", ui::join(root, profile::DIR), profile::file_stem(label));
     let (h, dir, target) = (host.clone(), ui::join(root, profile::DIR), ui::join(root, "target"));
@@ -255,7 +276,7 @@ async fn profile_pipeline(
     let cwd = plan.cwd.as_deref().map(|c| if ui::is_absolute_path(c) { c.to_string() } else { ui::join(root, c) });
     let record = profile::record_command(&program.path, &plan.program_args, &file, windows)
         .ok_or_else(|| Stopped::Failed(t("A name in the command cannot be written for this machine's shell, so it was not profiled.").to_string()))?;
-    let exit = run_shown(this, cx, out, &host, record, cwd.unwrap_or_else(|| root.to_string())).await?;
+    let exit = run_shown(this, cx, out, &host, record, cwd.unwrap_or_else(|| root.to_string()), None).await?;
     if exit != Some(0) {
         return Err(Stopped::Failed(t("The program did not finish, so there is no profile. See the Profile terminal.").to_string()));
     }
@@ -277,7 +298,7 @@ async fn profile_pipeline(
     })
     .map_err(|_| Stopped::Gone)?;
     let folder = if remote { std::env::temp_dir().to_string_lossy().into_owned() } else { root.to_string() };
-    let exit = run_shown(this, cx, out, &local, load, folder).await?;
+    let exit = run_shown(this, cx, out, &local, load, folder, None).await?;
     match exit {
         Some(0) | None => Ok(()),
         Some(_) => Err(Stopped::Failed(tf("samply could not open the profile. Install it here with `{}` if it is not installed.", &[&Tool::Samply.install()]))),
