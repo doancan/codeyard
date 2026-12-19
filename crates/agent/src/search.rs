@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use proto::{Error, FileMatches, LineMatch, SearchQuery};
 use regex::bytes::{Regex, RegexBuilder};
@@ -63,7 +64,7 @@ pub fn run(q: &SearchQuery, root: &Path, cancel: &AtomicBool, mut emit: impl FnM
     // Single file (find in the big-file view): no size limit, read line by line; a 500 MB
     // log is not loaded into memory (memory is bounded by the longest line).
     if root.is_file() {
-        return search_one_file(&re, root, q.max_results, cancel, emit);
+        return search_one_file(&re, root, q.max_results, cancel, FLUSH_INTERVAL, Instant::now, emit);
     }
     let mut overrides = ignore::overrides::OverrideBuilder::new(root);
     for g in q.include.iter().filter(|g| !g.trim().is_empty()) {
@@ -150,7 +151,20 @@ pub fn run(q: &SearchQuery, root: &Path, cancel: &AtomicBool, mut emit: impl FnM
     Ok(Summary { files: files.load(Ordering::Relaxed), matches, truncated: matches >= max, cancelled: cancel.load(Ordering::Relaxed) })
 }
 
-fn search_one_file(re: &Regex, path: &Path, max: u32, cancel: &AtomicBool, mut emit: impl FnMut(FileMatches)) -> Result<Summary, Error> {
+/// A pending batch is sent once this long has passed since the previous one, so a big file with few matches shows them early.
+const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
+/// The clock is read once per this many lines, not per line.
+const LINES_PER_CLOCK_READ: u32 = 1024;
+
+fn search_one_file(
+    re: &Regex,
+    path: &Path,
+    max: u32,
+    cancel: &AtomicBool,
+    flush_interval: Duration,
+    mut now: impl FnMut() -> Instant,
+    mut emit: impl FnMut(FileMatches),
+) -> Result<Summary, Error> {
     let file = std::fs::File::open(path).map_err(|e| Error::NotFound(format!("{}: {e}", path.display())))?;
     let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
     let mut line = Vec::new();
@@ -162,9 +176,17 @@ fn search_one_file(re: &Regex, path: &Path, max: u32, cancel: &AtomicBool, mut e
             emit(FileMatches { path: name.clone(), matches: std::mem::take(matches) });
         }
     };
+    let mut last_flush = now();
     loop {
         if count >= max || cancel.load(Ordering::Relaxed) {
             break;
+        }
+        if line_no % LINES_PER_CLOCK_READ == 0 && !matches.is_empty() {
+            let at = now();
+            if at.duration_since(last_flush) >= flush_interval {
+                flush(&mut matches);
+                last_flush = at;
+            }
         }
         line.clear();
         if read_line_capped(&mut reader, &mut line, MAX_LINE_BYTES, cancel).map_err(|e| Error::Other(e.to_string()))? == 0 {
@@ -185,6 +207,7 @@ fn search_one_file(re: &Regex, path: &Path, max: u32, cancel: &AtomicBool, mut e
         matches.push(preview(line_no, text, &ranges));
         if matches.len() >= 500 {
             flush(&mut matches);
+            last_flush = now();
         }
     }
     flush(&mut matches);
@@ -337,6 +360,38 @@ mod tests {
         // Folder search still skips the same file (size limit).
         let sum = run(&q("error"), &dir, &AtomicBool::new(false), |_| {}).unwrap();
         assert_eq!(sum.matches, 0);
+    }
+
+    #[test]
+    fn a_pending_batch_is_sent_when_the_flush_interval_has_passed() {
+        let dir = std::env::temp_dir().join(format!("codeyard-agent-timeflush-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("big.log");
+        let mut text = "filler\n".repeat(9);
+        text.push_str("needle one\n");
+        text.push_str(&"filler\n".repeat(2000));
+        text.push_str("needle two\n");
+        text.push_str(&"filler\n".repeat(3000));
+        std::fs::write(&f, &text).unwrap();
+        let re = compile(&q("needle")).unwrap();
+        // Every clock read is a full interval later than the one before.
+        let start = Instant::now();
+        let mut reads = 0u32;
+        let clock = || {
+            reads += 1;
+            start + FLUSH_INTERVAL * reads
+        };
+        let mut chunks = Vec::new();
+        let sum = search_one_file(&re, &f, 1000, &AtomicBool::new(false), FLUSH_INTERVAL, clock, |fm| {
+            chunks.push(fm.matches.iter().map(|m| m.line).collect::<Vec<_>>())
+        })
+        .unwrap();
+        assert_eq!(sum.matches, 2);
+        assert_eq!(chunks, [vec![10], vec![2011]], "each match goes out at the first clock check after it");
+        // A clock that never advances keeps the single send at the end of the file.
+        let mut chunks = Vec::new();
+        search_one_file(&re, &f, 1000, &AtomicBool::new(false), FLUSH_INTERVAL, || start, |fm| chunks.push(fm.matches.len())).unwrap();
+        assert_eq!(chunks, [2]);
     }
 
     fn ranges_in(got: &[FileMatches]) -> usize {

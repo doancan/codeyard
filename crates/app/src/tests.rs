@@ -3854,7 +3854,7 @@ fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.loaded_line(499_999)).unwrap().contains("istek 0499999"));
     assert!(view.read_with(cx, |v, _| v.chunk_count()) <= 64, "bounded chunk in memory");
 
-    // ⌘F: search runs on the agent (it sends results at the end of the file, so this is the one full scan the test pays for).
+    // ⌘F: search runs on the agent (it sends results every 500 matches or 100 ms, whichever comes first, and at the end of the file).
     // Ten matches deep in the file: ↵ next, ⇧↵ previous, wraps from start to end.
     cx.simulate_keystrokes("cmd-f");
     cx.simulate_input("istek 055123");
