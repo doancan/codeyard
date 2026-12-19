@@ -83,8 +83,8 @@ pub(super) struct LspState {
     /// Pending `workspace/symbol` search (dropped, i.e. cancelled, when a newer one arrives).
     pub(super) symbol_task: Option<gpui::Task<()>>,
     /// Position supplied by the language server: (path, line, UTF-16 column), 0-based.
-    /// A location to show once its file is in front, and whether to ask for the fixes there then (Problems' Quick Fix…).
-    pub(super) pending_reveal: Option<(String, u32, u32, bool)>,
+    /// A location to show once its file is in front, and what to do there then.
+    pub(super) pending_reveal: Option<(String, u32, u32, AfterReveal)>,
     /// JSON/YAML schema service (set up on first use) and the pending check per file.
     pub(super) schema: Option<Arc<schema::ide::Service>>,
     pub(super) schema_tasks: std::collections::HashMap<String, gpui::Task<()>>,
@@ -491,4 +491,15 @@ impl ScreencastState {
     pub(super) fn is_on(&self) -> bool {
         self.listener.is_some()
     }
+}
+
+/// What follows when a location the language server named is shown in its editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterReveal {
+    /// Only the caret moves there.
+    Nothing,
+    /// Its fixes are asked for (Problems' Quick Fix…).
+    QuickFix,
+    /// The problem there is described in a hover (Go to Next Problem in Files).
+    Describe,
 }

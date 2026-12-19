@@ -259,6 +259,7 @@ mod screencast_glue;
 pub use screencast_glue::ToggleKeystrokeDisplay;
 #[path = "workbench_state.rs"]
 mod state_glue;
+use state_glue::AfterReveal;
 #[path = "workbench_structural.rs"]
 mod structural_glue;
 #[path = "workbench_sync.rs"]
@@ -2160,12 +2161,12 @@ impl Workbench {
         if cx.global::<Settings>().auto_reveal {
             self.reveal_in_trees(&path, cx);
         }
-        if let Some((p, line, col, fix)) = self.lsp.pending_reveal.take()
+        if let Some((p, line, col, after)) = self.lsp.pending_reveal.take()
             && p == path
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            self.reveal_location(ed.clone(), (line, col), fix, window, cx);
+            self.reveal_location(ed.clone(), (line, col), after, window, cx);
             self.select_for_extension(&ed, cx);
             self.persist_session(cx);
             cx.notify();

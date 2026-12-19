@@ -194,3 +194,54 @@ fn problem_rows_keep_their_columns_and_the_copy_button_covers_only_the_position(
     let (copy, source) = (cell(cx, "copy", warning), cell(cx, "source", warning));
     assert!(copy.left() >= source.right(), "the copy button {copy:?} leaves the source {source:?} readable");
 }
+
+/// The front editor's file name and caret (line, column).
+fn caret(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<(String, (u32, u32))> {
+    wb.read_with(cx, |wb, cx| wb.active_editor_entity().map(|e| (ui::file_name(&e.read(cx).path).to_string(), e.read(cx).cursor_lsp_position())))
+}
+
+#[gpui::test]
+fn next_and_previous_problem_in_files_walk_every_file_and_wrap(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = crate::qa_workbench_tests::project("problems-in-files");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    let lib = ui::local_path(&dir.join("src/lib.rs"));
+    let readme = ui::local_path(&dir.join("README.md"));
+    wb.update(cx, |wb, _| {
+        wb.lsp.diagnostics.insert(lib.clone(), vec![diag(2, 6, "unused import"), diag(1, 2, "cannot find value")]);
+        wb.lsp.diagnostics.insert(readme.clone(), vec![diag(2, 0, "unused heading")]);
+    });
+    crate::qa_workbench_tests::open_in(&wb, std::path::Path::new(&lib), cx);
+    let next = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |wb, window, cx| wb.next_problem_in_files(&NextProblemInFiles, window, cx));
+        cx.run_until_parked();
+    };
+    next(&wb, cx);
+    assert_eq!(caret(&wb, cx), Some(("lib.rs".into(), (2, 4))), "the first problem after the caret in the same file");
+    next(&wb, cx);
+    assert_eq!(caret(&wb, cx), Some(("lib.rs".into(), (6, 4))));
+    next(&wb, cx);
+    assert_eq!(caret(&wb, cx), Some(("README.md".into(), (0, 4))), "past the last one the walk wraps to the first file");
+    wb.update_in(cx, |wb, window, cx| wb.previous_problem_in_files(&PreviousProblemInFiles, window, cx));
+    cx.run_until_parked();
+    assert_eq!(caret(&wb, cx), Some(("lib.rs".into(), (6, 4))), "back across the end");
+    // Problems the panel's filter hides are still visited: the filter is about what the panel draws.
+    wb.update(cx, |wb, cx| wb.change_problems_filter(|f| f.errors = false, cx));
+    next(&wb, cx);
+    next(&wb, cx);
+    assert_eq!(caret(&wb, cx), Some(("lib.rs".into(), (2, 4))), "the hidden error is visited");
+}
+
+#[gpui::test]
+fn without_problems_the_walk_says_so_and_stays(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = crate::qa_workbench_tests::project("problems-in-files-none");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    crate::qa_workbench_tests::open(&wb, &dir, cx);
+    crate::qa_workbench_tests::open_in(&wb, &dir.join("src/lib.rs"), cx);
+    wb.update_in(cx, |wb, window, cx| wb.previous_problem_in_files(&PreviousProblemInFiles, window, cx));
+    cx.run_until_parked();
+    assert_eq!(caret(&wb, cx), Some(("lib.rs".into(), (0, 0))));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.notice_for_test()), Some((false, "No problems.".into())));
+}

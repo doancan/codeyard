@@ -8,7 +8,7 @@ use super::*;
 use crate::a11y_controls::{Control, press_on};
 use crate::input::{FieldEvent, TextField};
 
-gpui::actions!(problems, [CopyAllProblems, ToggleProblemsActiveFile]);
+gpui::actions!(problems, [CopyAllProblems, NextProblemInFiles, PreviousProblemInFiles, ToggleProblemsActiveFile]);
 
 /// The panel's filter and its text field (created when a folder opens or the panel is shown).
 #[derive(Default)]
@@ -193,9 +193,36 @@ impl Workbench {
         self.open_location(path.clone(), line, col, window, cx);
         match &mut self.lsp.pending_reveal {
             // Still opening: the fixes are asked for when it is in front.
-            Some((p, _, _, fix)) if *p == path => *fix = true,
+            Some((p, _, _, after)) if *p == path => *after = AfterReveal::QuickFix,
             _ => self.code_actions(&CodeActions, window, cx),
         }
+    }
+
+    /// *Go to Next Problem in Files*: the next problem after the caret, in this file or in the files after it.
+    pub(in crate::workbench) fn next_problem_in_files(&mut self, _: &NextProblemInFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_problem_in_files(true, window, cx);
+    }
+
+    /// *Go to Previous Problem in Files*.
+    pub(in crate::workbench) fn previous_problem_in_files(&mut self, _: &PreviousProblemInFiles, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_problem_in_files(false, window, cx);
+    }
+
+    /// Every problem the Problems panel holds (its filter aside), by path and then position, wrapping at the ends; the
+    /// one found opens with its description, as F8 does in one file.
+    fn go_to_problem_in_files(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.active_editor().map(|e| {
+            let e = e.read(cx);
+            (e.path.clone(), e.cursor_lsp_position())
+        });
+        let problems = self.problems_shown();
+        let target = super::nav::step(&problems, from.as_ref().map(|(path, at)| (path.as_str(), *at)), forward).map(|(path, at)| (path.to_string(), at));
+        drop(problems);
+        let Some((path, at)) = target else {
+            self.notify(NoticeSource::Language, Notice::Info(crate::i18n::t("No problems.").into()));
+            return cx.notify();
+        };
+        self.open_location_then(path, at, AfterReveal::Describe, window, cx);
     }
 
     /// "Copy Problem" on row `i`.

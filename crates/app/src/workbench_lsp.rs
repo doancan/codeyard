@@ -9,7 +9,8 @@ use gpui::{AppContext as _, Context, Entity, SharedString, WeakEntity, Window};
 use super::notifications_glue::model::{Action, Notification, Severity};
 use super::refactor_glue::{Done, EditSource};
 use super::{
-    CodeActions, FindReferences, FormatDocument, FormatSelection, GoToSymbol, InputPurpose, Notice, NoticeSource, OverlayKind, RenameSymbol, SaveAll, Workbench,
+    AfterReveal, CodeActions, FindReferences, FormatDocument, FormatSelection, GoToSymbol, InputPurpose, Notice, NoticeSource, OverlayKind, RenameSymbol,
+    SaveAll, Workbench,
 };
 use crate::editor::EditorView;
 use crate::i18n::{t, tf, tn};
@@ -498,9 +499,14 @@ impl Workbench {
 
     /// Go to a location: open the file, show the (line, UTF-16 column) position.
     pub(super) fn open_location(&mut self, path: String, line: u32, col: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_location_then(path, (line, col), AfterReveal::Nothing, window, cx);
+    }
+
+    /// `open_location`, then `after` once the location is in front.
+    pub(super) fn open_location_then(&mut self, path: String, (line, col): (u32, u32), after: AfterReveal, window: &mut Window, cx: &mut Context<Self>) {
         let path = if self.remote.host.is_remote() { path } else { ui::local_path(std::path::Path::new(&path)) };
         self.record_nav(cx);
-        self.lsp.pending_reveal = Some((path.clone(), line, col, false));
+        self.lsp.pending_reveal = Some((path.clone(), line, col, after));
         // Opens in the focused group (if the same document is open in another group, it shows here too).
         if let Some(ix) = self.tabs.editors.iter().position(|e| e.read(cx).path == path) {
             self.activate(ix, window, cx);

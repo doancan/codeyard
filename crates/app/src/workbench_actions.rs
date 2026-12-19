@@ -307,6 +307,8 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ShowKeyboardShortcuts, window, cx| this.show_shortcuts_page(&ShowShortcutsPage, window, cx)))
             .on_action(cx.listener(|this, _: &CopyFullDiagnostic, _, cx| this.copy_full_diagnostic(cx)))
             .on_action(cx.listener(Self::copy_all_problems))
+            .on_action(cx.listener(Self::next_problem_in_files))
+            .on_action(cx.listener(Self::previous_problem_in_files))
             .on_action(cx.listener(Self::show_notifications))
             .on_action(cx.listener(Self::clear_notifications))
             .on_action(cx.listener(Self::toggle_do_not_disturb))

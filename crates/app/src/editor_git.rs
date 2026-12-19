@@ -468,7 +468,11 @@ impl EditorView {
         };
         self.buffer.set_cursor(target, false);
         self.after_move(cx);
-        // Open the description once the line is painted.
+        self.describe_problem_soon(window, cx);
+    }
+
+    /// The description of the problem at the caret, in a hover once the line is painted.
+    pub fn describe_problem_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_next_frame(window, |this, window, cx| this.show_hover(&ShowHover, window, cx));
     }
 
