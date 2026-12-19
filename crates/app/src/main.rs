@@ -383,6 +383,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-alt-shift-f", search::StructuralSearch, None),
         KeyBinding::new("up", search::HistoryPrev, Some("SearchPanel")),
         KeyBinding::new("down", search::HistoryNext, Some("SearchPanel")),
+        KeyBinding::new("up", scm::CommitMessageOlder, Some("ScmCommitMessage")),
+        KeyBinding::new("down", scm::CommitMessageNewer, Some("ScmCommitMessage")),
         KeyBinding::new("f4", search::NextResult, None),
         KeyBinding::new("shift-f4", search::PrevResult, None),
         KeyBinding::new("down", search_editor::SelectNextRow, Some("SearchEditorList")),

@@ -1421,6 +1421,10 @@ menu on a changed line) do the same from the text: with a selection, only the se
 the line below it, where the gutter marks it, or to the last line of its change); with no selection, the whole change
 under the cursor. Revert puts the lines back as they are in `HEAD`, and undo brings them back.
 
+In the message box, ↑ brings back the messages committed earlier in this session in that repository, newest first, and
+↓ goes forward again; past the newest, the text you were typing comes back. A commit that fails (a hook refuses it) is not
+remembered.
+
 The change list also works from the keyboard: Tab moves to it from the message box, ↑/↓/Home/End
 move its cursor, ↵ opens the file's diff (or folds the group), Space stages or unstages the file,
 ← goes to the file's group (and folds it), → unfolds it and goes in, Delete (⌘⌫ on macOS)

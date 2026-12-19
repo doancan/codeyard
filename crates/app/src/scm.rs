@@ -153,6 +153,8 @@ pub struct ScmPanel {
     busy: HashSet<String>,
     /// The repositories of the workspace (from the workbench's inventory).
     repos: Arc<Vec<Repo>>,
+    /// Messages committed from the box in this session (↑ / ↓ bring them back).
+    message_history: message_history::MessageHistory,
     /// Commit message drafts of the repositories that are not selected (by worktree).
     drafts: HashMap<String, String>,
     /// The repository the message box text belongs to (with several repositories).
@@ -230,11 +232,14 @@ pub(crate) use access::{AccessExt, AccessFile, AccessFrame, AccessView, DISCARD_
 mod history_access;
 pub(crate) use changes_ui::ChangeKey;
 pub(crate) use history_access::{AccessGraphRow, AccessHistory, AccessWorktree, AccessWorktrees, HISTORY_ROWS, HistoryFrame};
+pub use message_history::{CommitMessageNewer, CommitMessageOlder};
 
 #[path = "scm_changes.rs"]
 mod changes_ui;
 #[path = "scm_detail.rs"]
 mod detail_ui;
+#[path = "scm_message_history.rs"]
+mod message_history;
 #[path = "scm_operation.rs"]
 mod operation_ui;
 #[path = "scm_ops.rs"]
@@ -281,6 +286,7 @@ impl ScmPanel {
             message,
             busy: HashSet::new(),
             repos: Arc::default(),
+            message_history: Default::default(),
             drafts: HashMap::new(),
             draft_root: None,
             history: None,
@@ -888,6 +894,9 @@ impl Render for ScmPanel {
         let list_is_short = st.changes.len() <= changes_ui::MAX_FIT_LINES && self.current_lines(&st).len() <= changes_ui::MAX_FIT_LINES;
         let graph_fills = !self.multi() && list_is_short && self.sections.is_open("graph", true);
         let field_box = ui::input_box("scm-message-box", &p, p.bg, self.message.focus_handle(cx).is_focused(window))
+            .key_context("ScmCommitMessage")
+            .on_action(cx.listener(|this, _: &CommitMessageOlder, _, cx| this.step_message_history(true, cx)))
+            .on_action(cx.listener(|this, _: &CommitMessageNewer, _, cx| this.step_message_history(false, cx)))
             .relative()
             .child(self.message.clone())
             .child(crate::painted::probe(&self.a11y_frames, AccessFrame::Message));

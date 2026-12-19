@@ -302,6 +302,54 @@ fn commit_variants_add_the_trailer_skip_hooks_and_follow_smart_commit(cx: &mut T
     wait_ticking(cx, "smart commit", |_| head_subject(&f.dir) == "smart");
 }
 
+/// ↑ / ↓ in the commit message box bring back the messages committed earlier, and ↓ past the newest gives back what was
+/// being typed; a commit a hook refuses is not remembered.
+#[gpui::test]
+fn up_and_down_in_the_message_box_recall_earlier_commit_messages(cx: &mut TestAppContext) {
+    let f = Fixture::new("sync-message-history");
+    let (wb, cx) = opened(cx, &f, quiet());
+    let scm = wb.read_with(cx, |wb, _| wb.scm_panel());
+    for (file, message) in [("a.txt", "İlk değişiklik"), ("b.txt", "İkinci\n\nGövde: ğüşıöç")] {
+        std::fs::write(f.dir.join(file), "x\n").unwrap();
+        git_in(&f.dir, &["add", file]);
+        refresh(&wb, cx);
+        wait_ticking(cx, "staged", |cx| status(&wb, cx).is_some_and(|s| s.staged().count() == 1));
+        commit_with_message(&wb, cx, message, |s, cx| s.commit(cx));
+        wait_ticking(cx, "committed", |cx| scm.read_with(cx, |s, cx| s.message_text(cx).is_empty() && !s.is_busy()));
+    }
+    #[cfg(unix)]
+    {
+        let hook = f.dir.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        crate::test_files::make_executable(&hook);
+        std::fs::write(f.dir.join("c.txt"), "c\n").unwrap();
+        git_in(&f.dir, &["add", "c.txt"]);
+        refresh(&wb, cx);
+        wait_ticking(cx, "staged c", |cx| status(&wb, cx).is_some_and(|s| s.staged().count() == 1));
+        commit_with_message(&wb, cx, "refused", |s, cx| s.commit(cx));
+        wait_ticking(cx, "refused", |cx| scm.read_with(cx, |s, _| s.result_text().is_some_and(|r| !r.starts_with("Committed")) && !s.is_busy()));
+        assert_eq!(head_subject(&f.dir), "İkinci");
+    }
+    scm.update(cx, |s, cx| s.set_message("taslak", cx));
+    run(&wb, cx, "View: Source Control");
+    cx.run_until_parked();
+    cx.update(|window, cx| scm.read(cx).focus_message(window, cx));
+    let message = |cx: &mut VisualTestContext| scm.read_with(cx, |s, cx| s.message_text(cx));
+    cx.simulate_keystrokes("up");
+    assert_eq!(message(cx), "İkinci\n\nGövde: ğüşıöç", "the hook-refused message is not in the history");
+    cx.simulate_keystrokes("up");
+    assert_eq!(message(cx), "İlk değişiklik");
+    cx.simulate_keystrokes("up");
+    assert_eq!(message(cx), "İlk değişiklik", "the oldest stays");
+    cx.simulate_keystrokes("down down");
+    assert_eq!(message(cx), "taslak", "the unsent text comes back");
+    // The recalled message is edited in place: typing goes after it, not over a selection.
+    cx.simulate_keystrokes("up");
+    cx.simulate_input("!");
+    assert_eq!(message(cx), "İkinci\n\nGövde: ğüşıöç!");
+}
+
 #[gpui::test]
 fn post_commit_command_and_commit_and_push_publish_the_commit(cx: &mut TestAppContext) {
     let f = Fixture::new("sync-postcommit");
