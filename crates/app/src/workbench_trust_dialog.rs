@@ -3,7 +3,8 @@
 //! keyboard and a screen reader need.
 //!
 //! The card says what Restricted Mode switches off and what stays, and offers the choices as rows that say what each one
-//! trusts. "Don't Trust" is the button the keyboard starts on, so Return and Escape trust nothing: trusting takes a click or a Tab.
+//! trusts. "Don't Trust" is the default answer: the keyboard starts on it and it alone is drawn filled, so Return and Escape
+//! trust nothing and the button that looks like the default is the one Return presses. Trusting takes a click or a Tab.
 
 use gpui::{FocusHandle, relative};
 
@@ -20,6 +21,8 @@ const PATH_KEPT: usize = 44;
 pub(super) const DONT_TRUST: usize = 0;
 pub(super) const TRUST: usize = 1;
 pub(super) const TRUST_PARENT: usize = 2;
+/// The answer the keyboard starts on and the only one drawn as the default: the one that trusts nothing.
+pub(super) const DEFAULT_ANSWER: usize = DONT_TRUST;
 
 /// The question that is open: what it is about and what trusting it would cover.
 pub(in crate::workbench) struct TrustDialog {
@@ -178,7 +181,8 @@ impl Workbench {
             .children(restricted().map(|line| marks("circle-slash-2", p.warning, line)))
             .child(marks("circle-check", p.success, t("Editing, search, Git and themes work as usual.")));
 
-        let choice = |ix: usize, id: &'static str, glyph: &'static str, title: String, detail: String, primary: bool| {
+        // The choices that trust something are plain rows: the default look belongs to `DEFAULT_ANSWER` alone.
+        let choice = |ix: usize, id: &'static str, glyph: &'static str, title: String, detail: String| {
             let accent = p.accent;
             ui::focus_slot(ring, cx)
                 .id(id)
@@ -198,10 +202,10 @@ impl Workbench {
                         .px(px(theme::SPACE[5]))
                         .py(px(theme::SPACE[4]))
                         .rounded(px(theme::radius::MD))
-                        .bg(c(if primary { ui::mix(p.surface_raised, accent, 0.12) } else { p.surface_raised }))
+                        .bg(c(p.surface_raised))
                         .border_1()
-                        .border_color(c(if primary { ui::mix(p.border, accent, 0.6) } else { p.border }))
-                        .hover(|s| s.bg(c(ui::mix(p.surface_hover, accent, if primary { 0.2 } else { 0.06 }))))
+                        .border_color(c(p.border))
+                        .hover(|s| s.bg(c(ui::mix(p.surface_hover, accent, 0.06))))
                         .child(
                             div()
                                 .size(px(32.))
@@ -235,7 +239,6 @@ impl Workbench {
             } else {
                 t("Its tasks, language servers and settings run. Other folders keep asking.").to_string()
             },
-            true,
         );
         let with_parent = d.parent.as_deref().map(|parent| {
             let name = ui::file_name(parent).to_string();
@@ -245,10 +248,11 @@ impl Workbench {
                 "folder-tree",
                 tf("Trust Parent Folder “{}” and Subfolders", &[&name]),
                 tf("Also every folder inside “{}”, now and later.", &[&name]),
-                false,
             )
         });
 
+        // The default answer is filled with the accent, as a dialog's default button is; its label reads on every state.
+        let (default_hover, default_pressed, default_label) = ui::filled_button_states(p.accent, p.on_accent);
         let footer = div()
             .flex()
             .items_center()
@@ -267,6 +271,7 @@ impl Workbench {
                     .on_click(cx.listener(|this, _, window, cx| this.answer_trust(DONT_TRUST, window, cx)))
                     .child(
                         div()
+                            .id("trust-dont-fill")
                             .flex()
                             .items_center()
                             .justify_center()
@@ -274,8 +279,11 @@ impl Workbench {
                             .px(px(theme::SPACE[7]))
                             .rounded(px(theme::radius::SM))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .bg(c(p.surface_hover))
-                            .hover(|s| s.bg(c(p.surface_active)))
+                            .debug_selector(|| "trust-emphasized".into())
+                            .bg(c(p.accent))
+                            .text_color(c(default_label))
+                            .hover(move |s| s.bg(c(default_hover)))
+                            .active(move |s| s.bg(c(default_pressed)))
                             .child(t("Don't Trust")),
                     ),
             );
@@ -307,7 +315,7 @@ impl Workbench {
             // Return and Space press the button the keyboard is on.
             .on_action(cx.listener(|this, _: &TrustDialogConfirm, window, cx| {
                 let focused = this.cfg.trust_ask.dialog.as_ref().and_then(|d| d.focus.iter().position(|h| h.is_focused(window)));
-                this.answer_trust(focused.unwrap_or(DONT_TRUST), window, cx);
+                this.answer_trust(focused.unwrap_or(DEFAULT_ANSWER), window, cx);
             }))
             .child(header)
             .child(chip)
