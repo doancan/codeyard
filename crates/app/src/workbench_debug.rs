@@ -1132,7 +1132,7 @@ impl Workbench {
             let found = task.await;
             this.update(cx, |this, cx| {
                 // The word being typed is replaced by the completion.
-                let start = text.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+                let start = text.char_indices().rfind(|(_, c)| !(c.is_alphanumeric() || *c == '_')).map_or(0, |(i, c)| i + c.len_utf8());
                 match found.as_slice() {
                     [] => {}
                     [one] => input.update(cx, |f, cx| f.set_text(&format!("{}{one}", &text[..start]), cx)),

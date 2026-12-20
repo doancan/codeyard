@@ -1186,7 +1186,7 @@ pub(crate) mod tests {
         std::fs::write(
             &script,
             r#"#!/usr/bin/env python3
-import sys, json
+import sys, json, re
 log = open(sys.argv[1], 'a')
 def read():
     headers = {}
@@ -1332,7 +1332,7 @@ while True:
         values[a['name']] = a['value']
         ok(m, {'value': a['value']})
     elif cmd == 'completions':
-        word = a['text'][:a['column'] - 1].split(' ')[-1]
+        word = re.split(r'\W', a['text'][:a['column'] - 1])[-1]
         ok(m, {'targets': [{'label': t} for t in ['point', 'print', 'x'] if t.startswith(word)]})
     elif cmd == 'restartFrame':
         ok(m)

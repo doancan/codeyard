@@ -217,6 +217,10 @@ fn values_pages_stack_pages_set_value_completion_and_restart_frame(cx: &mut Test
     wb.update(cx, |wb, cx| wb.set_console_input_for_test("1 + poi", cx));
     wb.update(cx, |wb, cx| wb.console_complete(cx));
     wait_secs(cx, 10, "completed", |cx| wb.read_with(cx, |wb, cx| wb.console_input_for_test(cx)) == "1 + point");
+    // The word starts after a character of more than one byte.
+    wb.update(cx, |wb, cx| wb.set_console_input_for_test("a→poi", cx));
+    wb.update(cx, |wb, cx| wb.console_complete(cx));
+    wait_secs(cx, 10, "completed after an arrow", |cx| wb.read_with(cx, |wb, cx| wb.console_input_for_test(cx)) == "a→point");
     wb.update(cx, |wb, cx| wb.set_console_input_for_test("p", cx));
     wb.update(cx, |wb, cx| wb.console_complete(cx));
     wait_secs(cx, 10, "listed", |cx| snap(cx).is_some_and(|s| s.3.iter().any(|l| l == "point  print")));
