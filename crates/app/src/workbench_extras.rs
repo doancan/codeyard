@@ -109,7 +109,13 @@ impl Workbench {
             self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("There is no open file to run.").into()));
             return cx.notify();
         };
-        match crate::terminal_paste::quote_path(&path, cfg!(windows)) {
+        let shell = match self.active_terminal() {
+            Some(term) => term.read(cx).shell_family(),
+            None => crate::task_run::Family::of(self.default_launch(cx).shell.as_deref(), self.remote.host.info().os == "windows"),
+        };
+        match crate::terminal_paste::quote_path(&path, shell) {
+            // PowerShell reads a quoted path as a string to print; `&` runs it.
+            Some(path) if shell == crate::task_run::Family::PowerShell && path.starts_with('\'') => self.type_into_terminal(format!("& {path}"), window, cx),
             Some(command) => self.type_into_terminal(command, window, cx),
             None => {
                 self.notify(NoticeSource::Terminal, Notice::Error(crate::i18n::t("The file name has characters a shell cannot take safely.").into()));

@@ -237,7 +237,7 @@ fn project_files_survive_hostile_text() {
             let _ = tasks.len();
         }
         for text in framed(t, &["{\"scripts\":{", "all:\n\t", ".PHONY: "]) {
-            let _ = crate::workbench::tasks::npm_tasks(&text, "npm");
+            let _ = crate::workbench::tasks::npm_tasks(&text, "npm", crate::task_run::Family::Posix);
             let _ = crate::workbench::tasks::make_tasks(&text);
         }
         let pj = r#"{"devDependencies":{"vitest":"1"}}"#;

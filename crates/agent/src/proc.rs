@@ -418,7 +418,7 @@ pub fn spawn_task(task: &proto::TaskCommand, cwd: Option<&str>, env: &[(String, 
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                let program = shell.clone().unwrap_or_else(|| "cmd.exe".into());
+                let program = shell.clone().unwrap_or_else(|| proto::WINDOWS_DEFAULT_SHELL.into());
                 let cmd_exe = std::path::Path::new(&program).file_name().is_some_and(|n| n.eq_ignore_ascii_case("cmd.exe") || n.eq_ignore_ascii_case("cmd"));
                 let mut c = Command::new(resolve_program(&program));
                 if cmd_exe {

@@ -56,10 +56,15 @@ fn settings_have_status_line(path: &Path) -> bool {
 fn shell_argument(path: &Path) -> Option<String> {
     path.to_str()?;
     let path = crate::ui::local_path(path);
-    if cfg!(windows) && path.contains(['%', '!', '^', '$', '`']) {
+    if path.is_empty() || path.chars().any(char::is_control) {
         return None;
     }
-    crate::terminal_paste::quote_path(&path, cfg!(windows))
+    // The CLI may run the command through cmd or a POSIX shell on Windows: a double-quoted path without the characters
+    // either of them expands reads the same in both (a Windows file name cannot hold `"`).
+    if cfg!(windows) {
+        return (!path.contains(['%', '!', '^', '$', '`'])).then(|| format!("\"{path}\""));
+    }
+    crate::terminal_paste::quote_path(&path, crate::task_run::Family::Posix)
 }
 
 fn window_label(window: &UsageWindow) -> String {

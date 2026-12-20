@@ -112,7 +112,8 @@ fn rust_hardening_real_virtual_workspace_respects_features_target_names_and_cust
     assert!(output.ok(), "{}", output.stderr_str());
     let artifact = output.stdout_str().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).find(|m| target.accepts_artifact(m)).unwrap();
     let program = artifact["executable"].as_str().unwrap();
-    assert!(program.contains("custom output") && program.contains("worker-tool"), "{program}");
+    let output_folder = crate::qa_workbench_tests::cargo_target_directory(&dir);
+    assert!(std::path::Path::new(program).starts_with(&output_folder) && program.contains("worker-tool"), "{program} is not under Cargo's {output_folder}");
     let ran = host.exec(program, &[], Some(root), None).unwrap();
     assert!(ran.ok());
     assert_eq!(ran.stdout_str().trim(), "cargo-target-ok");

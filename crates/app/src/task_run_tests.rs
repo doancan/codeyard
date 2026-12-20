@@ -261,6 +261,22 @@ fn a_malformed_matcher_fails_before_anything_runs() {
     assert!(message.ends_with("a field refers to a group the regular expression does not have"), "{message}");
 }
 
+/// PowerShell ends a single-quoted string at a typographic single quote too: a task argument holding one stays one word.
+#[test]
+fn powershell_strong_quotes_double_every_kind_of_single_quote() {
+    assert_eq!(quote("it's", Some(Quoting::Strong), Family::PowerShell), "'it''s'");
+    assert_eq!(quote("a\u{2019}; rm x; \u{2018}b", None, Family::PowerShell), "'a\u{2019}\u{2019}; rm x; \u{2018}\u{2018}b'");
+}
+
+/// With no shell named, a task is quoted for the shell the host runs: cmd on Windows, a POSIX shell elsewhere.
+#[test]
+fn a_task_with_no_shell_named_is_quoted_for_the_host_s_default() {
+    assert_eq!(Family::of(None, true), Family::Cmd);
+    assert_eq!(Family::of(None, false), Family::Posix);
+    assert_eq!(Family::of(Some("C:\\Program Files\\PowerShell\\7\\pwsh.exe"), true), Family::PowerShell);
+    assert_eq!(Family::of(Some("/bin/bash"), true), Family::Posix);
+}
+
 /// cmd.exe words follow the usual Windows argument rules: quotes doubled, backslashes before a quote or the end doubled,
 /// and `%` taken out of the quotes as `^%` so `%NAME%` is not expanded (weak quoting keeps variables live).
 #[test]
