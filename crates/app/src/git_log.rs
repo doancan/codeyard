@@ -4,6 +4,11 @@
 //! (`diagnostics::redact::redact_credentials`; branch and file names stay as they are); what the command reads on its
 //! input and its environment (the askpass helper) are never kept. The last [`KEEP`] commands of each host are kept, in
 //! memory only.
+//!
+//! A refresh reads the repository again and again (status, refs, config): those reads would soon push out what the user
+//! ran. So a read-only query ([`reads_only`]) and every other command (an operation: commit, fetch, push, checkout, …)
+//! each have a share of the log: the last [`KEEP`] operations and the last [`KEEP_READS`] reads of each host. Both are
+//! shown, in the order they ran.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -11,8 +16,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-/// Commands kept per host.
+/// Operations kept per host.
 pub const KEEP: usize = 500;
+/// Read-only queries kept per host: enough to see what the last refreshes read.
+pub const KEEP_READS: usize = 100;
 /// The end of a command's error output that is kept: at most this many lines and characters.
 const STDERR_LINES: usize = 20;
 const STDERR_CHARS: usize = 2000;
@@ -35,6 +42,8 @@ pub struct Entry {
     pub duration: Duration,
     /// The last lines of its error output, secrets taken out; empty when it wrote none.
     pub stderr: String,
+    /// A read-only query ([`reads_only`]) rather than an operation.
+    pub read: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,14 +85,18 @@ pub fn record(host: &str, cwd: &str, args: &[&str], result: Result<(Option<i32>,
         Err(why) => (Outcome::NotRun(redact(&why)), String::new()),
     };
     let at = started.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let entry = Entry { host: host.to_string(), at, cwd: cwd.to_string(), command: command_line(args), outcome, duration, stderr };
+    let read = reads_only(args);
+    let entry = Entry { host: host.to_string(), at, cwd: cwd.to_string(), command: command_line(args), outcome, duration, stderr, read };
     push(entry);
 }
 
+/// Keeps `entry`; the oldest of its host and kind (read or operation) goes when that share is full.
 fn push(entry: Entry) {
     let mut log = log();
-    if log.iter().filter(|e| e.host == entry.host).count() >= KEEP
-        && let Some(oldest) = log.iter().position(|e| e.host == entry.host)
+    let same = |e: &Entry| e.host == entry.host && e.read == entry.read;
+    let share = if entry.read { KEEP_READS } else { KEEP };
+    if log.iter().filter(|e| same(e)).count() >= share
+        && let Some(oldest) = log.iter().position(same)
     {
         log.remove(oldest);
     }
@@ -113,6 +126,69 @@ pub fn is_empty(host: &str) -> bool {
 pub fn clear(host: &str) {
     log().retain(|e| e.host != host);
     changed();
+}
+
+/// Subcommands that only read the repository, whatever their arguments.
+const READ_COMMANDS: [&str; 26] = [
+    "blame",
+    "cat-file",
+    "check-attr",
+    "check-ignore",
+    "cherry",
+    "count-objects",
+    "describe",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "for-each-ref",
+    "grep",
+    "log",
+    "ls-files",
+    "ls-tree",
+    "merge-base",
+    "name-rev",
+    "rev-list",
+    "rev-parse",
+    "shortlog",
+    "show",
+    "show-ref",
+    "status",
+    "var",
+    "version",
+];
+
+/// Whether `args` is a read-only query: a subcommand of [`READ_COMMANDS`], or the listing form of one that can also
+/// write (`config --get…`/`--list`, `stash list`/`show`, `worktree list`, `remote [-v]`/`get-url`, `branch
+/// --show-current`/`--list`, `tag --list`, `symbolic-ref` with one name). Everything else, and whatever reaches a
+/// server (`fetch`, `ls-remote`, `remote show`), counts as an operation. Options before the subcommand are skipped.
+pub fn reads_only(args: &[&str]) -> bool {
+    let mut rest = args.iter().copied();
+    let command = loop {
+        match rest.next() {
+            Some("-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace") => {
+                rest.next();
+            }
+            Some("--version") => return true,
+            Some(option) if option.starts_with('-') => {}
+            Some(command) => break command,
+            None => return false,
+        }
+    };
+    let rest: Vec<&str> = rest.collect();
+    let has = |flags: &[&str]| rest.iter().any(|a| flags.contains(a));
+    let positional: Vec<&str> = rest.iter().copied().filter(|a| !a.starts_with('-')).collect();
+    match command {
+        c if READ_COMMANDS.contains(&c) => true,
+        "config" => has(&["--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"]),
+        "stash" => matches!(positional.first(), Some(&"list" | &"show")),
+        "worktree" => positional.first() == Some(&"list"),
+        "remote" => matches!(positional.first(), None | Some(&"get-url")),
+        "branch" => has(&["--show-current", "--list", "-l"]),
+        "tag" => has(&["--list", "-l"]),
+        "symbolic-ref" => positional.len() <= 1 && !has(&["-d", "--delete"]),
+        _ => false,
+    }
 }
 
 fn redact(text: &str) -> String {
@@ -157,6 +233,15 @@ fn stderr_tail(stderr: &[u8]) -> String {
     if cut && !out.is_empty() { format!("…{out}") } else { out }
 }
 
+/// `14:03:22`: the time of day `at` in the user's time zone (`offset`, seconds east of UTC), as the rest of the app shows
+/// times; `14:03:22 UTC` when the system cannot say what that zone is.
+fn clock(at: u64, offset: Option<i64>) -> String {
+    match offset {
+        Some(offset) => crate::ext_inspector::clock((at as i64 + offset).rem_euclid(86_400) as u64),
+        None => format!("{} UTC", crate::ext_inspector::clock(at)),
+    }
+}
+
 /// The log as the Output panel shows it: a line per command (`14:03:22  git fetch origin  exit 0 · 1.2 s · ~/project`),
 /// then its error output indented.
 pub fn lines(entries: &[Entry]) -> Vec<String> {
@@ -168,7 +253,8 @@ pub fn lines(entries: &[Entry]) -> Vec<String> {
             Outcome::NotRun(why) => crate::i18n::tf("not run: {}", &[why]),
         };
         let took = crate::ext_inspector::duration(e.duration);
-        out.push(format!("{}  {}  {outcome} · {took} · {}", crate::ext_inspector::clock(e.at), e.command, e.cwd));
+        let when = clock(e.at, crate::datalens_decode::local_offset(e.at as i64));
+        out.push(format!("{when}  {}  {outcome} · {took} · {}", e.command, e.cwd));
         out.extend(e.stderr.lines().map(|l| format!("    {l}")));
     }
     out

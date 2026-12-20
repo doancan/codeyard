@@ -92,16 +92,6 @@ impl Workbench {
         if self.overlay.is_some() {
             self.close_overlay(window, cx);
         }
-        let path = matches!(
-            purpose,
-            InputPurpose::Create { .. }
-                | InputPurpose::NewFile { .. }
-                | InputPurpose::SaveAs { .. }
-                | InputPurpose::CreateBranch { .. }
-                | InputPurpose::CommitBranch { .. }
-                | InputPurpose::CommitTag { .. }
-                | InputPurpose::CloneTarget { .. }
-        );
         // Graph forms store only a commit, so capture their repository here too.
         let git_root = match &purpose {
             InputPurpose::CreateBranch { root }
@@ -128,16 +118,7 @@ impl Workbench {
             )
             .then(|| super::types::InputContext::Workspace { host: self.remote.host.clone(), root: self.root(cx) })
         });
-        let kind = if matches!(
-            purpose,
-            InputPurpose::ExtInput { .. } | InputPurpose::EmmetWrap | InputPurpose::RailLabel(project_rail::project_folders::Target::Project(_))
-        ) {
-            InputKind::Text
-        } else if path {
-            InputKind::Path
-        } else {
-            InputKind::Name
-        };
+        let kind = input_kind(&purpose);
         let picker = cx.new(|cx| Picker::new(vec![PickSource::Input { verb, kind }], placeholder, initial, None, cx));
         self.show_overlay(picker, OverlayKind::Input { purpose, context }, window, cx);
     }
@@ -739,3 +720,66 @@ fn new_name_problem(name: &str) -> Option<String> {
     }
     None
 }
+
+/// What the text field of `purpose` asks for, and so what it accepts. Every purpose is named: a new one has to choose,
+/// so an address or an expression is never held to the rule of a file name again.
+pub(super) fn input_kind(purpose: &InputPurpose) -> InputKind {
+    use InputPurpose as P;
+    match purpose {
+        P::Rename { .. }
+        | P::RenameSymbol { .. }
+        | P::RenameRemote { .. }
+        | P::Scratch
+        | P::SaveTheme
+        | P::NewExtension { .. }
+        | P::SaveProject { .. }
+        | P::ProjectFolder { .. }
+        | P::Profile(_) => InputKind::Name,
+        P::RailLabel(project_rail::project_folders::Target::Project(_)) => InputKind::Text,
+        P::RailLabel(_) => InputKind::Name,
+        // Relative paths and branch or tag names (`feature/x`).
+        P::Create { .. }
+        | P::NewFile { .. }
+        | P::SaveAs { .. }
+        | P::CloneTarget { .. }
+        | P::CreateBranch { .. }
+        | P::RenameBranch { .. }
+        | P::CreateBranchFrom { .. }
+        | P::CommitBranch { .. }
+        | P::CommitTag { .. } => InputKind::Path,
+        P::CloneUrl | P::SetRemoteUrl { .. } => InputKind::Url,
+        P::AddRemote { .. } => InputKind::Remote,
+        P::ExtInput { .. } | P::EmmetWrap => InputKind::Text,
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        P::RuntimeCommand => InputKind::Value,
+        P::SaveCommand
+        | P::SaveLocalCopy { .. }
+        | P::AddWorktree { .. }
+        | P::CompareFolder { .. }
+        | P::EditBreakpoint { .. }
+        | P::AddWatch
+        | P::FunctionBreakpoint
+        | P::LaunchInput
+        | P::TaskInput
+        | P::RenameTerminal { .. }
+        | P::SetVariable { .. }
+        | P::DataBreakpoint
+        | P::PullComment(_)
+        | P::AddInstance { .. }
+        | P::AllowHost { .. }
+        | P::ConnectHost
+        | P::AddSshHost
+        | P::EditHostField { .. }
+        | P::FilterLog { .. }
+        | P::InstallFromRegistry
+        | P::StashNamed { .. }
+        | P::Setting { .. }
+        | P::PortLabel { .. }
+        | P::PortForward
+        | P::PortLocal { .. } => InputKind::Value,
+    }
+}
+
+#[cfg(test)]
+#[path = "workbench_input_kind_tests.rs"]
+mod input_kind_tests;

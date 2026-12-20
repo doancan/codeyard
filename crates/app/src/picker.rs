@@ -62,11 +62,42 @@ pub struct PickItem {
     pub keys: Option<SharedString>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a text field asks for, which decides what it accepts ([`input_problem`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InputKind {
+    /// One file, folder or remote name: no `/`, not `.` or `..`.
     Name,
+    /// A relative path or a branch or tag name: `/` between parts, none of them `.` or `..`, no `/` at the end.
     Path,
+    /// A repository address: a URL (`https://`, `ssh://`, `file://`), `git@host:org/repo.git` or a local path.
+    Url,
+    /// `name url`: a remote's name (as [`InputKind::Name`]), then its address (as [`InputKind::Url`]).
+    Remote,
+    /// Text that is not empty and is otherwise free: a path, an expression, a pattern, a message, a value.
+    Value,
+    /// Free text that may be empty.
     Text,
+}
+
+/// Why `text` cannot be submitted to a field that asks for `kind`; `None` when it can. Surrounding spaces do not count.
+pub fn input_problem(kind: InputKind, text: &str) -> Option<String> {
+    use crate::i18n::t;
+    let text = text.trim();
+    let problem = match kind {
+        InputKind::Text => return None,
+        InputKind::Url if text.is_empty() => t("Type an address"),
+        InputKind::Value if text.is_empty() => t("Type a value"),
+        _ if text.is_empty() => t("Type a name"),
+        InputKind::Name if text.contains('/') || text == "." || text == ".." => t("Names can't contain / or be . or .."),
+        InputKind::Path if text.ends_with('/') || text.split('/').any(|p| p == "." || p == "..") => t("Paths can't end with / or contain . or .. parts"),
+        InputKind::Url => return crate::git::remote_url(text).err(),
+        InputKind::Remote => match text.split_once(char::is_whitespace) {
+            Some((name, url)) => return input_problem(InputKind::Name, name).or_else(|| input_problem(InputKind::Url, url)),
+            None => t("Enter the remote as: name url"),
+        },
+        InputKind::Name | InputKind::Path | InputKind::Value => return None,
+    };
+    Some(problem.to_string())
 }
 
 pub enum Source {
@@ -727,54 +758,12 @@ impl Picker {
                 self.rows.push(Row { pick: Some(Pick::Input), label, detail: None, hits: Vec::new(), file: false, keys: None, heading: false, tag: None });
             }
             Source::Input { verb, kind } => {
-                let path = *kind == InputKind::Path;
                 let name = self.query.trim();
-                let bad_path = path && (name.ends_with('/') || name.split('/').any(|p| p == "." || p == ".."));
-                self.rows.push(if name.is_empty() {
-                    Row {
-                        pick: None,
-                        label: crate::i18n::t("Type a name").into(),
-                        detail: None,
-                        hits: Vec::new(),
-                        file: false,
-                        keys: None,
-                        heading: false,
-                        tag: None,
-                    }
-                } else if bad_path {
-                    Row {
-                        pick: None,
-                        label: crate::i18n::t("Paths can't end with / or contain . or .. parts").into(),
-                        detail: None,
-                        hits: Vec::new(),
-                        file: false,
-                        keys: None,
-                        heading: false,
-                        tag: None,
-                    }
-                } else if !path && (name.contains('/') || name == "." || name == "..") {
-                    Row {
-                        pick: None,
-                        label: crate::i18n::t("Names can't contain / or be . or ..").into(),
-                        detail: None,
-                        hits: Vec::new(),
-                        file: false,
-                        keys: None,
-                        heading: false,
-                        tag: None,
-                    }
-                } else {
-                    Row {
-                        pick: Some(Pick::Input),
-                        label: format!("{verb} “{name}”").into(),
-                        detail: None,
-                        hits: Vec::new(),
-                        file: false,
-                        keys: None,
-                        heading: false,
-                        tag: None,
-                    }
-                });
+                let (pick, label) = match input_problem(*kind, name) {
+                    Some(problem) => (None, problem.into()),
+                    None => (Some(Pick::Input), format!("{verb} “{name}”").into()),
+                };
+                self.rows.push(Row { pick, label, detail: None, hits: Vec::new(), file: false, keys: None, heading: false, tag: None });
             }
             Source::Line { max, .. } => {
                 let max = *max;

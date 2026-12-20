@@ -5214,3 +5214,5 @@ Jump to Cursor moves a paused program: start debugging and pause it first.	İmle
 This debugger cannot jump to another line.	Bu hata ayıklayıcı başka bir satıra atlayamıyor.
 Line {} has no code to jump to.	{}. satırda atlanacak kod yok.
 Could not jump: {}	Atlanamadı: {}
+Type a value	Bir değer yazın
+Type an address	Bir adres yazın
