@@ -3209,6 +3209,7 @@ Interface scale of every window, from 0.75 (75%) to 2 (200%); View: Zoom In and 
 {} crashed three times and is turned off until Codeyard restarts.	{} üç kez çöktü; Codeyard yeniden başlayana kadar kapalı.
 {} cannot run: codeyard-exthost is missing beside Codeyard.	{} çalışamıyor: Codeyard'ın yanında codeyard-exthost yok.
 {0} could not start: {1}	{0} başlatılamadı: {1}
+{0} failed: {1}	{0} başarısız oldu: {1}
 {0} failed to start: {1}	{0} başlarken hata verdi: {1}
 {} crashed three times in a minute and was turned off.	{} bir dakikada üç kez çöktü ve kapatıldı.
 denied ({0}); add to [permissions]: {1}	reddedildi ({0}); [permissions] bölümüne ekleyin: {1}

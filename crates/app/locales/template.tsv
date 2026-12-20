@@ -4601,6 +4601,7 @@ your words
 {0} errors, {1} warnings, {2} information	
 {0} failed to start: {1}	
 {0} failed with exit code {1}	
+{0} failed: {1}	
 {0} files and {1} folders go from {2} ({3}) to {4} ({5}). Files that exist there are replaced; anything that changed since the scan is left alone.	
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	

@@ -234,14 +234,25 @@ fn substitute(args: &[String], port: u16) -> Vec<String> {
 /// Longest error text (characters) taken from an adapter: it ends up in a toast or the console.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
-/// How long a breakpoint request set during a session is waited for.
-const BREAKPOINT_ANSWER: Duration = Duration::from_secs(15);
+/// How long a request sent during a session without waiting (breakpoints, a step) is waited for in the background.
+const ASYNC_ANSWER: Duration = Duration::from_secs(15);
+
+/// The debug console line for a request sent without waiting that the adapter refused or did not answer within `wait`;
+/// `None` when it succeeded or the session ended first.
+fn failure_text(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, wait: Duration) -> Option<String> {
+    let reason = match answer.recv_timeout(wait) {
+        Ok(Ok(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        Ok(Err(reason)) => crate::i18n::tf("{0} failed: {1}", &[&command, &reason]),
+        Err(mpsc::RecvTimeoutError::Timeout) => crate::i18n::tf("{}: no answer from the debug adapter", &[&command]),
+    };
+    Some(format!("{reason}\n"))
+}
 
 /// The verdicts on `sent` breakpoints of a request made during a session. A request the adapter refused as a whole, or did
 /// not answer in time, leaves each of them not set with the reason (else they would wait for a verdict that never comes);
 /// `None` when the session ended first.
-fn breakpoint_answer(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, sent: usize) -> Option<Vec<BpResult>> {
-    let reason = match answer.recv_timeout(BREAKPOINT_ANSWER) {
+fn breakpoint_answer(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, sent: usize, wait: Duration) -> Option<Vec<BpResult>> {
+    let reason = match answer.recv_timeout(wait) {
         Ok(Ok(body)) => return Some(parse_bp_results(&body)),
         Ok(Err(reason)) => reason,
         Err(mpsc::RecvTimeoutError::Timeout) => crate::i18n::tf("{}: no answer from the debug adapter", &[&command]),
@@ -751,7 +762,7 @@ impl Session {
     /// Change while running: no response awaited (reaches the adapter before the next `continue`).
     pub fn set_exception_filters(&self, filters: &[String]) {
         *self.exception_pref.lock_recover() = Some(filters.to_vec());
-        let _ = self.request_async("setExceptionBreakpoints", json!({ "filters": filters }));
+        self.report_failure("setExceptionBreakpoints", self.request_async("setExceptionBreakpoints", json!({ "filters": filters })));
     }
 
     pub fn set_root(&self, root: &str) {
@@ -804,7 +815,7 @@ impl Session {
         let first = answers.swap_remove(0);
         let (events, path, sent) = (self.events.clone(), path.to_string(), bps.iter().map(|b| b.line).collect::<Vec<_>>());
         let _ = std::thread::Builder::new().name("dap-bp".into()).spawn(move || {
-            let Some(results) = breakpoint_answer(&first, "setBreakpoints", sent.len()) else { return };
+            let Some(results) = breakpoint_answer(&first, "setBreakpoints", sent.len(), ASYNC_ANSWER) else { return };
             let _ = events.send(DapEvent::BreakpointsSet { path, sent, results });
         });
     }
@@ -818,7 +829,7 @@ impl Session {
         let answer = self.request_async("setFunctionBreakpoints", Self::function_args(functions));
         let (events, sent) = (self.events.clone(), functions.len());
         let _ = std::thread::Builder::new().name("dap-fbp".into()).spawn(move || {
-            let Some(results) = breakpoint_answer(&answer, "setFunctionBreakpoints", sent) else { return };
+            let Some(results) = breakpoint_answer(&answer, "setFunctionBreakpoints", sent, ASYNC_ANSWER) else { return };
             let _ = events.send(DapEvent::FunctionBreakpointsSet(results));
         });
     }
@@ -881,7 +892,7 @@ impl Session {
     /// Without awaiting a response (order is kept: reaches the adapter before the next `continue`).
     pub fn set_data_breakpoints_async(&self, data_ids: &[String]) {
         let list: Vec<Value> = data_ids.iter().map(|id| json!({ "dataId": id, "accessType": "write" })).collect();
-        let _ = self.request_async("setDataBreakpoints", json!({ "breakpoints": list }));
+        self.report_failure("setDataBreakpoints", self.request_async("setDataBreakpoints", json!({ "breakpoints": list })));
     }
 
     pub fn supports_data_breakpoints(&self) -> bool {
@@ -901,7 +912,7 @@ impl Session {
 
     /// Restart the program from a frame (`restartFrame`; the adapter then reports a stop).
     pub fn restart_frame(&self, frame_id: i64) {
-        let _ = self.request_async("restartFrame", json!({ "frameId": frame_id }));
+        self.report_failure("restartFrame", self.request_async("restartFrame", json!({ "frameId": frame_id })));
     }
 
     /// Change a variable in a scope or object; returns the value as the adapter shows it now.
@@ -964,7 +975,21 @@ impl Session {
 
     /// `continue`, `next`, `stepIn`, `stepOut`, `pause`.
     pub fn control(&self, command: &str, thread_id: i64) {
-        let _ = self.request_async(command, json!({ "threadId": thread_id }));
+        self.report_failure(command, self.request_async(command, json!({ "threadId": thread_id })));
+    }
+
+    /// A request sent without waiting (a step, Continue, Pause): if the adapter refuses it or does not answer, the debug
+    /// console says so, instead of the button seeming to do nothing.
+    fn report_failure(&self, command: &str, answer: mpsc::Receiver<Result<Value, String>>) {
+        let (events, name) = (self.events.clone(), command.to_string());
+        let watcher = std::thread::Builder::new().name("dap-answer".into()).spawn(move || {
+            if let Some(text) = failure_text(&answer, &name, ASYNC_ANSWER) {
+                let _ = events.send(DapEvent::Output { category: "stderr".into(), text });
+            }
+        });
+        if let Err(e) = watcher {
+            crate::diagnostics::log::warn("debug", format_args!("cannot watch the answer to {command}: {e}"));
+        }
     }
 
     /// Close the session: the program ends too; the adapter is killed if it doesn't exit shortly.
@@ -1236,6 +1261,8 @@ while True:
         if a.get('fail'):
             send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': 'launch', 'message': 'cannot run ' + a['program']})
             launch = None
+    elif cmd in ('next', 'stepIn', 'stepOut') and launch and launch['arguments'].get('refuse_steps'):
+        send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': cmd, 'message': 'cannot step here'})
     elif cmd == 'setBreakpoints' and a['source']['path'].endswith('refused.c'):
         # A request for refused.c fails as a whole, as an adapter's does when the source no longer matches the program.
         send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': cmd, 'message': 'the source is newer than the program'})
@@ -1412,6 +1439,57 @@ while True:
         // Order: initialize → launch → setBreakpoints → setExceptionBreakpoints → configurationDone.
         let order: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(|l| l.split(' ').next().unwrap().to_string()).collect();
         assert_eq!(&order[..5], ["initialize", "launch", "setBreakpoints", "setExceptionBreakpoints", "configurationDone"], "{order:?}");
+    }
+
+    #[test]
+    fn a_refused_step_is_told_in_the_debug_console() {
+        if !crate::test_lsp::have_python() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("codeyard-dap-step-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = write_fake_adapter(&dir);
+        let (tx, rx) = mpsc::channel();
+        let host: Arc<dyn Host> = Arc::new(host::local());
+        let session = Session::start(
+            host,
+            crate::test_lsp::python(),
+            vec![script.to_string_lossy().into_owned(), dir.join("log.txt").to_string_lossy().into_owned()],
+            None,
+            tx,
+        )
+        .unwrap();
+        let src = "/p/main.c".to_string();
+        let bps = BTreeMap::from([(src.clone(), vec![Breakpoint::at(5)])]);
+        session.begin("fake", "launch", json!({ "program": "/p/a.out", "source": src, "refuse_steps": true }), &bps, &[]).unwrap();
+        let DapEvent::Stopped { thread_id, .. } = wait_event(&rx, |e| matches!(e, DapEvent::Stopped { .. })) else { unreachable!() };
+        session.control("next", thread_id);
+        let DapEvent::Output { category, text } = wait_event(&rx, |e| matches!(e, DapEvent::Output { text, .. } if text.contains("next"))) else {
+            unreachable!()
+        };
+        assert_eq!((category.as_str(), text.as_str()), ("stderr", "next failed: cannot step here\n"));
+        session.stop();
+    }
+
+    /// A breakpoint request the adapter never answers leaves its breakpoints not set, with the reason; the session going away
+    /// first is no verdict at all. The same wait tells the console about a step that was never answered.
+    #[test]
+    fn an_unanswered_request_ends_with_a_reason() {
+        let (_alive, silent) = mpsc::channel::<Result<Value, String>>();
+        let short = Duration::from_millis(20);
+        let verdicts = breakpoint_answer(&silent, "setBreakpoints", 2, short).expect("a verdict");
+        assert_eq!(verdicts.len(), 2);
+        assert!(verdicts.iter().all(|b| !b.verified && b.message.as_deref() == Some("setBreakpoints: no answer from the debug adapter")), "{verdicts:?}");
+        assert_eq!(failure_text(&silent, "continue", short).as_deref(), Some("continue: no answer from the debug adapter\n"));
+
+        let (gone, ended) = mpsc::channel::<Result<Value, String>>();
+        drop(gone);
+        assert!(breakpoint_answer(&ended, "setBreakpoints", 1, short).is_none());
+        assert_eq!(failure_text(&ended, "next", short), None);
+
+        let (answered, answer) = mpsc::channel();
+        answered.send(Ok(json!({}))).unwrap();
+        assert_eq!(failure_text(&answer, "next", short), None, "a step that worked says nothing");
     }
 
     #[test]
