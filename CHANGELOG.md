@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Typing `>` or `/` in a long HTML, XML or JSX document with many open tags (long lists of unclosed `<li>` or `<p>`,
+  deeply nested elements, stray closing tags) stays fast: the time to find the tag to close grows with the document,
+  no longer with its square. Go to Matching Tag is faster in such documents too.
 - Source Control: Add Remote, Edit Remote URL and Clone Repository accept any repository address (`https://…`,
   `git@host:org/repo.git`, `ssh://…`, `file://…`, a local or Windows path). Before, any address with a `/` was refused
   with "Names can't contain / or be . or ..". Renaming a branch or creating one from another accepts `feature/x`, and
