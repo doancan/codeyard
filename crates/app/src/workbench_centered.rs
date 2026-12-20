@@ -8,10 +8,10 @@ gpui::actions!(workbench, [ToggleCenteredLayout]);
 impl Workbench {
     pub(super) fn toggle_centered_layout(&mut self, _: &ToggleCenteredLayout, _: &mut Window, cx: &mut Context<Self>) {
         self.chrome.centered_layout = !self.chrome.centered_layout;
-        if let Some(state) = &self.persist.state {
-            if let Err(e) = state.set(centered_layout::STATE_KEY, centered_layout::encode(self.chrome.centered_layout)) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
-            }
+        if let Some(state) = &self.persist.state
+            && let Err(e) = state.set(centered_layout::STATE_KEY, centered_layout::encode(self.chrome.centered_layout))
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
         cx.notify();
     }

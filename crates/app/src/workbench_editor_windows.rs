@@ -548,10 +548,10 @@ impl Workbench {
             let only_here = !self.in_some_group(&d.editor);
             windows.push(SavedEditorWindow { path, only_here, view: Some([view.line, view.column, view.scroll_line]), at });
         }
-        if let Ok(json) = serde_json::to_string(&SavedEditorWindows { version: VERSION, windows }) {
-            if let Err(e) = s.set(&format!("{SAVED_KEY}:{ws}"), &json) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
-            }
+        if let Ok(json) = serde_json::to_string(&SavedEditorWindows { version: VERSION, windows })
+            && let Err(e) = s.set(&format!("{SAVED_KEY}:{ws}"), &json)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
     }
 

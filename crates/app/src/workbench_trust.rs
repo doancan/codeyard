@@ -121,10 +121,10 @@ impl Workbench {
     fn trust_with_subfolders(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.trust_key(folder);
         self.cfg.trusted.insert(format!("{key}{TREE_CACHE}"));
-        if let Some(s) = &self.persist.state {
-            if let Err(e) = s.set(&key, TREE) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
-            }
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(&key, TREE)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
         }
         self.trust_applied(crate::i18n::tf("Trusted “{}”", &[&ui::file_name(folder)]), window, cx);
     }
@@ -263,10 +263,10 @@ impl Workbench {
     /// The card is gone (`d` was taken out of the state): the folder is remembered as asked, and the keyboard goes back to what
     /// had it.
     fn close_trust_dialog(&self, d: &TrustDialog, window: &mut Window) {
-        if let Some(s) = &self.persist.state {
-            if let Err(e) = s.set(&d.asked, "1") {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
-            }
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(&d.asked, "1")
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
         }
         match &d.back {
             Some(handle) => window.focus(handle),

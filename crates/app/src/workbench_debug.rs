@@ -361,10 +361,10 @@ impl Workbench {
     }
 
     fn persist_watches(&self) {
-        if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) {
-            if let Err(e) = s.set(&format!("watches:{ws}"), &self.dbg.watch_exprs.join("\n")) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
-            }
+        if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state)
+            && let Err(e) = s.set(&format!("watches:{ws}"), &self.dbg.watch_exprs.join("\n"))
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
         }
     }
 
@@ -1095,10 +1095,10 @@ impl Workbench {
         let extra = self.dbg.history.len().saturating_sub(HISTORY_LIMIT);
         self.dbg.history.drain(..extra);
         self.dbg.history_pos = None;
-        if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) {
-            if let Err(e) = s.set(&format!("dbg.history:{ws}"), &self.dbg.history.join("\n")) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::History, &e);
-            }
+        if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state)
+            && let Err(e) = s.set(&format!("dbg.history:{ws}"), &self.dbg.history.join("\n"))
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::History, &e);
         }
     }
 

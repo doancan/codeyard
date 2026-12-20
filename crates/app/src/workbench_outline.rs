@@ -184,10 +184,10 @@ impl Workbench {
     fn change_outline_view(&mut self, change: impl FnOnce(&mut View), cx: &mut Context<Self>) {
         change(&mut self.outline.view);
         self.outline.followed.set(None);
-        if let (Some(key), Some(state)) = (self.outline_view_key(), &self.persist.state) {
-            if let Err(e) = state.set(&key, &self.outline.view.encode()) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
-            }
+        if let (Some(key), Some(state)) = (self.outline_view_key(), &self.persist.state)
+            && let Err(e) = state.set(&key, &self.outline.view.encode())
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
         cx.notify();
     }

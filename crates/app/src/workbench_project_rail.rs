@@ -936,10 +936,10 @@ impl Workbench {
         };
         // Opened, it reads every window once: they were not looked at for it while it was closed.
         cx.default_global::<RailModel>().stale = true;
-        if let Some(s) = &self.persist.state {
-            if let Err(e) = s.set(OPEN_KEY, if open { "1" } else { "0" }) {
-                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
-            }
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(OPEN_KEY, if open { "1" } else { "0" })
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
         cx.refresh_windows();
     }
@@ -975,10 +975,10 @@ impl Workbench {
             let kept = state.unreadable.as_ref().is_none_or(|raw| s.set(UNREADABLE_FOLDERS_KEY, raw).is_ok());
             if kept {
                 state.unreadable = None;
-                if let Some(v) = state.folders.to_json() {
-                    if let Err(e) = s.set(FOLDERS_KEY, &v) {
-                        self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
-                    }
+                if let Some(v) = state.folders.to_json()
+                    && let Err(e) = s.set(FOLDERS_KEY, &v)
+                {
+                    self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
                 }
             }
         }

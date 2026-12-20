@@ -252,10 +252,10 @@ impl Workbench {
         }
         self.finish_rail_resize(cx);
         if std::mem::take(&mut self.chrome.resizing_sidebar) {
-            if let Some(s) = &self.persist.state {
-                if let Err(e) = s.set("sidebar_w", &format!("{:.0}", self.chrome.sidebar_w)) {
-                    self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
-                }
+            if let Some(s) = &self.persist.state
+                && let Err(e) = s.set("sidebar_w", &format!("{:.0}", self.chrome.sidebar_w))
+            {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
             }
             cx.notify();
         }
