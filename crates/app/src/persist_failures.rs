@@ -20,6 +20,16 @@ pub enum Area {
     Terminals,
     /// What the update flow remembers (the last check, the version skipped): without it Codeyard asks or checks again.
     UpdateChoice,
+    /// Panel sizes and places, views, theme, and the like.
+    Layout,
+    /// Breakpoints, watches and the debugger's choices.
+    Debug,
+    PortForwards,
+    Bookmarks,
+    /// Which folders are trusted: without it Codeyard asks again.
+    Trust,
+    /// Recent commands and the debug console's history.
+    History,
 }
 
 impl Area {
@@ -31,6 +41,12 @@ impl Area {
             Area::ExtraFolders => "persist:folders",
             Area::Terminals => "persist:terminals",
             Area::UpdateChoice => "persist:update",
+            Area::Layout => "persist:layout",
+            Area::Debug => "persist:debug",
+            Area::PortForwards => "persist:ports",
+            Area::Bookmarks => "persist:bookmarks",
+            Area::Trust => "persist:trust",
+            Area::History => "persist:history",
         }
     }
 
@@ -43,6 +59,12 @@ impl Area {
             Area::ExtraFolders => tr("Could not save your additional folders; they will not be restored next time."),
             Area::Terminals => tr("Could not save your terminals; they will not be restored next time."),
             Area::UpdateChoice => tr("Could not remember your update choices; Codeyard may ask or check again."),
+            Area::Layout => tr("Could not save your layout and view settings; they will not be restored next time."),
+            Area::Debug => tr("Could not save your breakpoints and debug settings; they will not be restored next time."),
+            Area::PortForwards => tr("Could not save your port forwards; they will not be restored next time."),
+            Area::Bookmarks => tr("Could not save your bookmarks; they will not be restored next time."),
+            Area::Trust => tr("Could not save which folders you trust; Codeyard may ask again."),
+            Area::History => tr("Could not save your command history; it will not be restored next time."),
         })
         .to_string()
     }

@@ -99,7 +99,9 @@ impl Workbench {
             return;
         }
         if let (Some(key), Some(state)) = (self.problems_state_key(), &self.persist.state) {
-            let _ = state.set(&key, &self.chrome.problems.filter.encode());
+            if let Err(e) = state.set(&key, &self.chrome.problems.filter.encode()) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+            }
         }
         cx.notify();
     }

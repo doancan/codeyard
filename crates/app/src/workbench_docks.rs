@@ -91,9 +91,13 @@ impl Workbench {
         self.chrome.panel_max = false;
         self.chrome.panel_open = true;
         if let Some(s) = &self.persist.state {
-            let _ = s.set("panel_dock", dock.id());
+            if let Err(e) = s.set("panel_dock", dock.id()) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+            }
             // Older versions read this one.
-            let _ = s.set("panel_right", if dock == PanelDock::Right { "1" } else { "0" });
+            if let Err(e) = s.set("panel_right", if dock == PanelDock::Right { "1" } else { "0" }) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+            }
         }
         cx.notify();
     }

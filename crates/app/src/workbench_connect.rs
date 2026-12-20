@@ -631,7 +631,9 @@ impl Workbench {
         for root in roots {
             self.cfg.trusted.insert(self.trust_key(root));
             if let Some(s) = &self.persist.state {
-                let _ = s.set(&self.trust_key(root), "1");
+                if let Err(e) = s.set(&self.trust_key(root), "1") {
+                    self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
+                }
             }
             // Start the language servers held back by the missing trust.
             self.lsp.restricted_notified.remove(root);
@@ -712,7 +714,9 @@ impl Workbench {
         self.recent_commands.insert(0, label);
         self.recent_commands.truncate(8);
         if let Some(s) = &self.persist.state {
-            let _ = s.set("recent_commands", &self.recent_commands.join("\n"));
+            if let Err(e) = s.set("recent_commands", &self.recent_commands.join("\n")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::History, &e);
+            }
         }
     }
 }

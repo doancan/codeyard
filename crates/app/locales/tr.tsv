@@ -5189,3 +5189,9 @@ Encoding	Kodlama
 Line Ending	Satır Sonu
 Language Mode	Dil Modu
 {0} has several tasks named “{1}”; give them different labels first.	{0} içinde “{1}” adlı birden çok görev var; önce onlara farklı adlar verin.
+Could not save your layout and view settings; they will not be restored next time.	Yerleşim ve görünüm ayarlarınız kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your breakpoints and debug settings; they will not be restored next time.	Kesme noktalarınız ve hata ayıklama ayarlarınız kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your port forwards; they will not be restored next time.	Port yönlendirmeleriniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your bookmarks; they will not be restored next time.	Yer imleriniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save which folders you trust; Codeyard may ask again.	Güvendiğiniz klasörler kaydedilemedi; Codeyard yeniden sorabilir.
+Could not save your command history; it will not be restored next time.	Komut geçmişiniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.

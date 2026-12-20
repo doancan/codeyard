@@ -362,7 +362,9 @@ impl Workbench {
 
     fn persist_watches(&self) {
         if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) {
-            let _ = s.set(&format!("watches:{ws}"), &self.dbg.watch_exprs.join("\n"));
+            if let Err(e) = s.set(&format!("watches:{ws}"), &self.dbg.watch_exprs.join("\n")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
+            }
         }
     }
 
@@ -1094,7 +1096,9 @@ impl Workbench {
         self.dbg.history.drain(..extra);
         self.dbg.history_pos = None;
         if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) {
-            let _ = s.set(&format!("dbg.history:{ws}"), &self.dbg.history.join("\n"));
+            if let Err(e) = s.set(&format!("dbg.history:{ws}"), &self.dbg.history.join("\n")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::History, &e);
+            }
         }
     }
 

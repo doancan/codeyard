@@ -70,7 +70,9 @@ impl Workbench {
             }
             None => {
                 if let Some(s) = &self.persist.state {
-                    let _ = s.set("theme", id);
+                    if let Err(e) = s.set("theme", id) {
+                        self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+                    }
                 }
             }
         }

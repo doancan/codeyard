@@ -1191,7 +1191,9 @@ impl Workbench {
                 crate::scm::ScmEvent::FileMenu(path, staged, position) => this.open_scm_file_menu(path, *staged, *position, window, cx),
                 crate::scm::ScmEvent::SectionsChanged(text) => {
                     if let Some(s) = &this.persist.state {
-                        let _ = s.set("scm_sections", text);
+                        if let Err(e) = s.set("scm_sections", text) {
+                            this.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+                        }
                     }
                 }
                 crate::scm::ScmEvent::SelectRepository(key) => {

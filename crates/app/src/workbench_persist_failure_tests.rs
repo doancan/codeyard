@@ -78,3 +78,37 @@ fn a_healthy_state_database_says_nothing(cx: &mut TestAppContext) {
     });
     assert!(warnings(&wb, cx).is_empty());
 }
+
+/// Breakpoints, layout, history, trust and bookmarks that could not be saved are reported too, once per area, instead of
+/// being lost without a word.
+#[gpui::test]
+fn every_kind_of_saved_choice_reports_a_failed_write(cx: &mut TestAppContext) {
+    let home = fresh("persist-failure-areas");
+    let dir = project("persist-failure-areas-project");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    crate::qa_workbench_tests::open_in(&wb, &dir.join("src/main.rs"), cx);
+    let main = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    rusqlite::Connection::open(home.join("state.db")).unwrap().execute_batch("drop table kv; drop table bookmarks; drop table port_forwards").unwrap();
+    for _ in 0..2 {
+        wb.update_in(cx, |wb, window, cx| {
+            wb.finish_function_breakpoint("main".into(), cx);
+            wb.dock_panel(crate::workbench::docks_glue::PanelDock::Right, cx);
+            wb.remember_command("View: Testing".into());
+            wb.trust_roots(&[crate::ui::local_path(&dir)], "project", window, cx);
+            wb.save_bookmarks(&main, cx);
+        });
+    }
+    wb.update(cx, |wb, cx| {
+        use crate::port_forwards::ForwardRequest;
+        use host::forward::{LocalBind, RemoteTarget};
+        wb.remote.conn = crate::workbench::Conn::Connected { alias: "fixture".into() };
+        wb.ports.set.request(ForwardRequest::user("fixture", 8000, RemoteTarget::Localhost, LocalBind::Loopback));
+        wb.stop_forward(8000, cx);
+        wb.remote.conn = crate::workbench::Conn::Local;
+    });
+    wb.update(cx, |wb, cx| wb.track_notice(cx));
+    let mut ids: Vec<String> = warnings(&wb, cx).into_iter().map(|w| w.0).collect();
+    ids.sort();
+    assert_eq!(ids, ["persist:bookmarks", "persist:debug", "persist:history", "persist:layout", "persist:ports", "persist:trust"]);
+}

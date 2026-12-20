@@ -185,7 +185,9 @@ impl Workbench {
         change(&mut self.outline.view);
         self.outline.followed.set(None);
         if let (Some(key), Some(state)) = (self.outline_view_key(), &self.persist.state) {
-            let _ = state.set(&key, &self.outline.view.encode());
+            if let Err(e) = state.set(&key, &self.outline.view.encode()) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+            }
         }
         cx.notify();
     }

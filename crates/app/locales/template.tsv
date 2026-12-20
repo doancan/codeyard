@@ -779,9 +779,15 @@ Could not save the report: {}
 Could not save the theme: {}	
 Could not save the window position; it will not be restored next time.	
 Could not save the workspace file: {}	
+Could not save which folders you trust; Codeyard may ask again.	
 Could not save your additional folders; they will not be restored next time.	
+Could not save your bookmarks; they will not be restored next time.	
+Could not save your breakpoints and debug settings; they will not be restored next time.	
+Could not save your command history; it will not be restored next time.	
 Could not save your dictionary: {}	
+Could not save your layout and view settings; they will not be restored next time.	
 Could not save your open tabs and layout; they will not be restored next time.	
+Could not save your port forwards; they will not be restored next time.	
 Could not save your terminals; they will not be restored next time.	
 Could not save {}.	
 Could not save: {}	

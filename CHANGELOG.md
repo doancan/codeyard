@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as not set with the adapter's reason, instead of waiting for a verdict that never came.
 - Windows over SSH: lldb-dap starts in your home folder on the server instead of the root of whichever drive the server's
   agent started on.
+- When the state database stops accepting writes, losing breakpoints, bookmarks, port forwards, trusted folders,
+  command history or layout choices is now reported once per kind, like tabs and terminals already were.
 - The private folder of the ssh/git password bridge is removed when the app quits, and the folders that a crashed or
   killed Codeyard left in the temporary folder are removed at the next start. Before, every run left one behind.
 - Debug console: Tab no longer crashes the app when the word being completed follows a character such as `→` or `€`.

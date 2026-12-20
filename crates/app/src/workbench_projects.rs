@@ -548,7 +548,9 @@ impl Workbench {
         let e = ed.read(cx);
         let Some(rel) = self.rel(&e.path, cx) else { return };
         let lines: Vec<(usize, Option<String>)> = e.bookmark_lines().into_iter().map(|l| (l, None)).collect();
-        let _ = s.save_file_bookmarks(ws, &rel, &lines);
+        if let Err(e) = s.save_file_bookmarks(ws, &rel, &lines) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Bookmarks, &e);
+        }
     }
 
     /// "Bookmarks: List…": all bookmarks in the project (current lines in open files).
