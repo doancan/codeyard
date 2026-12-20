@@ -1236,8 +1236,8 @@ while True:
         if a.get('fail'):
             send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': 'launch', 'message': 'cannot run ' + a['program']})
             launch = None
-    elif cmd == 'setBreakpoints' and 9 in a.get('lines', []):
-        # A request with line 9 fails as a whole, as an adapter's does when the source no longer matches the program.
+    elif cmd == 'setBreakpoints' and a['source']['path'].endswith('refused.c'):
+        # A request for refused.c fails as a whole, as an adapter's does when the source no longer matches the program.
         send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': cmd, 'message': 'the source is newer than the program'})
     elif cmd == 'setBreakpoints':
         # A breakpoint with condition "skip" doesn't stop; a logpoint doesn't stop, it writes its message.

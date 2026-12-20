@@ -366,14 +366,23 @@ fn breakpoints_the_adapter_refuses_during_a_session_say_why(cx: &mut TestAppCont
     let (dir, log) = fake_project("dbg-refused");
     let (wb, cx) = setup_persistent(cx, &home);
     open(&wb, &dir, cx);
-    let (main, ed) = open_main(&wb, &dir, cx);
+    let (_, ed) = open_main(&wb, &dir, cx);
     ed.update(cx, |e, cx| e.toggle_breakpoint_at(4, cx));
     run(&wb, cx, "Debug: Start Debugging");
     let snap = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.debug_snapshot());
     wait_secs(cx, 10, "stopped on the breakpoint", |cx| snap(cx).is_some_and(|s| s.0 == "stopped:breakpoint"));
-    ed.update(cx, |e, cx| e.toggle_breakpoint_at(8, cx)); // line 9: the fake adapter refuses the whole request
-    wait_secs(cx, 10, "the request sent", |_| log_lines(&log, "setBreakpoints").last().is_some_and(|l| l.contains("\"lines\": [5, 9]")));
-    wait_secs(cx, 10, "the refusal shown", |cx| wb.read_with(cx, |wb, _| wb.breakpoints_for_test(&main)) == vec![(4, true, "no"), (8, true, "no")]);
+    // The fake adapter refuses every request for refused.c.
+    std::fs::write(dir.join("refused.c"), "int a;\nint b;\nint c;\n").unwrap();
+    let refused = crate::ui::local_path(&dir.join("refused.c"));
+    wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(refused.clone(), window, cx));
+    cx.run_until_parked();
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    ed.update(cx, |e, cx| {
+        e.toggle_breakpoint_at(0, cx);
+        e.toggle_breakpoint_at(2, cx);
+    });
+    wait_secs(cx, 10, "the request sent", |_| log_lines(&log, "setBreakpoints").last().is_some_and(|l| l.contains("refused.c")));
+    wait_secs(cx, 10, "the refusal shown", |cx| wb.read_with(cx, |wb, _| wb.breakpoints_for_test(&refused)) == vec![(0, true, "no"), (2, true, "no")]);
     let reasons: Vec<String> = ed.read_with(cx, |e, _| {
         e.breakpoints()
             .into_iter()
