@@ -106,6 +106,28 @@ fn keyboard_navigation_keeps_the_highlighted_item_in_view(cx: &mut TestAppContex
     assert_eq!(cues(&wb, cx), (false, true), "nothing is left above");
 }
 
+/// The wheel turned with the pointer resting on the Source Control "…" menu moves the highlight to the item now under the
+/// pointer, so Enter runs what the user sees there rather than an item scrolled out of view.
+#[gpui::test]
+fn the_wheel_moves_the_highlight_to_the_item_under_the_pointer(cx: &mut TestAppContext) {
+    let (wb, cx) = source_control(cx, "menu-fit-wheel-highlight");
+    open_more_actions(&wb, cx);
+    let selected =
+        |wb: &Entity<Workbench>, cx: &mut VisualTestContext| wb.read_with(cx, |wb, cx| wb.menu.as_ref().expect("the menu is open").menu.read(cx).selected());
+    let at = item(cx, 1).center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected(&wb, cx), Some(1), "hover highlights");
+    let rows = item(cx, 0).size.height * 6.5;
+    cx.simulate_event(ScrollWheelEvent { position: at, delta: ScrollDelta::Pixels(point(px(0.), -rows)), ..Default::default() });
+    cx.run_until_parked();
+    let area = scroll_area(cx);
+    let highlighted = selected(&wb, cx).expect("an item is highlighted");
+    let bounds = item(cx, highlighted);
+    assert!(bounds.contains(&at) && area.contains(&at), "the highlighted item {highlighted} at {bounds:?} is the one under the pointer {at:?} in {area:?}");
+    assert!(highlighted > 1, "the items moved: {highlighted}");
+}
+
 /// A click on the "more below" arrow scrolls the menu by a page: a mouse without a wheel reaches every item.
 #[gpui::test]
 fn the_scroll_arrow_pages_the_menu(cx: &mut TestAppContext) {

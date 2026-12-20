@@ -243,6 +243,9 @@ pub struct ContextMenu {
     pressed_at: Option<gpui::Point<gpui::Pixels>>,
     /// Scrolls by a row every `HOVER_SCROLL_EVERY` while the pointer rests on an arrow; dropped when it leaves.
     hover_scroll: Option<gpui::Task<()>>,
+    /// The wheel or an arrow scrolled other items under the pointer: once they are painted in place the highlight follows
+    /// the pointer (`follow_pointer`). Keyboard scrolling does not set it: the highlight stays where the keyboard put it.
+    follow_pending: bool,
 }
 
 impl EventEmitter<MenuEvent> for ContextMenu {}
@@ -268,6 +271,7 @@ impl ContextMenu {
             armed: false,
             pressed_at: None,
             hover_scroll: None,
+            follow_pending: false,
         }
     }
 
@@ -312,6 +316,7 @@ impl ContextMenu {
         let max = self.scroll.max_offset().height;
         let y = (if down { offset.y - step } else { offset.y + step }).clamp(-max, px(0.));
         self.scroll.set_offset(point(offset.x, y));
+        self.follow_pending = true;
         cx.notify();
         if down { -y < max } else { y < px(0.) }
     }
@@ -345,6 +350,25 @@ impl ContextMenu {
         let moved = event.position - since;
         if moved.x.abs().max(moved.y.abs()) >= px(DRAG_TO_CHOOSE) {
             self.armed = true;
+        }
+    }
+
+    /// After the wheel or an arrow scrolled the items, the highlight is set as if the pointer had just moved there: an item
+    /// that can be chosen under the pointer at `at` takes it; over anything else (a disabled item, a heading, a separator,
+    /// an arrow) the highlighted item keeps it while it is whole in view and loses it once scrolled out, so Enter never
+    /// chooses an item the user cannot see.
+    fn follow_pointer(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.follow_pending = false;
+        let painted = self.bounds.borrow();
+        let row_h = px(self.flavor.metrics().row_h);
+        // Neighbouring rows share an edge: the lower one takes it, as with hover (it is painted later).
+        let under = painted.iter().filter(|(i, bounds)| self.items[**i].enabled && bounds.contains(&at)).map(|(i, _)| *i).max();
+        let whole_in_view = |i: &usize| painted.get(i).is_some_and(|bounds| bounds.size.height >= row_h - px(0.5));
+        let selected = under.or(self.selected.filter(whole_in_view));
+        drop(painted);
+        if selected != self.selected {
+            self.selected = selected;
+            cx.notify();
         }
     }
 
@@ -417,6 +441,7 @@ impl ContextMenu {
     pub fn highlight(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.items.get(i).is_some_and(|item| item.enabled) {
             self.selected = Some(i);
+            self.follow_pending = false;
             self.scroll.scroll_to_item(i);
             cx.notify();
         }
@@ -433,6 +458,7 @@ impl ContextMenu {
             i = if forward { (i + 1) % n } else { (i + n - 1) % n };
             if self.items[i].enabled {
                 self.selected = Some(i);
+                self.follow_pending = false;
                 self.scroll.scroll_to_item(i);
                 break;
             }
@@ -481,7 +507,7 @@ impl Render for ContextMenu {
         // Items record where they are painted in this frame.
         self.bounds.borrow_mut().clear();
         let bounds = self.bounds.clone();
-        // The arrows follow the last frame's scroll position; `cue_check` asks for another frame when this one moved it.
+        // The arrows follow the last frame's scroll position; `after_paint` asks for another frame when this one moved it.
         self.cues = self.overflow();
         let (more_above, more_below) = self.cues;
         let items = self
@@ -626,10 +652,14 @@ impl Render for ContextMenu {
                     .flex_shrink()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                        this.follow_pending = true;
+                        cx.notify();
+                    }))
                     .children(items),
             )
             .when(more_below, |d| d.child(self.scroll_cue(true, &p, cx)))
-            .child(self.cue_check(cx))
+            .child(self.after_paint(cx))
     }
 }
 
@@ -659,10 +689,12 @@ impl ContextMenu {
             )
     }
 
-    /// Asks for another frame when this frame's layout or keyboard scrolling changed which arrows are due: the scroll
-    /// position and range are known only once the items are laid out.
-    fn cue_check(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Drawn after the items. Asks for another frame when this frame's layout or keyboard scrolling changed which arrows are
+    /// due (the scroll position and range are known only once the items are laid out); in a frame whose arrows are in
+    /// place, lets a pending highlight follow the pointer over the items as painted (`follow_pointer`).
+    fn after_paint(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (scroll, drawn, view) = (self.scroll.clone(), self.cues, cx.entity_id());
+        let menu = self.follow_pending.then(|| cx.entity().downgrade());
         gpui::canvas(
             move |_, _, cx| {
                 let scrolled = -scroll.offset().y;
@@ -671,8 +703,14 @@ impl ContextMenu {
                     // A notification during drawing is dropped: it is sent once this frame is done.
                     cx.defer(move |cx| cx.notify(view));
                 }
+                due == drawn
             },
-            |_, _, _, _| {},
+            move |_, settled, window, cx| {
+                let Some(menu) = menu.filter(|_| settled) else { return };
+                let at = window.mouse_position();
+                // The menu may have closed by the time this runs: then there is nothing to highlight.
+                cx.defer(move |cx| menu.update(cx, |menu, cx| menu.follow_pointer(at, cx)).unwrap_or_default());
+            },
         )
         .absolute()
         .size_0()
@@ -751,6 +789,214 @@ mod tests {
         cx.simulate_mouse_up(item, MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*chosen.borrow(), [1], "a drag from the press chooses on release");
+    }
+
+    type Chosen = std::rc::Rc<std::cell::RefCell<Vec<usize>>>;
+
+    /// How many items `long_menu` has.
+    const ITEMS: usize = 100;
+
+    /// A long menu in a 500×500 window, built by `item` from each index, and the items it emits as chosen.
+    fn long_menu(cx: &mut gpui::TestAppContext, item: impl Fn(usize) -> MenuItem) -> (gpui::Entity<ContextMenu>, &mut gpui::VisualTestContext, Chosen) {
+        crate::qa_workbench_tests::globals(cx);
+        let (menu, cx) = cx.add_window_view(|_, cx| ContextMenu::new((0..ITEMS).map(item).collect(), cx));
+        cx.simulate_resize(gpui::size(px(500.), px(500.)));
+        cx.run_until_parked();
+        let chosen = Chosen::default();
+        let sink = chosen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&menu, move |_, event: &MenuEvent, _| {
+                if let MenuEvent::Select(i) = event {
+                    sink.borrow_mut().push(*i);
+                }
+            })
+            .detach()
+        });
+        (menu, cx, chosen)
+    }
+
+    fn row(cx: &mut gpui::VisualTestContext, i: usize) -> gpui::Bounds<gpui::Pixels> {
+        // Debug selectors are looked up by a 'static name; a test leaks the few it builds.
+        cx.debug_bounds(Box::leak(format!("menu-item-{i}").into_boxed_str())).unwrap_or_else(|| panic!("item {i} is laid out"))
+    }
+
+    /// The item whose row is in view under `at` (laid out rows scrolled out of view are not).
+    fn row_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) -> Option<usize> {
+        let area = cx.debug_bounds("context-menu-items").expect("the items are drawn");
+        area.contains(&at).then(|| (0..ITEMS).find(|&i| row(cx, i).contains(&at))).flatten()
+    }
+
+    fn hover(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// Turns the wheel with the pointer at `at` so the items move up by `by` (down for a negative `by`).
+    fn wheel(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, by: gpui::Pixels) {
+        let delta = gpui::ScrollDelta::Pixels(point(px(0.), -by));
+        cx.simulate_event(gpui::ScrollWheelEvent { position: at, delta, ..Default::default() });
+        cx.run_until_parked();
+    }
+
+    /// Turns the wheel at `at` until the point `y` of the items is under it.
+    fn wheel_to(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, y: gpui::Pixels) {
+        wheel(cx, at, y - at.y);
+    }
+
+    fn selected(menu: &gpui::Entity<ContextMenu>, cx: &mut gpui::VisualTestContext) -> Option<usize> {
+        menu.read_with(cx, |menu, _| menu.selected())
+    }
+
+    /// Enter, as the key binding sends it to the menu.
+    fn confirm(menu: &gpui::Entity<ContextMenu>, cx: &mut gpui::VisualTestContext) {
+        menu.update_in(cx, |menu, window, cx| menu.confirm(&MenuConfirm, window, cx));
+        cx.run_until_parked();
+    }
+
+    /// The wheel moves other items under a resting pointer: the highlight follows to the item now under it, so Enter
+    /// chooses what the user sees there, not an item scrolled out of view. The keyboard then moves it from there and the
+    /// resting pointer does not take it back.
+    #[gpui::test]
+    fn the_wheel_moves_the_highlight_to_the_item_under_the_pointer(cx: &mut gpui::TestAppContext) {
+        let (menu, cx, chosen) = long_menu(cx, |i| MenuItem::new(&format!("Item {i}")));
+        let at = row(cx, 2).center();
+        hover(cx, at);
+        assert_eq!(selected(&menu, cx), Some(2), "hover highlights");
+        // A turn that is not a whole number of rows, and the first one: the arrow above appears and shifts the rows.
+        let height = row(cx, 0).size.height;
+        wheel(cx, at, height * 3.5);
+        let under = row_at(cx, at).expect("an item is under the pointer");
+        assert!(under > 2, "the items moved: {under}");
+        assert_eq!(selected(&menu, cx), Some(under), "the highlight follows to the item under the pointer");
+        confirm(&menu, cx);
+        assert_eq!(*chosen.borrow(), [under], "Enter chooses the item under the pointer");
+
+        menu.update(cx, |menu, cx| menu.step(true, cx));
+        cx.run_until_parked();
+        assert_eq!(selected(&menu, cx), Some(under + 1), "the keyboard moves on from there and the pointer leaves it");
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        cx.run_until_parked();
+        assert_eq!(selected(&menu, cx), Some(under - 1));
+    }
+
+    /// Up from an item the pointer rests on goes to the last item and scrolls it into view; the resting pointer, now over
+    /// another item, does not take the highlight back.
+    #[gpui::test]
+    fn keyboard_scrolling_keeps_its_highlight_under_a_resting_pointer(cx: &mut gpui::TestAppContext) {
+        let (menu, cx, chosen) = long_menu(cx, |i| MenuItem::new(&format!("Item {i}")));
+        let at = row(cx, 3).center();
+        hover(cx, at);
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        cx.run_until_parked();
+        assert_eq!(selected(&menu, cx), Some(ITEMS - 1), "wrapped to the last item");
+        assert_ne!(row_at(cx, at), Some(3), "the keyboard scrolled other items under the pointer");
+        assert_eq!(selected(&menu, cx), Some(ITEMS - 1), "the highlight stays where the keyboard put it");
+        confirm(&menu, cx);
+        assert_eq!(*chosen.borrow(), [ITEMS - 1]);
+    }
+
+    /// Under the pointer after a turn of the wheel: over a heading, a disabled item or a separator nothing new is
+    /// highlighted; the item highlighted before keeps it while it is still in view (as when the pointer moves off it) and
+    /// loses it once scrolled out, so Enter then chooses nothing.
+    #[gpui::test]
+    fn the_wheel_never_highlights_what_cannot_be_chosen(cx: &mut gpui::TestAppContext) {
+        let (menu, cx, chosen) = long_menu(cx, |i| match i {
+            30 => MenuItem::heading("Group").separator(),
+            32 | 80 => MenuItem::new("Unavailable").enabled(false),
+            34 => MenuItem::new("After a line").separator(),
+            _ => MenuItem::new(&format!("Item {i}")),
+        });
+        // The pointer low in the menu, so the item highlighted there stays in view while a few rows scroll past it.
+        let low = bottom_row_in_view(cx).expect("items in view") - 1;
+        let at = row(cx, low).center();
+        hover(cx, at);
+        let one_row = row(cx, 0).size.height;
+        wheel(cx, at, one_row);
+        let target = row(cx, 28).center().y;
+        wheel_to(cx, at, target);
+        assert_eq!(row_at(cx, at), Some(28));
+        let kept = 28;
+        assert_eq!(selected(&menu, cx), Some(kept), "the highlight followed");
+
+        let target = row(cx, 30).center().y;
+        wheel_to(cx, at, target);
+        assert_eq!(row_at(cx, at), Some(30), "the heading is under the pointer");
+        assert_eq!(selected(&menu, cx), Some(kept), "a heading takes no highlight; the item above is still in view");
+        let target = row(cx, 32).center().y;
+        wheel_to(cx, at, target);
+        assert_eq!(row_at(cx, at), Some(32), "the disabled item is under the pointer");
+        assert_eq!(selected(&menu, cx), Some(kept), "a disabled item takes no highlight");
+        let line = row(cx, 34).top() - px(Flavor::detect().metrics().sep_my) - px(0.5);
+        wheel_to(cx, at, line);
+        assert_eq!(row_at(cx, at), None, "the separator line is under the pointer");
+        assert_eq!(selected(&menu, cx), Some(kept), "a separator takes no highlight");
+
+        let target = row(cx, 80).center().y;
+        wheel_to(cx, at, target);
+        assert_eq!(row_at(cx, at), Some(80), "a disabled item far below is under the pointer");
+        assert_eq!(top_row_in_view(cx).map(|top| top > kept), Some(true), "the item highlighted before is scrolled out");
+        assert_eq!(selected(&menu, cx), None, "and loses the highlight");
+        confirm(&menu, cx);
+        assert!(chosen.borrow().is_empty(), "Enter chooses nothing out of sight");
+    }
+
+    /// Resting on the "more below" arrow scrolls other items into place: the highlight stays on the item the pointer left
+    /// while that is in view and is dropped once it is scrolled out, so Enter never chooses an item out of sight. A click on
+    /// the arrow (a page) does the same.
+    #[gpui::test]
+    fn scrolling_by_the_arrow_drops_a_highlight_scrolled_out_of_view(cx: &mut gpui::TestAppContext) {
+        let (menu, cx, chosen) = long_menu(cx, |i| MenuItem::new(&format!("Item {i}")));
+        let below = cx.debug_bounds("menu-more-below").expect("the arrow").center();
+        let left = bottom_row_in_view(cx).expect("items in view");
+        let target = row(cx, left).center();
+        hover(cx, target);
+        hover(cx, below);
+        cx.executor().advance_clock(HOVER_SCROLL_EVERY);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("menu-more-above").is_some(), "it scrolled");
+        assert_eq!(selected(&menu, cx), Some(left), "the item just left is still in view and keeps the highlight");
+
+        for _ in 0..40 {
+            cx.executor().advance_clock(HOVER_SCROLL_EVERY);
+            cx.run_until_parked();
+        }
+        assert_eq!(top_row_in_view(cx).map(|top| top > left), Some(true), "the item left is scrolled out");
+        assert_eq!(selected(&menu, cx), None, "and loses the highlight");
+        confirm(&menu, cx);
+        assert!(chosen.borrow().is_empty(), "Enter chooses nothing out of sight");
+
+        let top = top_row_in_view(cx).expect("items in view");
+        let target = row(cx, top).center();
+        hover(cx, target);
+        assert_eq!(selected(&menu, cx), Some(top));
+        let below = cx.debug_bounds("menu-more-below").expect("more below").center();
+        cx.simulate_click(below, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(top_row_in_view(cx).map(|first| first > top), Some(true), "a page down scrolls it out");
+        assert_eq!(selected(&menu, cx), None, "and drops its highlight");
+    }
+
+    /// The items whose rows are whole in view, top to bottom.
+    fn rows_in_view(cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+        let area = cx.debug_bounds("context-menu-items").expect("the items are drawn");
+        (0..ITEMS)
+            .filter(|&i| {
+                let r = row(cx, i);
+                r.top() >= area.top() - px(0.5) && r.bottom() <= area.bottom() + px(0.5)
+            })
+            .collect()
+    }
+
+    fn top_row_in_view(cx: &mut gpui::VisualTestContext) -> Option<usize> {
+        rows_in_view(cx).first().copied()
+    }
+
+    fn bottom_row_in_view(cx: &mut gpui::VisualTestContext) -> Option<usize> {
+        rows_in_view(cx).last().copied()
     }
 
     /// A heading is skipped by the keyboard and cannot be chosen; a row's long detail is cut short instead of widening the menu

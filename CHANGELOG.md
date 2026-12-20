@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Menus: after a long menu scrolls by the wheel or its arrows, the highlight moves to the item under the pointer (or goes
+  away once its item scrolls out of view), so Enter no longer runs an item you cannot see.
+
 ## [0.23.0] - 2026-12-19
 
 ### Added
