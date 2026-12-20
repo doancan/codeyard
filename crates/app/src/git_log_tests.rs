@@ -145,6 +145,8 @@ fn a_command_that_could_not_start_says_why() {
 }
 
 /// Every git command goes through `git::exec`, so none is missing from the log: no other source file runs `git` itself.
+/// Two runs are outside on purpose: `cyx` (a separate command-line tool, not the app) and Git: Clone, which runs in a
+/// terminal so its progress and prompts are seen there.
 #[test]
 fn git_runs_only_through_the_logged_runner() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

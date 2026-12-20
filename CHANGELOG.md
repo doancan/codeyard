@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Snippets: a tab stop used in several places (`${1:name} = $1`) is edited in all of them at once; a plain suggestion
+  accepted there goes to every place and Tab moves on.
+- Editor: Go to Next Fold and Go to Previous Fold (⌘K ⌘↓ / ⌘K ⌘↑, Ctrl+K Ctrl+↓ / ↑) and Go to Parent Fold (⌘K ⌘←,
+  Ctrl+K Ctrl+←).
+- Editor: Cursor Redo (⇧⌘U, Ctrl+Shift+U) brings back a selection change that Cursor Undo took away.
+- Parameter hints: ↓ and ↑ move between a function's overloads, the popup shows which one (`2/3`), and the choice stays
+  while you type the next parameter.
+- Editor: Scroll Line Up and Scroll Line Down (⌃⇧↑ / ⌃⇧↓, Ctrl+↑ / Ctrl+↓) scroll one line without moving the caret.
 - View: Toggle Maximize Editor Group (⌘K ⌘M) shows the focused editor group alone; running it again, double clicking the
   free part of the tab strip or going to another group brings the other groups back at their earlier sizes.
 - Tasks: Configure Default Build Task and Configure Default Test Task make the chosen task its group's default in the
