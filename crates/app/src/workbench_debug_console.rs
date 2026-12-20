@@ -5,6 +5,10 @@
 use super::*;
 use crate::input::{FieldEvent, TextField};
 
+#[cfg(test)]
+#[path = "debug_console_filter_ui_tests.rs"]
+mod ui_tests;
+
 /// The console's lines as drawn: under the filter, the last ones that match.
 pub(in crate::workbench) struct ConsoleShown<'a> {
     pub(in crate::workbench) lines: Vec<&'a (String, String)>,

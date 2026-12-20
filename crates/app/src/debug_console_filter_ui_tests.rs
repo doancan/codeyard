@@ -67,7 +67,7 @@ fn escape_in_the_console_filter_clears_it(cx: &mut gpui::TestAppContext) {
     set_filter(&wb, "ankara", cx);
     assert_eq!(console(&wb, cx).0, ["Ankara"]);
     let field = filter_field(&wb, cx);
-    cx.update(|window, cx| window.focus(&field.read(cx).focus_handle(cx)));
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx)));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "");
