@@ -595,6 +595,14 @@ impl EditorView {
         true
     }
 
+    /// Undo and redo: a snippet whose stops have copies ends, because redoing text typed at an empty copy's start
+    /// pushes that copy's marks past the text. A snippet without copies goes on as before.
+    pub(super) fn end_mirrored_snippet(&mut self) {
+        if self.snippet.as_ref().is_some_and(|s| s.places.iter().any(|&n| n > 1)) {
+            self.end_snippet();
+        }
+    }
+
     pub(super) fn end_snippet(&mut self) {
         self.snippet = None;
         self.buffer.set_marks(SNIPPET_MARKS, Vec::new());
@@ -618,7 +626,10 @@ impl EditorView {
         let (Some(&start), Some(&end)) = (self.buffer.marks(SNIPPET_STOP_START).first(), marks.get(2 * first + 1)) else { return };
         let len = self.buffer.len_chars();
         let caret = self.buffer.cursor();
-        if count < 2 || self.buffer.cursor_count() != 1 || start > end || end > len || !(start..=end).contains(&caret) {
+        // While a dead key or an input method composes, nothing is copied: the composition's steps merge into one undo
+        // step when it ends, and the copies follow then.
+        let composing = self.marked.is_some() || self.buffer.is_composing();
+        if count < 2 || composing || self.buffer.cursor_count() != 1 || start > end || end > len || !(start..=end).contains(&caret) {
             return;
         }
         let text = self.buffer.text_range(start..end);

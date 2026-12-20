@@ -580,8 +580,7 @@ impl EditorView {
         if self.buffer.undo() {
             // Keep the undo from re-reflecting the linked tag (the chained step already undid both).
             self.buffer.set_marks(LINK_MARKS, Vec::new());
-            // Undo and redo move a snippet's places in ways its marks cannot follow: the session ends.
-            self.end_snippet();
+            self.end_mirrored_snippet();
             self.after_edit(cx);
         }
     }
@@ -594,7 +593,7 @@ impl EditorView {
             return false;
         }
         self.buffer.set_marks(LINK_MARKS, Vec::new());
-        self.end_snippet();
+        self.end_mirrored_snippet();
         self.after_edit(cx);
         true
     }
@@ -602,7 +601,7 @@ impl EditorView {
     pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
         if self.buffer.redo() {
             self.buffer.set_marks(LINK_MARKS, Vec::new());
-            self.end_snippet();
+            self.end_mirrored_snippet();
             self.after_edit(cx);
         }
     }

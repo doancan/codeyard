@@ -707,8 +707,8 @@ Make it yours:
   when the value is empty; a value is inserted as plain text. Any other `$NAME` stays as written; transforms
   (`${NAME/…/…/}`) are not supported and write nothing. A tab stop used in several places (`${1:name} = $1`) is one
   stop: the caret sits in its first place and the others repeat what you type, so suggestions and format-on-type work
-  as usual and Undo takes the typed text and its copies back together. Esc, Undo or a second caret ends the snippet;
-  after that the places are ordinary text.
+  as usual and Undo takes the typed text and its copies back together. Esc or Undo ends such a snippet (after that the
+  places are ordinary text), and while there is a second caret nothing is copied.
 - **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
   step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
   it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element

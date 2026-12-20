@@ -2,7 +2,7 @@
 //! place and every other place repeats what is typed there, so completion and format-on-type keep working as with one
 //! caret; the typed text and its copies are one undo step.
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::workbench::Workbench;
@@ -109,4 +109,27 @@ fn a_word_typed_elsewhere_is_still_suggested(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let labels = ed.read_with(cx, |e, _| e.completion_labels()).unwrap_or_default();
     assert!(labels.contains(&"uz".to_string()) && labels.contains(&"uzun".to_string()), "outside a snippet a word equal to the typed one stays: {labels:?}");
+}
+
+#[gpui::test]
+fn undo_in_a_snippet_without_copies_keeps_tab_going(cx: &mut TestAppContext) {
+    let (_wb, ed, cx) = open_file(cx, "snippet-plain-undo", "");
+    ed.update(cx, |e, cx| e.insert_snippet("fn ${1:ad}(${2:args})$0", cx));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&ed, cx), "fn ad(args)");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(ed.read_with(cx, |e, _| e.selections_for_test()), vec![6..10], "Tab still goes to the next stop");
+}
+
+#[gpui::test]
+fn a_dead_key_in_a_mirrored_stop_is_copied_once_and_undone_at_once(cx: &mut TestAppContext) {
+    let (_wb, ed, cx) = open_file(cx, "snippet-mirror-dead-key", "");
+    ed.update(cx, |e, cx| e.insert_snippet("$1 = $1$0", cx));
+    ed.update_in(cx, |e, window, cx| e.replace_and_mark_text_in_range(None, "¨", None, window, cx));
+    assert_eq!(text(&ed, cx), "¨ = ", "nothing is copied while composing");
+    ed.update_in(cx, |e, window, cx| e.replace_text_in_range(None, "ü", window, cx));
+    assert_eq!(text(&ed, cx), "ü = ü");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&ed, cx), " = ", "one undo takes the composed letter and its copy");
 }
