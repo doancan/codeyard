@@ -977,7 +977,7 @@ mod tests {
     /// The in-process filter (Windows' local files) gives what the server's grep pipeline does.
     #[test]
     fn log_lines_are_filtered_without_a_shell() {
-        let dir = std::env::temp_dir().join(format!("codeyard-filter-log-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("filter-log");
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("app.log");
         let mut body = String::from("INFO start\r\nERROR disk full\r\nwarn slow\nbinary \u{0}\u{1} Error here\n");

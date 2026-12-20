@@ -11,7 +11,7 @@ use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
 fn qa_dir(name: &str) -> PathBuf {
-    let base = std::env::var("CODEYARD_QA_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join("codeyard-qa-editor"));
+    let base = std::env::var("CODEYARD_QA_DIR").map(PathBuf::from).unwrap_or_else(|_| crate::test_tmp::root().join("qa-editor"));
     let dir = base.join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

@@ -67,7 +67,7 @@ fn skip() -> bool {
 }
 
 fn temp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-extscm-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("extscm-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d.canonicalize().unwrap()

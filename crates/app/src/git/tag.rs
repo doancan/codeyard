@@ -74,7 +74,7 @@ mod tests {
     use crate::git::repo;
 
     fn bare(name: &str) -> std::path::PathBuf {
-        let bare = std::env::temp_dir().join(format!("codeyard-{name}-{}", std::process::id()));
+        let bare = crate::test_tmp::root().join(format!("git-{name}"));
         let _ = std::fs::remove_dir_all(&bare);
         crate::test_git::git().args(["init", "-q", "--bare"]).arg(&bare).output().unwrap();
         bare

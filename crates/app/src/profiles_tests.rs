@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 
 fn config(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-profiles-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("profiles-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

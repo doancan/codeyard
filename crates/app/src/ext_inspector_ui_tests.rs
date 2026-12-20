@@ -14,7 +14,7 @@ use crate::workbench::Workbench;
 const PROBE: &[u8] = include_bytes!("../../ext-host/testdata/probe.wasm");
 
 pub(crate) fn config_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-inspector-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("inspector-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

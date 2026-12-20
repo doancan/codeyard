@@ -300,6 +300,8 @@ mod test_lsp;
 mod test_paths;
 #[cfg(test)]
 mod test_sshd;
+#[cfg(test)]
+mod test_tmp;
 mod testexp;
 mod testrun;
 #[cfg(test)]

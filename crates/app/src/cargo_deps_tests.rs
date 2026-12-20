@@ -92,7 +92,7 @@ fn registry(fake: &Arc<Fake>, dir: Option<std::path::PathBuf>, now: Arc<AtomicUs
 const SERDE_URL: &str = "https://index.crates.io/se/rd/serde";
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("cy-deps-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("cy-deps-{name}"));
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(&d).unwrap();
     d

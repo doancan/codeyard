@@ -7,7 +7,7 @@ pub(crate) struct Fixture(PathBuf);
 impl Fixture {
     pub(crate) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!("codeyard-managed-install-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let path = crate::test_tmp::root().join(format!("codeyard-managed-install-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

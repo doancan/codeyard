@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn stage_hunks_writes_only_the_chosen_block_to_the_index() {
-        let dir = std::env::temp_dir().join(format!("codeyard-hunk-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("hunk");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| crate::test_git::git().args(args).current_dir(&dir).output().ok().filter(|o| o.status.success());

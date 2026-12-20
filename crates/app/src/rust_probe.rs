@@ -56,7 +56,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn giving_up_stops_the_command_the_question_started_and_its_child() {
-        let pids = std::env::temp_dir().join(format!("codeyard-probe-pids-{}", std::process::id()));
+        let pids = crate::test_tmp::root().join("probe-pids");
         let _ = std::fs::remove_file(&pids);
         let script = format!("echo $$ > '{0}'; sleep 30 & echo $! >> '{0}'; wait", pids.display());
         let host = Arc::new(host::local());

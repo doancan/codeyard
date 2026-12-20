@@ -1396,7 +1396,7 @@ while True:
         if !crate::test_lsp::have_python() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("codeyard-dap-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("dap");
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("log.txt");
         let _ = std::fs::remove_file(&log);
@@ -1446,7 +1446,7 @@ while True:
         if !crate::test_lsp::have_python() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("codeyard-dap-step-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("dap-step");
         std::fs::create_dir_all(&dir).unwrap();
         let script = write_fake_adapter(&dir);
         let (tx, rx) = mpsc::channel();
@@ -1497,7 +1497,7 @@ while True:
         if !crate::test_lsp::have_python() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("codeyard-dap-fail-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("dap-fail");
         std::fs::create_dir_all(&dir).unwrap();
         let script = write_fake_adapter(&dir);
         let (tx, _rx) = mpsc::channel();

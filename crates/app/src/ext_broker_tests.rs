@@ -7,7 +7,7 @@ use ext_manifest::Permissions;
 use super::*;
 
 fn root(name: &str) -> String {
-    let d = std::env::temp_dir().join(format!("broker-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("broker-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("src")).unwrap();
     std::fs::write(d.join("vercel.json"), b"{}").unwrap();
@@ -160,7 +160,7 @@ fn outside_the_workspace_cannot_be_granted() {
 fn symbolic_links_do_not_lead_out_of_the_workspace() {
     use std::os::unix::fs::symlink;
     let r = root("links");
-    let away = std::env::temp_dir().join(format!("broker-away-{}", std::process::id()));
+    let away = crate::test_tmp::root().join("broker-away");
     let _ = std::fs::remove_dir_all(&away);
     std::fs::create_dir_all(&away).unwrap();
     std::fs::write(away.join("passwd"), "root:x:0:0\n").unwrap();

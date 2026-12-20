@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn windows_recycle_bin_preserves_and_restores_files_and_folders() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_tmp::root().join(format!(
             "codeyard-recycle-{}-{}",
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()

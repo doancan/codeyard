@@ -12,7 +12,7 @@ use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
 fn tmp(name: &str, content: &[u8]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("e2e-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("dosya.txt");
@@ -204,7 +204,7 @@ fn theme_picker_from_editor_returns_focus(cx: &mut TestAppContext) {
 }
 
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("e2e-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
@@ -268,7 +268,7 @@ fn command_palette_runs_command_and_go_to_line(cx: &mut TestAppContext) {
 }
 
 fn single_file_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("e2e-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), "eski ad\n").unwrap();
@@ -536,7 +536,7 @@ fn setup_with_config<'a>(cx: &'a mut TestAppContext, config: &std::path::Path) -
 }
 
 fn config_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-config-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("config-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -955,7 +955,7 @@ fn outline_lists_symbols_of_the_active_file(cx: &mut TestAppContext) {
 #[gpui::test]
 fn local_history_keeps_a_copy_per_save(cx: &mut TestAppContext) {
     let dir = project("localhist");
-    let data = std::env::temp_dir().join(format!("codeyard-data-{}", std::process::id()));
+    let data = crate::test_tmp::root().join("data");
     let _ = std::fs::remove_dir_all(&data);
     let (wb, cx) = setup(cx);
     wb.update(cx, |wb, _| wb.set_data_dir(data.clone()));
@@ -1531,7 +1531,7 @@ fn restart(wb: Entity<Workbench>, cx: &mut VisualTestContext, home: &std::path::
 }
 
 fn home_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-home-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("home-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -2256,7 +2256,7 @@ fn language_server_diagnostics_follow_edits(cx: &mut TestAppContext) {
         crate::test_sshd::skip_missing("clangd");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-lsp-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-lsp");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = crate::ui::canonical_for_test(dir);
@@ -2290,7 +2290,7 @@ fn language_server_completion_hover_definition(cx: &mut TestAppContext) {
         crate::test_sshd::skip_missing("clangd");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-lsp2-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-lsp2");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = crate::ui::canonical_for_test(dir);
@@ -3325,7 +3325,7 @@ fn t_out(term: &gpui::Entity<crate::terminal::TerminalView>, cx: &mut VisualTest
 /// Explorer: single-subfolder chains as one row, sort setting, hierarchy line, type-to-search.
 #[gpui::test]
 fn explorer_compacts_chains_sorts_and_types_ahead(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-explorer-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-explorer");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src/main/java")).unwrap();
     std::fs::create_dir_all(dir.join("docs")).unwrap();
@@ -3393,7 +3393,7 @@ fn explorer_compacts_chains_sorts_and_types_ahead(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
     let Some(_sshd) = crate::test_sshd::start("folder") else { return };
-    let base = crate::ui::canonical_for_test(std::env::temp_dir()).join(format!("codeyard-e2e-pick-{}", std::process::id()));
+    let base = crate::ui::canonical_for_test(crate::test_tmp::root()).join("e2e-pick");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("alpha/inner")).unwrap();
     std::fs::create_dir_all(base.join("beta")).unwrap();
@@ -3459,7 +3459,7 @@ fn ssh_connect_asks_which_folder_to_open(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn line_commands_pairs_and_zoom(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-lines-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-lines");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("a.rs");
@@ -3510,7 +3510,7 @@ fn language_server_rename_references_symbols_fix_format_signature(cx: &mut TestA
         crate::test_sshd::skip_missing("clangd");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-lsp3-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-lsp3");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = crate::ui::canonical_for_test(dir);
@@ -3826,7 +3826,7 @@ const LARGE_LOG_LINES: u32 = 560_000;
 
 #[gpui::test]
 fn large_file_opens_read_only_in_chunks(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-large-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-large");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("dev.log");
@@ -3910,7 +3910,7 @@ fn workspace_symbols_find_rust_functions(cx: &mut TestAppContext) {
     if !std::process::Command::new("rust-analyzer").arg("--version").output().is_ok_and(|o| o.status.success()) {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-ra-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-ra");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let dir = crate::ui::canonical_for_test(dir);
@@ -4044,7 +4044,7 @@ fn folding_hides_lines_and_follows_edits(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn selection_and_line_commands(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("codeyard-e2e-cmds-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("e2e-cmds");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("a.rs");
@@ -4386,7 +4386,7 @@ fn new_window_opens_an_empty_workbench(cx: &mut TestAppContext) {
         cx.set_global(ActiveTheme(theme::DARK));
         cx.set_global(crate::settings::Settings::default());
         // So tests don't touch the user's state.
-        let dir = std::env::temp_dir().join(format!("codeyard-e2e-windows-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("e2e-windows");
         // SAFETY: only this test reads it (other tests keep the state in memory).
         unsafe {
             std::env::set_var("CODEYARD_STATE_DIR", dir.join("state"));
@@ -4485,7 +4485,7 @@ fn projects_switcher_and_favorites(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn bookmarks_follow_edits_and_persist(cx: &mut TestAppContext) {
-    let home = std::env::temp_dir().join(format!("codeyard-e2e-bm-home-{}", std::process::id()));
+    let home = crate::test_tmp::root().join("e2e-bm-home");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let dir = crate::ui::canonical_for_test(project("bookmarks"));
@@ -4613,7 +4613,7 @@ fn editor_context_menu_runs_editor_actions(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ssh_workflow_git_graph_explorer_search_and_menu(cx: &mut TestAppContext) {
     let Some(_sshd) = crate::test_sshd::start("workflow") else { return };
-    let repo = crate::ui::canonical_for_test(std::env::temp_dir()).join(format!("codeyard-e2e-sshwf-{}", std::process::id()));
+    let repo = crate::ui::canonical_for_test(crate::test_tmp::root()).join("e2e-sshwf");
     let _ = std::fs::remove_dir_all(&repo);
     std::fs::create_dir_all(repo.join("deep/er/est")).unwrap();
     std::fs::write(repo.join("deep/er/est/note.txt"), "// TODO: remote todo\n").unwrap();
@@ -4721,7 +4721,7 @@ fn ssh_workflow_git_graph_explorer_search_and_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ssh_restore_failure_and_reopen(cx: &mut TestAppContext) {
     let Some(_sshd) = crate::test_sshd::start("restore") else { return };
-    let base = crate::ui::canonical_for_test(std::env::temp_dir()).join(format!("codeyard-e2e-sshrestore-{}", std::process::id()));
+    let base = crate::ui::canonical_for_test(crate::test_tmp::root()).join("e2e-sshrestore");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("one")).unwrap();
     std::fs::create_dir_all(base.join("two")).unwrap();

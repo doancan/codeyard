@@ -94,7 +94,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        let d = std::env::temp_dir().join(format!("ext-programs-{name}-{}", std::process::id()));
+        let d = crate::test_tmp::root().join(format!("ext-programs-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("home")).unwrap();
         std::fs::create_dir_all(d.join("work")).unwrap();

@@ -547,7 +547,7 @@ mod tests {
         // The first commit has no parent.
         assert_eq!(show_checked(&host, &d, "HEAD~1^", "f.txt"), Ok(None));
         // A folder that is not a repository is a failure with git's words, not an empty side.
-        let outside = std::env::temp_dir().join(format!("codeyard-show-checked-outside-{}", std::process::id()));
+        let outside = crate::test_tmp::root().join("show-checked-outside");
         std::fs::create_dir_all(&outside).unwrap();
         let err = show_checked(&host, &outside.to_string_lossy(), "HEAD", "f.txt").unwrap_err();
         assert!(!err.is_empty(), "git's own line comes with the failure");
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn identity_is_read_from_the_repo_config() {
-        let dir = std::env::temp_dir().join(format!("codeyard-identity-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("identity");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| crate::test_git::git().args(args).current_dir(&dir).output().is_ok_and(|o| o.status.success());

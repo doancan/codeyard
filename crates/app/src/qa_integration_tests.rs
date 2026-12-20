@@ -18,8 +18,7 @@ use crate::workbench::Workbench;
 // --- helpers -------------------------------------------------------------
 
 fn base_dir() -> PathBuf {
-    let base =
-        std::env::var_os("QA_TMP").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("codeyard-qa-integration-{}", std::process::id())));
+    let base = std::env::var_os("QA_TMP").map(PathBuf::from).unwrap_or_else(|| crate::test_tmp::root().join("qa-integration"));
     std::fs::create_dir_all(&base).unwrap();
     crate::ui::canonical_for_test(base)
 }
@@ -1236,7 +1235,7 @@ fn qa_debug_real_symlinked_project_path(cx: &mut TestAppContext) {
         return;
     }
     let real = qa_dir("qa-symreal");
-    let link = std::env::temp_dir().join(format!("codeyard-qa-symlink-{}", std::process::id()));
+    let link = crate::test_tmp::root().join("qa-symlink");
     let _ = std::fs::remove_file(&link);
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let src = "#include <stdio.h>\n\nint twice(int n) {\n    int r = n * 2;\n    return r;\n}\n\nint main(void) {\n    printf(\"%d\\n\", twice(21));\n    return 0;\n}\n";

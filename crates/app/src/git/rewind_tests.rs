@@ -72,7 +72,7 @@ fn undoing_a_merge_takes_the_merged_commits_off_the_branch() {
 
 #[test]
 fn an_empty_repository_has_nothing_to_undo() {
-    let dir = std::env::temp_dir().join(format!("codeyard-rewind-empty-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("rewind-empty");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     if crate::test_git::git().args(["init", "-q"]).current_dir(&dir).output().is_err() {

@@ -15,7 +15,7 @@ struct Fixture {
 
 /// A repository with one commit ("base") in a fresh folder.
 fn fixture(name: &str) -> Fixture {
-    let dir = std::env::temp_dir().join(format!("codeyard-rewrite-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("rewrite-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let f = Fixture { root: dir.to_string_lossy().into_owned(), dir, host: host::local() };

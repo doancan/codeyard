@@ -132,7 +132,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("codeyard-crash-{name}-{}", std::process::id()));
+        let d = crate::test_tmp::root().join(format!("crash-{name}"));
         std::fs::remove_dir_all(&d).ok();
         d
     }

@@ -43,7 +43,7 @@ fn make_repo(dir: &Path) {
 }
 
 fn fixture(name: &str) -> Fixture {
-    let w = std::env::temp_dir().join(format!("codeyard-multi-{name}-{}", std::process::id()));
+    let w = crate::test_tmp::root().join(format!("multi-{name}"));
     let _ = std::fs::remove_dir_all(&w);
     std::fs::create_dir_all(&w).unwrap();
     let w = crate::ui::canonical_for_test(&w);
@@ -555,7 +555,7 @@ fn a_hard_reset_confirmed_after_the_selection_moved_stays_in_its_repository(cx: 
 /// in the main checkout.
 #[gpui::test]
 fn history_actions_of_linked_worktrees_stay_in_their_checkout(cx: &mut TestAppContext) {
-    let w = std::env::temp_dir().join(format!("codeyard-multi-linked-{}", std::process::id()));
+    let w = crate::test_tmp::root().join("multi-linked");
     let _ = std::fs::remove_dir_all(&w);
     std::fs::create_dir_all(&w).unwrap();
     let w = crate::ui::canonical_for_test(&w);
@@ -637,7 +637,7 @@ fn pickers_confirmed_after_a_switch_do_not_act_on_the_new_selection(cx: &mut Tes
 /// to the main refresh, and a repository still waiting from the last poll is not queued twice.
 #[gpui::test]
 fn polling_many_repositories_is_bounded(cx: &mut TestAppContext) {
-    let w = std::env::temp_dir().join(format!("codeyard-multi-poll-{}", std::process::id()));
+    let w = crate::test_tmp::root().join("multi-poll");
     let _ = std::fs::remove_dir_all(&w);
     std::fs::create_dir_all(&w).unwrap();
     let w = crate::ui::canonical_for_test(&w);
@@ -831,7 +831,7 @@ fn repositories_are_selectable_by_keyboard_and_accessibility(cx: &mut TestAppCon
 /// the rows on screen.
 #[gpui::test]
 fn a_large_inventory_is_bounded_and_virtualized(cx: &mut TestAppContext) {
-    let w = std::env::temp_dir().join(format!("codeyard-multi-large-{}", std::process::id()));
+    let w = crate::test_tmp::root().join("multi-large");
     let _ = std::fs::remove_dir_all(&w);
     std::fs::create_dir_all(&w).unwrap();
     let w = crate::ui::canonical_for_test(&w);

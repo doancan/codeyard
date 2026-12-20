@@ -104,7 +104,7 @@ pub(crate) fn repo_for_test(name: &str) -> Option<(std::path::PathBuf, impl Fn(&
 
 #[cfg(test)]
 fn repo(name: &str) -> Option<(std::path::PathBuf, impl Fn(&[&str]) -> Option<String>)> {
-    let dir = std::env::temp_dir().join(format!("codeyard-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("git-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let d = dir.clone();

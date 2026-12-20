@@ -724,7 +724,7 @@ mod tests {
     }
 
     fn archive_with(files: &[(&str, &str)], name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("codeyard-jsdbg-{name}-{}", std::process::id()));
+        let root = crate::test_tmp::root().join(format!("jsdbg-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         let content = root.join("content");
         for (rel, text) in files {

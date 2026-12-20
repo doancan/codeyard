@@ -12,8 +12,10 @@ use crate::workbench::Workbench;
 
 /// Every QA fixture lives under one scratch directory (never the user's files).
 fn qa_root() -> PathBuf {
-    let base = std::env::var_os("CODEYARD_QA_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let d = base.join(format!("codeyard-qa-wb-{}", std::process::id()));
+    let d = match std::env::var_os("CODEYARD_QA_TMP") {
+        Some(base) => PathBuf::from(base).join(format!("codeyard-qa-wb-{}", std::process::id())),
+        None => crate::test_tmp::root().join("qa-wb"),
+    };
     std::fs::create_dir_all(&d).unwrap();
     crate::ui::canonical_for_test(d)
 }
@@ -737,7 +739,7 @@ fn saved_window_must_be_visible_enough_on_a_display() {
 #[test]
 fn legacy_app_folder_moves_once() {
     use crate::workbench::move_legacy_dir;
-    let base = std::env::temp_dir().join(format!("codeyard-migrate-{}", std::process::id()));
+    let base = crate::test_tmp::root().join("migrate");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("codeapp/themes")).unwrap();
     std::fs::write(base.join("codeapp/settings.jsonc"), "{ \"editor.fontSize\": 15 }").unwrap();

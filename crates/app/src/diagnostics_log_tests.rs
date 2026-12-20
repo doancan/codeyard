@@ -2,7 +2,7 @@ use super::*;
 use std::path::Path;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-log-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("log-{name}"));
     std::fs::remove_dir_all(&d).ok();
     d
 }

@@ -186,7 +186,7 @@ fn explorer_right_arrow_enters_only_a_visible_child(cx: &mut gpui::TestAppContex
     crate::qa_workbench_tests::globals(cx);
     let entry = |name: &str, kind| proto::DirEntry { name: name.into(), kind, target_kind: None };
     // A folder that is closed is read again when it opens, so the one the test opens exists on disk.
-    let base = std::env::temp_dir().join(format!("codeyard-right-arrow-{}", std::process::id()));
+    let base = crate::test_tmp::root().join("right-arrow");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("closed")).unwrap();
     std::fs::write(base.join("closed/inner.txt"), "").unwrap();

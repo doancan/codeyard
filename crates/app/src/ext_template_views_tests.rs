@@ -141,7 +141,7 @@ fn press_enter(cx: &mut VisualTestContext) {
 fn the_template_view_draws(cx: &mut TestAppContext, ts: bool) {
     let Some(cyx) = toolchain(ts) else { return };
     let name = if ts { "ts" } else { "rust" };
-    let root = std::env::temp_dir().join(format!("codeyard-template-view-{name}-{}", std::process::id()));
+    let root = crate::test_tmp::root().join(format!("template-view-{name}"));
     let _ = std::fs::remove_dir_all(&root);
     let cfg = root.join("config");
     std::fs::create_dir_all(&cfg).unwrap();

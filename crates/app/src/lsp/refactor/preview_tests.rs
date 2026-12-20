@@ -13,7 +13,7 @@ use crate::lsp::refactor::env::HostEnv;
 use crate::lsp::refactor::plan;
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-refactor-preview-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("refactor-preview-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     crate::ui::canonical_for_test(d)

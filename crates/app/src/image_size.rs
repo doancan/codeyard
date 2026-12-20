@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn image_loading_rejects_encoded_files_before_reading_them() {
-        let path = std::env::temp_dir().join(format!("codeyard-image-byte-limit-{}.png", std::process::id()));
+        let path = crate::test_tmp::root().join(format!("codeyard-image-byte-limit-{}.png", std::process::id()));
         let file = std::fs::File::create(&path).unwrap();
         file.set_len(MAX_BYTES + 1).unwrap();
         let result = load(&host::local(), &path.to_string_lossy(), gpui::ImageFormat::Png);

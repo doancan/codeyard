@@ -56,7 +56,7 @@ fn denials_are_kept_in_a_ring() {
 /// AC1: the fix of a denied read, pasted into the manifest, makes the same call pass.
 #[test]
 fn a_fix_pasted_into_the_manifest_makes_the_call_pass() {
-    let root = std::env::temp_dir().join(format!("inspector-fix-{}", std::process::id()));
+    let root = crate::test_tmp::root().join("inspector-fix");
     std::fs::create_dir_all(root.join("src")).unwrap();
     let root = crate::ui::canonical_for_test(&root).to_string_lossy().replace('\\', "/");
     let scope = |p: Permissions| Scope {
