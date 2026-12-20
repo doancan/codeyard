@@ -786,39 +786,57 @@ impl Workbench {
         let mut editor = ed.map(|e| EditorSnap::of(e.read(cx), window.scale_factor()));
 
         // Same texts as the status bar (status_bar() elements; should move into a shared function later).
+        // Entries hidden from the bar's context menu are not read out either.
+        let hidden = &cx.global::<crate::settings::Settings>().status_bar_hidden;
+        let shown = |item: crate::status_items::StatusItem| !hidden.iter().any(|id| id == item.id());
+        use crate::status_items::StatusItem as Item;
         let mut status = Vec::new();
-        let mut status_parts = vec![StatusPart::Remote];
-        status.push(match &self.remote.conn {
-            Conn::Local => t("Local").to_string(),
-            Conn::Connecting { alias, .. } => tf("Connecting to {}", &[alias]),
-            Conn::Connected { alias } => format!("ssh://{alias}"),
-            Conn::Reconnecting { alias, attempt } => tf("Reconnecting to {0} (attempt {1})", &[alias, attempt]),
-            Conn::Failed { alias, .. } => tf("{}: connection failed", &[alias]),
-        });
+        let mut status_parts = Vec::new();
+        if shown(Item::Remote) {
+            status_parts.push(StatusPart::Remote);
+            status.push(match &self.remote.conn {
+                Conn::Local => t("Local").to_string(),
+                Conn::Connecting { alias, .. } => tf("Connecting to {}", &[alias]),
+                Conn::Connected { alias } => format!("ssh://{alias}"),
+                Conn::Reconnecting { alias, attempt } => tf("Reconnecting to {0} (attempt {1})", &[alias, attempt]),
+                Conn::Failed { alias, .. } => tf("{}: connection failed", &[alias]),
+            });
+        }
         if self.restricted_root(cx).is_some() {
             status.push(t("Restricted Mode").to_string());
             status_parts.push(StatusPart::Restricted);
         }
-        if let Some(b) = &self.vcs.branch {
+        if let Some(b) = self.vcs.branch.as_ref().filter(|_| shown(Item::Branch)) {
             status.push(tf("Branch {}", &[b]));
             status_parts.push(StatusPart::Branch);
         }
-        let (errors, warnings) = self.problem_counts();
-        status.push(tf("{0} errors, {1} warnings", &[&errors, &warnings]));
-        status_parts.push(StatusPart::Problems);
+        if shown(Item::Problems) {
+            let (errors, warnings) = self.problem_counts();
+            status.push(tf("{0} errors, {1} warnings", &[&errors, &warnings]));
+            status_parts.push(StatusPart::Problems);
+        }
         if let Some(e) = ed {
             let e = e.read(cx);
             let (l, col) = e.cursor_position();
-            status.push(match (e.cursor_count(), e.selection_len()) {
-                (n, _) if n > 1 => tn("{} cursor", "{} cursors", n, &[]),
-                (_, Some(n)) => tf("Ln {}, Col {} ({} selected)", &[&l, &col, &n]),
-                _ => tf("Ln {}, Col {}", &[&l, &col]),
-            });
-            status.push(e.indent_label());
-            status.push(e.line_ending().to_string());
-            status.push(e.language_label().to_string());
-            status.push(e.encoding().label().to_string());
-            status_parts.extend([StatusPart::Position, StatusPart::Indent, StatusPart::LineEnding, StatusPart::Language, StatusPart::Encoding]);
+            let parts = [
+                (
+                    Item::Position,
+                    StatusPart::Position,
+                    match (e.cursor_count(), e.selection_len()) {
+                        (n, _) if n > 1 => tn("{} cursor", "{} cursors", n, &[]),
+                        (_, Some(n)) => tf("Ln {}, Col {} ({} selected)", &[&l, &col, &n]),
+                        _ => tf("Ln {}, Col {}", &[&l, &col]),
+                    },
+                ),
+                (Item::Indentation, StatusPart::Indent, e.indent_label()),
+                (Item::LineEnding, StatusPart::LineEnding, e.line_ending().to_string()),
+                (Item::Language, StatusPart::Language, e.language_label().to_string()),
+                (Item::Encoding, StatusPart::Encoding, e.encoding().label().to_string()),
+            ];
+            for (_, part, text) in parts.into_iter().filter(|(item, ..)| shown(*item)) {
+                status.push(text);
+                status_parts.push(part);
+            }
         }
         let mut geometry = Geometry::new(&self.chrome.a11y_bounds, window);
         geometry.set_status_items(&status_parts);

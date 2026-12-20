@@ -5163,3 +5163,19 @@ Could not change {0}: {1}	{0} değiştirilemedi: {1}
 {0} is not UTF-8 text, so it was left unchanged.	{0} UTF-8 metin değil, bu yüzden değiştirilmedi.
 {0} no longer has the task “{1}”; run the command again.	{0} artık “{1}” görevini içermiyor; komutu yeniden çalıştırın.
 {0} could not be read as a task list, so it was left unchanged.	{0} görev listesi olarak okunamadı, bu yüzden değiştirilmedi.
+View: Choose Status Bar Items…	Görünüm: Durum Çubuğu Öğelerini Seç…
+View: Show All Status Bar Items	Görünüm: Tüm Durum Çubuğu Öğelerini Göster
+Show All Items	Tüm Öğeleri Göster
+Remote Host	Uzak Sunucu
+Git Branch	Git Dalı
+Git Sync	Git Eşitleme
+Settings Profile	Ayar Profili
+Language Server Progress	Dil Sunucusu İlerlemesi
+Rust Features	Rust Özellikleri
+Continuous Tests	Sürekli Testler
+Data Path	Veri Yolu
+Cursor Position	İmleç Konumu
+Indentation	Girinti
+Encoding	Kodlama
+Line Ending	Satır Sonu
+Language Mode	Dil Modu

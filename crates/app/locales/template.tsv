@@ -616,6 +616,7 @@ Continue with {}…
 Continuing rebase…	
 Continuing…	
 Continuous Test Run	
+Continuous Tests	
 Continuous test run is off.	
 Continuous test run is on: saving a file runs its tests.	
 Contributes	
@@ -833,6 +834,7 @@ Current
 Current Folder	
 Current branch	
 Current parameter: {}	
+Cursor Position	
 Cursor animation	
 Customize	
 Cut	
@@ -840,6 +842,7 @@ DEV
 DNS disabled	
 DNS port	
 Dark	
+Data Path	
 Data breakpoint set: the program stops when {} is written.	
 Data breakpoint: {}	
 Data: Convert To…	
@@ -1187,6 +1190,7 @@ Enable container environments (user settings only; disconnect containers before 
 Enabled	
 Enables nothing else	
 Enables: {}	
+Encoding	
 Encoding for files that are not UTF-8	
 End files with a newline when saving	
 Enter a folder path on {}…	
@@ -1398,6 +1402,8 @@ From the registry “{}”: not looked up.
 From the {0} registry, published by {1}	
 Get Pre-releases	
 Get only releases of this extension from now on	
+Git Branch	
+Git Sync	
 Git could not sign in to {}. Set up credentials (credential helper, SSH key or `gh auth login`) and try again	
 Git does not trust this folder because another user owns it. If you trust it, run: git config --global --add safe.directory {}	
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
@@ -1630,6 +1636,7 @@ Indent using 4 spaces
 Indent using 8 spaces	
 Indent using tabs	
 Indent with spaces instead of tabs	
+Indentation	
 Indentation for this file	
 Index ↔ Working Tree	
 Indexing files…	
@@ -1737,6 +1744,8 @@ Label
 Labels	
 Language	
 Language & Region	
+Language Mode	
+Language Server Progress	
 Language Services	
 Language mode for this file	
 Language of Uppercase / Lowercase / Title Case: auto (Turkish rules when the text has ı İ ş ğ), tr (i ↔ İ, ı ↔ I) or en	
@@ -1778,6 +1787,7 @@ Lifecycle: {}
 Light	
 Lightweight editing, on this machine or over SSH.	
 Limit reached	
+Line Ending	
 Line Numbers	
 Line endings for this file (applied on save)	
 Line height in pixels	
@@ -2713,6 +2723,7 @@ Remote
 Remote & Security	
 Remote Docker environments currently support attaching to existing containers. Create Dev Containers with a local Docker engine.	
 Remote Explorer	
+Remote Host	
 Remote agent protocol	
 Remote connection	
 Remote {} changed since this pull request list was loaded. Reopen the list and try again.	
@@ -2938,6 +2949,7 @@ Running the program in a terminal is not supported on Windows yet: use {} in the
 Running with cargo-nextest. Documentation tests are not run.	
 Running: {}	
 Running…	
+Rust Features	
 Rust check cancelled	
 Rust check results cleared	
 Rust check started	
@@ -3118,6 +3130,7 @@ Setting up key login for {}…
 Setting upstream of {}…	
 Setting: {}	
 Settings	
+Settings Profile	
 Settings profile “{}”. Click to switch profiles.	
 Settings reset. The old file is kept as {}	
 Settings…	
@@ -3128,6 +3141,7 @@ Shared sessions
 Shell Command: Install codeyard Command in PATH	
 Shell for new terminals (empty: login shell)	
 Show All	
+Show All Items	
 Show Changed Files…	
 Show Codeyard in Finder	
 Show Compose Logs	
@@ -3956,6 +3970,7 @@ Versions
 View	
 View File History	
 View findings	
+View: Choose Status Bar Items…	
 View: Close All Editors	
 View: Close Empty Editor Group	
 View: Close Other Editors	
@@ -3992,6 +4007,7 @@ View: Reopen Closed Editor
 View: Reset Editor Group Sizes	
 View: Reset Zoom	
 View: Run and Debug	
+View: Show All Status Bar Items	
 View: Source Control	
 View: Split Editor	
 View: Split Editor Down	

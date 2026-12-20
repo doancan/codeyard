@@ -676,6 +676,13 @@ Make it yours:
   `workbench.tabs.showIcons`, `workbench.breadcrumbs.enabled`, `workbench.tree.indent`.
   Sidebar sections (Open Editors, Outline, Timeline, Graph…) fold when you click their title and
   resize when you drag their edge; the layout is remembered.
+  Right-click the status bar to hide or show its entries one by one (the remote host, branch, sync, problems,
+  ports, profile, language-server progress, Rust, continuous tests, web preview, cursor position, indentation,
+  encoding, line ending, language mode, and extensions' entries); *View: Choose Status Bar Items…* opens the same
+  menu from the keyboard and *View: Show All Status Bar Items* brings every entry back. The choice is kept in
+  `workbench.statusBar.hidden` and applies to every window. Entries that ask for attention (Restricted Mode, merge
+  conflicts, unsaved changes, file transfers, updates, notifications) cannot be hidden, and hidden entries are not
+  read out by screen readers either.
 - **Editor:** `editor.cursorWidth`, `editor.renderLineHighlight`, `editor.matchBrackets`,
   `editor.folding`, `editor.hover.enabled`, `editor.quickSuggestions`, and
   `files.associations` (`{ "*.tpl": "html" }`) next to the options listed below.

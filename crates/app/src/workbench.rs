@@ -90,6 +90,11 @@ mod ext_hosts_glue;
 mod ext_scm_glue;
 #[path = "ext_ui_render.rs"]
 mod ext_ui_glue;
+#[path = "workbench_status_items.rs"]
+mod status_items_glue;
+#[cfg(test)]
+#[path = "status_items_ui_tests.rs"]
+mod status_items_ui_tests;
 #[cfg(test)]
 #[path = "task_default_ui_tests.rs"]
 mod task_default_ui_tests;
@@ -427,6 +432,8 @@ actions!(
         SplitEditorUp,
         ResetEditorGroupSizes,
         ToggleMaximizeEditorGroup,
+        ChooseStatusBarItems,
+        ShowAllStatusBarItems,
         SplitEditorDown,
         CloseEmptyEditorGroup,
         MoveEditorToOtherGroup,

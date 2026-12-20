@@ -327,6 +327,8 @@ registry! {
     "workbench.splitEditorUp" => wb::SplitEditorUp,
     "workbench.resetEditorGroupSizes" => wb::ResetEditorGroupSizes,
     "workbench.toggleMaximizeEditorGroup" => wb::ToggleMaximizeEditorGroup,
+    "workbench.chooseStatusBarItems" => wb::ChooseStatusBarItems,
+    "workbench.showAllStatusBarItems" => wb::ShowAllStatusBarItems,
     "workbench.splitEditorDown" => wb::SplitEditorDown,
     "workbench.closeEmptyEditorGroup" => wb::CloseEmptyEditorGroup,
     "workbench.moveEditorToOtherGroup" => wb::MoveEditorToOtherGroup,
