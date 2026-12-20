@@ -374,12 +374,13 @@ impl Picker {
             // typed) finds them. The separator keeps its length, so the highlighted positions stay where they are.
             // The first folder's files are searched as `first / path` when there are several folders.
             let first = self.first_folder.as_ref().map(|f| format!("{f} / "));
-            let searched = |p: &String| match (&first, p.contains(crate::workbench::ROOT_SEP)) {
-                (_, true) => p.replacen(crate::workbench::ROOT_SEP, " / ", 1),
-                (Some(first), false) => format!("{first}{p}"),
-                (None, false) => p.clone(),
+            let fold_path = |p: &String| {
+                if p.contains(crate::workbench::ROOT_SEP) {
+                    return p.replacen(crate::workbench::ROOT_SEP, " / ", 1).chars().map(fuzzy::fold).collect();
+                }
+                first.as_deref().unwrap_or_default().chars().chain(p.chars()).map(fuzzy::fold).collect()
             };
-            *folded = Arc::new(new_paths.iter().map(|p| searched(p).chars().map(fuzzy::fold).collect()).collect());
+            *folded = Arc::new(new_paths.iter().map(fold_path).collect());
             *paths = Arc::new(new_paths);
             *loading = false;
             *truncated = was_truncated;
@@ -622,8 +623,15 @@ impl Picker {
                     let mut scored: Vec<(u32, usize)> =
                         folded.iter().enumerate().filter_map(|(i, f)| pattern.score(Utf32Str::new(f, &mut buf), &mut self.matcher).map(|s| (s, i))).collect();
                     // Matching recents first (like VS Code), then score, then shorter path.
-                    scored.sort_unstable_by(|a, b| (b.1 < recent).cmp(&(a.1 < recent)).then(b.0.cmp(&a.0)).then(paths[a.1].len().cmp(&paths[b.1].len())));
-                    scored.truncate(MAX_PATH_RESULTS);
+                    let rank = |a: &(u32, usize), b: &(u32, usize)| {
+                        (b.1 < recent).cmp(&(a.1 < recent)).then(b.0.cmp(&a.0)).then_with(|| paths[a.1].len().cmp(&paths[b.1].len())).then(a.1.cmp(&b.1))
+                    };
+                    // Only the visible results need ordering. Keep ties stable across keystrokes.
+                    if scored.len() > MAX_PATH_RESULTS {
+                        scored.select_nth_unstable_by(MAX_PATH_RESULTS, rank);
+                        scored.truncate(MAX_PATH_RESULTS);
+                    }
+                    scored.sort_unstable_by(rank);
                     scored
                         .into_iter()
                         .map(|(_, i)| {

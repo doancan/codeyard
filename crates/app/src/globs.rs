@@ -8,12 +8,24 @@ pub use ext_manifest::glob::{name_matches, path_matches};
 /// ("**/node_modules", "build/out") matches the root-relative path; everything
 /// under a matching folder is excluded too.
 pub fn is_excluded(excludes: &[String], rel_path: &str) -> bool {
-    let parts: Vec<&str> = rel_path.trim_matches('/').split('/').collect();
+    let path = rel_path.trim_matches('/');
     excludes.iter().any(|e| {
         if e.trim_end_matches('/').contains('/') {
-            (1..=parts.len()).any(|k| path_matches(e, &parts[..k].join("/")))
+            path.match_indices('/').any(|(i, _)| path_matches(e, &path[..i])) || path_matches(e, path)
         } else {
-            parts.iter().any(|part| name_matches(e, part))
+            path.split('/').any(|part| name_matches(e, part))
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nested_excludes_match_directory_boundaries_and_unicode() {
+        let patterns = ["src/şablon".to_string(), "*.tmp".to_string()];
+        assert!(super::is_excluded(&patterns, "src/şablon/öğe.rs"));
+        assert!(!super::is_excluded(&patterns, "src/şablonlar/öğe.rs"));
+        assert!(super::is_excluded(&patterns, "/src/cache.tmp/file"));
+        assert!(!super::is_excluded(&[], "src/lib.rs"));
+    }
 }

@@ -24,6 +24,9 @@ fn is_word_start(chars: &[char], i: usize) -> bool {
 /// The greedy match takes each letter as early as it can, so "reverse lines" would start at the `r` of "Editor" in
 /// "Editor: Reverse Lines"; when the query appears as it is typed, that match is scored too and the better one wins.
 pub fn score(query: &str, label: &str) -> Option<(i32, Vec<usize>)> {
+    if query.trim().is_empty() {
+        return Some((0, Vec::new()));
+    }
     let chars: Vec<char> = label.chars().collect();
     let mut hits = Vec::new();
     let mut from = 0;
@@ -67,8 +70,16 @@ fn whole(query: &str, chars: &[char]) -> Option<Vec<usize>> {
         return None;
     }
     let at = |p: usize| (0..q.len()).all(|k| fold(chars[p + k]) == q[k]);
-    let starts: Vec<usize> = (0..=chars.len() - q.len()).filter(|&p| at(p)).collect();
-    let p = starts.iter().copied().find(|&p| is_word_start(chars, p)).or(starts.first().copied())?;
+    let mut first = None;
+    let p = (0..=chars.len() - q.len())
+        .find(|&p| {
+            if !at(p) {
+                return false;
+            }
+            first.get_or_insert(p);
+            is_word_start(chars, p)
+        })
+        .or(first)?;
     Some((p..p + q.len()).filter(|&i| !q[i - p].is_whitespace()).collect())
 }
 

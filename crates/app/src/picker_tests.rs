@@ -285,3 +285,21 @@ fn recents_headings_are_not_choices_for_assistive_technology(cx: &mut gpui::Test
     assert_eq!(view.headings, [0, 4]);
     assert_eq!(view.rows[3].1.as_deref(), Some("/ · 5m · open"), "the open tag is read with the detail");
 }
+
+#[gpui::test]
+fn common_path_query_keeps_a_stable_top_set_and_recents(cx: &mut gpui::TestAppContext) {
+    let (p, cx) = setup(cx, Source::paths(""), "");
+    let mut paths: Vec<_> = (0..1000).map(|i| format!("lib/{i:04}/mod.rs")).collect();
+    paths.insert(0, "a/recent/file/mod.rs".into());
+    p.update(cx, |p, cx| {
+        p.set_recent(1);
+        p.set_paths(0, paths, false, cx);
+        p.set_query("mod.rs".into(), cx);
+    });
+    p.read_with(cx, |p, _| {
+        assert_eq!(p.rows.len(), MAX_PATH_RESULTS);
+        for (i, row) in p.rows.iter().enumerate() {
+            assert!(matches!(row.pick,Some(Pick::Item {index,..}) if index==i), "rank {i}");
+        }
+    });
+}
