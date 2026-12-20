@@ -351,6 +351,37 @@ fn a_compound_starts_its_sessions_together_and_stop_all_stops_them(cx: &mut Test
     wait_secs(cx, 10, "both ended", |cx| stack(cx).iter().filter(|r| r.contains("(ended)")).count() == 2);
 }
 
+/// Breakpoints set while the program runs that the adapter refuses as a whole are shown as not set, with its reason,
+/// instead of waiting for a verdict that never comes.
+#[gpui::test]
+fn breakpoints_the_adapter_refuses_during_a_session_say_why(cx: &mut TestAppContext) {
+    if !crate::test_lsp::have_python() {
+        return;
+    }
+    let home = project("dbg-refused-home");
+    let (dir, log) = fake_project("dbg-refused");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    let (main, ed) = open_main(&wb, &dir, cx);
+    ed.update(cx, |e, cx| e.toggle_breakpoint_at(4, cx));
+    run(&wb, cx, "Debug: Start Debugging");
+    let snap = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.debug_snapshot());
+    wait_secs(cx, 10, "stopped on the breakpoint", |cx| snap(cx).is_some_and(|s| s.0 == "stopped:breakpoint"));
+    ed.update(cx, |e, cx| e.toggle_breakpoint_at(8, cx)); // line 9: the fake adapter refuses the whole request
+    wait_secs(cx, 10, "the request sent", |_| log_lines(&log, "setBreakpoints").last().is_some_and(|l| l.contains("\"lines\": [5, 9]")));
+    wait_secs(cx, 10, "the refusal shown", |cx| wb.read_with(cx, |wb, _| wb.breakpoints_for_test(&main)) == vec![(4, true, "no"), (8, true, "no")]);
+    let reasons: Vec<String> = ed.read_with(cx, |e, _| {
+        e.breakpoints()
+            .into_iter()
+            .map(|(_, m)| match &m.verified {
+                crate::debug_model::Verified::No(reason) => reason.clone().unwrap_or_default(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    });
+    assert!(reasons.iter().all(|r| r.contains("the source is newer than the program")), "{reasons:?}");
+}
+
 /// A session still open when its window closes is ended the way Stop ends it: the adapter is told to disconnect (and end
 /// the program it launched), instead of being left to die with the connection, or not at all.
 #[gpui::test]

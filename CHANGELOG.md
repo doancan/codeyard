@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program and an SSH forward of the debug port could stay behind.
 - Format on save: when the language server fails to format or does not answer in time, the file is still saved and the
   status bar says why it was saved unformatted. Before, nothing told you the formatting had not happened.
+- Debugging: breakpoints added while the program runs that the debug adapter refuses, or does not answer for, are marked
+  as not set with the adapter's reason, instead of waiting for a verdict that never came.
 
 ### Added
 

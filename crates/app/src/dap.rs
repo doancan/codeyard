@@ -234,6 +234,22 @@ fn substitute(args: &[String], port: u16) -> Vec<String> {
 /// Longest error text (characters) taken from an adapter: it ends up in a toast or the console.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
+/// How long a breakpoint request set during a session is waited for.
+const BREAKPOINT_ANSWER: Duration = Duration::from_secs(15);
+
+/// The verdicts on `sent` breakpoints of a request made during a session. A request the adapter refused as a whole, or did
+/// not answer in time, leaves each of them not set with the reason (else they would wait for a verdict that never comes);
+/// `None` when the session ended first.
+fn breakpoint_answer(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, sent: usize) -> Option<Vec<BpResult>> {
+    let reason = match answer.recv_timeout(BREAKPOINT_ANSWER) {
+        Ok(Ok(body)) => return Some(parse_bp_results(&body)),
+        Ok(Err(reason)) => reason,
+        Err(mpsc::RecvTimeoutError::Timeout) => crate::i18n::tf("{}: no answer from the debug adapter", &[&command]),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+    };
+    Some(vec![BpResult { verified: false, message: Some(clip_message(&reason)), ..BpResult::default() }; sent])
+}
+
 fn clip_message(text: &str) -> String {
     crate::lsp::clip_text(text, MAX_MESSAGE_CHARS)
 }
@@ -788,9 +804,8 @@ impl Session {
         let first = answers.swap_remove(0);
         let (events, path, sent) = (self.events.clone(), path.to_string(), bps.iter().map(|b| b.line).collect::<Vec<_>>());
         let _ = std::thread::Builder::new().name("dap-bp".into()).spawn(move || {
-            if let Ok(Ok(answer)) = first.recv_timeout(Duration::from_secs(15)) {
-                let _ = events.send(DapEvent::BreakpointsSet { path, sent, results: parse_bp_results(&answer) });
-            }
+            let Some(results) = breakpoint_answer(&first, "setBreakpoints", sent.len()) else { return };
+            let _ = events.send(DapEvent::BreakpointsSet { path, sent, results });
         });
     }
 
@@ -801,11 +816,10 @@ impl Session {
             return;
         }
         let answer = self.request_async("setFunctionBreakpoints", Self::function_args(functions));
-        let events = self.events.clone();
+        let (events, sent) = (self.events.clone(), functions.len());
         let _ = std::thread::Builder::new().name("dap-fbp".into()).spawn(move || {
-            if let Ok(Ok(a)) = answer.recv_timeout(Duration::from_secs(15)) {
-                let _ = events.send(DapEvent::FunctionBreakpointsSet(parse_bp_results(&a)));
-            }
+            let Some(results) = breakpoint_answer(&answer, "setFunctionBreakpoints", sent) else { return };
+            let _ = events.send(DapEvent::FunctionBreakpointsSet(results));
         });
     }
 
@@ -1222,6 +1236,9 @@ while True:
         if a.get('fail'):
             send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': 'launch', 'message': 'cannot run ' + a['program']})
             launch = None
+    elif cmd == 'setBreakpoints' and 9 in a.get('lines', []):
+        # A request with line 9 fails as a whole, as an adapter's does when the source no longer matches the program.
+        send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': cmd, 'message': 'the source is newer than the program'})
     elif cmd == 'setBreakpoints':
         # A breakpoint with condition "skip" doesn't stop; a logpoint doesn't stop, it writes its message.
         entries = a.get('breakpoints', [])
