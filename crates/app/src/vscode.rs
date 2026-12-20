@@ -360,6 +360,8 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.gotoNextFold" => "editor.gotoNextFold",
         "editor.gotoPreviousFold" => "editor.gotoPreviousFold",
         "editor.gotoParentFold" => "editor.gotoParentFold",
+        "scrollLineUp" => "editor.scrollLineUp",
+        "scrollLineDown" => "editor.scrollLineDown",
         "workbench.action.moveEditorToNextGroup" | "workbench.action.moveEditorToPreviousGroup" => "workbench.moveEditorToOtherGroup",
         "workbench.action.quit" => "workbench.quit",
         "undo" => "editor.undo",

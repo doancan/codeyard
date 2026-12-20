@@ -168,6 +168,8 @@ impl Workbench {
             Command::action("Editor: Go to Next Fold", editor::GoToNextFold),
             Command::action("Editor: Go to Previous Fold", editor::GoToPreviousFold),
             Command::action("Editor: Go to Parent Fold", editor::GoToParentFold),
+            Command::action("Editor: Scroll Line Up", editor::ScrollLineUp),
+            Command::action("Editor: Scroll Line Down", editor::ScrollLineDown),
             Command::action("Editor: Select All Occurrences of Find Match", editor::SelectAllOccurrences),
             Command::action("Editor: Cursor Undo", editor::CursorUndo),
             Command::action("Editor: Cursor Redo", editor::CursorRedo),

@@ -150,6 +150,8 @@ impl Render for EditorView {
                             .on_action(cx.on(Self::go_to_next_fold))
                             .on_action(cx.on(Self::go_to_previous_fold))
                             .on_action(cx.on(Self::go_to_parent_fold))
+                            .on_action(cx.on(Self::scroll_line_up))
+                            .on_action(cx.on(Self::scroll_line_down))
                             .on_action(cx.on(Self::select_all_occurrences))
                             .on_action(cx.on(Self::delete_to_line_start))
                             .on_action(cx.on(Self::insert_line_below))

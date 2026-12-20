@@ -94,6 +94,8 @@ actions!(
         GoToNextFold,
         GoToPreviousFold,
         GoToParentFold,
+        ScrollLineUp,
+        ScrollLineDown,
         FoldAll,
         UnfoldAll,
         SelectAllOccurrences,

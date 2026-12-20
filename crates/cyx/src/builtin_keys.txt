@@ -101,6 +101,7 @@ ctrl-alt-up
 ctrl-backspace
 ctrl-cmd-f
 ctrl-delete
+ctrl-down
 ctrl-end
 ctrl-f11
 ctrl-f5
@@ -143,6 +144,7 @@ ctrl-shift-v
 ctrl-space
 ctrl-t
 ctrl-tab
+ctrl-up
 ctrl-y
 delete
 down

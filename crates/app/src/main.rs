@@ -740,6 +740,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-right", SelectEnd, ed),
         KeyBinding::new("cmd-up", DocStart, ed),
         KeyBinding::new("cmd-down", DocEnd, ed),
+        // ⌃↑/⌃↓ belong to Mission Control on macOS.
+        KeyBinding::new("ctrl-shift-up", ScrollLineUp, ed),
+        KeyBinding::new("ctrl-shift-down", ScrollLineDown, ed),
         KeyBinding::new("cmd-shift-up", SelectDocStart, ed),
         KeyBinding::new("cmd-shift-down", SelectDocEnd, ed),
         KeyBinding::new("alt-cmd-f", FindReplace, ed),
@@ -785,6 +788,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-delete", DeleteWordRight, ed),
         KeyBinding::new("ctrl-home", DocStart, ed),
         KeyBinding::new("ctrl-end", DocEnd, ed),
+        KeyBinding::new("ctrl-up", ScrollLineUp, ed),
+        KeyBinding::new("ctrl-down", ScrollLineDown, ed),
         KeyBinding::new("ctrl-shift-home", SelectDocStart, ed),
         KeyBinding::new("ctrl-shift-end", SelectDocEnd, ed),
         KeyBinding::new("ctrl-y", Redo, ed),

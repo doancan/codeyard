@@ -1142,6 +1142,8 @@ Editor: Reverse Lines
 Editor: Run Code Lens on This Line	
 Editor: Save	
 Editor: Save without Formatting	
+Editor: Scroll Line Down	
+Editor: Scroll Line Up	
 Editor: Select All	
 Editor: Select All Occurrences of Find Match	
 Editor: Select to Bracket	

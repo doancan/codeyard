@@ -539,6 +539,8 @@ registry! {
     "editor.gotoNextFold" => ed::GoToNextFold,
     "editor.gotoPreviousFold" => ed::GoToPreviousFold,
     "editor.gotoParentFold" => ed::GoToParentFold,
+    "editor.scrollLineUp" => ed::ScrollLineUp,
+    "editor.scrollLineDown" => ed::ScrollLineDown,
     "editor.unfoldRecursively" => ed::UnfoldRecursively,
     "git.stageSelectedRanges" => ed::StageHunk,
     "deleteAllRight" => ed::DeleteAllRight,
