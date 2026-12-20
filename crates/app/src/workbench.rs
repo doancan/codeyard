@@ -767,7 +767,7 @@ struct Overlay {
 
 pub use debug::{
     AddDebugConfiguration, AddFunctionBreakpoint, AttachToProcess, ConsoleComplete, ConsoleHistoryNext, ConsoleHistoryPrev, DisableAllBreakpoints,
-    EnableAllBreakpoints, FocusConsoleFilter, OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging,
+    EnableAllBreakpoints, FocusConsoleFilter, JumpToCursor, OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging,
     ToggleBreakpointEnabled, ToggleBreakpointsActive,
 };
 pub use docks_glue::{MovePanelLeft, MovePanelRight, MovePanelToBottom};

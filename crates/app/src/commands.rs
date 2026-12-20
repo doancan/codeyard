@@ -267,6 +267,7 @@ registry! {
     "terminal.configureSettings" => wb::ConfigureTerminalSettings,
     "debug.runWithoutDebugging" => wb::RunWithoutDebugging,
     "debug.runToCursor" => wb::RunToCursor,
+    "debug.jumpToCursor" => wb::JumpToCursor,
     "debug.filterConsole" => wb::FocusConsoleFilter,
     "debug.addConfiguration" => wb::AddDebugConfiguration,
     "debug.attachToProcess" => wb::AttachToProcess,

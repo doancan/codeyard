@@ -558,6 +558,7 @@ impl Workbench {
             Command::action("Terminal: Select All", crate::terminal::TermSelectAll),
             Command::action("Debug: Run Without Debugging", RunWithoutDebugging),
             Command::action("Debug: Run to Cursor", RunToCursor),
+            Command::action("Debug: Jump to Cursor", JumpToCursor),
             Command::action("Debug: Filter Console", FocusConsoleFilter),
             Command::action("Debug: Add Configuration…", AddDebugConfiguration),
             Command::action("Debug: Attach to Process…", AttachToProcess),

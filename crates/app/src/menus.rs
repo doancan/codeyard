@@ -397,6 +397,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Step Into"), wb::DebugStepInto),
                 I::action(tr("Step Out"), wb::DebugStepOut),
                 I::action(tr("Run to Cursor"), wb::RunToCursor),
+                I::action(tr("Jump to Cursor"), wb::JumpToCursor),
                 sep(),
                 I::action(tr("Toggle Breakpoint"), ed::ToggleBreakpoint),
                 I::action(tr("Add Function Breakpoint…"), wb::AddFunctionBreakpoint),

@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Git: Show Output (also in Source Control's "…" menu) lists the git commands the app ran, locally or on the SSH host,
   with exit code, duration and the end of the error output, in the Output panel's new Git channel; credentials in URLs
   and other secrets are taken out.
+- Debug: Jump to Cursor moves the paused program to the cursor's line without running the lines in between, with
+  debuggers that offer it.
 
 ## [0.23.1] - 2026-12-20
 

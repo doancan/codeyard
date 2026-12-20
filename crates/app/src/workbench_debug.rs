@@ -211,6 +211,7 @@ gpui::actions!(
         FocusConsoleFilter,
         RunWithoutDebugging,
         RunToCursor,
+        JumpToCursor,
         AddDebugConfiguration,
         AttachToProcess,
         OpenLaunchConfiguration,

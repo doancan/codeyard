@@ -208,6 +208,8 @@ mod product_quality_tests;
 #[cfg(test)]
 mod qa_debug_attach_tests;
 #[cfg(test)]
+mod qa_debug_jump_tests;
+#[cfg(test)]
 mod qa_debug_rust_tests;
 #[cfg(test)]
 mod qa_debug_tests;

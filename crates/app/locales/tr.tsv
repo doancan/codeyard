@@ -5208,3 +5208,9 @@ No git commands yet. The git commands the app runs appear here.	Henüz git komut
 exit {}	çıkış {}
 ended by a signal	bir sinyalle sonlandı
 not run: {}	çalıştırılamadı: {}
+Debug: Jump to Cursor	Hata Ayıklama: İmlece Atla
+Jump to Cursor	İmlece Atla
+Jump to Cursor moves a paused program: start debugging and pause it first.	İmlece Atla duraklatılmış bir programı taşır: önce hata ayıklamayı başlatıp programı duraklatın.
+This debugger cannot jump to another line.	Bu hata ayıklayıcı başka bir satıra atlayamıyor.
+Line {} has no code to jump to.	{}. satırda atlanacak kod yok.
+Could not jump: {}	Atlanamadı: {}

@@ -911,6 +911,18 @@ impl Session {
         Ok((parse_frames(&r), r["totalFrames"].as_u64().map(|n| n as usize)))
     }
 
+    /// The places on `line` (1-based) of the file at `path` the program can be moved to (`gotoTargets`).
+    pub fn goto_targets(&self, path: &str, line: u32) -> Result<Vec<i64>, String> {
+        let r = self.request("gotoTargets", json!({ "source": { "path": path }, "line": line }), Duration::from_secs(15))?;
+        Ok(r["targets"].as_array().map(|a| a.iter().filter_map(|t| t["id"].as_i64()).collect()).unwrap_or_default())
+    }
+
+    /// Move the paused thread to a target of `goto_targets` without running the code between (`goto`; the adapter then
+    /// reports a stop).
+    pub fn goto(&self, thread_id: i64, target_id: i64) -> Result<(), String> {
+        self.request("goto", json!({ "threadId": thread_id, "targetId": target_id }), Duration::from_secs(15)).map(|_| ())
+    }
+
     /// Restart the program from a frame (`restartFrame`; the adapter then reports a stop).
     pub fn restart_frame(&self, frame_id: i64) {
         self.report_failure("restartFrame", self.request_async("restartFrame", json!({ "frameId": frame_id })));
@@ -1255,7 +1267,8 @@ while True:
     a = m.get('arguments', {})
     if cmd == 'initialize':
         ok(m, {'supportsConfigurationDoneRequest': True, 'supportsDataBreakpoints': True, 'supportsFunctionBreakpoints': True,
-               'supportsSetVariable': True, 'supportsCompletionsRequest': True, 'supportsRestartFrame': True, 'exceptionBreakpointFilters': [{'filter': 'raised', 'label': 'Raised Exceptions'}, {'filter': 'uncaught', 'label': 'Uncaught Exceptions', 'default': True}]})
+               'supportsSetVariable': True, 'supportsCompletionsRequest': True, 'supportsRestartFrame': True,
+               'supportsGotoTargetsRequest': '--no-goto' not in sys.argv, 'exceptionBreakpointFilters': [{'filter': 'raised', 'label': 'Raised Exceptions'}, {'filter': 'uncaught', 'label': 'Uncaught Exceptions', 'default': True}]})
         event('initialized')
     elif cmd in ('launch', 'attach'):
         launch = m
@@ -1362,6 +1375,14 @@ while True:
     elif cmd == 'completions':
         word = re.split(r'\W', a['text'][:a['column'] - 1])[-1]
         ok(m, {'targets': [{'label': t} for t in ['point', 'print', 'x'] if t.startswith(word)]})
+    elif cmd == 'gotoTargets':
+        # Lines past 10 have no code to jump to.
+        line = a['line']
+        ok(m, {'targets': [{'id': line, 'label': 'line %d' % line, 'line': line}] if line <= 10 else []})
+    elif cmd == 'goto':
+        ok(m)
+        cur = a['targetId']
+        stop('goto')
     elif cmd == 'restartFrame':
         ok(m)
         cur = 3

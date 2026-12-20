@@ -1864,6 +1864,10 @@ what is shown: the output is all kept, and the expression field, its history and
 
 - **Run Without Debugging** (⌃F5) starts the program without stopping at breakpoints.
 - **Run to Cursor** (*Debug: Run to Cursor*) continues to the cursor's line.
+- **Jump to Cursor** (*Debug: Jump to Cursor*, also in the Run menu) moves the paused program to the cursor's line
+  without running the lines in between, to run part of a function again or skip it. Only debuggers that offer it can
+  (the command says so otherwise); when the line has several places to go to, the debugger's first one is used, and a
+  line with no code is refused.
 - A **compound** in the launch file (`"compounds": [{ "name": …, "configurations": [...], "stopAll": true }]`) starts
   several configurations at once.
 - `${input:id}` asks for a value when the configuration starts (`promptString` or `pickString` in `inputs`).
