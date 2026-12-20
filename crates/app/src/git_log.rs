@@ -16,6 +16,8 @@ pub const KEEP: usize = 500;
 /// The end of a command's error output that is kept: at most this many lines and characters.
 const STDERR_LINES: usize = 20;
 const STDERR_CHARS: usize = 2000;
+/// Characters of a command line that are kept (staging a large selection passes every path); a cut is marked with `…`.
+const COMMAND_CHARS: usize = 2000;
 /// Bytes of error output looked at (its end): a command that writes megabytes costs no more than one that writes a line.
 const STDERR_SCAN_BYTES: usize = 64 * 1024;
 
@@ -91,8 +93,20 @@ fn push(entry: Entry) {
 }
 
 /// The commands kept for `host`, oldest first.
+#[cfg(test)]
 pub fn entries(host: &str) -> Vec<Entry> {
-    log().iter().filter(|e| e.host == host).cloned().collect()
+    latest(host, usize::MAX)
+}
+
+/// The last `n` commands kept for `host`, oldest first: only those are copied.
+pub fn latest(host: &str, n: usize) -> Vec<Entry> {
+    let mut out: Vec<Entry> = log().iter().rev().filter(|e| e.host == host).take(n).cloned().collect();
+    out.reverse();
+    out
+}
+
+pub fn is_empty(host: &str) -> bool {
+    !log().iter().any(|e| e.host == host)
 }
 
 /// Forgets the commands of `host`.
@@ -111,7 +125,12 @@ pub fn command_line(args: &[&str]) -> String {
         let plain = !arg.is_empty() && arg.chars().all(|c| !c.is_whitespace() && !matches!(c, '\'' | '"' | '\\' | '$' | '`'));
         if plain { arg.to_string() } else { format!("'{}'", arg.replace('\'', r"'\''")) }
     });
-    redact(&std::iter::once("git".to_string()).chain(quoted).collect::<Vec<_>>().join(" "))
+    // Secrets are taken out before the cut, which could otherwise leave a credential too short to be recognised.
+    let line = redact(&std::iter::once("git".to_string()).chain(quoted).collect::<Vec<_>>().join(" "));
+    match line.char_indices().nth(COMMAND_CHARS) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
 }
 
 /// The last lines of `stderr` (its end only is read), secrets taken out, cut to `STDERR_LINES` lines and

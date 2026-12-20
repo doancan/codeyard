@@ -2,6 +2,7 @@
 //! output, credentials taken out; opened from the palette and Source Control's "…" menu, locally and over SSH.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -26,8 +27,13 @@ fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
     wb.read_with(cx, |wb, _| wb.output_channel_lines())
 }
 
-/// The shown commands run in `root`, each with the lines of error output under it. The log is the process's, and
-/// other tests run git on this computer at the same time: only this test's folder is looked at.
+/// This computer under a label of the test's own: the log keeps the last commands of each machine, and the other tests
+/// run git on this computer at the same time, enough to push this test's commands out.
+fn this_computer(test: &str) -> Arc<dyn Host> {
+    Arc::new(host::local().with_label(format!("Local · {test}")))
+}
+
+/// The shown commands run in `root`, each with the lines of error output under it.
 fn ours(lines: &[String], root: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut mine = false;
@@ -49,6 +55,7 @@ fn git_show_output_lists_the_commands_without_credentials(cx: &mut TestAppContex
     let _en = crate::i18n::LangGuard::set("en");
     let dir = repo("git-output-local");
     let (wb, cx) = setup(cx);
+    wb.update(cx, |wb, _| wb.remote.host = this_computer("git-output-local"));
     open(&wb, &dir, cx);
     wait_secs(cx, 30, "the repository's status", |cx| wb.read_with(cx, |wb, _| wb.git_status().is_some()));
     let host = wb.read_with(cx, |wb, _| wb.remote.host.clone());
@@ -118,11 +125,12 @@ fn git_output_on_an_ssh_host(cx: &mut TestAppContext) {
     // A command on this computer, in a folder of its own: not this window's machine.
     let local = repo("git-output-ssh-local");
     let local_root = crate::ui::local_path(&local);
-    crate::git::git_ok(&host::local(), &local_root, &["status"]).unwrap();
+    let other = this_computer("git-output-ssh");
+    crate::git::git_ok(&*other, &local_root, &["status"]).unwrap();
     run(&wb, "Git: Show Output", cx);
     let lines = shown(&wb, cx);
     assert!(ours(&lines, &path).iter().any(|l| l.contains(" status ")), "{lines:#?}");
     assert!(ours(&lines, &local_root).is_empty(), "this computer's commands are not listed: {lines:#?}");
-    let this_computer = crate::git_log::lines(&crate::git_log::entries(&host::local().label()));
-    assert!(ours(&this_computer, &local_root).iter().any(|l| l.contains(" status ")), "they are kept for this computer");
+    let kept = crate::git_log::lines(&crate::git_log::entries(&other.label()));
+    assert!(ours(&kept, &local_root).iter().any(|l| l.contains(" status ")), "they are kept for this computer");
 }

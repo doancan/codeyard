@@ -60,7 +60,8 @@ impl Workbench {
     pub(in crate::workbench) fn output_channel_tail(&self, n: usize) -> Vec<String> {
         let mut lines: Vec<String> = match self.chrome.output_channel {
             OutputChannel::General => self.lsp.output.iter().skip(self.lsp.output.len().saturating_sub(n)).cloned().collect(),
-            OutputChannel::Git => crate::git_log::lines(&crate::git_log::entries(&self.remote.host.label())),
+            // Every command is at least one line: the last `n` commands hold the last `n` lines.
+            OutputChannel::Git => crate::git_log::lines(&crate::git_log::latest(&self.remote.host.label(), n)),
         };
         lines.drain(..lines.len().saturating_sub(n));
         lines
@@ -69,7 +70,7 @@ impl Workbench {
     pub(in crate::workbench) fn output_channel_is_empty(&self) -> bool {
         match self.chrome.output_channel {
             OutputChannel::General => self.lsp.output.is_empty(),
-            OutputChannel::Git => crate::git_log::entries(&self.remote.host.label()).is_empty(),
+            OutputChannel::Git => crate::git_log::is_empty(&self.remote.host.label()),
         }
     }
 

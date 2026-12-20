@@ -1430,9 +1430,10 @@ between changes. Commits made in the terminal show up on their own.
 **Git** channel: every git command the app ran on this window's machine (this computer or the SSH host), oldest first,
 with the time (UTC), the command line, its exit code, how long it took and its folder, and under a command that wrote
 errors the last 20 lines of them. User names and passwords or tokens in URLs, authorization headers and other
-credentials are taken out before anything is kept; what a command read on its input and its environment are never
-shown. The last 500 commands per machine are kept, in memory only. The **General** button goes back to the language
-servers' and the app's own log; *Copy Output* and *Clear Output* act on the channel shown.
+credentials are taken out before anything is kept; what a command read on its input and its environment are never shown.
+The last 500 commands per machine are kept, in memory only. The **General** button goes back to the language servers'
+and the app's own log; *Copy Output* and *Clear Output* act on the channel shown. A clone runs in a terminal, where its
+output is shown, and is not listed here.
 
 **Staging lines.** A file's diff from Source Control stages part of a change, not only the whole file. Each changed
 line has a box at its left edge: click it to pick the line, Shift-click to pick every changed line from the last one

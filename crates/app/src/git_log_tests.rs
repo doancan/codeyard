@@ -71,6 +71,31 @@ fn long_branch_and_file_names_are_not_mistaken_for_secrets() {
 }
 
 #[test]
+fn a_long_command_line_is_cut() {
+    let h = host("long-command");
+    let paths: Vec<String> = (0..2000).map(|i| format!("src/dosya-{i}-ğüş.rs")).collect();
+    let args: Vec<&str> = ["add", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
+    ran(&h, &args, 0, "");
+    let command = &entries(&h)[0].command;
+    assert!(command.starts_with("git add -- src/dosya-0-ğüş.rs src/dosya-1-ğüş.rs"), "{command}");
+    assert!(command.ends_with('…') && command.chars().count() == 2001, "{}", command.chars().count());
+}
+
+#[test]
+fn the_latest_commands_of_a_host_are_read_without_the_rest() {
+    let h = host("latest");
+    assert!(is_empty(&h));
+    for n in 0..5 {
+        ran(&h, &["log", &format!("-{n}")], 0, "");
+    }
+    ran(&host("latest-other"), &["status"], 0, "");
+    let last: Vec<String> = latest(&h, 2).into_iter().map(|e| e.command).collect();
+    assert_eq!(last, ["git log -3", "git log -4"]);
+    assert!(!is_empty(&h));
+    assert_eq!(latest(&h, 99).len(), 5);
+}
+
+#[test]
 fn arguments_are_quoted_as_a_shell_reads_them() {
     assert_eq!(command_line(&["commit", "-m", "İlk sürüm: \"ışık\" eklendi", ""]), "git commit -m 'İlk sürüm: \"ışık\" eklendi' ''");
     assert_eq!(command_line(&["show", "it's"]), r"git show 'it'\''s'");

@@ -67,10 +67,14 @@ impl Workbench {
                 let partial = d.partial.iter().filter(|(_, line)| crate::debug_console_filter::admits(line, q));
                 found.iter().map(|n| &d.console[(n - first) as usize]).chain(partial).collect()
             }
-            None => d.console.iter().chain(d.partial.iter()).collect(),
+            None => {
+                // Only the shown end is collected: the console keeps thousands of lines.
+                let all = d.console.len() + usize::from(d.partial.is_some());
+                d.console.iter().chain(d.partial.iter()).skip(all.saturating_sub(cap)).collect()
+            }
         };
-        let matched = lines.len();
-        lines.drain(..matched.saturating_sub(cap));
+        let matched = if query.is_some() { lines.len() } else { d.console.len() + usize::from(d.partial.is_some()) };
+        lines.drain(..lines.len().saturating_sub(cap));
         ConsoleShown { lines, matched, total: d.console.len() + usize::from(d.partial.is_some()), filtering: query.is_some() }
     }
 

@@ -300,8 +300,8 @@ impl Workbench {
             let targets = task.await;
             let jump = this
                 .update(cx, |this, cx| {
-                    // The answer is for the program as it was: it must still be this session, paused.
-                    if !this.dbg.cur().is_some_and(|d| d.id == sid && matches!(d.status, DebugStatus::Stopped(_))) {
+                    // The answer is for the program as it was: it must still be this session, paused on that thread.
+                    if !this.dbg.cur().is_some_and(|d| d.id == sid && d.thread == thread && matches!(d.status, DebugStatus::Stopped(_))) {
                         return None;
                     }
                     match targets.as_deref() {
