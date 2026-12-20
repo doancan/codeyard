@@ -351,6 +351,29 @@ fn a_compound_starts_its_sessions_together_and_stop_all_stops_them(cx: &mut Test
     wait_secs(cx, 10, "both ended", |cx| stack(cx).iter().filter(|r| r.contains("(ended)")).count() == 2);
 }
 
+/// A session still open when its window closes is ended the way Stop ends it: the adapter is told to disconnect (and end
+/// the program it launched), instead of being left to die with the connection, or not at all.
+#[gpui::test]
+fn closing_the_window_ends_its_debug_sessions(cx: &mut TestAppContext) {
+    if !crate::test_lsp::have_python() {
+        return;
+    }
+    let home = project("dbg-close-home");
+    let (dir, log) = fake_project("dbg-close");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| wb.show_panel_named("debug", window, cx));
+    wait_secs(cx, 10, "the catalog", |cx| wb.read_with(cx, |wb, _| wb.debug_catalog_for_test()) == vec!["Fake"]);
+    wb.update_in(cx, |wb, window, cx| wb.start_named_for_test("Fake", window, cx));
+    wait_secs(cx, 10, "the session to start", |_| !log_lines(&log, "configurationDone").is_empty());
+    assert!(log_lines(&log, "disconnect").is_empty());
+    drop(wb);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    wait_secs(cx, 10, "the adapter told to disconnect", |_| !log_lines(&log, "disconnect").is_empty());
+    assert!(log_lines(&log, "disconnect")[0].contains("\"terminateDebuggee\": true"), "{:?}", log_lines(&log, "disconnect"));
+}
+
 /// An adapter (or whatever answered on its port) asking to run a program in a terminal that was never offered is refused.
 #[gpui::test]
 fn a_terminal_that_was_not_offered_is_refused(cx: &mut TestAppContext) {

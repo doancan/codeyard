@@ -1225,12 +1225,16 @@ impl Workbench {
                 if !this.persist.keeping_terminals {
                     this.close_editor_terminals(cx);
                 }
+                // Tasks and debug sessions end with their window: a run or a session waiting for output that never comes
+                // would otherwise keep its process, and the window's connection, until the app quits.
+                this.stop_task_runs_now();
+                this.end_debug_sessions_on_close(cx);
             }),
             // A download in progress is cancelled and its partial file removed before the process ends.
             cx.on_app_quit(|this, cx| {
                 this.discard_response_on_quit();
                 // Tasks lead their own process groups: they would outlive the app if they were not stopped here.
-                this.stop_task_runs_for_quit();
+                this.stop_task_runs_now();
                 let wait = this.cancel_update_for_quit().map(|exited| Workbench::wait_for_update_thread(exited, cx));
                 async move {
                     if let Some(wait) = wait {

@@ -461,9 +461,9 @@ impl Workbench {
         }
     }
 
-    /// The app is quitting: every task process is stopped before it returns, since the process ends right after and
-    /// nothing would be left to stop them.
-    pub(super) fn stop_task_runs_for_quit(&mut self) {
+    /// The app is quitting or the window closing: every task process is stopped before it returns. Nothing would be left
+    /// to stop them later, and a run waiting for output that never comes would keep its process (and the connection) alive.
+    pub(super) fn stop_task_runs_now(&mut self) {
         self.jobs.pending = None;
         for live in &mut self.jobs.runs {
             live.after = None;

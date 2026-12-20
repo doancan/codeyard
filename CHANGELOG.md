@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows: Run Test at Cursor, Run Tests in File, the Testing view and continuous test runs quote Go, JavaScript and
   Python test commands for cmd. Before, a test, file or folder name was put in single quotes, which cmd does not read
   (and `^` in a Go test pattern was taken as cmd's escape), so the command failed.
+- Closing a window stops its running tasks and ends its debug sessions as Stop does. Before, a task that printed nothing
+  more (a server, a watcher) ran on until the app quit, and a debug adapter was never told to disconnect, so a launched
+  program and an SSH forward of the debug port could stay behind.
 
 ### Added
 

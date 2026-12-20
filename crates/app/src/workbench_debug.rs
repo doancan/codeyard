@@ -1271,6 +1271,14 @@ impl Workbench {
         }
     }
 
+    /// The window closes: every session ends as Stop ends it (the adapter disconnects, a launched program ends, an SSH
+    /// forward of its port goes), without updating a view that is going away.
+    pub(super) fn end_debug_sessions_on_close(&mut self, cx: &mut gpui::App) {
+        for session in std::mem::take(&mut self.dbg.sessions).into_iter().filter_map(|d| d.session) {
+            cx.background_executor().spawn(async move { session.stop() }).detach();
+        }
+    }
+
     /// Folder change: close every session silently.
     pub(super) fn stop_debug_quietly(&mut self, cx: &mut Context<Self>) {
         self.cancel_pending_debug_start(cx);

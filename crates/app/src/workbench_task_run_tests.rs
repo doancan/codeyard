@@ -158,7 +158,7 @@ fn quitting_stops_running_tasks_before_the_app_ends(cx: &mut gpui::TestAppContex
     start(&wb, cx, &dir, "serve");
     wait_ticking(cx, "the task to run", |_| std::fs::read_to_string(dir.join("leader.pid")).is_ok_and(|s| s.ends_with('\n')));
     let leader: i32 = std::fs::read_to_string(dir.join("leader.pid")).unwrap().trim().parse().unwrap();
-    wb.update(cx, |wb, _| wb.stop_task_runs_for_quit());
+    wb.update(cx, |wb, _| wb.stop_task_runs_now());
     // Synchronous: the process is gone before the quit handler returns, without running the executor.
     let gone = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -166,6 +166,22 @@ fn quitting_stops_running_tasks_before_the_app_ends(cx: &mut gpui::TestAppContex
         (unsafe { libc::kill(leader, 0) }) != 0
     });
     assert!(gone, "the task outlived the quit");
+}
+
+/// A task still running when its window closes ends with the window, even one that prints nothing more (its run held
+/// the connection, and with it the process, until the app quit).
+#[gpui::test]
+fn closing_the_window_stops_its_running_tasks(cx: &mut gpui::TestAppContext) {
+    let dir = project("task-run-close", r#"{ "version": "2.0.0", "tasks": [ { "label": "serve", "command": "echo $$ > leader.pid; exec sleep 300" } ] }"#);
+    let (wb, cx) = setup_with(cx, Settings { lsp_enabled: false, ..Settings::default() });
+    start(&wb, cx, &dir, "serve");
+    wait_ticking(cx, "the task to run", |_| std::fs::read_to_string(dir.join("leader.pid")).is_ok_and(|s| s.ends_with('\n')));
+    let leader: i32 = std::fs::read_to_string(dir.join("leader.pid")).unwrap().trim().parse().unwrap();
+    drop(wb);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    // SAFETY: signal 0 only asks whether the process exists (a reaped leader is gone).
+    wait_ticking(cx, "the closed window's task to end", |_| unsafe { libc::kill(leader, 0) } != 0);
 }
 
 /// Over SSH the graph runs on the server: literal arguments, a dependency first, and Stop ends the remote process tree.
