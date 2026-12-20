@@ -423,6 +423,7 @@ actions!(
         SplitEditorLeft,
         SplitEditorUp,
         ResetEditorGroupSizes,
+        ToggleMaximizeEditorGroup,
         SplitEditorDown,
         CloseEmptyEditorGroup,
         MoveEditorToOtherGroup,

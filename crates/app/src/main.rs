@@ -576,6 +576,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-k u", CloseSavedEditors, None),
         KeyBinding::new("secondary-k secondary-enter", KeepEditor, None),
         KeyBinding::new("secondary-k f", CloseFolder, None),
+        KeyBinding::new("secondary-k secondary-m", ToggleMaximizeEditorGroup, None),
         KeyBinding::new("secondary-shift-s", SaveAs, None),
         KeyBinding::new("alt-up", MoveLineUp, ed),
         KeyBinding::new("alt-down", MoveLineDown, ed),

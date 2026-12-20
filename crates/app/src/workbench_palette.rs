@@ -502,6 +502,7 @@ impl Workbench {
             Command::action("View: Split Editor Left", SplitEditorLeft),
             Command::action("View: Split Editor Up", SplitEditorUp),
             Command::action("View: Reset Editor Group Sizes", ResetEditorGroupSizes),
+            Command::action("View: Toggle Maximize Editor Group", ToggleMaximizeEditorGroup),
             Command::action("View: Split Editor Down", SplitEditorDown),
             Command::action("View: Close Empty Editor Group", CloseEmptyEditorGroup),
             Command::action("View: Move Editor into Other Group", MoveEditorToOtherGroup),

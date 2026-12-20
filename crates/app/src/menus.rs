@@ -344,6 +344,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Toggle Sidebar"), wb::ToggleSidebar),
                 I::action(tr("Toggle Panel"), wb::TogglePanel),
                 I::action(tr("Split Editor"), wb::SplitEditor),
+                I::action(tr("Maximize Editor Group"), wb::ToggleMaximizeEditorGroup),
                 I::action(tr("Centered Layout"), wb::ToggleCenteredLayout),
                 I::action(tr("Word Wrap"), wb::ToggleWordWrap),
                 I::action(tr("Breadcrumbs"), wb::ToggleBreadcrumbs),

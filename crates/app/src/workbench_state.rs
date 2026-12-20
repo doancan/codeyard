@@ -382,6 +382,9 @@ pub(super) struct TabsState {
     pub(super) grid_scroll: gpui::ScrollHandle,
     pub(super) grid_viewport: std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
     pub(super) reveal_group: std::rc::Rc<std::cell::Cell<Option<GroupKey>>>,
+    /// The group shown alone over the whole editor area ("View: Toggle Maximize Editor Group"); the layout keeps every
+    /// group and its sizes, so showing the grid again restores them. Never saved with the session.
+    pub(super) maximized: Option<GroupKey>,
 }
 
 impl std::ops::Deref for TabsState {

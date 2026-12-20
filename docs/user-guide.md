@@ -440,6 +440,11 @@ group to move it; closing a group's last document removes the empty group. **Vie
 Editor Group** also closes an explicitly opened empty group and cancels its pending file opening.
 The final group remains available for opening files.
 
+**View: Toggle Maximize Editor Group** (⌘K ⌘M; Ctrl+K Ctrl+M on Windows/Linux), or a double click on the free part of a
+group's tab strip, shows that group alone over the whole editor area. Running it again, the same double click, going to
+another group, splitting or closing a group brings the whole grid back at its earlier sizes. The maximized state is not
+kept across restarts.
+
 When the corresponding terminal tab is absent, ⌘1/⌘2 (Ctrl+1/Ctrl+2) focus the neighboring left/right group. The palette also provides **View:
 Focus Upper Editor Group** and **View: Focus Lower Editor Group**; all commands can be rebound
 in Keyboard Shortcuts. A window supports up to 32 groups. Minimum pane dimensions keep tabs and

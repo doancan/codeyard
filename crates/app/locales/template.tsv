@@ -1857,6 +1857,7 @@ Match Case
 Match case	
 Match case (⌥C)	
 Matching tags are found in HTML, XML, SVG, JSX, TSX, Vue and Svelte files	
+Maximize Editor Group	
 Maximize Panel	
 Maximize window	
 May	
@@ -3996,6 +3997,7 @@ View: Toggle Full Screen
 View: Toggle Indent Guides	
 View: Toggle Inlay Hints	
 View: Toggle Line Numbers	
+View: Toggle Maximize Editor Group	
 View: Toggle Maximized Panel	
 View: Toggle Minimap	
 View: Toggle Panel	

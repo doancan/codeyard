@@ -326,6 +326,7 @@ registry! {
     "workbench.splitEditorLeft" => wb::SplitEditorLeft,
     "workbench.splitEditorUp" => wb::SplitEditorUp,
     "workbench.resetEditorGroupSizes" => wb::ResetEditorGroupSizes,
+    "workbench.toggleMaximizeEditorGroup" => wb::ToggleMaximizeEditorGroup,
     "workbench.splitEditorDown" => wb::SplitEditorDown,
     "workbench.closeEmptyEditorGroup" => wb::CloseEmptyEditorGroup,
     "workbench.moveEditorToOtherGroup" => wb::MoveEditorToOtherGroup,
