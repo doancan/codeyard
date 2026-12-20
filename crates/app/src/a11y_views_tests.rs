@@ -263,4 +263,19 @@ fn hover_and_signature_popups_are_read_from_the_tree(cx: &mut TestAppContext) {
     assert_eq!(node.value(), Some("fn add(a: i32, b: i32)"));
     assert_eq!(node.description(), Some("Current parameter: b: i32"));
     hit_self(&snap, sig);
+
+    // Several overloads: which one of how many is heard before the parameter, and changes with ↓.
+    let answer = serde_json::json!({
+        "signatures": [{ "label": "f()" }, { "label": "f(x: u8)", "parameters": [{ "label": "x: u8" }] }],
+        "activeSignature": 0
+    });
+    ed.update(cx, |e, cx| e.receive_signature_for_test(&answer, cx));
+    cx.run_until_parked();
+    let (_, node) = get(&snapshot(&wb, cx), Role::Tooltip, "Signature help");
+    assert_eq!((node.value(), node.description()), (Some("f()"), Some("Signature 1 of 2, ↑ ↓ to change")));
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let (_, node) = get(&snapshot(&wb, cx), Role::Tooltip, "Signature help");
+    assert_eq!(node.value(), Some("f(x: u8)"));
+    assert_eq!(node.description(), Some("Signature 2 of 2, ↑ ↓ to change. Current parameter: x: u8"));
 }

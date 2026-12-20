@@ -728,6 +728,8 @@ registry! {
     "editor.addNextOccurrence" => ed::SelectNextOccurrence,
     "editor.triggerSuggest" => ed::TriggerCompletion,
     "editor.triggerParameterHints" => ed::TriggerParameterHints,
+    "editor.nextSignature" => ed::NextSignature,
+    "editor.previousSignature" => ed::PreviousSignature,
     "editor.acceptSuggestion" => ed::CompletionAccept,
     "editor.goToDefinition" => ed::GoToDefinition,
     "editor.openDefinitionToSide" => ed::GoToDefinitionToSide,

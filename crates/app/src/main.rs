@@ -658,6 +658,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", CompletionAccept, Some("completing")),
         KeyBinding::new("tab", CompletionAccept, Some("completing")),
         KeyBinding::new("escape", CompletionDismiss, Some("completing")),
+        // While the signature popup shows several overloads (never with the completion list open).
+        KeyBinding::new("up", PreviousSignature, Some("signatures")),
+        KeyBinding::new("down", NextSignature, Some("signatures")),
         // File tree
         KeyBinding::new("up", t::SelectPrev, tr),
         KeyBinding::new("down", t::SelectNext, tr),

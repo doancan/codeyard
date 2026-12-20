@@ -97,6 +97,8 @@ actions!(
         FoldAll,
         UnfoldAll,
         SelectAllOccurrences,
+        NextSignature,
+        PreviousSignature,
         ExpandSelection,
         ShrinkSelection,
         JoinLines,
@@ -325,6 +327,21 @@ struct Completion {
     incomplete: bool,
     /// Typed prefix used for filtering (matching letters in the label are highlighted).
     prefix: String,
+}
+
+/// The signature popup: the server's overloads, and whether the one shown was chosen with ↑/↓ (a fresh answer for the
+/// same call keeps that choice).
+struct SignaturePopup {
+    help: crate::lsp::SignatureHelp,
+    chosen: bool,
+}
+
+impl SignaturePopup {
+    /// The overload shown and how many there are (from 1), when there is more than one.
+    fn overload(&self) -> Option<(usize, usize)> {
+        let count = self.help.signatures.len();
+        (count > 1).then_some((self.help.active + 1, count))
+    }
 }
 
 /// Info shown while the mouse hovers: diagnostics and the server's description.
@@ -643,7 +660,7 @@ pub struct EditorView {
     completion: Option<Completion>,
     completion_task: Option<gpui::Task<()>>,
     /// Signature help: (label, byte range of the active parameter).
-    signature: Option<(String, Option<Range<usize>>)>,
+    signature: Option<SignaturePopup>,
     signature_task: Option<gpui::Task<()>>,
     hover: Option<Hover>,
     /// Where each view's popups were painted in its last frame (accessibility), by view slot.
@@ -777,7 +794,7 @@ struct ViewState {
     matches: Vec<Range<usize>>,
     completion: Option<Completion>,
     completion_task: Option<gpui::Task<()>>,
-    signature: Option<(String, Option<Range<usize>>)>,
+    signature: Option<SignaturePopup>,
     signature_task: Option<gpui::Task<()>>,
     hover: Option<Hover>,
     hover_task: Option<gpui::Task<()>>,

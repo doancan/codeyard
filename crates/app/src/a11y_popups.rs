@@ -47,8 +47,11 @@ pub(super) fn append(popups: &PopupsA11y, nodes: &mut Vec<(NodeId, Node)>, child
         let mut node = Node::new(Role::Tooltip);
         node.set_label(t("Signature help"));
         node.set_value(sig.label.clone());
-        if let Some(active) = &sig.active {
-            node.set_description(tf("Current parameter: {}", &[active]));
+        let overload = sig.overload.map(|(at, of)| tf("Signature {} of {}, ↑ ↓ to change", &[&at, &of]));
+        let parameter = sig.active.as_ref().map(|active| tf("Current parameter: {}", &[active]));
+        let description: Vec<String> = overload.into_iter().chain(parameter).collect();
+        if !description.is_empty() {
+            node.set_description(description.join(". "));
         }
         node.set_live(Live::Polite);
         if let Some(b) = sig.bounds {

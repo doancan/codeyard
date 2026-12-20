@@ -930,13 +930,57 @@ pub fn decode_semantic_tokens(data: &Value, legend: &[String], modifiers: &[Stri
     out
 }
 
-pub fn parse_signature(v: &Value) -> Option<(String, Option<std::ops::Range<usize>>)> {
-    let sigs = v["signatures"].as_array()?;
-    let active = v["activeSignature"].as_u64().unwrap_or(0) as usize;
-    let sig = sigs.get(active).or(sigs.first())?;
-    let label = sig["label"].as_str()?.to_string();
-    let param_ix = sig["activeParameter"].as_u64().or(v["activeParameter"].as_u64()).unwrap_or(0) as usize;
-    let range = sig["parameters"].as_array().and_then(|ps| ps.get(param_ix)).and_then(|p| match &p["label"] {
+/// One signature of a call: its label and, as a byte range of it, the parameter being typed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signature {
+    pub label: String,
+    pub active: Option<std::ops::Range<usize>>,
+}
+
+/// A `textDocument/signatureHelp` answer: every overload of the call and the one shown (never past the end).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignatureHelp {
+    pub signatures: Vec<Signature>,
+    pub active: usize,
+}
+
+impl SignatureHelp {
+    pub fn current(&self) -> &Signature {
+        &self.signatures[self.active]
+    }
+
+    /// The overload `delta` places away, wrapping around at both ends.
+    pub fn step(&mut self, delta: isize) {
+        let n = self.signatures.len() as isize;
+        self.active = (self.active as isize + delta).rem_euclid(n) as usize;
+    }
+}
+
+/// Signature help → every signature with its active parameter in bold (`None` if there is none). A signature's own
+/// `activeParameter` wins over the answer's; the server's `activeSignature` is the one shown first.
+pub fn parse_signature(v: &Value) -> Option<SignatureHelp> {
+    let shared_param = v["activeParameter"].as_u64();
+    let signatures: Vec<Signature> = v["signatures"]
+        .as_array()?
+        .iter()
+        .map(|sig| {
+            let label = sig["label"].as_str()?.to_string();
+            let param_ix = sig["activeParameter"].as_u64().or(shared_param).unwrap_or(0) as usize;
+            let active = parameter_range(&label, sig["parameters"].as_array().and_then(|ps| ps.get(param_ix)));
+            Some(Signature { label, active })
+        })
+        .collect::<Option<_>>()?;
+    if signatures.is_empty() {
+        return None;
+    }
+    let active = v["activeSignature"].as_u64().map_or(0, |a| a as usize);
+    let active = if active < signatures.len() { active } else { 0 };
+    Some(SignatureHelp { signatures, active })
+}
+
+/// Where a parameter sits in its signature's label (bytes): its label is either the text itself or UTF-16 offsets.
+fn parameter_range(label: &str, param: Option<&Value>) -> Option<std::ops::Range<usize>> {
+    match &param?["label"] {
         Value::String(s) => label.find(s.as_str()).map(|i| i..i + s.len()),
         Value::Array(a) if a.len() == 2 => {
             // UTF-16 boundaries → bytes.
@@ -955,8 +999,7 @@ pub fn parse_signature(v: &Value) -> Option<(String, Option<std::ops::Range<usiz
             Some(to_byte(a16)..to_byte(b16))
         }
         _ => None,
-    });
-    Some((label, range))
+    }
 }
 
 #[cfg(test)]
@@ -1097,7 +1140,32 @@ mod tests {
         assert_eq!(acts[0].title, "Düzelt", "preferred first");
 
         let sig = parse_signature(&json!({ "signatures": [{ "label": "topla(a: i32, b: i32) -> i32", "parameters": [{ "label": [6, 12] }, { "label": "b: i32" }], "activeParameter": 1 }] })).unwrap();
-        assert_eq!(&sig.0[sig.1.clone().unwrap()], "b: i32");
+        let current = sig.current();
+        assert_eq!(&current.label[current.active.clone().unwrap()], "b: i32");
+    }
+
+    #[test]
+    fn every_signature_is_kept_and_the_servers_choice_shown() {
+        let v = json!({
+            "signatures": [
+                { "label": "f(a: u8)", "parameters": [{ "label": "a: u8" }] },
+                { "label": "f(ğ: u8, b: u8)", "parameters": [{ "label": [2, 7] }, { "label": "b: u8" }], "activeParameter": 0 }
+            ],
+            "activeSignature": 1,
+            "activeParameter": 1
+        });
+        let mut help = parse_signature(&v).unwrap();
+        assert_eq!(help.active, 1);
+        assert_eq!(&help.current().label[help.current().active.clone().unwrap()], "ğ: u8", "a signature's own parameter wins");
+        help.step(1);
+        assert_eq!((help.active, help.current().active.clone()), (0, None), "wraps; the shared parameter 1 is past its end");
+        help.step(-1);
+        assert_eq!(help.active, 1, "and back");
+        let past = json!({ "signatures": [{ "label": "g()" }], "activeSignature": 5 });
+        assert_eq!(parse_signature(&past).unwrap().active, 0, "a choice past the end is the first");
+        assert_eq!(parse_signature(&json!({ "signatures": [] })), None);
+        assert_eq!(parse_signature(&json!({ "signatures": [{ "label": "h()" }, {}] })), None, "a signature without a label");
+        assert_eq!(parse_signature(&json!(null)), None);
     }
 
     #[test]

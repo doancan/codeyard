@@ -221,7 +221,7 @@ impl EditorView {
             let answer = task.await;
             this.update(cx, |e, cx| {
                 match answer {
-                    Ok(v) => e.signature = crate::lsp::parse_signature(&v),
+                    Ok(v) => e.receive_signature(crate::lsp::parse_signature(&v)),
                     Err(error) if by_hand => return cx.emit(EditorEvent::Message(error)),
                     Err(_) => return,
                 }
@@ -239,12 +239,55 @@ impl EditorView {
         self.word_start(cursor)
     }
 
+    /// A signature help answer arrived. While typing in the same call the answer repeats the same overloads: the one
+    /// chosen with ↑/↓ stays; anything else shows the server's choice.
+    fn receive_signature(&mut self, help: Option<crate::lsp::SignatureHelp>) {
+        self.signature = help.map(|mut help| {
+            let chosen = self.signature.as_ref().filter(|old| old.chosen && old.help.signatures == help.signatures).map(|old| old.help.active);
+            if let Some(active) = chosen {
+                help.active = active;
+            }
+            SignaturePopup { help, chosen: chosen.is_some() }
+        });
+    }
+
+    /// ↓ / ↑ while the signature popup shows several overloads: the next or previous one, wrapping around.
+    pub(super) fn next_signature(&mut self, _: &NextSignature, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_signature(1, cx);
+    }
+
+    pub(super) fn previous_signature(&mut self, _: &PreviousSignature, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_signature(-1, cx);
+    }
+
+    fn step_signature(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(popup) = self.signature.as_mut().filter(|p| p.help.signatures.len() > 1) else { return };
+        popup.help.step(delta);
+        popup.chosen = true;
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub fn signature_text(&self) -> Option<String> {
-        self.signature.as_ref().map(|(l, r)| match r {
-            Some(r) => format!("{}[{}]{}", &l[..r.start], &l[r.clone()], &l[r.end..]),
-            None => l.clone(),
+        self.signature.as_ref().map(|popup| {
+            let sig = popup.help.current();
+            match &sig.active {
+                Some(r) => format!("{}[{}]{}", &sig.label[..r.start], &sig.label[r.clone()], &sig.label[r.end..]),
+                None => sig.label.clone(),
+            }
         })
+    }
+
+    /// Which overload the popup shows, of how many (from 1); `None` without a popup or with one signature.
+    #[cfg(test)]
+    pub fn signature_overload(&self) -> Option<(usize, usize)> {
+        self.signature.as_ref().and_then(|p| p.overload())
+    }
+
+    #[cfg(test)]
+    pub fn receive_signature_for_test(&mut self, answer: &serde_json::Value, cx: &mut Context<Self>) {
+        self.receive_signature(crate::lsp::parse_signature(answer));
+        cx.notify();
     }
 
     pub(super) fn trigger_completion(&mut self, _: &TriggerCompletion, _: &mut Window, cx: &mut Context<Self>) {
@@ -605,6 +648,9 @@ impl EditorView {
 #[cfg(test)]
 #[path = "editor_parameter_hints_tests.rs"]
 mod parameter_hints_tests;
+#[cfg(test)]
+#[path = "editor_signature_overload_tests.rs"]
+mod signature_overload_tests;
 #[cfg(test)]
 #[path = "editor_snippet_mirror_tests.rs"]
 mod snippet_mirror_tests;
