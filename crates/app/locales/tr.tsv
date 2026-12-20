@@ -169,6 +169,9 @@ Editor: Fold Level 5	Düzenleyici: 5. Düzeye Katla
 Editor: Fold Level 6	Düzenleyici: 6. Düzeye Katla
 Editor: Fold Level 7	Düzenleyici: 7. Düzeye Katla
 Editor: Fold Recursively	Düzenleyici: Özyinelemeli Katla
+Editor: Go to Next Fold	Düzenleyici: Sonraki Katlama Bölgesine Git
+Editor: Go to Previous Fold	Düzenleyici: Önceki Katlama Bölgesine Git
+Editor: Go to Parent Fold	Düzenleyici: Üst Katlama Bölgesine Git
 Editor: Unfold Recursively	Düzenleyici: Özyinelemeli Katlamayı Aç
 Editor: Select All Occurrences of Find Match	Düzenleyici: Bulunan Tüm Eşleşmeleri Seç
 Editor: Expand Selection	Düzenleyici: Seçimi Genişlet

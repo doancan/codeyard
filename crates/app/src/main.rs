@@ -146,6 +146,7 @@ mod file_batch;
 mod file_icons_assets;
 mod file_icons_drawn;
 mod find;
+mod fold_nav;
 mod folder_settings;
 mod fsutil;
 #[cfg(test)]
@@ -547,6 +548,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-k secondary-[", FoldRecursively, ed),
         KeyBinding::new("secondary-k secondary-]", UnfoldRecursively, ed),
         KeyBinding::new("secondary-k secondary-j", UnfoldAll, ed),
+        KeyBinding::new("secondary-k secondary-down", GoToNextFold, ed),
+        KeyBinding::new("secondary-k secondary-up", GoToPreviousFold, ed),
+        KeyBinding::new("secondary-k secondary-left", GoToParentFold, ed),
         KeyBinding::new("alt-z", ToggleWordWrap, None),
         KeyBinding::new("ctrl-shift-m", ToggleTabFocusMode, None),
         // macOS: ⌃- / ⌃⇧-. Elsewhere Ctrl+- is zoom out: like VS Code, Ctrl+Alt+-.

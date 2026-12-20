@@ -112,6 +112,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Tab key moves focus (accessibility; shown in the status bar while on) | ⌃⇧M | Ctrl+Shift+M |
 | Move the last selection to the next match | ⌘K ⇧⌘D | Ctrl+K Ctrl+Shift+D |
 | Fold / unfold / fold all / unfold all | ⌥⌘[ / ⌥⌘] / ⌘K ⌘0 / ⌘K ⌘J | Ctrl+Alt+[ / ] / Ctrl+K Ctrl+0 / J |
+| Next / previous fold beside the one at the caret, the fold around it | ⌘K ⌘↓ / ⌘K ⌘↑ / ⌘K ⌘← | Ctrl+K Ctrl+↓ / ↑ / ← |
 | Select all occurrences | ⇧⌘L | Ctrl+Shift+L |
 | Expand / shrink selection | ⌃⇧⌘→ / ⌃⇧⌘← | (rebind) |
 | Join lines | ⌃J | Ctrl+J |
@@ -289,6 +290,10 @@ there is none. With several definitions the first one opens.
 region except the ones around the cursor) and "Editor: Fold All Regions" (fold only the marked regions) are palette commands
 without default shortcuts. Lines that start with `#region`, `// region`, `# region`, `-- region` or `;; region` and end with the
 matching `endregion` line fold like any other region, nested ones included; a marker without a partner is ignored.
+"Editor: Go to Next Fold" and "Editor: Go to Previous Fold" (⌘K ⌘↓ / ⌘K ⌘↑, Ctrl+K Ctrl+↓ / ↑) move the caret to the header
+of the next or previous region beside the one it is in (the next function from inside a function), and "Editor: Go to
+Parent Fold" (⌘K ⌘←, Ctrl+K Ctrl+←) to the header of the region it is in, or of the region around it when it is already on
+a header. Folds stay as they are; with no such region the caret does not move.
 
 **Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
 `workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of

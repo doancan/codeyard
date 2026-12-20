@@ -1108,6 +1108,9 @@ Editor: Format Selection
 Editor: Go to Definition	
 Editor: Go to Implementations	
 Editor: Go to Matching Tag	
+Editor: Go to Next Fold	
+Editor: Go to Parent Fold	
+Editor: Go to Previous Fold	
 Editor: Go to Type Definition	
 Editor: HTML Escape	
 Editor: HTML Unescape	
