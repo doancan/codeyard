@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Terminal completion hooks can notify you when an AI reply is ready while the CLI stays open. See the optional Codex, Claude Code and Gemini CLI examples in the user guide.
+
+- Right-click terminal links to preview files, open HTML pages in Web Preview, inspect changes or copy the link.
+- Open Source Control from an AI completion notice to review pending edits.
+
+### Changed
+
+- Quick Open ranks only the best 200 matches for display. The command palette recognizes additional Git and review terms.
+- Language servers and debug adapters now have bounded output queues on local and SSH connections.
+
+### Fixed
+
+- Terminal links now open across wrapped rows. Cmd-click (Ctrl-click on Windows and Linux) also opens Codex `sandbox:` links when the file is accessible on the workspace host or in the project.
+
 ## [0.24.1] - 2026-12-20
 
 ### Fixed

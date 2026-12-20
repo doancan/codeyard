@@ -333,6 +333,15 @@ folder); holding ⌘ underlines what can be opened. Drag to select, double-click
 to extend; ⌘C copies. On keyboard layouts without a reachable \` key (Turkish Q, German),
 use ⌘J or bind `terminal.toggle` yourself (below).
 
+You can click any part of a link that wraps onto another terminal row. For a Codex link such as
+`sandbox:/mnt/data/reports/output.html`, Codeyard first checks `/mnt/data/reports/output.html` on the workspace host,
+then `reports/output.html` under the project root. The project copy may differ from the sandbox file. If the file exists
+only inside a separate sandbox, ask the CLI to save it in the project and print the local path.
+
+Right-click a terminal file link to **Open File**, **Preview** it in a reusable editor tab or **Copy Link**.
+Use **Open Changes** to inspect the Git diff where available. For HTML files, **Web Preview** opens the linked page
+in a trusted workspace with the [Web Preview module](web-preview.md) enabled.
+
 Opening a file from Explorer or Quick Open restores a maximized terminal panel to its previous size and shows the editor.
 
 **Arranging views.** "View: Move View to Secondary Side Bar" moves the open side view (Explorer, Search, Source
@@ -1340,8 +1349,7 @@ and your own `lsp.servers` entry for the same language wins.
 
 **From a registry.** *Extensions: Install from Registry…* takes an id (`publisher.name`, or `publisher.name@1.2.0` for
 one version) and finds it in your registries: the ones in `extensions.registries` (a company's own, for example) and
-the public one. The public registry is not online yet in this version, so until it is, install from your own registry
-or from a `.cyx` file. Before the sheet opens, Codeyard checks the registry's signed list, the package against it and the
+the public Yard registry at `market.yardcode.app`. You can also install from a `.cyx` file. Before the sheet opens, Codeyard checks the registry's signed list, the package against it and the
 publisher's signature; any failure installs nothing and says which check failed. The sheet names the publisher, and
 the first install pins it: if a later version comes from someone else, the sheet says so in red and the keyboard
 starts on *Cancel*. It does the same when the registry's list is more than 3 days old. Packages are installed on this
@@ -2722,6 +2730,33 @@ commands.
 
 ```jsonc
 "terminal.profiles.macos": { "zsh (clean)": { "path": "/bin/zsh", "args": ["-f"], "env": { "LANG": "C" }, "color": "info" } }
+```
+
+**AI command-line tools.** The [example profiles](../examples/ai-terminal-profiles.json) launch Codex CLI, Claude Code
+and Gemini CLI directly. Merge the entries for installed tools into your user settings under the profile key for the
+terminal host. Keep `"args": []` so Codeyard skips the login-shell flag. Use the executable's absolute path if
+the terminal host cannot find it on PATH. Choose *Terminal: New Terminal with Profile…* to start a tool.
+For shell aliases, use *Terminal: Save Command…* instead.
+
+**AI response notifications.** To hear when a reply is ready while the CLI stays open, merge the
+[optional Codex and Claude profiles](../examples/ai-turn-notifications.json) into your Codeyard user settings
+and start the corresponding **(notify)** profile. For Gemini CLI, merge the [AfterAgent hook](../examples/gemini-turn-notifications.json)
+into Gemini's settings. These examples require a POSIX shell and a controlling terminal at `/dev/tty`.
+They apply to sessions launched with those settings. The Codex profile overrides its external notifier
+for that session and limits built-in TUI notifications to approval requests. Codex passes conversation data as a
+process argument to its notifier. The example ignores that argument. Review existing hooks before merging.
+
+A hidden tab shows **AI response ready** once until you view it. Background projects use the existing project
+notification settings. Set `terminal.notifications` to `false` to disable these completion notices.
+In a Git workspace, **Review Changes** on the terminal notification opens Source Control. The diff can include
+your own edits alongside AI changes. Review each file before using *Git: Revert Selected Lines* or confirming a
+discard. Discarding an untracked file can delete it.
+
+The hook writes a fixed terminal signal without the reply. To try it, run the following in a POSIX terminal
+and switch to another tab before the delay ends.
+
+```sh
+sleep 5 && printf '\033]777;notify;Codeyard;agent-turn-complete\007'
 ```
 
 A terminal's tab menu can rename it, give it a colour or kill it. *Terminal: Kill All Terminals* closes every terminal,

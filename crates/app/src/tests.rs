@@ -2949,12 +2949,22 @@ fn a_program_asking_for_the_user_flags_its_terminal(cx: &mut TestAppContext) {
     let asking = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, cx| wb.terminals_asking(cx));
     feed(cx, 1, "\x07");
     assert_eq!(unseen(cx, 1), None, "the bell of the terminal on screen is heard at once");
+    feed(cx, 1, "\x1b]9;Agent turn complete\x07");
+    assert_eq!(unseen(cx, 1), None);
+    let done = "\x1b]777;notify;Codeyard;agent-turn-complete\x07";
+    feed(cx, 0, done);
+    assert_eq!((unseen(cx, 0), asking(cx)), (Some(Finished::AgentTurn), 0));
+    assert!(crate::qa_integration_tests::notice(&wb, cx).contains("AI response ready"));
     feed(cx, 0, "\x1b]9;Claude needs your permission\x07");
+    feed(cx, 0, done);
     assert_eq!(unseen(cx, 0), Some(Finished::Attention));
     assert_eq!(asking(cx), 1, "the Terminal tab counts it");
     assert!(crate::qa_integration_tests::notice(&wb, cx).contains("Claude needs your permission"));
     wb.update_in(cx, |wb, window, cx| wb.select_terminal_for_test(0, window, cx));
     assert_eq!((unseen(cx, 0), asking(cx)), (None, 0), "looked at");
+    cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().terminal_notifications = false);
+    feed(cx, 1, done);
+    assert_eq!(unseen(cx, 1), None);
 }
 
 /// A command that ran for ten seconds says when it ends out of sight; on screen in the active window it says nothing.

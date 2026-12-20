@@ -1,0 +1,20 @@
+{
+  "terminal.profiles.macos": {
+    "Codex CLI (notify)": {
+      "path": "codex",
+      "args": [
+        "-c",
+        "notify=[\"/bin/sh\", \"-c\", \"printf '\\\\033]777;notify;Codeyard;agent-turn-complete\\\\007' >/dev/tty\"]",
+        "-c",
+        "tui.notifications=[\"approval-requested\"]"
+      ]
+    },
+    "Claude Code (notify)": {
+      "path": "claude",
+      "args": [
+        "--settings",
+        "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"printf '\\\\033]777;notify;Codeyard;agent-turn-complete\\\\007' >/dev/tty; echo '{}'\"}]}]}}"
+      ]
+    }
+  }
+}

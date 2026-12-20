@@ -1,0 +1,7 @@
+{
+  "terminal.profiles.macos": {
+    "Codex CLI": { "path": "codex", "args": [], "color": "accent" },
+    "Claude Code": { "path": "claude", "args": [], "color": "warning" },
+    "Gemini CLI": { "path": "gemini", "args": [], "color": "info" }
+  }
+}

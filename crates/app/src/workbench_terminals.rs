@@ -252,7 +252,7 @@ impl TermRow {
     fn urgency(&self) -> Option<Urgency> {
         use crate::terminal::{Activity, Finished};
         let unseen = self.unseen.map(|f| match f {
-            Finished::Succeeded => Urgency::Done,
+            Finished::Succeeded | Finished::AgentTurn => Urgency::Done,
             Finished::Failed => Urgency::Failed,
             Finished::Attention => Urgency::Waiting,
         });
@@ -490,6 +490,23 @@ impl Workbench {
                     cx.notify();
                 }
                 TerminalEvent::ActivityChanged => this.terminal_activity_changed(source, window, cx),
+                TerminalEvent::AgentTurnComplete => {
+                    let detached = this.chrome.detached.iter().any(|d| d.term == *source && d.window.is_active(cx) == Some(true));
+                    if detached || (window.is_window_active() && this.terminal_on_screen(source)) {
+                        source.update(cx, |t, _| t.mark_seen());
+                    } else {
+                        super::project_rail::review_soon(cx);
+                        if window.is_window_active() {
+                            use super::notifications_glue::model::{Action, Notification, Severity};
+                            let mut notice = Notification::new(Severity::Info, NoticeSource::Terminal, crate::i18n::t("AI response ready"));
+                            if this.git_status().is_some() {
+                                notice = notice.action(Action { label: crate::i18n::tr("Review Changes"), command: "View: Source Control" });
+                            }
+                            this.notify_with(notice);
+                        }
+                    }
+                    cx.notify();
+                }
                 TerminalEvent::Attention(message) => this.terminal_wants_attention(source, message.clone(), window, cx),
                 TerminalEvent::LongCommandFinished { command, code } => this.long_command_finished(source, command, *code, window, cx),
                 TerminalEvent::Kept => {
@@ -517,7 +534,8 @@ impl Workbench {
                     if ix != this.active_terminal {
                         this.select_terminal(ix, window, cx);
                     }
-                    this.open_terminal_menu(*position, window, cx);
+                    let raw = source.read(cx).link_text_under(*position);
+                    this.open_terminal_menu(*position, raw, window, cx);
                 }
             }),
         ));
@@ -955,7 +973,7 @@ impl Workbench {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
                     this.select_terminal(i, window, cx);
-                    this.open_terminal_menu(ev.position, window, cx);
+                    this.open_terminal_menu(ev.position, None, window, cx);
                 }),
             )
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.request_close(vec![term.clone()], window, cx)))
@@ -1367,7 +1385,7 @@ impl Workbench {
     }
 
     /// Right click in a terminal: the terminal has focus, so the clipboard and find actions go to it.
-    fn open_terminal_menu(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_terminal_menu(&mut self, position: gpui::Point<gpui::Pixels>, raw: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::terminal::{TermCopy, TermFind, TermPaste, TermReset, TermSelectAll};
         let entries: Vec<(&str, Box<dyn gpui::Action>, bool)> = vec![
             (crate::i18n::t("Copy"), Box::new(TermCopy), false),
@@ -1391,7 +1409,44 @@ impl Workbench {
             (crate::i18n::t("Kill All Terminals"), Box::new(KillAllTerminals), false),
             (crate::i18n::t("Configure Terminal Settings"), Box::new(ConfigureTerminalSettings), true),
         ];
-        self.show_action_menu(entries, position, window, cx);
+        use crate::i18n::t;
+        use crate::links::{Link, LinkAction};
+        let Some((path, link)) = raw.and_then(|s| crate::links::parse(&s).map(|link| (s, link))) else {
+            return self.show_action_menu(entries, position, window, cx);
+        };
+        let mut items = Vec::new();
+        let mut commands = Vec::new();
+        let mut add = |label: &str, command| {
+            items.push(MenuItem::new(label));
+            commands.push(command);
+        };
+        match link {
+            Link::Url(_) => add(t("Open in Browser"), MenuCmd::TerminalLink(LinkAction::Open)),
+            Link::File { path, .. } | Link::Sandbox { path, .. } => {
+                add(t("Open File"), MenuCmd::TerminalLink(LinkAction::Open));
+                add(t("Preview"), MenuCmd::TerminalLink(LinkAction::Preview));
+                if crate::web_preview::is_html(&path) {
+                    add(t("Web Preview"), MenuCmd::TerminalLink(LinkAction::WebPreview));
+                }
+                if self.git_status().is_some() {
+                    add(t("Open Changes"), MenuCmd::TerminalLink(LinkAction::Changes));
+                }
+            }
+        }
+        add(t("Copy Link"), MenuCmd::CopyPath);
+        let mut actions = Vec::new();
+        for (i, (label, action, sep)) in entries.into_iter().enumerate() {
+            let key = Command { label: String::new(), run: Run::Action(action.boxed_clone()) }.shortcut(cx);
+            let item = MenuItem::new(label).shortcut(key);
+            items.push(if i == 0 || sep { item.separator() } else { item });
+            commands.push(MenuCmd::Dispatch(i));
+            actions.push(action);
+        }
+        let context = super::types::InputContext::Workspace { host: self.remote.host.clone(), root: self.root(cx) };
+        self.show_menu(items, commands, actions, MenuTarget { path, is_dir: false, tab: None }, position, window, cx);
+        if let Some(menu) = &mut self.menu {
+            menu.context = Some(context);
+        }
     }
 
     pub fn active_terminal(&self) -> Option<Entity<TerminalView>> {

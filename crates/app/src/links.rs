@@ -3,9 +3,22 @@
 
 use std::ops::Range;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkAction {
+    Open,
+    Preview,
+    WebPreview,
+    Changes,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     Url(String),
+    Sandbox {
+        path: String,
+        line: Option<u32>,
+        col: Option<u32>,
+    },
     /// Path (may be relative) and 1-based line/column.
     File {
         path: String,
@@ -38,18 +51,15 @@ pub fn link_at(cells: &[char], col: usize) -> Option<(Range<usize>, Link)> {
     while start < end && "(".contains(cells[start]) {
         start += 1;
     }
-    loop {
-        let last = *cells[start..end].last()?;
-        let text: String = cells[start..end].iter().collect();
-        let keep_paren = last == ')' && paren_position(&text).is_some();
-        if !keep_paren && ".,;:!?)".contains(last) {
-            end -= 1;
-        } else {
-            break;
+    // Avoid rebuilding the entire wrapped line for every trailing punctuation mark.
+    while start < end && ".,;:!?)".contains(cells[end - 1]) {
+        if cells[end - 1] == ')' && end - start > 2 && cells[end - 2].is_ascii_digit() {
+            let suffix: String = cells[start..end].iter().collect();
+            if paren_position(&suffix).is_some() {
+                break;
+            }
         }
-        if start >= end {
-            return None;
-        }
+        end -= 1;
     }
     if col < start || col >= end {
         return None;
@@ -69,6 +79,11 @@ fn paren_position(text: &str) -> Option<(&str, u32, Option<u32>)> {
         None => None,
     };
     (!path.is_empty() && it.next().is_none()).then_some((path, line, col))
+}
+
+/// OSC 8 labels can hide their target. Only accept supported URI schemes.
+pub fn marked_link(uri: &str) -> Option<Link> {
+    if uri.starts_with("http://") || uri.starts_with("https://") || uri.starts_with("sandbox:/") { parse(uri) } else { None }
 }
 
 pub fn parse(text: &str) -> Option<Link> {
@@ -96,6 +111,19 @@ pub fn parse(text: &str) -> Option<Link> {
         nums.reverse();
         (&text[..parts.join(":").len()], nums.first().copied(), nums.get(1).copied())
     };
+    if let Some(raw) = path.strip_prefix("sandbox:") {
+        // A URI path keeps literal plus signs, unlike form data.
+        let path = crate::texttools::url_decode(&raw.replace('+', "%2B"))?;
+        if !path.starts_with('/')
+            || path.starts_with("//")
+            || path.contains('\\')
+            || path.chars().any(char::is_control)
+            || path.split('/').skip(1).any(|part| matches!(part, "" | "." | ".."))
+        {
+            return None;
+        }
+        return Some(Link::Sandbox { path, line, col });
+    }
     // Must look like a path: an extension or a directory separator; version numbers ("1.2.3") and
     // times ("12:30") don't count as paths.
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -140,6 +168,18 @@ mod tests {
         assert_eq!(at(r"  --> C:\şablon\src\main.rs:12:5", "main"), file(r"C:\şablon\src\main.rs", Some(12), Some(5)));
         assert_eq!(at(r"C:\work\a.ts(14,7): error TS2304", "a.ts"), file(r"C:\work\a.ts", Some(14), Some(7)));
         assert_eq!(at(r"see \\server\share\Makefile:7", "Makefile"), file(r"\\server\share\Makefile", Some(7), None));
+    }
+
+    #[test]
+    fn codex_sandbox_links() {
+        let uri = "sandbox:/mnt/data/hesap-hareketleri.html";
+        let expected = Some(Link::Sandbox { path: "/mnt/data/hesap-hareketleri.html".into(), line: None, col: None });
+        assert_eq!(at(&format!("[rapor]({uri})"), "hesap"), expected);
+        assert_eq!(marked_link(uri), expected);
+        assert_eq!(marked_link("sandbox:/mnt/data/a+b%20c.rs:3:7"), Some(Link::Sandbox { path: "/mnt/data/a+b c.rs".into(), line: Some(3), col: Some(7) }));
+        for uri in ["sandbox://host/file", "sandbox:/mnt/data/%2e%2e/a", "sandbox:/%00", "file:///tmp/a", "/tmp/a"] {
+            assert_eq!(marked_link(uri), None);
+        }
     }
 
     #[test]

@@ -3,6 +3,23 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 use super::*;
 use crate::ui::text;
 
+#[gpui::test]
+fn wrapped_link_opens_from_every_row_and_stops_at_newlines(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "links".into(), cx));
+    view.update(cx, |t, _| {
+        t.set_size(16, 5);
+        let uri = "sandbox:/mnt/data/hesap-hareketleri.html";
+        t.feed(format!("  {uri}\r\nnext.rs:2").as_bytes());
+        for (row, range) in [(0, 2..16), (1, 0..16), (2, 0..uri.len() + 2 - 32)] {
+            assert_eq!(t.link_text_under(t.cell_center(row, 4)).as_deref(), Some(uri));
+            let hit = t.link_under(t.cell_center(row, 4));
+            assert_eq!(hit, Some((row, range, crate::links::parse(uri).unwrap())));
+        }
+        assert_eq!(t.link_under(t.cell_center(3, 2)).unwrap().2, crate::links::parse("next.rs:2").unwrap());
+    });
+}
+
 /// Real VT queries must reach the PTY response path. This is how a TUI discovers light mode;
 /// testing the palette alone would miss a dropped ColorRequest event.
 #[gpui::test]

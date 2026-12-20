@@ -79,8 +79,8 @@ fn the_rail_lists_every_project_and_walks_to_the_one_that_needs_you(cx: &mut Tes
 }
 
 /// Two projects, the first one shown and looked at once; then the second one's agent asks for the person, out of sight,
-/// after printing `screen`. Returns the windows and the second project as the rail reads it.
-fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, screen: &str) -> (gpui::WindowHandle<Workbench>, Project) {
+/// by printing `output`. Returns the windows and the second project as the rail reads it.
+fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, output: &str) -> (gpui::WindowHandle<Workbench>, Project) {
     crate::qa_workbench_tests::globals(cx);
     cx.update(|cx| cx.global_mut::<crate::settings::Settings>().terminal_notifications = notifications);
     let (first, second) = (open_window(cx), open_window(cx));
@@ -89,8 +89,7 @@ fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, screen: &st
     cx.update(|cx| set_shown(first.window_id(), cx));
     first.update(cx, |wb, window, cx| wb.rail_review(window, cx)).unwrap();
     let term = second.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
-    let bytes = format!("{screen}\r\n\x1b]9;Claude needs your permission\x07");
-    term.update(cx, |t, cx| t.feed_and_report_for_test(bytes.as_bytes(), cx));
+    term.update(cx, |t, cx| t.feed_and_report_for_test(output.as_bytes(), cx));
     // The call is said at once, not at the next tick.
     cx.run_until_parked();
     let id = second.window_id();
@@ -100,7 +99,7 @@ fn a_call_out_of_sight(cx: &mut TestAppContext, notifications: bool, screen: &st
 
 #[gpui::test]
 fn a_call_out_of_sight_keeps_the_programs_words_for_the_banner_and_says_so_at_once(cx: &mut TestAppContext) {
-    let (first, other) = a_call_out_of_sight(cx, true, "export TOKEN=hunter2");
+    let (first, other) = a_call_out_of_sight(cx, true, "export TOKEN=hunter2\r\n\x1b]9;Claude needs your permission\x07");
     assert_eq!(other.status, Status::Attention);
     assert_eq!(other.osc_message.as_deref(), Some("Claude needs your permission"), "the banner's body: what the program said");
     assert!(!other.osc_message.as_deref().unwrap_or_default().contains("hunter2"), "never the terminal's text");
@@ -109,8 +108,17 @@ fn a_call_out_of_sight_keeps_the_programs_words_for_the_banner_and_says_so_at_on
 }
 
 #[gpui::test]
+fn agent_answer_out_of_sight_announces_only_the_project_and_completion(cx: &mut TestAppContext) {
+    let (first, other) = a_call_out_of_sight(cx, true, "private reply\r\n\x1b]777;notify;Codeyard;agent-turn-complete\x07");
+    assert_eq!(other.status, Status::Done);
+    assert_eq!(other.osc_message, None);
+    let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
+    assert_eq!(notice, tf("{}: {}", &[&other.name, &t("AI response ready")]));
+}
+
+#[gpui::test]
 fn with_terminal_notifications_off_a_call_still_flags_the_project_but_says_nothing(cx: &mut TestAppContext) {
-    let (first, other) = a_call_out_of_sight(cx, false, "");
+    let (first, other) = a_call_out_of_sight(cx, false, "\x1b]9;Claude needs your permission\x07");
     assert_eq!(other.status, Status::Attention, "the flag shows whatever the setting says");
     let notice = first.read_with(cx, |wb, _| wb.notice_text()).unwrap().unwrap_or_default();
     assert!(!notice.contains(&tf("{} needs you", &[&other.name])), "{notice:?}");
@@ -160,6 +168,7 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         sync: String::new(),
         round_trip: None,
         status,
+        agent_answer: false,
         osc_message: None,
         mute: Mute::Default,
         twin: None,

@@ -1919,6 +1919,21 @@ fn qa_terminal_ctrl_c_interrupts(cx: &mut TestAppContext) {
     wait_for(cx, "after ctrl-c", |cx| term.read_with(cx, |t, _| t.screen_text().lines().any(|l| l == "bitti-5")));
 }
 
+#[gpui::test]
+fn qa_terminal_sandbox_click(cx: &mut TestAppContext) {
+    let dir = qa_dir("qa-sandbox-click");
+    let file = dir.join("hesap-hareketleri.html");
+    std::fs::write(&file, "<html></html>").unwrap();
+    let (wb, cx) = setup(cx);
+    let term = terminal(&wb, &dir, cx);
+    let uri = "sandbox:/mnt/data/hesap-hareketleri.html";
+    type_line(cx, &format!("echo {uri}"));
+    wait_for(cx, "sandbox output", |cx| term.read_with(cx, |t, _| t.screen_text().lines().any(|line| line == uri)));
+    let at = term.read_with(cx, |t, _| t.cell_center(t.screen_text().lines().position(|line| line == uri).unwrap(), 20));
+    cx.simulate_click(at, Modifiers::secondary_key());
+    wait_for(cx, "workspace HTML opened", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)) == Some(crate::ui::local_path(&file)));
+}
+
 /// The pty size must match what is drawn (`stty size` rows == visible rows).
 #[gpui::test]
 fn qa_terminal_pty_size_matches_grid(cx: &mut TestAppContext) {

@@ -311,6 +311,7 @@ fn news(project: &Project) -> String {
         Status::Limit => tf("{}: limit reached", &[name]),
         Status::Failed if matches!(project.link, Some(Link::Lost(_))) => tf("{}: connection lost", &[name]),
         Status::Failed => tf("{} stopped with an error", &[name]),
+        Status::Done if project.agent_answer => tf("{}: {}", &[name, &t("AI response ready")]),
         Status::Done => tf("{} finished", &[name]),
         // Never news (`decide`); the name alone.
         Status::Running | Status::Idle => name.clone(),
@@ -373,6 +374,7 @@ pub(super) struct Project {
     sync: String,
     round_trip: Option<Duration>,
     pub(super) status: Status,
+    agent_answer: bool,
     /// What the program that calls for the person said (OSC 9/777), while that call is not seen yet: never the terminal's text.
     osc_message: Option<String>,
     /// The project's own say over its banners (*Notify When Waiting*); Off: it says nothing out of sight, its colour still shows.
@@ -736,6 +738,7 @@ impl Workbench {
             sync: self.vcs.status.as_ref().map(|s| crate::git::counts_label(s.ahead, s.behind)).unwrap_or_default(),
             changes: self.vcs.status.as_ref().map_or(0, |s| s.changes.len()),
             status,
+            agent_answer: terms.iter().any(|term| !term.exited && term.unseen == Some(crate::terminal::Finished::AgentTurn)),
             osc_message,
             twin: None,
             // The connection's alias in every state of the link (`folder_alias` has none while a link is first made), so the

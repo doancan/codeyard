@@ -2572,9 +2572,11 @@ Terminal: Select Default Profile…	Terminal: Varsayılan Profili Seç…
 Terminal: Rename…	Terminal: Yeniden Adlandır…
 Terminal: Change Color…	Terminal: Rengi Değiştir…
 Terminal: Kill All Terminals	Terminal: Tüm Terminalleri Sonlandır
+Copy Link	Bağlantıyı Kopyala
 Copy Last Command Output	Son Komutun Çıktısını Kopyala
 Mark prompts, commands and the folder in zsh, bash, fish and PowerShell	zsh, bash, fish ve PowerShell'de istemleri, komutları ve klasörü işaretle
 Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	Terminaldeki program zil çaldığında veya sizi beklediğinde bunu bir bildirimle ve görev çubuğunda söyle; terminal ve projesi her durumda işaretlenir
+AI response ready	Yapay zekâ yanıtı hazır
 A command failed with code {}	Bir komut {} koduyla başarısız oldu
 A command finished	Bir komut bitti
 Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
@@ -3593,6 +3595,7 @@ Line {} added	{}. satır eklendi
 Line {} changed	{}. satır değişti
 Lines deleted above line {}	{}. satırın üstünde satırlar silindi
 Opacity	Opaklık
+Sandbox file “{}” is unavailable. Ask the CLI to save it in the project and link to its local path.	“{}” dosyasına sandbox üzerinden erişilemiyor. CLI’dan dosyayı projeye kaydedip yerel yolunu paylaşmasını isteyin.
 Saturation	Doygunluk
 Unfold line {}	{}. satırı aç
 disabled	devre dışı
@@ -5216,3 +5219,5 @@ Line {} has no code to jump to.	{}. satırda atlanacak kod yok.
 Could not jump: {}	Atlanamadı: {}
 Type a value	Bir değer yazın
 Type an address	Bir adres yazın
+Review Changes	Değişiklikleri İncele
+This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
