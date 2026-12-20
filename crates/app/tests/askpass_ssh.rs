@@ -48,7 +48,7 @@ fn ssh_asks_host_key_and_passphrase_through_app() {
 
     let seen = Arc::new(Mutex::new(Vec::<AskRequest>::new()));
     let log = seen.clone();
-    let socket = host::askpass::serve(Arc::new(move |req: AskRequest| {
+    let bridge = host::askpass::serve(Arc::new(move |req: AskRequest| {
         log.lock().unwrap().push(req.clone());
         Some(match req.kind {
             AskKind::HostKey => "yes".into(),
@@ -56,6 +56,7 @@ fn ssh_asks_host_key_and_passphrase_through_app() {
         })
     }))
     .unwrap();
+    let socket = bridge.socket().to_path_buf();
 
     let mut ssh = Command::new("ssh");
     host::askpass::configure_with(&mut ssh, &socket, Path::new(env!("CARGO_BIN_EXE_codeyard")));

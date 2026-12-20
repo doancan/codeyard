@@ -1447,6 +1447,7 @@ fn main() {
             }
             workbench::remember_open_projects(cx);
             host::ssh::close_all_masters();
+            host::askpass::shutdown();
             if let Some(dir) = workbench::crash_dir() {
                 crash::session::end(&dir);
             }
