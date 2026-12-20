@@ -203,7 +203,8 @@ pub fn fallback_items(rel: &str, text: &str, context: Option<&CrateContext>, opt
     if !rel.ends_with(".rs") {
         return Vec::new();
     }
-    let mut out: Vec<Item> = crate::testrun::cases_in_crate(rel, text, None, context)
+    // Only Rust files get here, and their commands are read back as POSIX words (`cargo_args`).
+    let mut out: Vec<Item> = crate::testrun::cases_in_crate(rel, text, None, context, crate::task_run::Family::Posix)
         .into_iter()
         .map(|case| {
             let debug = crate::cargo_args::selection(&case.run.command).ok().map(|selected| {
@@ -312,7 +313,7 @@ fn binary_selection(inner: &str) -> Option<Vec<String>> {
 
 /// Lines that carry a gutter mark when no server has told: the entry point and the tests.
 pub fn mark_lines(text: &str) -> Vec<u32> {
-    let mut lines: Vec<u32> = crate::testrun::cases("a.rs", text, None).into_iter().map(|c| c.line as u32).collect();
+    let mut lines: Vec<u32> = crate::testrun::cases("a.rs", text, None, crate::task_run::Family::Posix).into_iter().map(|c| c.line as u32).collect();
     lines.extend(main_line(text));
     lines.sort_unstable();
     lines.dedup();

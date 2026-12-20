@@ -84,10 +84,10 @@ fn rust_hardening_test_plans_use_the_nearest_manifest_instead_of_guessing_the_pa
     let rel = "packages/folder name/src/nested/checks.rs";
     let context = context_from_files(rel, &manifests).unwrap();
     let source = "#[test]\nfn works() {}\n";
-    let run = crate::testrun::plan_in_crate(rel, source, 1, false, None, Some(&context)).unwrap();
+    let run = crate::testrun::plan_in_crate(rel, source, 1, false, None, Some(&context), crate::task_run::Family::Posix).unwrap();
     assert_eq!(run.id, "nested::checks::works");
     assert_eq!(run.command, "cargo test --manifest-path 'packages/folder name/Cargo.toml' nested::checks::works -- --exact");
-    let cases = crate::testrun::cases_in_crate(rel, source, None, Some(&context));
+    let cases = crate::testrun::cases_in_crate(rel, source, None, Some(&context), crate::task_run::Family::Posix);
     assert_eq!(cases[0].run, run);
 }
 

@@ -69,6 +69,11 @@ impl TestingState {
 
 /// The shell and its arguments running `command` with its errors in the same stream (the process's own error stream is
 /// dropped): `cmd` on a Windows host, local or over SSH, `sh` everywhere else.
+/// The family of the shell `shell` runs a test command with: test commands are quoted for it.
+pub(super) fn shell_family(host: &dyn Host) -> crate::task_run::Family {
+    crate::task_run::Family::of(None, host.info().os == "windows")
+}
+
 pub(super) fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
     if host.info().os == "windows" { ("cmd", vec!["/C".into(), format!("{command} 2>&1")]) } else { ("sh", vec!["-c".into(), format!("exec {command} 2>&1")]) }
 }
@@ -90,14 +95,15 @@ pub(super) fn read_test_file(host: &dyn Host, root: &str, rel: &str, package_jso
     let kind = testexp::kind_of(rel)?;
     let text = read_text(host, root, rel)?;
     let context = crate::cargo_project::context_from_files(rel, manifests);
-    let tests: Vec<TestItem> = crate::testrun::cases_in_crate(rel, &text, package_json, context.as_ref())
+    let family = shell_family(host);
+    let tests: Vec<TestItem> = crate::testrun::cases_in_crate(rel, &text, package_json, context.as_ref(), family)
         .into_iter()
         .map(|c| TestItem { name: c.name, id: c.run.id, line: c.line, command: c.run.command })
         .collect();
     if tests.is_empty() {
         return None;
     }
-    let command = crate::testrun::plan_in_crate(rel, &text, 0, true, package_json, context.as_ref()).map(|r| r.command);
+    let command = crate::testrun::plan_in_crate(rel, &text, 0, true, package_json, context.as_ref(), family).map(|r| r.command);
     Some(TestFile { rel: rel.to_string(), kind, tests, command })
 }
 
@@ -415,11 +421,12 @@ impl Workbench {
             (e.path.clone(), e.text_lines().join("\n"), e.cursor_position().0 - 1)
         };
         let rel = path.strip_prefix(&format!("{}/", root.trim_end_matches('/'))).unwrap_or(&path).to_string();
-        let tests: Vec<TestItem> = crate::testrun::cases(&rel, &text, None)
+        let family = shell_family(self.remote.host.as_ref());
+        let tests: Vec<TestItem> = crate::testrun::cases(&rel, &text, None, family)
             .into_iter()
             .map(|c| TestItem { name: c.name, id: c.run.id, line: c.line, command: c.run.command })
             .collect();
-        let at_cursor = crate::testrun::plan(&rel, &text, line, false, None);
+        let at_cursor = crate::testrun::plan(&rel, &text, line, false, None, family);
         let test = at_cursor.and_then(|run| tests.iter().find(|t| t.id == run.id).cloned());
         let (Some(kind), Some(test)) = (testexp::kind_of(&rel), test) else {
             self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("No test at the cursor: put it inside a test function.").into()));
@@ -471,7 +478,7 @@ impl Workbench {
                     if let Some(context) = crate::cargo_project::context_on_host(host.as_ref(), &r, &rel) {
                         let source = source.or_else(|| host.read(&ui::join(&r, &rel)).ok().map(|(d, _)| String::from_utf8_lossy(&d).into_owned()));
                         if let Some(source) = source
-                            && let Some(run) = crate::testrun::plan_in_crate(&rel, &source, test.line, false, None, Some(&context))
+                            && let Some(run) = crate::testrun::plan_in_crate(&rel, &source, test.line, false, None, Some(&context), shell_family(host.as_ref()))
                         {
                             test.command = run.command;
                             test.id = run.id;

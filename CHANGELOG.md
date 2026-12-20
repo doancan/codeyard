@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: Run Test at Cursor, Run Tests in File, the Testing view and continuous test runs quote Go, JavaScript and
+  Python test commands for cmd. Before, a test, file or folder name was put in single quotes, which cmd does not read
+  (and `^` in a Go test pattern was taken as cmd's escape), so the command failed.
+
 ### Added
 
 - View: Toggle Maximize Editor Group (⌘K ⌘M) shows the focused editor group alone; running it again, double clicking the

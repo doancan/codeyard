@@ -577,7 +577,9 @@ impl Workbench {
                     if this.active_root(cx).as_deref() != Some(root.as_str()) || this.lsp.generation != generation {
                         return;
                     }
-                    match crate::testrun::plan_in_crate(&rel, &text, line, whole_file, package_json.as_deref(), context.as_ref()) {
+                    // `Task::shell` names no shell: the command is quoted for the one the host runs.
+                    let family = crate::task_run::Family::of(None, this.remote.host.info().os == "windows");
+                    match crate::testrun::plan_in_crate(&rel, &text, line, whole_file, package_json.as_deref(), context.as_ref(), family) {
                         Some(run) if run.command.starts_with("cargo test") => {
                             // Through cargo-nextest when `rust.testRunner` and the machine allow it.
                             this.with_nextest_choice(root.clone(), window, cx, move |this, nextest, window, cx| {

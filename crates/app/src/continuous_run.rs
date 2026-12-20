@@ -6,16 +6,18 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::shell_quote::word;
+use crate::task_run::Family;
 use crate::testexp::{Job, Kind, TestFile, job_for, parsable, scope_of};
 
 /// Saves this close together start one run.
 pub const DEBOUNCE: Duration = Duration::from_millis(800);
 
-/// The jobs for the files `saved` (relative to the folder), without a job another one already covers.
-pub fn jobs_for_saved(files: &[TestFile], manifests: &HashSet<String>, saved: &[String]) -> Vec<Job> {
+/// The jobs for the files `saved` (relative to the folder), without a job another one already covers. `family`: the shell
+/// that runs the commands.
+pub fn jobs_for_saved(files: &[TestFile], manifests: &HashSet<String>, saved: &[String], family: Family) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     for rel in saved {
-        for job in jobs_for_file(files, manifests, rel) {
+        for job in jobs_for_file(files, manifests, rel, family) {
             if !jobs.iter().any(|j| j.command == job.command) {
                 jobs.push(job);
             }
@@ -31,7 +33,7 @@ pub fn jobs_for_saved(files: &[TestFile], manifests: &HashSet<String>, saved: &[
     jobs.into_iter().zip(keep).filter_map(|(job, keep)| keep.then_some(job)).collect()
 }
 
-fn jobs_for_file(files: &[TestFile], manifests: &HashSet<String>, rel: &str) -> Vec<Job> {
+fn jobs_for_file(files: &[TestFile], manifests: &HashSet<String>, rel: &str, family: Family) -> Vec<Job> {
     if let Some(file) = files.iter().find(|f| f.rel == rel) {
         return job_for(file, None).into_iter().collect();
     }
@@ -43,7 +45,7 @@ fn jobs_for_file(files: &[TestFile], manifests: &HashSet<String>, rel: &str) -> 
             if package.is_empty() {
                 return Vec::new();
             }
-            let target = if dir.is_empty() { "./.".to_string() } else { word(&format!("./{dir}")) };
+            let target = if dir.is_empty() { "./.".to_string() } else { crate::task_run::shell_word(&format!("./{dir}"), family) };
             vec![Job { kind: Kind::Go, command: parsable(Kind::Go, &format!("go test {target}")), scope: scope_of(package) }]
         }
         Some(_) => {
