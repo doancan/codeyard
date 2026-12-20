@@ -164,7 +164,8 @@ fn git_runs_only_through_the_logged_runner() {
             if !name.ends_with(".rs") || test_only || path == src.join("git/mod.rs") {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap();
+            // A Windows checkout has CRLF line ends; the test module marker below is matched on LF.
+            let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             // A file's own tests (set up repositories with the system's git) are not the app running git.
             let text = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or_default();
             for call in ["exec(\"git\"", "exec_cancellable(\"git\"", "proc_spawn(\"git\"", "Command::new(\"git\")"] {
