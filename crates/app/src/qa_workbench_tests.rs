@@ -28,6 +28,15 @@ pub(crate) fn fresh(name: &str) -> PathBuf {
     crate::ui::canonical_for_test(&d)
 }
 
+/// Where Cargo itself puts build output for the project in `dir`: `CARGO_TARGET_DIR` wins over `.cargo/config.toml`, so
+/// a test must ask Cargo rather than assume the folder its fixture configures.
+pub(crate) fn cargo_target_directory(dir: &std::path::Path) -> String {
+    let out = std::process::Command::new("cargo").args(["metadata", "--no-deps", "--format-version", "1"]).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let metadata: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    metadata["target_directory"].as_str().unwrap().to_string()
+}
+
 pub(crate) fn project(name: &str) -> PathBuf {
     let dir = fresh(name);
     std::fs::create_dir_all(dir.join("src")).unwrap();

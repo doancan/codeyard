@@ -247,7 +247,7 @@ fn stopped_in_values<'a>(cx: &'a mut TestAppContext, name: &str, launch: Option<
     if let Some(launch) = launch {
         std::fs::create_dir_all(dir.join(".codeyard")).unwrap();
         std::fs::write(dir.join(".codeyard/launch.jsonc"), launch).unwrap();
-        assert!(std::process::Command::new("cargo").arg("build").current_dir(&dir).status().unwrap().success());
+        assert!(std::process::Command::new("cargo").arg("build").env_remove("CARGO_TARGET_DIR").current_dir(&dir).status().unwrap().success());
     }
     let home = project(&format!("{name}-home"));
     let (wb, cx) = setup_persistent(cx, &home);

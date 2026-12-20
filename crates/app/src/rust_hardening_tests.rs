@@ -161,7 +161,8 @@ fn rust_hardening_detected_workspace_target_reaches_dap_with_the_real_cargo_arti
     crate::qa_integration_tests::wait_ticking(cx, "the launch request", |_| launch().is_some());
     let args: serde_json::Value = serde_json::from_str(launch().unwrap().trim_start_matches("launch ")).unwrap();
     let program = args["program"].as_str().unwrap();
-    assert!(program.contains("custom output") && program.contains("worker"), "{program}");
+    let output_folder = crate::qa_workbench_tests::cargo_target_directory(&dir);
+    assert!(std::path::Path::new(program).starts_with(&output_folder) && program.contains("worker"), "{program} is not under Cargo's {output_folder}");
     assert!(std::path::Path::new(program).is_file());
     assert!(std::fs::read_to_string(&source).unwrap().starts_with("// saved before build\n"));
     cx.simulate_keystrokes("shift-f5");
