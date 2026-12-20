@@ -172,6 +172,8 @@ Editor: Fold Recursively	Düzenleyici: Özyinelemeli Katla
 Editor: Go to Next Fold	Düzenleyici: Sonraki Katlama Bölgesine Git
 Editor: Go to Previous Fold	Düzenleyici: Önceki Katlama Bölgesine Git
 Editor: Go to Parent Fold	Düzenleyici: Üst Katlama Bölgesine Git
+Editor: Cursor Undo	Düzenleyici: İmleç Geri Al
+Editor: Cursor Redo	Düzenleyici: İmleç Yinele
 Editor: Unfold Recursively	Düzenleyici: Özyinelemeli Katlamayı Aç
 Editor: Select All Occurrences of Find Match	Düzenleyici: Bulunan Tüm Eşleşmeleri Seç
 Editor: Expand Selection	Düzenleyici: Seçimi Genişlet

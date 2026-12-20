@@ -156,6 +156,7 @@ impl Render for EditorView {
                             .on_action(cx.on(Self::select_page_down))
                             .on_action(cx.on(Self::jump_to_bracket))
                             .on_action(cx.on(Self::cursor_undo))
+                            .on_action(cx.on(Self::cursor_redo))
                             .on_action(cx.on(Self::cursors_at_line_ends))
                             .on_action(cx.on(Self::toggle_bookmark))
                             .on_action(cx.on(Self::toggle_breakpoint))

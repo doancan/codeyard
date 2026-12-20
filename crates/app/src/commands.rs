@@ -516,6 +516,7 @@ registry! {
     "editor.selectPageDown" => ed::SelectPageDown,
     "editor.jumpToBracket" => ed::JumpToBracket,
     "editor.cursorUndo" => ed::CursorUndo,
+    "editor.cursorRedo" => ed::CursorRedo,
     "editor.cursorsAtLineEnds" => ed::CursorsAtLineEnds,
     "editor.expandSelection" => ed::ExpandSelection,
     "editor.shrinkSelection" => ed::ShrinkSelection,

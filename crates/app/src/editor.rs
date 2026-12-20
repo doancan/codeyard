@@ -118,6 +118,7 @@ actions!(
         SelectPageDown,
         JumpToBracket,
         CursorUndo,
+        CursorRedo,
         CursorsAtLineEnds,
         ToggleBookmark,
         ToggleBreakpoint,

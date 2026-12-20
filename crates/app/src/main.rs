@@ -523,6 +523,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-pagedown", SelectPageDown, ed),
         KeyBinding::new("secondary-shift-\\", JumpToBracket, ed),
         KeyBinding::new("secondary-u", CursorUndo, ed),
+        KeyBinding::new("secondary-shift-u", CursorRedo, ed),
         KeyBinding::new("shift-alt-i", CursorsAtLineEnds, ed),
         KeyBinding::new("alt-secondary-k", ToggleBookmark, ed),
         KeyBinding::new("alt-secondary-l", NextBookmark, ed),

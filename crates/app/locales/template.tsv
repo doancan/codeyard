@@ -1081,6 +1081,8 @@ Editor: Collapse Blank Lines
 Editor: Convert Indentation to Spaces	
 Editor: Convert Indentation to Tabs	
 Editor: Copy Line Down	
+Editor: Cursor Redo	
+Editor: Cursor Undo	
 Editor: Decrement Number by 0.1	
 Editor: Decrement Number by 1	
 Editor: Decrement Number by 10	

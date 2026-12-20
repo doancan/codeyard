@@ -150,6 +150,12 @@ impl EditorView {
         }
     }
 
+    pub(super) fn cursor_redo(&mut self, _: &CursorRedo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.redo_cursor() {
+            self.after_move(cx);
+        }
+    }
+
     pub(super) fn cursors_at_line_ends(&mut self, _: &CursorsAtLineEnds, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.cursors_at_line_ends();
         self.after_move(cx);

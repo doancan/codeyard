@@ -609,6 +609,9 @@ fn qa_cursor_undo(cx: &mut TestAppContext) {
     let ed = open(&wb, &f, cx);
     cx.simulate_keystrokes("cmd-d cmd-d cmd-d cmd-u");
     assert_eq!(ed.read_with(cx, |e, _| e.cursor_count()), 2);
+    // ⇧⌘U brings back what ⌘U took; with nothing undone it does nothing.
+    cx.simulate_keystrokes("cmd-u cmd-shift-u cmd-shift-u cmd-shift-u");
+    assert_eq!(ed.read_with(cx, |e, _| e.cursors()), vec![1, 3, 5]);
 }
 
 /// VS Code: ⇧⌥I puts a cursor at the end of every selected line.

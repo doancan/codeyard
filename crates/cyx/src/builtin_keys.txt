@@ -269,6 +269,7 @@ secondary-shift-r
 secondary-shift-s
 secondary-shift-space
 secondary-shift-t
+secondary-shift-u
 secondary-shift-v
 secondary-shift-z
 secondary-space

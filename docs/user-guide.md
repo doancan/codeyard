@@ -80,6 +80,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Add cursor (click) | ⌥-click (⌘-click with `ctrlCmd`) | Alt+click (Ctrl+click with `ctrlCmd`) |
 | Add cursor above / below | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Select next occurrence | ⌘D | Ctrl+D |
+| Cursor undo / redo (take back the last added cursor or selection, bring it back) | ⌘U / ⇧⌘U | Ctrl+U / Ctrl+Shift+U |
 | Back to one cursor | Esc | Esc |
 | Terminal / new terminal | ⌃\` / ⌃⇧\` | Ctrl+\` / Ctrl+Shift+\` |
 | Terminal copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / Ctrl+Shift+V; Ctrl+C copies a selection or sends SIGINT |
