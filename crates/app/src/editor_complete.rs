@@ -111,10 +111,17 @@ impl EditorView {
             return open(self, items, cx);
         }
         let rope = self.buffer.rope().clone();
+        let copies = self.snippet_copies();
         let task = cx.background_executor().spawn(async move {
             let from = cursor.saturating_sub(AROUND);
             let to = (cursor + AROUND).min(rope.len_chars());
-            let text = rope.slice(from..to).to_string();
+            let mut text = rope.slice(from..to).to_string();
+            // A mirrored stop's copies repeat the word being typed: they are not words of the document.
+            let base = rope.char_to_byte(from);
+            for r in copies.into_iter().filter(|r| r.start >= from && r.end <= to) {
+                let bytes = rope.char_to_byte(r.start) - base..rope.char_to_byte(r.end) - base;
+                text.replace_range(bytes.clone(), &" ".repeat(bytes.len()));
+            }
             let at = text.char_indices().nth(cursor - from).map_or(text.len(), |(b, _)| b);
             crate::lsp::buffer_words(&text, at, 2000)
         });
@@ -243,7 +250,9 @@ impl EditorView {
     /// chosen with ↑/↓ stays; anything else shows the server's choice.
     fn receive_signature(&mut self, help: Option<crate::lsp::SignatureHelp>) {
         self.signature = help.map(|mut help| {
-            let chosen = self.signature.as_ref().filter(|old| old.chosen && old.help.signatures == help.signatures).map(|old| old.help.active);
+            // The same overloads, compared by label: the parameter being typed moves along in every one of them.
+            let same_call = |old: &SignaturePopup| old.help.signatures.iter().map(|s| &s.label).eq(help.signatures.iter().map(|s| &s.label));
+            let chosen = self.signature.as_ref().filter(|old| old.chosen && same_call(old)).map(|old| old.help.active);
             if let Some(active) = chosen {
                 help.active = active;
             }
@@ -343,8 +352,9 @@ impl EditorView {
         let shift: isize = parts.iter().take_while(|(r, _)| r.start < main.start).map(|(r, t)| t.chars().count() as isize - r.len() as isize).sum();
         self.buffer.replace_all(parts);
         let start = (main.start as isize + shift) as usize;
-        // Snippet: mark the tab stops (they shift as you type), select the first placeholder.
-        if !self.start_snippet(start, &item.stops) {
+        // Snippet: mark the tab stops (they shift as you type), select the first placeholder. A plain suggestion accepted
+        // inside a snippet leaves its session on: `after_edit` copies it to the stop's other places.
+        if !(has_snippet_stops(&item.stops) && self.start_snippet(start, &item.stops)) {
             let at = start + item.cursor.unwrap_or_else(|| item.insert.chars().count());
             self.buffer.set_cursor(at, false);
         }
@@ -520,7 +530,7 @@ impl EditorView {
     pub(super) fn start_snippet(&mut self, start: usize, stops: &[(u32, Range<usize>)]) -> bool {
         self.sync_snippet_mirrors();
         self.end_snippet();
-        if stops.len() < 2 && stops.first().is_none_or(|(_, r)| r.is_empty()) {
+        if !has_snippet_stops(stops) {
             return false;
         }
         let (mut marks, mut places) = (Vec::new(), Vec::new());
@@ -591,6 +601,14 @@ impl EditorView {
         self.buffer.set_marks(SNIPPET_STOP_START, Vec::new());
     }
 
+    /// The current stop's places after its first one (the copies), as character ranges.
+    fn snippet_copies(&self) -> Vec<Range<usize>> {
+        let Some(session) = &self.snippet else { return Vec::new() };
+        let (first, count) = (session.first_place(), session.places[session.stop]);
+        let marks = self.buffer.marks(SNIPPET_MARKS);
+        (first + 1..first + count).filter_map(|k| Some(*marks.get(2 * k)?..*marks.get(2 * k + 1)?)).filter(|r| r.start <= r.end).collect()
+    }
+
     /// After an edit: the current stop's other places take its first place's text, as one undo step with the edit. Only
     /// with one caret inside that place; the other places come after it, so the caret and everything before it stay.
     pub(super) fn sync_snippet_mirrors(&mut self) {
@@ -657,3 +675,8 @@ mod snippet_mirror_tests;
 #[cfg(test)]
 #[path = "editor_snippet_vars_tests.rs"]
 mod snippet_vars_tests;
+
+/// Whether a snippet's stops give anything to visit (several stops, or one placeholder with text to select).
+fn has_snippet_stops(stops: &[(u32, Range<usize>)]) -> bool {
+    stops.len() > 1 || stops.first().is_some_and(|(_, r)| !r.is_empty())
+}

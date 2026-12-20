@@ -239,11 +239,6 @@ impl CompletionItem {
 /// being typed (the one containing the cursor); words near the cursor come first. At most `limit` words.
 pub fn buffer_words(text: &str, cursor: usize, limit: usize) -> Vec<CompletionItem> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    // What is typed of the word before the cursor; another copy of it (a mirrored snippet stop repeats it as it is
-    // typed) is no suggestion.
-    let cursor = cursor.min(text.len());
-    let typed_start = text[..cursor].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(cursor, |(i, _)| i);
-    let typed = &text[typed_start..cursor];
     let mut best: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let mut start = None;
     for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
@@ -253,7 +248,7 @@ pub fn buffer_words(text: &str, cursor: usize, limit: usize) -> Vec<CompletionIt
                 start = None;
                 let word = &text[s..i];
                 // The word containing the cursor is the one being typed; single letters and numbers are not suggestions.
-                if (s..=i).contains(&cursor) || (!typed.is_empty() && word == typed) || word.chars().count() < 2 || word.chars().all(|c| c.is_ascii_digit()) {
+                if (s..=i).contains(&cursor) || word.chars().count() < 2 || word.chars().all(|c| c.is_ascii_digit()) {
                     continue;
                 }
                 let dist = if i <= cursor { cursor - i } else { s - cursor };
@@ -960,22 +955,20 @@ impl SignatureHelp {
 /// `activeParameter` wins over the answer's; the server's `activeSignature` is the one shown first.
 pub fn parse_signature(v: &Value) -> Option<SignatureHelp> {
     let shared_param = v["activeParameter"].as_u64();
-    let signatures: Vec<Signature> = v["signatures"]
-        .as_array()?
-        .iter()
-        .map(|sig| {
-            let label = sig["label"].as_str()?.to_string();
-            let param_ix = sig["activeParameter"].as_u64().or(shared_param).unwrap_or(0) as usize;
-            let active = parameter_range(&label, sig["parameters"].as_array().and_then(|ps| ps.get(param_ix)));
-            Some(Signature { label, active })
-        })
-        .collect::<Option<_>>()?;
-    if signatures.is_empty() {
-        return None;
+    let chosen = v["activeSignature"].as_u64().map_or(0, |a| a as usize);
+    let mut active = 0;
+    let mut signatures = Vec::new();
+    // A signature without a label cannot be shown: it is skipped, and the server's choice still points at its own.
+    for (i, sig) in v["signatures"].as_array()?.iter().enumerate() {
+        let Some(label) = sig["label"].as_str().map(str::to_string) else { continue };
+        if i == chosen {
+            active = signatures.len();
+        }
+        let param_ix = sig["activeParameter"].as_u64().or(shared_param).unwrap_or(0) as usize;
+        let parameter = parameter_range(&label, sig["parameters"].as_array().and_then(|ps| ps.get(param_ix)));
+        signatures.push(Signature { label, active: parameter });
     }
-    let active = v["activeSignature"].as_u64().map_or(0, |a| a as usize);
-    let active = if active < signatures.len() { active } else { 0 };
-    Some(SignatureHelp { signatures, active })
+    (!signatures.is_empty()).then_some(SignatureHelp { signatures, active })
 }
 
 /// Where a parameter sits in its signature's label (bytes): its label is either the text itself or UTF-16 offsets.
@@ -1085,8 +1078,6 @@ mod tests {
         assert!(words.contains(&"dünya".to_string()), "Turkish letters are word characters");
         assert_eq!(buffer_words(&"kelime ".repeat(10), 0, 5).len(), 1);
         assert!(buffer_words("", 0, 10).is_empty());
-        let copies: Vec<String> = buffer_words("uz = uz; uzun", 2, 10).into_iter().map(|w| w.label).collect();
-        assert_eq!(copies, vec!["uzun"], "a copy of the word being typed elsewhere (a mirrored snippet stop) is no suggestion either");
     }
 
     #[test]
@@ -1164,7 +1155,8 @@ mod tests {
         let past = json!({ "signatures": [{ "label": "g()" }], "activeSignature": 5 });
         assert_eq!(parse_signature(&past).unwrap().active, 0, "a choice past the end is the first");
         assert_eq!(parse_signature(&json!({ "signatures": [] })), None);
-        assert_eq!(parse_signature(&json!({ "signatures": [{ "label": "h()" }, {}] })), None, "a signature without a label");
+        let gap = parse_signature(&json!({ "signatures": [{}, { "label": "h()" }, { "label": "h(a: u8)" }], "activeSignature": 2 })).unwrap();
+        assert_eq!((gap.signatures.len(), gap.current().label.as_str()), (2, "h(a: u8)"), "a signature without a label is skipped");
         assert_eq!(parse_signature(&json!(null)), None);
     }
 

@@ -79,6 +79,5 @@ fn a_folded_region_counts_as_one_row(cx: &mut TestAppContext) {
     ed.update(cx, |e, cx| e.toggle_fold_for_test(0, cx));
     cx.run_until_parked();
     scroll(&ed, true, 1, cx);
-    let next = first(&ed, cx);
-    assert!(next == 51 || next == 52, "the folded function is one row: the next one is the first line after it, not {next}");
+    assert_eq!(first(&ed, cx), 51, "the folded body is one row with its header: the next row is the closing brace");
 }

@@ -49,9 +49,14 @@ fn arrows_walk_the_overloads_and_wrap(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("up");
     assert_eq!(shown(&ed, cx).map(|s| s.1), Some(Some((3, 3))), "before the first: the last");
     assert_eq!(ed.read_with(cx, |e, _| e.cursor_position()), (1, 7), "the caret did not move");
-    // A new answer for the same call (typing refreshes it) keeps the overload chosen by hand.
+    // A new answer for the same call (typing refreshes it) keeps the overload chosen by hand, also when the parameter
+    // being typed moves on.
     ed.update(cx, |e, cx| e.receive_signature_for_test(&answer(1), cx));
     assert_eq!(shown(&ed, cx).map(|s| s.1), Some(Some((3, 3))));
+    let mut next_parameter = answer(1);
+    next_parameter["activeParameter"] = json!(2);
+    ed.update(cx, |e, cx| e.receive_signature_for_test(&next_parameter, cx));
+    assert_eq!(shown(&ed, cx), Some(("çiz(x: f64, y: f64, [ölçek: f64])".into(), Some((3, 3)))));
     // A different set of signatures is another call: the server's choice again.
     let other = json!({ "signatures": [{ "label": "a()" }, { "label": "a(b: u8)" }], "activeSignature": 0 });
     ed.update(cx, |e, cx| e.receive_signature_for_test(&other, cx));

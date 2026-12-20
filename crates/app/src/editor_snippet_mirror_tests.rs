@@ -90,11 +90,23 @@ fn a_second_caret_or_esc_stops_the_copying(cx: &mut TestAppContext) {
 fn an_accepted_suggestion_reaches_every_place(cx: &mut TestAppContext) {
     let (_wb, ed, cx) = open_file(cx, "snippet-mirror-complete", "uzunkelime\n");
     ed.update(cx, |e, cx| e.set_selections_for_test(&[11..11], cx));
-    ed.update(cx, |e, cx| e.insert_snippet("$1 = $1$0", cx));
+    ed.update(cx, |e, cx| e.insert_snippet("$1 = $1;${2:son}$0", cx));
     cx.simulate_input("uz");
     cx.run_until_parked();
     let labels = ed.read_with(cx, |e, _| e.completion_labels());
-    assert!(labels.as_ref().is_some_and(|l| l.contains(&"uzunkelime".to_string())), "suggestions still open in a mirrored stop: {labels:?}");
+    assert_eq!(labels, Some(vec!["uzunkelime".to_string()]), "suggestions still open in a mirrored stop, without its copy `uz`");
     cx.simulate_keystrokes("enter");
-    assert_eq!(text(&ed, cx), "uzunkelime\nuzunkelime = uzunkelime");
+    assert_eq!(text(&ed, cx), "uzunkelime\nuzunkelime = uzunkelime;son");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(ed.read_with(cx, |e, _| e.selections_for_test()), vec![35..38], "the snippet goes on after the suggestion");
+}
+
+#[gpui::test]
+fn a_word_typed_elsewhere_is_still_suggested(cx: &mut TestAppContext) {
+    let (_wb, ed, cx) = open_file(cx, "snippet-mirror-words", "uz uzun\n");
+    ed.update(cx, |e, cx| e.set_selections_for_test(&[8..8], cx));
+    cx.simulate_input("uz");
+    cx.run_until_parked();
+    let labels = ed.read_with(cx, |e, _| e.completion_labels()).unwrap_or_default();
+    assert!(labels.contains(&"uz".to_string()) && labels.contains(&"uzun".to_string()), "outside a snippet a word equal to the typed one stays: {labels:?}");
 }

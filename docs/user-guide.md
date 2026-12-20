@@ -82,7 +82,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Add cursor above / below | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Select next occurrence | ⌘D | Ctrl+D |
 | Scroll one line up / down, the caret stays (it may leave the view) | ⌃⇧↑ / ⌃⇧↓ | Ctrl+↑ / Ctrl+↓ |
-| Cursor undo / redo (take back the last added cursor or selection, bring it back) | ⌘U / ⇧⌘U | Ctrl+U / Ctrl+Shift+U |
+| Cursor undo / redo (take back the last added cursor or selection, bring it back; on Linux an input method may keep Ctrl+Shift+U for typing Unicode, rebind it then) | ⌘U / ⇧⌘U | Ctrl+U / Ctrl+Shift+U |
 | Back to one cursor | Esc | Esc |
 | Terminal / new terminal | ⌃\` / ⌃⇧\` | Ctrl+\` / Ctrl+Shift+\` |
 | Terminal copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / Ctrl+Shift+V; Ctrl+C copies a selection or sends SIGINT |
