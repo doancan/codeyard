@@ -24,7 +24,7 @@ fn editor_grid_repeated_split_creates_three_independent_views_of_one_document(cx
 
 use super::*;
 use crate::qa_workbench_tests::{open_in, restart_with, setup_persistent};
-use gpui::{VisualTestContext, point, size};
+use gpui::{Pixels, VisualTestContext, point, size};
 
 fn run(wb: &Entity<Workbench>, command: &str, cx: &mut VisualTestContext) {
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test(command, window, cx));
@@ -572,4 +572,103 @@ fn editor_grid_double_click_on_the_tab_strip_toggles_maximize(cx: &mut TestAppCo
     assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.focused()), 0);
     double_click("tab-strip-empty-0", cx);
     assert_eq!(maximized(&wb, cx), None);
+}
+
+fn focused_group_bounds(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
+    let id = wb.read_with(cx, |wb, _| wb.tabs.layout.focused());
+    cx.debug_bounds(Box::leak(format!("editor-group-{id}").into_boxed_str())).expect("the focused group is drawn")
+}
+
+fn inside(inner: gpui::Bounds<Pixels>, outer: gpui::Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left() && inner.right() <= outer.right() && inner.top() >= outer.top() && inner.bottom() <= outer.bottom()
+}
+
+/// The signature popup of the left group, near its right edge, moves left to stay inside the group; a signature wider
+/// than the group is cut to the group's width. Far from the edge it starts at the caret.
+#[gpui::test]
+fn the_signature_popup_stays_inside_its_group(cx: &mut TestAppContext) {
+    let dir = fresh("editor-grid-signature-edge");
+    let file = dir.join("calls.rs");
+    std::fs::write(&file, format!("{}pick(1);\n", " ".repeat(36))).unwrap();
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    open(&wb, &dir, cx);
+    open(&wb, &file, cx);
+    run(&wb, "View: Split Editor", cx);
+    run(&wb, "View: Focus Left Editor Group", cx);
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    let group = focused_group_bounds(&wb, cx);
+    let popup = |label: &str, col: usize, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            e.set_cursor_line_col_for_test(0, col, cx);
+            e.set_signature_for_test(label, None, cx);
+        });
+        cx.run_until_parked();
+        cx.debug_bounds("signature-help").expect("the signature popup is drawn")
+    };
+    let near_edge = popup("pick(const std::string &s, double d, bool exact, int depth)", 41, cx);
+    assert!(inside(near_edge, group), "{near_edge:?} inside {group:?}");
+    assert!(group.right() - near_edge.right() < px(40.), "moved left only as far as needed: {near_edge:?} in {group:?}");
+    let wide = popup(&format!("pick({})", "argument: u32, ".repeat(40)), 41, cx);
+    assert!(inside(wide, group), "{wide:?} inside {group:?}");
+    let short = popup("pick(int a)", 0, cx);
+    assert!(inside(short, group) && short.left() < group.left() + px(120.), "at the caret: {short:?} in {group:?}");
+}
+
+/// A window debugging a paused program with `main.rs` open in one group.
+fn debugging<'a>(name: &str, width: f32, cx: &'a mut TestAppContext) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let dir = fresh(name);
+    let file = dir.join("main.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let (wb, cx) = setup(cx);
+    cx.simulate_resize(size(px(width), px(800.)));
+    open(&wb, &dir, cx);
+    open(&wb, &file, cx);
+    wb.update(cx, |wb, cx| {
+        wb.push_paused_session_for_test("fixture", cx);
+        cx.notify();
+    });
+    (wb, cx)
+}
+
+/// From the left group, `split` and even out the sizes; then the toolbar lies inside exactly one group, below its tabs.
+fn split_and_check_the_toolbar(wb: &Entity<Workbench>, split: &str, groups: usize, cx: &mut VisualTestContext) {
+    run(wb, "View: Focus Left Editor Group", cx);
+    run(wb, split, cx);
+    run(wb, "View: Reset Editor Group Sizes", cx);
+    let ids = wb.read_with(cx, |wb, _| wb.tabs.layout.groups());
+    assert_eq!(ids.len(), groups);
+    let bar = cx.debug_bounds("debug-toolbar").expect("the toolbar is drawn");
+    // A group scrolled out of view is not drawn and keeps the bounds it was last drawn at, which may be another's.
+    let mut panes = Vec::new();
+    for bounds in ids.iter().filter_map(|id| cx.debug_bounds(Box::leak(format!("editor-group-{id}").into_boxed_str()))) {
+        if !panes.contains(&bounds) {
+            panes.push(bounds);
+        }
+    }
+    let hosts: Vec<_> = panes.iter().copied().filter(|g| inside(bar, *g)).collect();
+    assert_eq!(hosts.len(), 1, "{groups} groups: {bar:?} lies inside exactly one of {panes:?}");
+    assert!(bar.top() >= hosts[0].top() + px(crate::ui::layout::TABBAR_H), "{groups} groups: below the tab strip");
+}
+
+/// While debugging, the floating toolbar sits inside one group, below its tab strip, with two groups, three, and grids
+/// where a group of the top row is narrow: it never covers a divider between groups.
+#[gpui::test]
+fn the_debug_toolbar_stays_inside_one_group(cx: &mut TestAppContext) {
+    let (wb, cx) = debugging("editor-grid-debug-toolbar", 1280., cx);
+    for (split, groups) in [("View: Split Editor", 2), ("View: Split Editor", 3), ("View: Split Editor Down", 4), ("View: Split Editor", 5)] {
+        split_and_check_the_toolbar(&wb, split, groups, cx);
+    }
+}
+
+/// Columns narrower than the toolbar (the grid scrolls sideways): its buttons wrap inside one column instead of
+/// spilling over the dividers.
+#[gpui::test]
+fn the_debug_toolbar_wraps_in_a_narrow_column(cx: &mut TestAppContext) {
+    let (wb, cx) = debugging("editor-grid-debug-toolbar-narrow", 900., cx);
+    for groups in 2..=5 {
+        split_and_check_the_toolbar(&wb, "View: Split Editor", groups, cx);
+    }
+    let bar = cx.debug_bounds("debug-toolbar").unwrap();
+    assert!(bar.size.width <= px(160.) && bar.size.height > px(40.), "two rows of buttons: {bar:?}");
 }

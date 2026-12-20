@@ -815,10 +815,13 @@ fn env_quote(s: &str) -> String {
 
 // --- Paths ---
 
+/// The path of the whole document.
+pub const ROOT_PATH: &str = ".";
+
 /// `.servers[2].host`: keys that are plain identifiers after a dot, anything else as `."name"`.
 pub fn format_path(path: &[Seg]) -> String {
     if path.is_empty() {
-        return ".".into();
+        return ROOT_PATH.into();
     }
     let mut out = String::new();
     for seg in path {

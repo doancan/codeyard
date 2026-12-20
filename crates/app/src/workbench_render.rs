@@ -653,8 +653,7 @@ impl Render for Workbench {
                                         .min_h_0()
                                         .flex()
                                         .flex_col()
-                                        .child(self.editor_area(main, &p, cx))
-                                        .children(self.debug_toolbar(&p, cx)),
+                                        .child(self.editor_area(main, &p, cx)),
                                 )
                             })
                             .when(self.chrome.panel_open && self.chrome.panel_dock != docks_glue::PanelDock::Left, |d| d.child(self.panel(&p, cx))),

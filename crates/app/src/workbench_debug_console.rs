@@ -18,6 +18,22 @@ pub(in crate::workbench) struct ConsoleShown<'a> {
     pub(in crate::workbench) filtering: bool,
 }
 
+/// Where the console's output stood before the filter narrowed it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::workbench) enum ConsoleAnchor {
+    /// At the last line (or everything fit).
+    Bottom,
+    /// Scrolled up: the offset to go back to.
+    Offset(gpui::Pixels),
+}
+
+impl ConsoleAnchor {
+    /// From a scroll offset (negative going down) and the most it can be: within a pixel of the end is the end.
+    fn of(offset: gpui::Pixels, most: gpui::Pixels) -> Self {
+        if offset <= -most + px(1.) { Self::Bottom } else { Self::Offset(offset) }
+    }
+}
+
 impl ConsoleShown<'_> {
     /// "3 of 120 lines" while the filter narrows the console.
     pub(in crate::workbench) fn count(&self) -> Option<String> {
@@ -32,12 +48,34 @@ impl Workbench {
             return;
         }
         let field = cx.new(|cx| TextField::new(crate::i18n::tr("Filter console"), cx));
-        self._subs.push(cx.subscribe(&field, |_, field, ev: &FieldEvent, cx| match ev {
-            FieldEvent::Changed => cx.notify(),
+        self._subs.push(cx.subscribe(&field, |this, field, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Changed => {
+                let filtering = crate::debug_console_filter::query(field.read(cx).text()).is_some();
+                this.keep_console_place(filtering);
+                cx.notify();
+            }
             FieldEvent::Escape if !field.read(cx).text().is_empty() => field.update(cx, |f, cx| f.set_text("", cx)),
             _ => {}
         }));
         self.dbg.console_filter = Some(field);
+    }
+
+    /// The filter narrows and widens the output under the reader: where the unfiltered output stood (at its last line or
+    /// scrolled up) is noted when filtering begins, kept while it lasts and restored when the filter is emptied.
+    fn keep_console_place(&mut self, filtering: bool) {
+        let scroll = &self.dbg.console_scroll;
+        match (self.dbg.console_unfiltered_at, filtering) {
+            (None, true) => self.dbg.console_unfiltered_at = Some(ConsoleAnchor::of(scroll.offset().y, scroll.max_offset().height)),
+            (Some(ConsoleAnchor::Bottom), true) => scroll.scroll_to_bottom(),
+            (Some(anchor), false) => {
+                match anchor {
+                    ConsoleAnchor::Bottom => scroll.scroll_to_bottom(),
+                    ConsoleAnchor::Offset(y) => scroll.set_offset(gpui::point(scroll.offset().x, y)),
+                }
+                self.dbg.console_unfiltered_at = None;
+            }
+            (Some(ConsoleAnchor::Offset(_)), true) | (None, false) => {}
+        }
     }
 
     /// "Debug: Filter Console" (Cmd/Ctrl+F in the expression field): the console is shown and its filter takes the keyboard.
@@ -147,6 +185,7 @@ impl Workbench {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.dbg.console_scroll)
                     .relative()
                     .child(super::super::a11y::part_frame(super::super::a11y::Part::ConsoleLog, cx))
                     .children(none_match)

@@ -85,6 +85,21 @@ impl Workbench {
         self.dbg.cur().map(|d| d.input.read(cx).text().to_string()).unwrap_or_default()
     }
 
+    pub fn console_input_entity_for_test(&self) -> Option<gpui::Entity<TextField>> {
+        self.dbg.cur().map(|d| d.input.clone())
+    }
+
+    pub fn console_filter_entity_for_test(&self) -> Option<gpui::Entity<TextField>> {
+        self.dbg.console_filter.clone()
+    }
+
+    /// The bottom panel open on the Debug Console.
+    pub fn show_debug_console_for_test(&mut self, cx: &mut Context<Self>) {
+        self.chrome.panel_open = true;
+        self.chrome.bottom = Bottom::Debug;
+        cx.notify();
+    }
+
     pub fn evaluate_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
         self.debug_evaluate(text.into(), cx);
     }

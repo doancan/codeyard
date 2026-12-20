@@ -468,7 +468,8 @@ impl Workbench {
         }
     }
 
-    /// Text of the status bar item: the path under the cursor of a JSON, YAML or TOML file, if it can be told.
+    /// Text of the status bar item: the path under the cursor of a JSON, YAML or TOML file, if it can be told. At the
+    /// document's top level there is none to show (a lone "." reads as noise).
     pub(crate) fn data_path_label(&self, cx: &gpui::App) -> Option<String> {
         let e = self.active_editor()?.read(cx);
         let format = Format::from_path(&e.path).filter(|f| *f != Format::Env)?;
@@ -482,7 +483,7 @@ impl Workbench {
         {
             return label.clone();
         }
-        let label = datalens::path_at(&text, format, offset).ok().map(|p| shorten(&p));
+        let label = datalens::path_at(&text, format, offset).ok().filter(|p| p != datalens::ROOT_PATH).map(|p| shorten(&p));
         *self.data.path_cache.borrow_mut() = Some((key, label.clone()));
         label
     }

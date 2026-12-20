@@ -360,41 +360,51 @@ impl EditorView {
                 );
             }
         }
-        // Signature help: above the cursor's line, active parameter in bold.
+        // Signature help: above the cursor's line, active parameter in bold. It starts at the caret and moves left as far
+        // as needed to stay inside the editor: in a row as wide as the editor, the room before it (the caret's x) gives
+        // way first, and a label wider than the editor is cut to its width.
         if let Some(popup) = self.signature.as_ref().filter(|_| self.completion.is_none())
             && let Some((v, x)) = self.screen_pos(self.buffer.cursor())
         {
             let crate::lsp::Signature { label, active } = popup.help.current();
-            let x = x - self.surface_origin.x;
+            let x = (x - self.surface_origin.x).max(px(0.));
             let y = v.bounds.top() - self.surface_origin.y - px(line_h + 10.);
             let highlights = active
                 .clone()
                 .into_iter()
                 .map(|r| (r, gpui::HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), color: Some(c(p.accent).into()), ..Default::default() }));
+            let card = div()
+                .debug_selector(|| "signature-help".into())
+                .relative()
+                .child(probe(PopupFrame::Signature))
+                .min_w_0()
+                .max_w(px(640.))
+                .px(px(theme::SPACE[3]))
+                .py(px(theme::SPACE[1]))
+                .bg(c(p.surface_raised))
+                .border_1()
+                .border_color(c(p.border))
+                .rounded(px(theme::radius::MD))
+                .shadow_md()
+                .font_family(font.clone())
+                .text_size(px(font_size - 1.))
+                .text_color(c(p.text))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .flex()
+                .gap(px(theme::SPACE[2]))
+                // Which overload of how many; ↑/↓ change it.
+                .children(popup.overload().map(|(at, of)| div().flex_none().text_color(c(p.text_muted)).child(format!("{at}/{of}"))))
+                .child(gpui::StyledText::new(label.clone()).with_highlights(highlights));
             out.push(
                 div()
                     .absolute()
-                    .child(probe(PopupFrame::Signature))
-                    .left(x)
+                    .left_0()
+                    .right(px(theme::SPACE[2]))
                     .top(y.max(px(0.)))
-                    .max_w(px(640.))
-                    .px(px(theme::SPACE[3]))
-                    .py(px(theme::SPACE[1]))
-                    .bg(c(p.surface_raised))
-                    .border_1()
-                    .border_color(c(p.border))
-                    .rounded(px(theme::radius::MD))
-                    .shadow_md()
-                    .font_family(font.clone())
-                    .text_size(px(font_size - 1.))
-                    .text_color(c(p.text))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
                     .flex()
-                    .gap(px(theme::SPACE[2]))
-                    // Which overload of how many; ↑/↓ change it.
-                    .children(popup.overload().map(|(at, of)| div().flex_none().text_color(c(p.text_muted)).child(format!("{at}/{of}"))))
-                    .child(gpui::StyledText::new(label.clone()).with_highlights(highlights))
+                    .child(div().w(x).min_w_0())
+                    .child(div().flex_none().max_w(gpui::relative(1.)).flex().child(card))
                     .into_any_element(),
             );
         }
