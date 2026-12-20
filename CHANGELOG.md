@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   task file, keeping the file's comments and layout and clearing the group's earlier default.
 - Status bar: right-click it to hide or show single entries, extensions' entries included; the choice is kept in
   `workbench.statusBar.hidden`, and View: Show All Status Bar Items brings them all back.
+- Debug Console: a filter field above the output shows only the lines holding its text, with a count of the lines that
+  match (⌘F / Ctrl+F in the expression field, or Debug: Filter Console); the input history and completion are unchanged.
 
 ## [0.23.1] - 2026-12-20
 

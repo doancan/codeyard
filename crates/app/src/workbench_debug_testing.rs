@@ -74,6 +74,13 @@ impl Workbench {
         }
     }
 
+    /// A line in the current session's console, as the adapter's output would put it there.
+    pub fn push_console_line_for_test(&mut self, category: &str, line: &str) {
+        if let Some(d) = self.dbg.cur_mut() {
+            d.push_console(category, line);
+        }
+    }
+
     pub fn console_input_for_test(&self, cx: &gpui::App) -> String {
         self.dbg.cur().map(|d| d.input.read(cx).text().to_string()).unwrap_or_default()
     }
@@ -110,6 +117,7 @@ impl Workbench {
         };
         let frame = |id: i64, name: &str, line: u32| Frame { id, name: name.into(), path: Some("/p/src/main.rs".into()), line, column: 1, can_restart: false };
         let var = |name: &str, value: &str, reference: i64| Variable { name: name.into(), value: value.into(), reference, ..Default::default() };
+        self.ensure_console_filter(cx);
         let input = cx.new(|cx| TextField::new(crate::i18n::tr("Evaluate an expression (↵)"), cx));
         self.dbg.sessions.push(DebugState {
             id,
@@ -124,6 +132,8 @@ impl Workbench {
             expanded: HashSet::from([1]),
             console: Vec::new(),
             partial: None,
+            pushed: 0,
+            filter_matches: Default::default(),
             stopped_once: true,
             breakpoints_set: 0,
             location: Some(("/p/src/main.rs".into(), 2)),

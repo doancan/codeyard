@@ -1849,7 +1849,10 @@ program or process, Go, Python, Node.js, another adapter) into the existing laun
   disabled breakpoint as a muted ring, and one the debugger could not bind as a red ring.
 
 While a session runs, a toolbar floats over the editors (continue / pause, step over / into / out, restart, stop). The
-bottom panel's **Debug Console** keeps a history (↑ / ↓) and completes with Tab.
+bottom panel's **Debug Console** keeps a history (↑ / ↓) and completes with Tab. The filter field above its output
+(⌘F / Ctrl+F in the expression field, or *Debug: Filter Console*) shows only the lines that hold its text, ignoring case
+and the Turkish dotted and dotless i, and says how many of the lines match; Escape empties it. The filter changes only
+what is shown: the output is all kept, and the expression field, its history and completion work as before.
 
 - **Run Without Debugging** (⌃F5) starts the program without stopping at breakpoints.
 - **Run to Cursor** (*Debug: Run to Cursor*) continues to the cursor's line.

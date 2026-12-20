@@ -5197,3 +5197,7 @@ Could not save your bookmarks; they will not be restored next time.	Yer imlerini
 Could not save which folders you trust; Codeyard may ask again.	Güvendiğiniz klasörler kaydedilemedi; Codeyard yeniden sorabilir.
 Could not save your command history; it will not be restored next time.	Komut geçmişiniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
 Could not save your open and pinned projects; they will not be restored next time.	Açık ve sabitlenmiş projeleriniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Filter console	Konsolu süz
+{0} of {1} lines	{1} satırdan {0} tanesi
+No lines match the filter.	Süzgece uyan satır yok.
+Debug: Filter Console	Hata Ayıklama: Konsolu Süz

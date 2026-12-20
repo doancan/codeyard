@@ -23,6 +23,8 @@ pub(super) struct DebugUi {
     /// Debug console inputs (per project) and the one ↑ / ↓ shows.
     pub(super) history: Vec<String>,
     pub(super) history_pos: Option<usize>,
+    /// The console's filter field (one per window; it filters whichever session is shown).
+    pub(super) console_filter: Option<Entity<crate::input::TextField>>,
     /// Group of the sessions a compound is starting (id, stop all together), set while they start.
     pub(super) starting_group: Option<(u64, bool)>,
     /// A configuration waiting for the answers to its `${input:…}` questions.

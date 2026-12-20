@@ -37,6 +37,7 @@ mod coverage;
 mod coverage_run;
 mod crash;
 mod dap;
+mod debug_console_filter;
 mod debug_model;
 mod diagnostics;
 mod dock_attention;
@@ -571,6 +572,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", DebugPause, None),
         KeyBinding::new("ctrl-f5", workbench::RunWithoutDebugging, None),
         KeyBinding::new("up", workbench::ConsoleHistoryPrev, Some("DebugRepl")),
+        KeyBinding::new("secondary-f", workbench::FocusConsoleFilter, Some("DebugRepl")),
         KeyBinding::new("down", workbench::ConsoleHistoryNext, Some("DebugRepl")),
         KeyBinding::new("tab", workbench::ConsoleComplete, Some("DebugRepl")),
         KeyBinding::new("shift-f11", DebugStepOut, None),

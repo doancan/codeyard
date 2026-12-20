@@ -135,6 +135,7 @@ impl Workbench {
             .on_action(cx.listener(Self::select_default_terminal_profile))
             .on_action(cx.listener(Self::run_without_debugging))
             .on_action(cx.listener(Self::run_to_cursor))
+            .on_action(cx.listener(Self::focus_console_filter))
             .on_action(cx.listener(Self::add_debug_configuration))
             .on_action(cx.listener(Self::attach_to_process))
             .on_action(cx.listener(Self::stop_all_debugging))

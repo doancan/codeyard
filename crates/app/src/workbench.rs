@@ -75,6 +75,9 @@ mod core_commands_glue;
 mod data_glue;
 #[path = "workbench_debug.rs"]
 mod debug;
+#[cfg(test)]
+#[path = "debug_console_filter_ui_tests.rs"]
+mod debug_console_filter_ui_tests;
 #[path = "workbench_ext_dev.rs"]
 mod dev_glue;
 #[cfg(test)]
@@ -764,8 +767,8 @@ struct Overlay {
 
 pub use debug::{
     AddDebugConfiguration, AddFunctionBreakpoint, AttachToProcess, ConsoleComplete, ConsoleHistoryNext, ConsoleHistoryPrev, DisableAllBreakpoints,
-    EnableAllBreakpoints, OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging, ToggleBreakpointEnabled,
-    ToggleBreakpointsActive,
+    EnableAllBreakpoints, FocusConsoleFilter, OpenLaunchConfiguration, RunToCursor, RunWithoutDebugging, ShowRunAndDebug, StopAllDebugging,
+    ToggleBreakpointEnabled, ToggleBreakpointsActive,
 };
 pub use docks_glue::{MovePanelLeft, MovePanelRight, MovePanelToBottom};
 pub use editor_windows_glue::{CopyEditorIntoNewWindow, MoveEditorIntoNewWindow, MoveEditorsBackToMainWindow};

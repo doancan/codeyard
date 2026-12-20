@@ -887,6 +887,7 @@ Debug: Disable All Breakpoints
 Debug: Edit Breakpoint… (condition, log message, hit count)	
 Debug: Enable All Breakpoints	
 Debug: Enable/Disable Breakpoint	
+Debug: Filter Console	
 Debug: Install JavaScript Debugger	
 Debug: Open Launch Configuration	
 Debug: Pause	
@@ -1353,6 +1354,7 @@ Files: {}
 Filter	
 Filter (e.g. text, path)	
 Filter Files…	
+Filter console	
 Filter files by name	
 Filter problems	
 Filter symbols	
@@ -2096,6 +2098,7 @@ No language server for this file
 No language server is running. Open a file of the language first.	
 No line changes (line endings or file mode)	
 No line comment syntax for this file type	
+No lines match the filter.	
 No lines match “{}”.	
 No local cluster	
 No log lines match the current filters.	
@@ -4632,6 +4635,7 @@ your words
 {0} of {1} MB	
 {0} of {1} changes	
 {0} of {1} changes in {2} files selected. Nothing is written before Apply.	
+{0} of {1} lines	
 {0} of {1}{2}	
 {0} on {1} does not match the hash in its package; it was not run	
 {0} on {1} is deleted for good, with everything in it. It is not moved to the Trash.	

@@ -46,6 +46,10 @@ pub(super) struct DebugState {
     pub console: Vec<(String, String)>,
     /// Last output chunk not terminated by a newline (category, text): moves to the console once the line is complete.
     pub partial: Option<(String, String)>,
+    /// Lines the console was given since the session began (it keeps the last `CONSOLE_LIMIT`), and the lines that
+    /// match the console's filter (see workbench_debug_console.rs).
+    pub pushed: u64,
+    pub filter_matches: std::cell::RefCell<crate::debug_console_filter::Matches>,
     /// Whether the session has stopped at least once (the user is told if no breakpoint was ever hit).
     pub stopped_once: bool,
     /// How many breakpoints there were at session start.
@@ -108,11 +112,12 @@ impl DebugState {
     /// The one way a line reaches the console: a line is cut to `LINE_LIMIT` characters and the console keeps `CONSOLE_LIMIT` lines.
     fn push_console(&mut self, category: &str, line: impl AsRef<str>) {
         console_push(&mut self.console, category, line.as_ref());
+        self.pushed += 1;
     }
 
     /// Output chunk (the adapter may split anywhere): full lines go to the console, the rest waits for the next chunk.
     fn append_output(&mut self, category: &str, text: &str) {
-        console_append(&mut self.console, &mut self.partial, category, text);
+        self.pushed += console_append(&mut self.console, &mut self.partial, category, text);
     }
 
     fn flush_partial(&mut self) {
@@ -131,11 +136,17 @@ fn console_push(console: &mut ConsoleLines, category: &str, line: &str) {
 }
 
 /// A rest longer than `PARTIAL_LIMIT` bytes is moved to the console as it is, so a program that never ends its line cannot grow it.
-fn console_append(console: &mut ConsoleLines, partial: &mut Option<(String, String)>, category: &str, text: &str) {
+/// Returns how many lines went to the console.
+fn console_append(console: &mut ConsoleLines, partial: &mut Option<(String, String)>, category: &str, text: &str) -> u64 {
+    let mut pushed = 0;
+    let mut push = |console: &mut ConsoleLines, category: &str, line: &str| {
+        console_push(console, category, line);
+        pushed += 1;
+    };
     let mut buf = match partial.take() {
         Some((c, p)) if c == category => p,
         Some((c, p)) => {
-            console_push(console, &c, &p);
+            push(console, &c, &p);
             String::new()
         }
         None => String::new(),
@@ -144,15 +155,16 @@ fn console_append(console: &mut ConsoleLines, partial: &mut Option<(String, Stri
     let mut lines: Vec<&str> = buf.split('\n').collect();
     let mut rest = lines.pop().unwrap_or_default();
     for line in lines {
-        console_push(console, category, line.trim_end_matches('\r'));
+        push(console, category, line.trim_end_matches('\r'));
     }
     if rest.len() > PARTIAL_LIMIT {
-        console_push(console, category, rest);
+        push(console, category, rest);
         rest = "";
     }
     if !rest.is_empty() {
         *partial = Some((category.to_string(), rest.to_string()));
     }
+    pushed
 }
 
 /// Display form of the adapter's stop reason (DAP `reason`); unknown reasons pass through (code compares the raw `reason`).
@@ -196,6 +208,7 @@ gpui::actions!(
         ConsoleHistoryPrev,
         ConsoleHistoryNext,
         ConsoleComplete,
+        FocusConsoleFilter,
         RunWithoutDebugging,
         RunToCursor,
         AddDebugConfiguration,
@@ -213,6 +226,8 @@ mod save;
 
 #[path = "workbench_debug_breakpoints.rs"]
 mod breakpoints;
+#[path = "workbench_debug_console.rs"]
+mod console_view;
 #[path = "workbench_debug_launch.rs"]
 mod launch;
 #[cfg(test)]
@@ -594,6 +609,7 @@ impl Workbench {
         self.dbg.next_id += 1;
         let sid = self.dbg.next_id;
         let (tx, rx) = mpsc::channel();
+        self.ensure_console_filter(cx);
         let input = cx.new(|cx| TextField::new(crate::i18n::tr("Evaluate an expression (↵)"), cx));
         self._subs.push(cx.subscribe(&input, |this, input, ev: &FieldEvent, cx| {
             if matches!(ev, FieldEvent::Submit) {
@@ -620,6 +636,8 @@ impl Workbench {
             children: HashMap::new(),
             expanded: HashSet::new(),
             console: vec![("console".into(), crate::lsp::clip_text(&crate::i18n::tf("Starting “{}”…", &[&config.name]), LINE_LIMIT))],
+            pushed: 1,
+            filter_matches: Default::default(),
             partial: None,
             stopped_once: false,
             breakpoints_set: breakpoints.values().map(Vec::len).sum::<usize>() + functions.len(),
@@ -1393,68 +1411,6 @@ impl Workbench {
                 .child(bar.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
                 .into_any_element(),
         )
-    }
-
-    /// The bottom panel's Debug Console: the focused session's output and an expression field.
-    pub(super) fn debug_view(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let Some(d) = self.dbg.cur() else {
-            return div()
-                .px(px(theme::SPACE[6]))
-                .py(px(theme::SPACE[3]))
-                .text_color(c(p.text_muted))
-                .child(crate::i18n::t("No debug session. F5 starts one."))
-                .into_any_element();
-        };
-        let skip = d.console.len().saturating_sub(CONSOLE_SHOWN);
-        let lines: Vec<AnyElement> = d.console[skip..]
-            .iter()
-            .chain(d.partial.iter())
-            .map(|(cat, line)| {
-                let color = match cat.as_str() {
-                    "stderr" => p.danger,
-                    "console" => p.text_muted,
-                    "input" => p.accent,
-                    _ => p.text,
-                };
-                div().px(px(theme::SPACE[4])).font_family(ui::MONO_FONT).text_size(px(text::XS.0)).text_color(c(color)).child(line.clone()).into_any_element()
-            })
-            .collect();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .relative()
-            .child(super::a11y::part_frame(super::a11y::Part::Console, cx))
-            .child(
-                div()
-                    .id("dbg-console-rows")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .relative()
-                    .child(super::a11y::part_frame(super::a11y::Part::ConsoleLog, cx))
-                    .children(lines),
-            )
-            .child(
-                div()
-                    .h(px(26.))
-                    .flex_none()
-                    .px(px(theme::SPACE[4]))
-                    .border_t_1()
-                    .border_color(c(p.border))
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE[2]))
-                    .key_context("DebugRepl")
-                    .on_action(cx.listener(|this, _: &ConsoleHistoryPrev, _, cx| this.console_history(true, cx)))
-                    .on_action(cx.listener(|this, _: &ConsoleHistoryNext, _, cx| this.console_history(false, cx)))
-                    .on_action(cx.listener(|this, _: &ConsoleComplete, _, cx| this.console_complete(cx)))
-                    .relative()
-                    .child(super::a11y::part_frame(super::a11y::Part::ConsoleInput, cx))
-                    .child(icon("chevron-right", 12., p.accent))
-                    .child(d.input.clone()),
-            )
-            .into_any_element()
     }
 }
 
