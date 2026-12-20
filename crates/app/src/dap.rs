@@ -238,14 +238,15 @@ const MAX_MESSAGE_CHARS: usize = 2000;
 const ASYNC_ANSWER: Duration = Duration::from_secs(15);
 
 /// The debug console line for a request sent without waiting that the adapter refused or did not answer within `wait`;
-/// `None` when it succeeded or the session ended first.
-fn failure_text(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, wait: Duration) -> Option<String> {
+/// `None` when it succeeded, or when the session had ended by then (`alive` is false): the adapter stopping fails every
+/// request still waiting, and the end of the session is told on its own.
+fn failure_text(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, wait: Duration, alive: &AtomicBool) -> Option<String> {
     let reason = match answer.recv_timeout(wait) {
         Ok(Ok(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
         Ok(Err(reason)) => crate::i18n::tf("{0} failed: {1}", &[&command, &reason]),
         Err(mpsc::RecvTimeoutError::Timeout) => crate::i18n::tf("{}: no answer from the debug adapter", &[&command]),
     };
-    Some(format!("{reason}\n"))
+    alive.load(Ordering::Relaxed).then(|| format!("{reason}\n"))
 }
 
 /// The verdicts on `sent` breakpoints of a request made during a session. A request the adapter refused as a whole, or did
@@ -981,9 +982,9 @@ impl Session {
     /// A request sent without waiting (a step, Continue, Pause): if the adapter refuses it or does not answer, the debug
     /// console says so, instead of the button seeming to do nothing.
     fn report_failure(&self, command: &str, answer: mpsc::Receiver<Result<Value, String>>) {
-        let (events, name) = (self.events.clone(), command.to_string());
+        let (events, name, alive) = (self.events.clone(), command.to_string(), self.alive.clone());
         let watcher = std::thread::Builder::new().name("dap-answer".into()).spawn(move || {
-            if let Some(text) = failure_text(&answer, &name, ASYNC_ANSWER) {
+            if let Some(text) = failure_text(&answer, &name, ASYNC_ANSWER, &alive) {
                 let _ = events.send(DapEvent::Output { category: "stderr".into(), text });
             }
         });
@@ -1480,16 +1481,22 @@ while True:
         let verdicts = breakpoint_answer(&silent, "setBreakpoints", 2, short).expect("a verdict");
         assert_eq!(verdicts.len(), 2);
         assert!(verdicts.iter().all(|b| !b.verified && b.message.as_deref() == Some("setBreakpoints: no answer from the debug adapter")), "{verdicts:?}");
-        assert_eq!(failure_text(&silent, "continue", short).as_deref(), Some("continue: no answer from the debug adapter\n"));
+        let (running, stopped) = (AtomicBool::new(true), AtomicBool::new(false));
+        assert_eq!(failure_text(&silent, "continue", short, &running).as_deref(), Some("continue: no answer from the debug adapter\n"));
 
         let (gone, ended) = mpsc::channel::<Result<Value, String>>();
         drop(gone);
         assert!(breakpoint_answer(&ended, "setBreakpoints", 1, short).is_none());
-        assert_eq!(failure_text(&ended, "next", short), None);
+        assert_eq!(failure_text(&ended, "next", short, &running), None);
 
         let (answered, answer) = mpsc::channel();
         answered.send(Ok(json!({}))).unwrap();
-        assert_eq!(failure_text(&answer, "next", short), None, "a step that worked says nothing");
+        assert_eq!(failure_text(&answer, "next", short, &running), None, "a step that worked says nothing");
+
+        // The adapter stopping fails what is still waiting: the session's end is told once, not as a failed Pause.
+        let (stopping, failed) = mpsc::channel();
+        stopping.send(Err("the debug adapter stopped".to_string())).unwrap();
+        assert_eq!(failure_text(&failed, "pause", short, &stopped), None);
     }
 
     #[test]

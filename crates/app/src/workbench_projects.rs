@@ -419,7 +419,9 @@ impl Workbench {
     pub(super) fn toggle_pin_recent(&mut self, r: RecentWorkspace, cx: &mut Context<Self>) {
         let Some(s) = &self.persist.state else { return };
         let pinned = !self.persist.pinned.iter().any(|(h, p)| *h == r.host && *p == r.path);
-        let _ = s.set_workspace_pinned(r.host.as_deref(), &r.path, pinned);
+        if let Err(e) = s.set_workspace_pinned(r.host.as_deref(), &r.path, pinned) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Projects, &e);
+        }
         self.reload_recent(cx);
     }
 

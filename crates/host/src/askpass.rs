@@ -45,6 +45,7 @@ static SOCKET: OnceLock<PathBuf> = OnceLock::new();
 static INSTALLED: std::sync::Mutex<Option<Bridge>> = std::sync::Mutex::new(None);
 
 /// The start of every bridge folder's name; the creating process's id and a counter follow.
+#[cfg(unix)]
 const DIR_PREFIX: &str = "codeyard-askpass-";
 
 /// A running bridge: its socket, in a private folder that goes when this is dropped. The listener thread runs until the

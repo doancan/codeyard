@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A step, Continue or Pause the debug adapter refuses or never answers, and a refused exception filter, data
   breakpoint or Restart Frame, now say why in the debug console instead of the button seeming to do nothing.
 - When the state database stops accepting writes, losing breakpoints, bookmarks, port forwards, trusted folders,
-  command history or layout choices is now reported once per kind, like tabs and terminals already were.
+  command history, open and pinned projects or layout choices is now reported once per kind, like tabs and terminals
+  already were.
 - The private folder of the ssh/git password bridge is removed when the app quits, and the folders that a crashed or
   killed Codeyard left in the temporary folder are removed at the next start. Before, every run left one behind.
 - Debug console: Tab no longer crashes the app when the word being completed follows a character such as `→` or `€`.

@@ -89,7 +89,10 @@ fn every_kind_of_saved_choice_reports_a_failed_write(cx: &mut TestAppContext) {
     open(&wb, &dir, cx);
     crate::qa_workbench_tests::open_in(&wb, &dir.join("src/main.rs"), cx);
     let main = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
-    rusqlite::Connection::open(home.join("state.db")).unwrap().execute_batch("drop table kv; drop table bookmarks; drop table port_forwards").unwrap();
+    rusqlite::Connection::open(home.join("state.db"))
+        .unwrap()
+        .execute_batch("drop table kv; drop table bookmarks; drop table port_forwards; drop table workspaces")
+        .unwrap();
     for _ in 0..2 {
         wb.update_in(cx, |wb, window, cx| {
             wb.finish_function_breakpoint("main".into(), cx);
@@ -105,10 +108,11 @@ fn every_kind_of_saved_choice_reports_a_failed_write(cx: &mut TestAppContext) {
         wb.remote.conn = crate::workbench::Conn::Connected { alias: "fixture".into() };
         wb.ports.set.request(ForwardRequest::user("fixture", 8000, RemoteTarget::Localhost, LocalBind::Loopback));
         wb.stop_forward(8000, cx);
+        wb.toggle_pin_recent(state::RecentWorkspace { host: None, path: "/p".into(), last_opened_at: 0 }, cx);
         wb.remote.conn = crate::workbench::Conn::Local;
     });
     wb.update(cx, |wb, cx| wb.track_notice(cx));
     let mut ids: Vec<String> = warnings(&wb, cx).into_iter().map(|w| w.0).collect();
     ids.sort();
-    assert_eq!(ids, ["persist:bookmarks", "persist:debug", "persist:history", "persist:layout", "persist:ports", "persist:trust"]);
+    assert_eq!(ids, ["persist:bookmarks", "persist:debug", "persist:history", "persist:layout", "persist:ports", "persist:projects", "persist:trust"]);
 }

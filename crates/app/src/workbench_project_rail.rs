@@ -598,7 +598,11 @@ pub(crate) fn remember_open_projects(cx: &mut App) {
         return;
     }
     cx.default_global::<LastWritten>().0 = Some(value.clone());
-    let _ = first.read_with(cx, |wb, _| wb.persist.state.as_ref().map(|s| s.set(LAST_KEY, &value)));
+    let _ = first.read_with(cx, |wb, _| {
+        if let Some(Err(e)) = wb.persist.state.as_ref().map(|s| s.set(LAST_KEY, &value)) {
+            wb.persist_failed(crate::workbench::notifications_glue::failures::Area::Projects, &e);
+        }
+    });
 }
 
 impl Workbench {

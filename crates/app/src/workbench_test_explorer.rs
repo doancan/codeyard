@@ -283,7 +283,7 @@ impl Workbench {
                 let host = host.clone();
                 cx.background_executor().spawn(async move { host_python(host.as_ref()) }).await
             } else {
-                "python3"
+                crate::testrun::PYTHON
             };
             let jobs: Vec<Job> = jobs
                 .into_iter()

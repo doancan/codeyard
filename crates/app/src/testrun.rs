@@ -162,7 +162,7 @@ fn quote(s: &str, family: Family) -> String {
 }
 
 /// The program planned Python test commands start with.
-const PYTHON: &str = "python3";
+pub const PYTHON: &str = "python3";
 
 /// The Python a host runs tests with: `python3` where that is its usual name; on Windows the first that `works` (is
 /// there and runs) of `python`, which a virtual environment and the python.org installer provide, and `py`, the

@@ -30,6 +30,8 @@ pub enum Area {
     Trust,
     /// Recent commands and the debug console's history.
     History,
+    /// The projects open at quit and the pinned recent folders.
+    Projects,
 }
 
 impl Area {
@@ -47,6 +49,7 @@ impl Area {
             Area::Bookmarks => "persist:bookmarks",
             Area::Trust => "persist:trust",
             Area::History => "persist:history",
+            Area::Projects => "persist:projects",
         }
     }
 
@@ -65,6 +68,7 @@ impl Area {
             Area::Bookmarks => tr("Could not save your bookmarks; they will not be restored next time."),
             Area::Trust => tr("Could not save which folders you trust; Codeyard may ask again."),
             Area::History => tr("Could not save your command history; it will not be restored next time."),
+            Area::Projects => tr("Could not save your open and pinned projects; they will not be restored next time."),
         })
         .to_string()
     }
