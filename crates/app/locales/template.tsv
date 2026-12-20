@@ -3028,6 +3028,7 @@ Saved without formatting: source control has no original of this file to find th
 Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	
 Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	
 Saved without formatting: {0}: {1}	
+Saved without formatting: {}	
 Saved {} (edit the colors in that file)	
 Saved · {}	
 Saving files before debugging…	
