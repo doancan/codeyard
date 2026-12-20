@@ -46,7 +46,11 @@ struct ProfileHost {
 impl ProfileHost {
     fn new(remote: bool, samply: bool, build: (i32, String)) -> Arc<Self> {
         let inner = host::local();
-        let info = inner.info().clone();
+        let mut info = inner.info().clone();
+        // The other machine is a Unix one: profiling refuses a Windows machine over SSH.
+        if remote {
+            info.os = "linux".into();
+        }
         Arc::new(Self {
             inner,
             info,

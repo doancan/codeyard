@@ -260,7 +260,8 @@ fn local_copy(host: &dyn Host, remote_file: &str) -> Result<PathBuf, String> {
     Ok(local)
 }
 
-/// Profiling builds and records through `sh`, which a Windows machine over SSH does not have.
+/// Profiling a Windows machine over SSH (building, recording and copying the profile back through cmd) has not been made to
+/// work yet.
 fn host_cannot_run_profile(host: &dyn Host) -> bool {
     host.is_remote() && host.info().os == "windows"
 }

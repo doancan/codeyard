@@ -68,13 +68,9 @@ impl TestingState {
 }
 
 /// The shell and its arguments running `command` with its errors in the same stream (the process's own error stream is
-/// dropped): `cmd` on local Windows, `sh` everywhere else (SSH servers included).
+/// dropped): `cmd` on a Windows host, local or over SSH, `sh` everywhere else.
 pub(super) fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
-    if cfg!(windows) && !host.is_remote() {
-        ("cmd", vec!["/C".into(), format!("{command} 2>&1")])
-    } else {
-        ("sh", vec!["-c".into(), format!("exec {command} 2>&1")])
-    }
+    if host.info().os == "windows" { ("cmd", vec!["/C".into(), format!("{command} 2>&1")]) } else { ("sh", vec!["-c".into(), format!("exec {command} 2>&1")]) }
 }
 
 /// What a search for tests found: the files with tests, the JavaScript runner and the Cargo manifests (relative paths).

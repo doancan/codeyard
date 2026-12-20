@@ -97,27 +97,37 @@ pub fn inputs_needed(prepared: &Prepared) -> Result<Vec<String>, String> {
 
 /// How a shell reads quotes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Family {
+pub enum Family {
     Posix,
     Cmd,
     PowerShell,
 }
 
-fn family(shell: Option<&str>, platform: Platform) -> Family {
-    let name = shell.map(|s| s.rsplit(['/', '\\']).next().unwrap_or(s).to_ascii_lowercase());
-    match name.as_deref() {
-        Some(n) if n.starts_with("cmd") => Family::Cmd,
-        Some(n) if n.starts_with("powershell") || n.starts_with("pwsh") => Family::PowerShell,
-        Some(_) => Family::Posix,
-        None if platform == Platform::Windows => Family::Cmd,
-        None => Family::Posix,
+impl Family {
+    /// The family of `shell`, the program a terminal or a task runs (`None`: none was named, so the host's default runs:
+    /// `proto::WINDOWS_DEFAULT_SHELL` on a Windows host, local or over SSH, a POSIX shell anywhere else).
+    pub fn of(shell: Option<&str>, windows_host: bool) -> Self {
+        let shell = match shell {
+            Some(shell) => shell,
+            None if windows_host => proto::WINDOWS_DEFAULT_SHELL,
+            None => return Family::Posix,
+        };
+        let name = shell.rsplit(['/', '\\']).next().unwrap_or(shell).to_ascii_lowercase();
+        if name.starts_with("cmd") {
+            Family::Cmd
+        } else if name.starts_with("powershell") || name.starts_with("pwsh") {
+            Family::PowerShell
+        } else {
+            Family::Posix
+        }
     }
 }
 
 fn needs_quotes(value: &str, family: Family) -> bool {
     let special: &[char] = match family {
         Family::Posix => &['\'', '"', '\\', '$', '`', '&', '|', ';', '<', '>', '(', ')', '*', '?', '[', ']', '{', '}', '!', '#', '~'],
-        Family::Cmd => &['"', '&', '|', '<', '>', '(', ')', '^', '%', '!'],
+        // `;`, `,` and `=` separate words for cmd's own commands (`cd`, `start`) as a space does.
+        Family::Cmd => &['"', '&', '|', '<', '>', '(', ')', '^', '%', '!', ';', ',', '='],
         Family::PowerShell => &['\'', '"', '`', '$', '&', '|', ';', '<', '>', '(', ')', '{', '}', '@', '#'],
     };
     value.is_empty() || value.chars().any(|c| c.is_whitespace() || special.contains(&c))
@@ -158,7 +168,7 @@ fn quote(value: &str, quoting: Option<Quoting>, family: Family) -> String {
             out.push(c);
             out
         }),
-        (Family::PowerShell, Quoting::Strong) => format!("'{}'", value.replace('\'', "''")),
+        (Family::PowerShell, Quoting::Strong) => powershell_single(value),
         (Family::PowerShell, Quoting::Weak) => format!("\"{}\"", value.replace('`', "``").replace('"', "`\"")),
         (Family::PowerShell, Quoting::Escape) => value.chars().fold(String::new(), |mut out, c| {
             if c.is_whitespace() || needs_quotes(&c.to_string(), Family::PowerShell) {
@@ -168,6 +178,23 @@ fn quote(value: &str, quoting: Option<Quoting>, family: Family) -> String {
             out
         }),
     }
+}
+
+/// The quotes PowerShell reads as a single quote: the ASCII one and the typographic ones a path may hold.
+const POWERSHELL_SINGLE_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+/// `value` as one PowerShell single-quoted word: every kind of single quote in it is doubled, so none ends the string.
+pub(crate) fn powershell_single(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for c in value.chars() {
+        out.push(c);
+        if POWERSHELL_SINGLE_QUOTES.contains(&c) {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// `value` inside a cmd.exe double-quoted word, so the program started gets it back as it was (the usual Windows
@@ -306,7 +333,7 @@ pub fn spawn_for(task: &Task, context: &Context<'_>) -> Result<Spawn, String> {
         Some((exe, args)) => Some((expand(exe)?, args.iter().map(|a| expand(a)).collect::<Result<Vec<_>, _>>()?)),
         None => None,
     };
-    let family = family(shell.as_ref().map(|(exe, _)| exe.as_str()), context.platform);
+    let family = Family::of(shell.as_ref().map(|(exe, _)| exe.as_str()), context.platform == Platform::Windows);
     let command = match (task.kind, command.quoting) {
         (Kind::Shell, None) => Argument {
             value: expand_line(&command.value, context, family)

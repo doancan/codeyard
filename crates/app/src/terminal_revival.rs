@@ -28,6 +28,11 @@ impl TerminalView {
         self.launched.0.as_deref()
     }
 
+    /// How the shell reads what is typed into it.
+    pub fn shell_family(&self) -> crate::task_run::Family {
+        crate::task_run::Family::of(self.shell(), self.host.info().os == "windows")
+    }
+
     /// Whether it runs a one-off command for the app (a `git clone`) that a restart must not start again.
     pub fn is_transient(&self) -> bool {
         self.transient

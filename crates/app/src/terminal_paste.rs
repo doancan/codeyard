@@ -7,6 +7,8 @@
 //! - line breaks become carriage returns, as typed keys would be;
 //! - a very large paste is cut.
 
+use crate::task_run::Family;
+
 /// `terminal.sanitizePaste`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sanitize {
@@ -80,17 +82,23 @@ pub struct Prepared {
     pub truncated: bool,
 }
 
-/// A path as the shell takes it: left alone when it has only safe characters, else quoted (`'…'` for POSIX shells, `"…"` on
-/// Windows, where a file name cannot hold a double quote). A name with a line break or other control character is not
-/// dropped into a prompt as typed text: `None`.
-pub fn quote_path(path: &str, windows: bool) -> Option<String> {
+/// A path as the terminal's shell takes it: left alone when it has only safe characters, else quoted the way that shell
+/// reads one word (`'…'` for POSIX shells and PowerShell, `"…"` and backslashes for cmd, which also keeps a `%` from naming a
+/// variable). A
+/// name with a line break or other control character is not dropped into a prompt as typed text: `None`.
+pub fn quote_path(path: &str, shell: Family) -> Option<String> {
     if path.is_empty() || path.chars().any(char::is_control) {
         return None;
     }
-    if path.chars().all(|c| c.is_alphanumeric() || "/._-+=:@%,~".contains(c)) {
-        return Some(path.to_string());
-    }
-    Some(if windows { format!("\"{path}\"") } else { format!("'{}'", path.replace('\'', "'\\''")) })
+    // PowerShell reads a bare `,` as an array separator.
+    let plain = path.chars().all(|c| c.is_alphanumeric() || "/._-+=:@%,~".contains(c)) && !(shell == Family::PowerShell && path.contains(','));
+    Some(match shell {
+        // cmd reads a `/` after a program's name as the start of a switch: the path goes in with backslashes.
+        Family::Cmd => crate::task_run::shell_word(&path.replace('/', "\\"), Family::Cmd),
+        _ if plain => path.to_string(),
+        Family::PowerShell => crate::task_run::powershell_single(path),
+        Family::Posix => format!("'{}'", path.replace('\'', "'\\''")),
+    })
 }
 
 const MARKERS: [&str; 4] = ["\x1b[200~", "\x1b[201~", "\u{9b}200~", "\u{9b}201~"];
@@ -162,12 +170,29 @@ mod tests {
 
     #[test]
     fn dropped_paths_are_quoted_for_the_shell() {
-        assert_eq!(quote_path("/a/b.txt", false).as_deref(), Some("/a/b.txt"));
-        assert_eq!(quote_path("/a b/it's.txt", false).as_deref(), Some("'/a b/it'\\''s.txt'"));
-        assert_eq!(quote_path("/a;rm -rf ~", false).as_deref(), Some("'/a;rm -rf ~'"));
-        assert_eq!(quote_path("C:\\My Files\\a.txt", true).as_deref(), Some("\"C:\\My Files\\a.txt\""));
-        assert_eq!(quote_path("a\nb", false), None, "a line break is never typed");
-        assert_eq!(quote_path("", false), None);
+        assert_eq!(quote_path("/a/b.txt", Family::Posix).as_deref(), Some("/a/b.txt"));
+        assert_eq!(quote_path("/a b/it's.txt", Family::Posix).as_deref(), Some("'/a b/it'\\''s.txt'"));
+        assert_eq!(quote_path("/a;rm -rf ~", Family::Posix).as_deref(), Some("'/a;rm -rf ~'"));
+        assert_eq!(quote_path("C:\\My Files\\a.txt", Family::Cmd).as_deref(), Some("\"C:\\My Files\\a.txt\""));
+        for shell in [Family::Posix, Family::Cmd, Family::PowerShell] {
+            assert_eq!(quote_path("a\nb", shell), None, "a line break is never typed");
+            assert_eq!(quote_path("", shell), None);
+        }
+    }
+
+    /// The quoting follows the terminal's shell: cmd would expand `%NAME%` inside double quotes, PowerShell `$name` and a
+    /// backtick in them, so each gets the spelling it reads literally.
+    #[test]
+    fn dropped_paths_follow_the_terminal_s_shell() {
+        assert_eq!(quote_path(r"C:\100%PATH%\a.txt", Family::Cmd).as_deref(), Some(r#""C:\100"^%"PATH"^%"\a.txt""#));
+        assert_eq!(quote_path(r"C:\Users\a.txt", Family::Cmd).as_deref(), Some(r"C:\Users\a.txt"));
+        assert_eq!(quote_path("C:/dir/run.bat", Family::Cmd).as_deref(), Some(r"C:\dir\run.bat"), "an editor's path, as cmd runs it");
+        assert_eq!(quote_path(r"C:\My $env:x `y\O'Brien.txt", Family::PowerShell).as_deref(), Some(r"'C:\My $env:x `y\O''Brien.txt'"));
+        assert_eq!(quote_path("/home/a/b.txt", Family::PowerShell).as_deref(), Some("/home/a/b.txt"));
+        assert_eq!(quote_path("/home/a,b.txt", Family::PowerShell).as_deref(), Some("'/home/a,b.txt'"));
+        for path in [r"C:\a;b\run.bat", r"C:\a,b\run.bat", r"C:\a=b\run.bat"] {
+            assert_eq!(quote_path(path, Family::Cmd), Some(format!("\"{path}\"")), "cmd splits a bare {path}");
+        }
     }
 
     #[test]

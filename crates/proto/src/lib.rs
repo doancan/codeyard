@@ -239,12 +239,16 @@ pub enum Request {
     },
 }
 
+/// The shell a Windows host runs when a request names none: a terminal (`PtySpawn`, found through `%COMSPEC%`, which names
+/// it) and a shell task (`TaskCommand::Shell`) both start it, so a client quotes for cmd what it types or sends to them.
+pub const WINDOWS_DEFAULT_SHELL: &str = "cmd.exe";
+
 /// What `TaskSpawn` runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TaskCommand {
     /// `program` with exactly these arguments; a bare name is looked up on the user's PATH (login shell on Unix).
     Process { program: String, args: Vec<String> },
-    /// `line` passed to a shell as one argument: `shell` (default: the user's login shell, `cmd.exe` on Windows) with
+    /// `line` passed to a shell as one argument: `shell` (default: the user's login shell, `WINDOWS_DEFAULT_SHELL` on Windows) with
     /// `args` before it (default: `-l -c`, `/d /s /c` for cmd.exe).
     Shell { shell: Option<String>, args: Option<Vec<String>>, line: String },
 }

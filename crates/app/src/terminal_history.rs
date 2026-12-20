@@ -2,6 +2,8 @@
 //! *Terminal: Go to Recent Directory…*. Shell integration says what was typed (OSC 133;B to 133;C) and where the shell is
 //! (OSC 7); this keeps the lists short and without repeats, and turns them into the text typed at the prompt.
 
+use crate::task_run::Family;
+
 /// Most commands kept.
 pub const MAX_COMMANDS: usize = 100;
 /// Most folders kept.
@@ -97,58 +99,20 @@ impl RecentHistory {
     }
 }
 
-/// How the shell that gets a `cd` reads its quotes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShellKind {
-    /// bash, zsh, fish and the other Unix shells.
-    Posix,
-    PowerShell,
-}
-
-impl ShellKind {
-    /// From the program a terminal launched (`None`: the host's default shell, which is PowerShell on Windows, the only
-    /// shell integration there).
-    pub fn of(shell: Option<&str>, windows_host: bool) -> Self {
-        match shell {
-            Some(program) => {
-                let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
-                if name.starts_with("pwsh") || name.starts_with("powershell") { Self::PowerShell } else { Self::Posix }
-            }
-            None if windows_host => Self::PowerShell,
-            None => Self::Posix,
-        }
-    }
-}
-
-/// The quotes PowerShell reads as a single quote: the ASCII one and the typographic ones a path may hold.
-const POWERSHELL_SINGLE_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
-
-/// `text` for the inside of a PowerShell single-quoted string: every kind of single quote is doubled.
-fn powershell_in_single(text: &str) -> String {
-    text.chars().fold(String::with_capacity(text.len()), |mut out, c| {
-        out.push(c);
-        if POWERSHELL_SINGLE_QUOTES.contains(&c) {
-            out.push(c);
-        }
-        out
-    })
-}
-
-/// The command that changes the shell's folder to `dir`, to type at the prompt: `Set-Location` for PowerShell (and for a
-/// Windows folder, which only PowerShell reports), else `cd` quoted so that bash, zsh and fish all read it as one word.
-/// `None` for a folder that cannot be typed safely (a line break, or a backslash for a Unix shell: fish reads it inside
-/// quotes as an escape).
-pub fn cd_command(dir: &str, shell: ShellKind) -> Option<String> {
+/// The command that changes the shell's folder to `dir`, to type at the prompt, spelled for the terminal's shell:
+/// `Set-Location` for PowerShell, `cd /d` with backslashes for cmd, else `cd` quoted so that bash, zsh and fish all read it
+/// as one word. `None` for a folder that cannot be typed safely (a line break, or a backslash for a Unix shell: fish reads
+/// it inside quotes as an escape).
+pub fn cd_command(dir: &str, shell: Family) -> Option<String> {
     if !keeps_dir(dir) {
         return None;
     }
-    if windows_dir(dir) || shell == ShellKind::PowerShell {
-        return Some(format!("Set-Location -LiteralPath '{}'", powershell_in_single(dir)));
+    match shell {
+        Family::PowerShell => Some(format!("Set-Location -LiteralPath {}", crate::task_run::powershell_single(dir))),
+        Family::Cmd => crate::terminal_paste::quote_path(dir, Family::Cmd).map(|q| format!("cd /d {q}")),
+        Family::Posix if dir.contains('\\') => None,
+        Family::Posix => crate::terminal_paste::quote_path(dir, Family::Posix).map(|q| format!("cd {q}")),
     }
-    if dir.contains('\\') {
-        return None;
-    }
-    crate::terminal_paste::quote_path(dir, false).map(|q| format!("cd {q}"))
 }
 
 #[cfg(test)]
@@ -209,13 +173,13 @@ mod tests {
 
     #[test]
     fn folders_become_a_cd_each_shell_reads_as_one_word() {
-        let cd = |dir| cd_command(dir, ShellKind::Posix);
+        let cd = |dir| cd_command(dir, Family::Posix);
         assert_eq!(cd("/home/a/proj").as_deref(), Some("cd /home/a/proj"));
         assert_eq!(cd("/home/a/my dir").as_deref(), Some("cd '/home/a/my dir'"));
         assert_eq!(cd("/tmp/it's $HOME").as_deref(), Some("cd '/tmp/it'\\''s $HOME'"));
         assert_eq!(cd("/home/ayşe/İş ğü").as_deref(), Some("cd '/home/ayşe/İş ğü'"));
-        assert_eq!(cd("C:/Users/O'Brien/Belgeler").as_deref(), Some("Set-Location -LiteralPath 'C:/Users/O''Brien/Belgeler'"));
-        assert_eq!(cd("d:/"), Some("Set-Location -LiteralPath 'd:/'".into()));
+        assert_eq!(cd("C:/Users/O'Brien/Belgeler").as_deref(), Some("cd 'C:/Users/O'\\''Brien/Belgeler'"), "bash on Windows reads it");
+        assert_eq!(cd("d:/"), Some("cd d:/".into()));
         assert_eq!(cd("/a\\b"), None, "fish reads a backslash in quotes as an escape");
         assert_eq!(cd("/a\nb"), None);
         assert_eq!(cd("relative"), None);
@@ -224,13 +188,86 @@ mod tests {
         }
     }
 
+    /// A Windows host started with no shell named runs cmd (`%COMSPEC%`): its folders are typed as cmd reads them.
+    #[test]
+    fn a_windows_terminal_with_no_shell_named_gets_a_cd_cmd_reads() {
+        let cmd = Family::of(None, true);
+        assert_eq!(cd_command("C:/Users/a b", cmd).as_deref(), Some(r#"cd /d "C:\Users\a b""#));
+        assert_eq!(cd_command("D:/w", cmd).as_deref(), Some(r"cd /d D:\w"));
+        assert_eq!(cd_command("C:/a&b/100%x%", cmd).as_deref(), Some(r#"cd /d "C:\a&b\100"^%"x"^%"""#), "neither & nor % reaches cmd bare");
+        assert_eq!(cd_command("C:/a\nb", cmd), None);
+    }
+
+    /// The terminal a Windows host starts when no shell is named takes the `cd` typed for it: the shell ends up in a folder
+    /// whose name holds a space, `&` and a `%NAME%` cmd would otherwise expand.
+    #[cfg(windows)]
+    #[test]
+    fn a_default_windows_terminal_goes_to_the_folder_typed_for_it() {
+        use std::io::Read;
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("codeyard cd 100%OS% a&b {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        // Recorded as shell integration reports a folder: forward slashes.
+        let line = cd_command(&dir.replace('\\', "/"), Family::of(None, true)).unwrap();
+        let (pty, mut reader) = agent::pty::spawn_with(agent::pty::Spawn { cols: 250, rows: 40, ..Default::default() }).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let started = Instant::now();
+        let (deadline, mut seen, mut typed) = (started + Duration::from_secs(30), Vec::new(), false);
+        while !plain_text(&seen).contains(&dir) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the shell never showed {dir}; typed {line:?}, saw {:?}", plain_text(&seen));
+            if let Ok(chunk) = rx.recv_timeout(left.min(Duration::from_millis(200))) {
+                seen.extend(chunk);
+            }
+            // The console host waits for the answer to its start-up question (where the cursor is), as a terminal gives it;
+            // then the typed lines go in, `cd` with no argument printing the folder the shell is in.
+            let asked = seen.windows(4).any(|w| w == b"\x1b[6n");
+            if !typed && (asked || started.elapsed() > Duration::from_secs(5)) {
+                let answer = if asked { "\x1b[1;1R" } else { "" };
+                pty.input().write_within(format!("{answer}{line}\r\ncd\r\n").into_bytes(), Duration::from_secs(5)).unwrap();
+                typed = true;
+            }
+        }
+        drop(pty);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// Terminal output without its escape sequences.
+    #[cfg(windows)]
+    fn plain_text(bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        let (mut out, mut chars) = (String::new(), text.chars().peekable());
+        while let Some(c) = chars.next() {
+            match c {
+                '\x1b' if chars.peek() == Some(&'[') => {
+                    chars.next();
+                    while chars.next().is_some_and(|c| !c.is_ascii_alphabetic()) {}
+                }
+                '\x1b' if chars.peek() == Some(&']') => while chars.next().is_some_and(|c| c != '\x07') {},
+                '\r' | '\n' => out.push('\n'),
+                c if c.is_control() => {}
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
     /// PowerShell reads the typographic single quotes as quotes too: one in a folder name must not end the string.
     #[test]
     fn powershell_doubles_every_kind_of_single_quote() {
-        let cd = cd_command("C:/x/a\u{2019}; Remove-Item -Recurse C:/y; \u{2018}", ShellKind::PowerShell).unwrap();
+        let cd = cd_command("C:/x/a\u{2019}; Remove-Item -Recurse C:/y; \u{2018}", Family::PowerShell).unwrap();
         assert_eq!(cd, "Set-Location -LiteralPath 'C:/x/a\u{2019}\u{2019}; Remove-Item -Recurse C:/y; \u{2018}\u{2018}'");
         for quote in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
-            let cd = cd_command(&format!("C:/a{quote}b"), ShellKind::PowerShell).unwrap();
+            let cd = cd_command(&format!("C:/a{quote}b"), Family::PowerShell).unwrap();
             assert_eq!(cd, format!("Set-Location -LiteralPath 'C:/a{quote}{quote}b'"));
         }
     }
@@ -239,15 +276,16 @@ mod tests {
     /// `Set-Location`, not the POSIX `'\''` idiom it would read as three strings.
     #[test]
     fn the_shell_decides_how_a_folder_is_quoted() {
-        let ps = |dir| cd_command(dir, ShellKind::PowerShell);
+        let ps = |dir| cd_command(dir, Family::PowerShell);
         assert_eq!(ps("/home/a/it's").as_deref(), Some("Set-Location -LiteralPath '/home/a/it''s'"));
         assert_eq!(ps("//server/share/O'Brien").as_deref(), Some("Set-Location -LiteralPath '//server/share/O''Brien'"));
         assert_eq!(ps("/a\\b").as_deref(), Some("Set-Location -LiteralPath '/a\\b'"));
-        assert_eq!(cd_command("//server/share/O'Brien", ShellKind::Posix).as_deref(), Some("cd '//server/share/O'\\''Brien'"));
-        assert_eq!(ShellKind::of(Some("/usr/bin/pwsh"), false), ShellKind::PowerShell);
-        assert_eq!(ShellKind::of(Some("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), true), ShellKind::PowerShell);
-        assert_eq!(ShellKind::of(Some("/bin/zsh"), false), ShellKind::Posix);
-        assert_eq!(ShellKind::of(None, true), ShellKind::PowerShell);
-        assert_eq!(ShellKind::of(None, false), ShellKind::Posix);
+        assert_eq!(cd_command("//server/share/O'Brien", Family::Posix).as_deref(), Some("cd '//server/share/O'\\''Brien'"));
+        assert_eq!(Family::of(Some("/usr/bin/pwsh"), false), Family::PowerShell);
+        assert_eq!(Family::of(Some("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), true), Family::PowerShell);
+        assert_eq!(Family::of(Some("/bin/zsh"), false), Family::Posix);
+        assert_eq!(Family::of(None, true), Family::Cmd);
+        assert_eq!(Family::of(Some("C:\\Windows\\System32\\cmd.exe"), true), Family::Cmd);
+        assert_eq!(Family::of(None, false), Family::Posix);
     }
 }

@@ -18,13 +18,13 @@ use serde_json::Value;
 
 use crate::test_paths::AppPath;
 
-const SCRIPT: &str = r#"import json, sys
+const SCRIPT: &str = r#"import json, os, sys
 scenario_path, log_path, starts_path = sys.argv[1:4]
 with open(scenario_path, encoding='utf-8') as f:
     scenario = json.load(f)
 responses = scenario.get('responses', {})
 with open(starts_path, 'a') as f:
-    f.write('start\n')
+    f.write('start %d\n' % os.getpid())
 
 def read():
     headers = {}
@@ -151,7 +151,12 @@ impl FakeServer {
 
     /// How many times the server was started.
     pub fn starts(&self) -> usize {
-        std::fs::read_to_string(&self.starts).map(|s| s.lines().count()).unwrap_or(0)
+        self.pids().len()
+    }
+
+    /// The process id of each start, oldest first.
+    pub fn pids(&self) -> Vec<u32> {
+        std::fs::read_to_string(&self.starts).unwrap_or_default().lines().filter_map(|l| l.strip_prefix("start ")?.parse().ok()).collect()
     }
 }
 
@@ -278,5 +283,24 @@ mod tests {
         assert!(opened[0]["params"]["textDocument"]["uri"].as_str().is_some_and(|u| u.ends_with("/lib.rs")), "{}", opened[0]);
         assert_eq!(opened[0]["params"]["textDocument"]["languageId"], "rust");
         wait_until("initialized", || !fake.received("initialized").is_empty());
+    }
+
+    /// A window that closes takes its language servers with it, while the app (and its other windows) runs on.
+    #[gpui::test]
+    fn closing_the_window_stops_its_language_server(cx: &mut TestAppContext) {
+        let d = dir("close");
+        std::fs::write(d.join("lib.rs"), "fn main() {}\n").unwrap();
+        let Some(fake) = FakeServer::new(&d.join("server"), &json!({})) else { return };
+        let (wb, cx) = setup_with(cx, Settings { lsp_enabled: true, lsp_servers: vec![("rust".into(), Some(fake.command().into()))], ..Settings::default() });
+        let file = crate::ui::local_path(&d.join("lib.rs"));
+        wb.update_in(cx, |wb, window, cx| wb.open_path(&file, window, cx));
+        wait_ticking(cx, "the server answers", |_| !fake.received("initialized").is_empty());
+        let pid = fake.pids()[0];
+        assert!(crate::crash::session::process_alive_for_test(pid));
+
+        drop(wb);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        wait_until("the server ends with its window", || !crate::crash::session::process_alive_for_test(pid));
     }
 }

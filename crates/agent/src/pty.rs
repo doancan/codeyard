@@ -118,7 +118,11 @@ mod windows {
         let hosts = super::job::console_hosts();
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(io::Error::other)?;
         super::job::adopt_new_console_hosts(&hosts);
-        let shell = shell.filter(|s| !s.is_empty()).map(std::ffi::OsString::from).or_else(|| std::env::var_os("COMSPEC")).unwrap_or_else(|| "cmd.exe".into());
+        let shell = shell
+            .filter(|s| !s.is_empty())
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os("COMSPEC"))
+            .unwrap_or_else(|| proto::WINDOWS_DEFAULT_SHELL.into());
         // PowerShell started without arguments of its own gets the integration (cmd has no hook for it).
         let args = match (args, integration) {
             (None, true) => crate::shell_integration::powershell_args(&shell.to_string_lossy()).inspect(|_| {
