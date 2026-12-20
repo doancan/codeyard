@@ -420,7 +420,7 @@ cannot reach a LAN address: the host needs an SSH route from outside (a port for
 account), or the two workflows run on a self-hosted runner on the server's network. `yard-monitor` needs none of this.
 
 **Test.** `deploy/yard/docker/test.sh` runs the stack on a developer machine (arm64 or amd64) with throwaway root keys
-and MinIO as the stand-in R2: the stack publishes no port, comes up healthy, `cyx yard check` passes, a proxied
+and Moto as the stand-in R2: the stack publishes no port, comes up healthy, `cyx yard check` passes, a proxied
 `/metrics` answers 404, the site answers, `yard-backup` then `yard-restore --check` pass, stopping `yard` makes `yard-watch` fail and the
 alert arrive at a stand-in channel, the forced commands take only their own command, and a binary that does not run is
 refused and one that never gets healthy is rolled back. It needs Docker only (it builds `yard` in a Rust container

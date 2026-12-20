@@ -72,7 +72,7 @@ stash first.
 | What you see | What it means and what to do |
 | --- | --- |
 | "… contains code, which needs a sandbox this system does not provide: AppContainer has not passed the hardware check yet …" (Windows) | Extensions with code do not run on Windows in this version. Extensions without code (themes, languages, snippets, keymaps) work. |
-| An extension cannot be found in the Market or by *Install from Registry…* | The public registry is not online yet. Install from a `.cyx` file, or add your own registry to `extensions.registries`. |
+| An extension cannot be found in the Market or by *Install from Registry…* | Check the extension id, version and connectivity to `market.yardcode.app`. Install from a `.cyx` file, or add your own registry to `extensions.registries`. |
 | Codeyard misbehaves after installing an extension | Start it with `codeyard --no-extensions` (safe mode: no extension is loaded), then turn the extension off or uninstall it in the Extensions view. |
 | An extension you are writing fails | See the [developer guide's troubleshooting](extensions/developer-guide.md#troubleshooting) and `cyx explain <CODE>`. |
 

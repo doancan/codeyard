@@ -1,6 +1,6 @@
 #!/bin/sh
 # The Docker stack, tested end to end on a developer machine: no server, no Cloudflare, no R2 (docs/registry.md,
-# "Running on Docker"). It brings up the stack with throwaway root keys and MinIO as the stand-in R2, then checks:
+# "Running on Docker"). It brings up the stack with throwaway root keys and Moto as the stand-in R2, then checks:
 #   1. the stack publishes no host port, and comes up healthy
 #   2. `cyx yard check` passes, a proxied /metrics answers 404, and the site answers
 #   3. yard-backup writes to the bucket (files, a database snapshot, Litestream's copy) and yard-restore --check reads it back
@@ -62,7 +62,7 @@ cat > "$stack/.env" <<EOF
 YARD_DOMAIN=test.yard.test
 YARD_TEST_PORT=$port
 YARD_R2_BUCKET=yard-test
-YARD_R2_ENDPOINT=http://minio:9000
+YARD_R2_ENDPOINT=http://s3:5000
 YARD_R2_ACCESS_KEY_ID=yardtest
 YARD_R2_SECRET_ACCESS_KEY=yardtest-secret
 YARD_ALERT_WEBHOOK=http://hook:8080/alert
@@ -86,7 +86,7 @@ key_a=$(sed -n 1p "$work/ceremony/root-keys.txt")
 key_b=$(sed -n 2p "$work/ceremony/root-keys.txt")
 key_c=$(sed -n 3p "$work/ceremony/root-keys.txt")
 trust="--root-key $key_a --root-key $key_b --root-key $key_c --threshold 2"
-dc up -d minio createbucket hook >/dev/null 2>&1 || die "minio did not start"
+dc up -d s3 createbucket hook >"$work/s3.log" 2>&1 || { cat "$work/s3.log" >&2; die "S3 fixture did not start"; }
 dc run --rm --no-deps -T ops yard-init --registry test.yard.test --root-keys "$key_a,$key_b,$key_c" --threshold 2 > "$work/init.log" 2>&1 ||
 	{ cat "$work/init.log" >&2; die "yard-init"; }
 dc run --rm --no-deps -T ops cat /srv/yard/root.json > "$work/root.json"
