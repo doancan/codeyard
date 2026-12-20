@@ -614,7 +614,7 @@ pub fn rust_init_commands(tc: &RustToolchain, has_commands_file: bool, has_src: 
 /// info lldb's Rust formatters are not made for). `Err`: why the formatters are not loaded.
 pub fn rust_formatters(host: &dyn host::Host, root: &str, existing: &[String]) -> Result<Option<Vec<String>>, String> {
     // rustup would download a toolchain the project names but nobody installed: asking about it must not start a download.
-    let (shell, flag, probe) = if cfg!(windows) && !host.is_remote() {
+    let (shell, flag, probe) = if host.info().os == "windows" {
         ("cmd", "/C", "set RUSTUP_AUTO_INSTALL=0&& rustc --print sysroot && rustc -vV")
     } else {
         ("sh", "-c", "RUSTUP_AUTO_INSTALL=0 rustc --print sysroot && RUSTUP_AUTO_INSTALL=0 rustc -vV")

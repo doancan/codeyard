@@ -121,7 +121,7 @@ impl Workbench {
     /// *Terminal: Go to Recent Directory…*: the folders the shells were in, newest first; a pick types its `cd`.
     pub(super) fn pick_recent_directory(&mut self, _: &GoToRecentDirectory, window: &mut Window, cx: &mut Context<Self>) {
         let Some(term) = self.pick_target(window, cx) else { return };
-        let shell = crate::terminal_history::ShellKind::of(term.read(cx).shell(), self.remote.host.info().os == "windows");
+        let shell = term.read(cx).shell_family();
         let (dirs, lines): (Vec<String>, Vec<String>) =
             self.recent_history(cx).dirs().iter().filter_map(|d| Some((d.clone(), crate::terminal_history::cd_command(d, shell)?))).unzip();
         if dirs.is_empty() {

@@ -307,11 +307,16 @@ pub(crate) fn shell_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./=:@%+,".contains(c)) { s.to_string() } else { crate::shell_quote::quote(s) }
 }
 
-pub fn npm_tasks(package_json: &str, runner: &str) -> Vec<Task> {
+/// The `package.json` scripts as `<runner> run <name>` tasks, each name quoted for `shell`, the shell the task runs in.
+pub fn npm_tasks(package_json: &str, runner: &str, shell: crate::task_run::Family) -> Vec<Task> {
     let Ok(v) = serde_json::from_str::<Value>(package_json) else { return Vec::new() };
+    let name = |k: &str| match shell {
+        crate::task_run::Family::Posix => shell_quote(k),
+        _ => crate::task_run::shell_word(k, shell),
+    };
     v["scripts"]
         .as_object()
-        .map(|o| o.keys().map(|k| Task::shell(format!("{runner}: {k}"), format!("{runner} run {}", shell_quote(k)), "package.json")).collect())
+        .map(|o| o.keys().map(|k| Task::shell(format!("{runner}: {k}"), format!("{runner} run {}", name(k)), "package.json")).collect())
         .unwrap_or_default()
 }
 
@@ -355,8 +360,8 @@ fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<
         Ok::<_, String>((crate::cargo_project::parse_metadata(&text)?, crate::cargo_project::parse_features(&text)?))
     });
     let Some(Ok((targets, packages))) = read else { return (plain(true), 0) };
-    // A Windows host runs a detected task through cmd.exe, so its values are quoted for cmd.
-    let family = if windows { crate::task_run::Family::Cmd } else { crate::task_run::Family::Posix };
+    // A detected task names no shell: its values are quoted for the one the host runs.
+    let family = crate::task_run::Family::of(None, windows);
     let crate::rust_toolchain::tasks::CargoTasks { tasks: extra, left_out } = crate::rust_toolchain::tasks::tasks(&targets, &packages, build, family);
     let mut tasks = plain(!extra.iter().any(|t| t.label.starts_with("cargo: run")));
     tasks.extend(extra.into_iter().map(|t| Task::shell(t.label, t.command, "cargo")));
@@ -410,7 +415,8 @@ impl Workbench {
                 } else {
                     "npm"
                 };
-                tasks.extend(npm_tasks(&p, runner));
+                // A detected task names no shell: the host's own runs it.
+                tasks.extend(npm_tasks(&p, runner, crate::task_run::Family::of(None, host.info().os == "windows")));
             }
             if let Some(m) = read("Makefile").or_else(|| read("makefile")) {
                 tasks.extend(make_tasks(&m));
@@ -730,8 +736,11 @@ mod tests {
             ".vscode/tasks.json",
         );
         assert_eq!(vs[0].command, "eslint src --fix 'a b'");
-        let npm = npm_tasks(r#"{ "scripts": { "dev": "vite", "test": "vitest" } }"#, "pnpm");
+        let npm = npm_tasks(r#"{ "scripts": { "dev": "vite", "test": "vitest" } }"#, "pnpm", crate::task_run::Family::Posix);
         assert_eq!(npm.iter().map(|t| t.command.as_str()).collect::<Vec<_>>(), vec!["pnpm run dev", "pnpm run test"]);
+        // On a Windows host the task runs through cmd, which reads no single quotes: a name with `&` stays one word.
+        let npm = npm_tasks(r#"{ "scripts": { "build&deploy": "x", "my test": "y" } }"#, "npm", crate::task_run::Family::of(None, true));
+        assert_eq!(npm.iter().map(|t| t.command.as_str()).collect::<Vec<_>>(), vec![r#"npm run "build&deploy""#, r#"npm run "my test""#]);
         let make = make_tasks("CC := gcc\n.PHONY: all\nall: build\nbuild: main.o\n\tcc -o x\n%.o: %.c\nclean:\n");
         assert_eq!(make.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), vec!["make: all", "make: build", "make: clean"]);
     }

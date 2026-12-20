@@ -298,9 +298,10 @@ impl Workbench {
         }
     }
 
-    /// The adapter's `runInTerminal`: the program runs in a new terminal, in plain sight.
+    /// The adapter's `runInTerminal`: the program runs in a new terminal, in plain sight. The line typed there is POSIX
+    /// (`env …`), which the shell of a Windows host, local or over SSH, does not read.
     pub(super) fn run_in_terminal(&mut self, sid: u64, req: crate::dap::TerminalRequest, cx: &mut Context<Self>) {
-        if cfg!(windows) && !self.remote.host.is_remote() {
+        if self.remote.host.info().os == "windows" {
             if let Some(d) = self.dbg.by_id_mut(sid) {
                 d.push_console(
                     "stderr",

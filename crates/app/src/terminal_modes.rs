@@ -27,7 +27,7 @@ impl TerminalView {
         if self.host.is_remote() || self.exit.is_some() || self.error.is_some() {
             return;
         }
-        let quoted: Vec<String> = paths.iter().filter_map(|p| crate::terminal_paste::quote_path(&p.to_string_lossy(), cfg!(windows))).collect();
+        let quoted: Vec<String> = paths.iter().filter_map(|p| crate::terminal_paste::quote_path(&p.to_string_lossy(), self.shell_family())).collect();
         if quoted.is_empty() {
             return;
         }

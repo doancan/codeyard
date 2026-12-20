@@ -282,8 +282,8 @@ fn launch_session(
 
 /// A pre-launch command (build) in the folder; an error carries its output.
 fn run_pre_launch(host: &Arc<dyn host::Host>, cmd: &str, root: &str) -> Result<(), StartError> {
-    // On local Windows the shell is `cmd`; everywhere else (including SSH servers) it is `sh`.
-    let (shell, flag) = if cfg!(windows) && !host.is_remote() { ("cmd", "/C") } else { ("sh", "-c") };
+    // A Windows host, local or over SSH, runs it with `cmd`; every other host with `sh`.
+    let (shell, flag) = if host.info().os == "windows" { ("cmd", "/C") } else { ("sh", "-c") };
     let out = host.exec(shell, &[flag, cmd], Some(root), None).map_err(|e| (crate::i18n::tf("Could not run “{}”: {}", &[&cmd, &e]), String::new()))?;
     if !out.ok() {
         return Err((crate::i18n::tf("Build failed: {}", &[&cmd]), format!("{}{}", out.stdout_str(), out.stderr_str())));
