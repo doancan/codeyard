@@ -456,11 +456,10 @@ impl Stack {
             match change {
                 Undo::Push => drop(self.pop_unrecorded()),
                 Undo::Pop(frame) => self.push_unrecorded(frame),
-                Undo::Depth(old) => {
-                    if let Some(Entry { frame: Frame::Brace { depth, .. }, .. }) = self.entries.last_mut() {
-                        *depth = old;
-                    }
-                }
+                Undo::Depth(old) => match self.entries.last_mut() {
+                    Some(Entry { frame: Frame::Brace { depth, .. }, .. }) => *depth = old,
+                    _ => debug_assert!(false, "a depth change is undone with its brace innermost"),
+                },
             }
         }
         self.undo = Some(undo);
@@ -1136,6 +1135,18 @@ mod tests {
     }
 
     #[test]
+    fn many_cursors_in_deeply_nested_elements_are_completed_in_linear_time() {
+        assert_linear_time(
+            |lines| ("<div>\n".repeat(99) + "<i\n").repeat(lines / 100),
+            |chars| {
+                let cursors: Vec<usize> = (2..chars.len()).filter(|&k| chars[k - 2] == '<' && chars[k - 1] == 'i').collect();
+                let done = completions(chars, &cursors, '>', Flavor::Html);
+                assert!(done.iter().all(|c| c.as_ref().is_some_and(|c| c.after == "</i>")), "{done:?}");
+            },
+        );
+    }
+
+    #[test]
     fn closing_tags_inside_deeply_nested_elements_are_matched_in_linear_time() {
         assert_linear_time(
             |lines| "<div><b>x</b>\n".repeat(lines) + "<span",
@@ -1180,7 +1191,7 @@ mod tests {
     }
 
     #[test]
-    fn checkpoints_resume_exactly_across_long_documents() {
+    fn a_resumed_scan_matches_a_fresh_one_across_long_documents() {
         let mut text = String::new();
         for k in 0..3_000 {
             text.push_str(&format!("<div id=\"{k}\">\n  <!-- <x> -->\n  <p>ışık</p>\n"));
