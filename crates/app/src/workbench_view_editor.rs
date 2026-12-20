@@ -79,7 +79,11 @@ impl Workbench {
         let mut panes = std::collections::BTreeMap::new();
         let mut focused_main = Some(main);
         let groups = self.tabs.layout.groups();
+        let maximized = self.tabs.maximized();
         for (index, &id) in groups.iter().enumerate() {
+            if maximized.is_some_and(|shown| shown != id) {
+                continue;
+            }
             let key = self.tabs.key(id).expect("layout group has state");
             let state = self.tabs.group(id).expect("layout group has state");
             let focused = id == self.tabs.layout.focused();
@@ -200,7 +204,11 @@ impl Workbench {
                 collect(second, out);
             }
         }
-        let root = self.tabs.layout.root().clone();
+        // A maximized group is laid out as if it were the only one: no other panes and no dividers.
+        let root = match self.tabs.maximized() {
+            Some(id) => Node::Group { id },
+            None => self.tabs.layout.root().clone(),
+        };
         let minimum = grid_minimum(&root);
         let mut splits = Vec::new();
         collect(&root, &mut splits);
@@ -853,6 +861,21 @@ impl Workbench {
                         })),
                 )
             })
+            // The free part of the strip: a double click there shows this group alone, or the whole grid again.
+            .child(
+                div()
+                    .id(SharedString::from(format!("tab-strip-empty-{}", key.id)))
+                    .debug_selector(move || format!("tab-strip-empty-{}", key.id))
+                    .flex_1()
+                    .min_w(px(theme::SPACE[6]))
+                    .h_full()
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                        if ev.click_count() == 2 && this.tabs.contains_key(key) {
+                            this.focus_group_key(key, window, cx);
+                            this.toggle_maximize_group(&ToggleMaximizeEditorGroup, window, cx);
+                        }
+                    })),
+            )
     }
 
     /// The large-file tab of the focused group to the front, with the keyboard.

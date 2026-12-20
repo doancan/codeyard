@@ -88,7 +88,7 @@ fn try_start(name: &str) -> Result<Sshd, String> {
         return Err(format!("{} is missing (build it: cargo build -p agent)", agents.join("codeyard-agent").display()));
     }
     let io = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
-    let dir = std::env::temp_dir().join(format!("codeyard-sshd-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("sshd-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(io("create temp dir"))?;
     let dir = std::fs::canonicalize(&dir).map_err(io("canonicalize temp dir"))?;
@@ -229,7 +229,7 @@ pub fn start_fake_docker(name: &str) -> Option<FakeDocker> {
     if !agents.join("codeyard-agent").is_file() {
         return skip(name, "codeyard-agent is missing (build it: cargo build -p agent)");
     }
-    let dir = std::env::temp_dir().join(format!("codeyard-fakedocker-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("fakedocker-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("bin")).ok()?;
     let dir = std::fs::canonicalize(&dir).ok()?;

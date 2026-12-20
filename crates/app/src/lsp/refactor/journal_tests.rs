@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::*;
 
 fn dir(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-refactor-journal-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("refactor-journal-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     crate::ui::canonical_for_test(d)

@@ -121,8 +121,10 @@ impl Workbench {
     fn trust_with_subfolders(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.trust_key(folder);
         self.cfg.trusted.insert(format!("{key}{TREE_CACHE}"));
-        if let Some(s) = &self.persist.state {
-            let _ = s.set(&key, TREE);
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(&key, TREE)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
         }
         self.trust_applied(crate::i18n::tf("Trusted “{}”", &[&ui::file_name(folder)]), window, cx);
     }
@@ -155,9 +157,13 @@ impl Workbench {
         self.cfg.trusted.remove(&key);
         self.cfg.trusted.remove(&format!("{key}{TREE_CACHE}"));
         if let Some(s) = &self.persist.state {
-            let _ = s.remove(&key);
+            if let Err(e) = s.remove(&key) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
+            }
             // A folder forgotten asks again when it next opens, even after "once".
-            let _ = s.remove(&format!("{ASKED_PREFIX}{key}"));
+            if let Err(e) = s.remove(&format!("{ASKED_PREFIX}{key}")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
+            }
         }
         let folder = split_record(&key).map_or(key.as_str(), |(_, f)| f).to_string();
         self.trust_applied(crate::i18n::tf("No longer trusting “{}”", &[&ui::file_name(&folder)]), window, cx);
@@ -257,8 +263,10 @@ impl Workbench {
     /// The card is gone (`d` was taken out of the state): the folder is remembered as asked, and the keyboard goes back to what
     /// had it.
     fn close_trust_dialog(&self, d: &TrustDialog, window: &mut Window) {
-        if let Some(s) = &self.persist.state {
-            let _ = s.set(&d.asked, "1");
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(&d.asked, "1")
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Trust, &e);
         }
         match &d.back {
             Some(handle) => window.focus(handle),

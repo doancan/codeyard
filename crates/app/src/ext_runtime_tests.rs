@@ -31,7 +31,7 @@ fn env() -> EnvInfo {
 
 fn start(name: &str) -> Option<(Process, mpsc::Receiver<(String, Event)>, PathBuf)> {
     let exe = exthost()?;
-    let dir = std::env::temp_dir().join(format!("runtime-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("runtime-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let cache = Cache::new(&dir);
     let compiled = cache.compiled(&exe, PROBE).unwrap();

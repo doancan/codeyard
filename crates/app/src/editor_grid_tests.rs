@@ -462,3 +462,114 @@ fn editor_grid_reset_sizes_evens_out_dragged_groups(cx: &mut TestAppContext) {
     assert_eq!(even.len(), 3);
     assert!(even.iter().all(|w| (w - 1. / 3.).abs() < 0.0001), "{even:?}");
 }
+
+/// The group shown alone, if any.
+fn maximized(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<u8> {
+    wb.read_with(cx, |wb, _| wb.tabs.maximized())
+}
+
+/// Bounds of a group as last painted (`debug_bounds` keeps groups no longer painted, so only the shown ones are asked).
+fn group_bounds(id: u8, cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    let selector = ["editor-group-0", "editor-group-1", "editor-group-2", "editor-group-3"][usize::from(id)];
+    cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} painted"))
+}
+
+/// *View: Toggle Maximize Editor Group* shows only the focused group; running it again brings back the others at the
+/// sizes they had, and the saved layout never changes.
+#[gpui::test]
+fn editor_grid_maximize_hides_the_other_groups_and_restores_their_sizes(cx: &mut TestAppContext) {
+    let dir = fresh("editor-grid-maximize");
+    let file = dir.join("ağaç.txt");
+    std::fs::write(&file, "bir\n").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    open(&wb, &file, cx);
+    let full = group_bounds(0, cx);
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    assert_eq!(maximized(&wb, cx), None, "a single group has nothing to hide");
+    run(&wb, "View: Split Editor", cx);
+    run(&wb, "View: Split Editor Down", cx);
+    wb.update(cx, |wb, cx| {
+        wb.tabs.layout.set_ratio(0, 0.7);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let before: Vec<_> = (0..3).map(|id| group_bounds(id, cx)).collect();
+    assert!(before.iter().all(|b| b.size.width < full.size.width || b.size.height < full.size.height));
+    let layout = wb.read_with(cx, |wb, _| wb.tabs.layout.clone());
+    let focused = wb.read_with(cx, |wb, _| wb.tabs.layout.focused());
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    assert_eq!(maximized(&wb, cx), Some(focused));
+    assert_eq!(group_bounds(focused, cx), full, "the focused group is painted over the whole area, so no other group shows");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.clone()), layout, "the layout itself is untouched");
+    cx.simulate_input("x");
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.active_editor().unwrap().read(cx).text()), "xbir\n", "typing goes to the shown group");
+    cx.simulate_keystrokes("secondary-k secondary-m");
+    cx.run_until_parked();
+    assert_eq!(maximized(&wb, cx), None);
+    assert_eq!((0..3).map(|id| group_bounds(id, cx)).collect::<Vec<_>>(), before, "the key brings the grid back at the earlier sizes");
+}
+
+/// Going to another group, splitting, or closing groups while one is maximized shows the whole grid again, so focus
+/// never lands in a hidden group.
+#[gpui::test]
+fn editor_grid_maximize_ends_when_focus_or_the_grid_changes(cx: &mut TestAppContext) {
+    let (wb, cx) = setup(cx);
+    cx.run_until_parked();
+    run(&wb, "View: Split Editor", cx);
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    assert_eq!(maximized(&wb, cx), Some(1));
+    run(&wb, "View: Focus Left Editor Group", cx);
+    assert_eq!(maximized(&wb, cx), None, "focusing the hidden group shows the grid");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.focused()), 0);
+    assert!(group_bounds(0, cx).size.width < group_bounds(1, cx).size.width * 1.5, "both groups are painted side by side");
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    run(&wb, "View: Focus Right Editor Group", cx);
+    run(&wb, "View: Focus Left Editor Group", cx);
+    assert_eq!(maximized(&wb, cx), None, "coming back to the group does not maximize it again");
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    run(&wb, "View: Split Editor", cx);
+    assert_eq!(maximized(&wb, cx), None, "a new split shows every group");
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    cx.simulate_keystrokes("secondary-w");
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.groups().len()), 2);
+    assert_eq!(maximized(&wb, cx), None, "closing the maximized group shows the rest");
+    run(&wb, "View: Toggle Maximize Editor Group", cx);
+    run(&wb, "View: Reset Editor Group Sizes", cx);
+    assert_eq!(maximized(&wb, cx), None, "resetting sizes shows every group");
+}
+
+/// A double click on the empty part of a group's tab strip maximizes that group and a second one restores the grid; a
+/// double click on a tab still only keeps its preview open.
+#[gpui::test]
+fn editor_grid_double_click_on_the_tab_strip_toggles_maximize(cx: &mut TestAppContext) {
+    let dir = fresh("editor-grid-maximize-click");
+    let file = dir.join("notes.txt");
+    std::fs::write(&file, "hello\n").unwrap();
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    open(&wb, &file, cx);
+    run(&wb, "View: Split Editor", cx);
+    let double_click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center();
+        for count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::none(),
+                click_count: count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent { button: MouseButton::Left, position: at, modifiers: gpui::Modifiers::none(), click_count: count });
+        }
+        cx.run_until_parked();
+    };
+    double_click("tab-1-0", cx);
+    assert_eq!(maximized(&wb, cx), None, "a double click on a tab does not maximize");
+    double_click("tab-strip-empty-0", cx);
+    assert_eq!(maximized(&wb, cx), Some(0), "the clicked group is the one maximized");
+    assert_eq!(wb.read_with(cx, |wb, _| wb.tabs.layout.focused()), 0);
+    double_click("tab-strip-empty-0", cx);
+    assert_eq!(maximized(&wb, cx), None);
+}

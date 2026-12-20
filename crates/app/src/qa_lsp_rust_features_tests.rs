@@ -34,7 +34,7 @@ fn manifest(project: &Path, features: &str) {
 }
 
 fn cargo_present() -> bool {
-    std::process::Command::new("cargo").arg("--version").output().is_ok()
+    crate::qa_workbench_tests::cargo_for_fixtures()
 }
 
 /// The server starts with the features the package declares (not the ones it lacks) and with the defaults off.

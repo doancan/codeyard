@@ -11,7 +11,7 @@ use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
 fn qa_dir(name: &str) -> PathBuf {
-    let base = std::env::var("CODEYARD_QA_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join("codeyard-qa-editor"));
+    let base = std::env::var("CODEYARD_QA_DIR").map(PathBuf::from).unwrap_or_else(|_| crate::test_tmp::root().join("qa-editor"));
     let dir = base.join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -609,6 +609,9 @@ fn qa_cursor_undo(cx: &mut TestAppContext) {
     let ed = open(&wb, &f, cx);
     cx.simulate_keystrokes("cmd-d cmd-d cmd-d cmd-u");
     assert_eq!(ed.read_with(cx, |e, _| e.cursor_count()), 2);
+    // ⇧⌘U brings back what ⌘U took; with nothing undone it does nothing.
+    cx.simulate_keystrokes("cmd-u cmd-shift-u cmd-shift-u cmd-shift-u");
+    assert_eq!(ed.read_with(cx, |e, _| e.cursors()), vec![1, 3, 5]);
 }
 
 /// VS Code: ⇧⌥I puts a cursor at the end of every selected line.

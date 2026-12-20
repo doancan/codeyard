@@ -53,7 +53,7 @@ fn move_to_directory_trash(path: &Path) -> io::Result<PathBuf> {
 #[cfg(all(test, not(windows)))]
 fn trash_dir() -> io::Result<PathBuf> {
     // Tests do not touch the user's real trash.
-    Ok(std::env::temp_dir().join(format!("codeyard-test-trash-{}", std::process::id())))
+    Ok(crate::test_tmp::root().join("test-trash"))
 }
 
 #[cfg(all(not(test), not(windows)))]
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn moves_into_trash_with_unique_names() {
-        let src = std::env::temp_dir().join(format!("codeyard-trash-src-{}", std::process::id()));
+        let src = crate::test_tmp::root().join("trash-src");
         std::fs::create_dir_all(&src).unwrap();
         let a = src.join("not.txt");
         std::fs::write(&a, "1").unwrap();

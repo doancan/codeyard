@@ -67,6 +67,7 @@ impl EditorView {
             .collect();
         self.buffer.replace_all(parts);
         self.buffer.set_selections(&selections);
+        self.sync_snippet_mirrors();
         self.end_snippet();
         self.after_edit(cx);
         Ok(())

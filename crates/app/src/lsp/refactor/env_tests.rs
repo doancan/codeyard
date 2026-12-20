@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-refactor-env-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("refactor-env-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     crate::ui::canonical_for_test(d)

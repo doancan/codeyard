@@ -5,7 +5,7 @@ use super::session::{self, PreviousCrash, begin_with, crash_key, summarize};
 use super::*;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-crash-follow-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("crash-follow-{name}"));
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(&d).unwrap();
     d

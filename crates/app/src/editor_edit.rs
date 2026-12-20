@@ -72,7 +72,7 @@ impl EditorView {
         if self.snippet_jump(true) {
             return self.after_move(cx);
         }
-        if self.snippet_stop.is_none() && (self.try_emmet(cx) || self.try_expand_prefix(cx)) {
+        if self.snippet.is_none() && (self.try_emmet(cx) || self.try_expand_prefix(cx)) {
             return;
         }
         let indent = self.indent.clone();
@@ -146,6 +146,12 @@ impl EditorView {
 
     pub(super) fn cursor_undo(&mut self, _: &CursorUndo, _: &mut Window, cx: &mut Context<Self>) {
         if self.buffer.undo_cursor() {
+            self.after_move(cx);
+        }
+    }
+
+    pub(super) fn cursor_redo(&mut self, _: &CursorRedo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.redo_cursor() {
             self.after_move(cx);
         }
     }
@@ -574,6 +580,7 @@ impl EditorView {
         if self.buffer.undo() {
             // Keep the undo from re-reflecting the linked tag (the chained step already undid both).
             self.buffer.set_marks(LINK_MARKS, Vec::new());
+            self.end_mirrored_snippet();
             self.after_edit(cx);
         }
     }
@@ -586,6 +593,7 @@ impl EditorView {
             return false;
         }
         self.buffer.set_marks(LINK_MARKS, Vec::new());
+        self.end_mirrored_snippet();
         self.after_edit(cx);
         true
     }
@@ -593,6 +601,7 @@ impl EditorView {
     pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
         if self.buffer.redo() {
             self.buffer.set_marks(LINK_MARKS, Vec::new());
+            self.end_mirrored_snippet();
             self.after_edit(cx);
         }
     }

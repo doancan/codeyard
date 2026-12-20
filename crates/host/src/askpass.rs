@@ -41,6 +41,34 @@ pub type Handler = Arc<dyn Fn(AskRequest) -> Option<String> + Send + Sync>;
 
 static SOCKET: OnceLock<PathBuf> = OnceLock::new();
 
+/// The process-wide bridge `install` started, until `shutdown` removes its folder.
+static INSTALLED: std::sync::Mutex<Option<Bridge>> = std::sync::Mutex::new(None);
+
+/// The start of every bridge folder's name; the creating process's id and a counter follow.
+#[cfg(unix)]
+const DIR_PREFIX: &str = "codeyard-askpass-";
+
+/// A running bridge: its socket, in a private folder that goes when this is dropped. The listener thread runs until the
+/// process ends.
+#[derive(Debug)]
+pub struct Bridge {
+    socket: PathBuf,
+}
+
+impl Bridge {
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        if let Some(dir) = self.socket.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// How many background operations are running that must not interrupt the user: a prompt that arrives meanwhile is declined
 /// as if the user had cancelled it, instead of opening a dialog nobody asked for.
 static QUIET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -84,8 +112,9 @@ pub fn install(handler: Handler) -> std::io::Result<&'static Path> {
     if let Some(p) = SOCKET.get() {
         return Ok(p);
     }
-    let path = serve(handler)?;
-    let socket = SOCKET.get_or_init(|| path);
+    let bridge = serve(handler)?;
+    let socket = SOCKET.get_or_init(|| bridge.socket().to_path_buf());
+    *INSTALLED.lock().unwrap_or_else(|e| e.into_inner()) = Some(bridge);
     if let Some(exe) = askpass_exe() {
         agent::proc::set_git_env(git_env(socket, &exe));
     }
@@ -117,18 +146,31 @@ pub fn installed() -> Option<&'static Path> {
     SOCKET.get().map(PathBuf::as_path)
 }
 
+/// The app is quitting: the installed bridge's folder is removed (an ssh or git still running gets no more prompts).
+pub fn shutdown() {
+    drop(INSTALLED.lock().unwrap_or_else(|e| e.into_inner()).take());
+}
+
 #[cfg(not(unix))]
-pub fn serve(_: Handler) -> std::io::Result<PathBuf> {
+pub fn serve(_: Handler) -> std::io::Result<Bridge> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "askpass bridge is not available on this platform"))
 }
 
-/// Listen on a private socket directory; one thread per connection.
+/// Listen on a private socket directory in the temporary folder; one thread per connection.
 #[cfg(unix)]
-pub fn serve(handler: Handler) -> std::io::Result<PathBuf> {
+pub fn serve(handler: Handler) -> std::io::Result<Bridge> {
+    serve_in(&std::env::temp_dir(), handler)
+}
+
+/// `serve` in `base`. The folders that processes no longer running left there (one that crashed or was killed never
+/// removed its own) are removed first.
+#[cfg(unix)]
+fn serve_in(base: &Path, handler: Handler) -> std::io::Result<Bridge> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    remove_stale(base);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("codeyard-askpass-{}-{n}", std::process::id()));
+    let dir = base.join(format!("{DIR_PREFIX}{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     // Owner only, regardless of umask.
@@ -141,7 +183,30 @@ pub fn serve(handler: Handler) -> std::io::Result<PathBuf> {
             let _ = std::thread::Builder::new().name("askpass-req".into()).spawn(move || answer(stream, &*handler));
         }
     })?;
-    Ok(path)
+    Ok(Bridge { socket: path })
+}
+
+/// Removes the bridge folders in `base` whose process is gone.
+#[cfg(unix)]
+fn remove_stale(base: &Path) {
+    let Ok(entries) = std::fs::read_dir(base) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix(DIR_PREFIX)).and_then(|rest| rest.split('-').next()?.parse::<i32>().ok()) else {
+            continue;
+        };
+        if pid > 0 && !process_alive(pid) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether process `pid` exists (one of another user counts: it is alive, only not ours to signal).
+#[cfg(unix)]
+fn process_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 sends nothing; it only checks that the process exists.
+    let signalled = unsafe { libc::kill(pid, 0) == 0 };
+    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// Wire format: client sends `ask\n` or `confirm\n` + prompt and closes its write side;
@@ -244,17 +309,18 @@ mod tests {
         let _turn = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
         let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = asked.clone();
-        let socket = serve(Arc::new(move |_| {
+        let bridge = serve(Arc::new(move |_| {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Some("x".into())
         }))
         .unwrap();
+        let socket = bridge.socket();
         {
             let _quiet = Quiet::begin();
-            assert_eq!(request(&socket, false, "Password: ").unwrap(), None, "declined");
+            assert_eq!(request(socket, false, "Password: ").unwrap(), None, "declined");
             assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "the user was not asked");
         }
-        assert_eq!(request(&socket, false, "Password: ").unwrap().as_deref(), Some("x"), "asked again once it is over");
+        assert_eq!(request(socket, false, "Password: ").unwrap().as_deref(), Some("x"), "asked again once it is over");
     }
 
     #[test]
@@ -273,7 +339,7 @@ mod tests {
         let _turn = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let socket = serve(Arc::new(move |req: AskRequest| {
+        let bridge = serve(Arc::new(move |req: AskRequest| {
             log.lock().unwrap().push(req.clone());
             match req.kind {
                 AskKind::Secret => Some("gizli şifre".into()),
@@ -283,10 +349,11 @@ mod tests {
             }
         }))
         .unwrap();
-        assert_eq!(request(&socket, false, "Username for 'https://github.com': ").unwrap().as_deref(), Some("ayşe"));
-        assert_eq!(request(&socket, false, "Password: ").unwrap().as_deref(), Some("gizli şifre"));
-        assert_eq!(request(&socket, false, "continue connecting (yes/no)? ").unwrap().as_deref(), Some("yes"));
-        assert_eq!(request(&socket, true, "Allow?").unwrap(), None, "cancelled");
+        let socket = bridge.socket();
+        assert_eq!(request(socket, false, "Username for 'https://github.com': ").unwrap().as_deref(), Some("ayşe"));
+        assert_eq!(request(socket, false, "Password: ").unwrap().as_deref(), Some("gizli şifre"));
+        assert_eq!(request(socket, false, "continue connecting (yes/no)? ").unwrap().as_deref(), Some("yes"));
+        assert_eq!(request(socket, true, "Allow?").unwrap(), None, "cancelled");
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0], AskRequest { kind: AskKind::Text, prompt: "Username for 'https://github.com':".into() });
         assert_eq!(seen[1], AskRequest { kind: AskKind::Secret, prompt: "Password:".into() });
@@ -296,5 +363,32 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(socket.parent().unwrap()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    /// A bridge's folder goes with it, and a folder a crashed or killed process left behind goes when the next one starts;
+    /// a live process's folder stays.
+    #[cfg(unix)]
+    #[test]
+    fn bridge_folders_do_not_outlive_their_process() {
+        let base = std::env::temp_dir().join(format!("cyap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut gone = Command::new("true").spawn().unwrap();
+        let dead = gone.id();
+        gone.wait().unwrap();
+        let stale = base.join(format!("{DIR_PREFIX}{dead}-0"));
+        let live = base.join(format!("{DIR_PREFIX}1-0"));
+        let other = base.join("codeyard-other-1");
+        for d in [&stale, &live, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let bridge = serve_in(&base, Arc::new(|_| None)).unwrap();
+        let own = bridge.socket().parent().unwrap().to_path_buf();
+        assert!(!stale.exists(), "the dead process's folder is removed");
+        assert!(live.exists() && other.exists(), "a live process's folder and other folders stay");
+        assert!(own.exists());
+        drop(bridge);
+        assert!(!own.exists(), "the bridge's own folder goes with it");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

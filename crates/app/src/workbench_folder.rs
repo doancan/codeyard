@@ -854,7 +854,7 @@ mod tests {
 
     #[test]
     fn lists_matching_folders_only() {
-        let dir = std::env::temp_dir().join(format!("codeyard-folders-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("folders");
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["Alpha", "alps", "beta", ".hidden"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -873,7 +873,7 @@ mod tests {
     /// Typed letters match a folder name as the Turkish alphabet has them: "ist" finds "İstanbul", "IZ" finds "ızgara".
     #[test]
     fn folder_names_match_the_dotted_and_dotless_i() {
-        let dir = std::env::temp_dir().join(format!("codeyard-folders-tr-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("folders-tr");
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["İstanbul", "ızgara", "Ankara"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();

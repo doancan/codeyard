@@ -71,6 +71,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Go to definition | F12 or ⌘-click (⌥-click with `ctrlCmd`) | F12 or Ctrl+click (Alt+click with `ctrlCmd`) |
 | Suggestions / hover | ⌃Space / ⌘K ⌘I | Ctrl+Space / Ctrl+K Ctrl+I |
 | Parameter hints of the call around the caret (they open by themselves at `(` and `,`) | ⇧⌘Space | Ctrl+Shift+Space |
+| Parameter hints: the next / previous overload (the popup shows `2/3`; with the suggestion list open, ↑ ↓ move in the list) | ↓ / ↑ | ↓ / ↑ |
 | Next / previous change (diff) | F7 / ⇧F7 | F7 / Shift+F7 |
 | Pick the change / stage or unstage the picked lines (diff) | Space / ↵ | Space / Enter |
 | Collapse unchanged lines / ignore whitespace (diff) | ⌘K ⌘O / ⌘K ⌘H | Ctrl+K Ctrl+O / Ctrl+K Ctrl+H |
@@ -80,6 +81,8 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Add cursor (click) | ⌥-click (⌘-click with `ctrlCmd`) | Alt+click (Ctrl+click with `ctrlCmd`) |
 | Add cursor above / below | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Select next occurrence | ⌘D | Ctrl+D |
+| Scroll one line up / down, the caret stays (it may leave the view) | ⌃⇧↑ / ⌃⇧↓ | Ctrl+↑ / Ctrl+↓ |
+| Cursor undo / redo (take back the last added cursor or selection, bring it back; on Linux an input method may keep Ctrl+Shift+U for typing Unicode, rebind it then) | ⌘U / ⇧⌘U | Ctrl+U / Ctrl+Shift+U |
 | Back to one cursor | Esc | Esc |
 | Terminal / new terminal | ⌃\` / ⌃⇧\` | Ctrl+\` / Ctrl+Shift+\` |
 | Terminal copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / Ctrl+Shift+V; Ctrl+C copies a selection or sends SIGINT |
@@ -112,6 +115,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Tab key moves focus (accessibility; shown in the status bar while on) | ⌃⇧M | Ctrl+Shift+M |
 | Move the last selection to the next match | ⌘K ⇧⌘D | Ctrl+K Ctrl+Shift+D |
 | Fold / unfold / fold all / unfold all | ⌥⌘[ / ⌥⌘] / ⌘K ⌘0 / ⌘K ⌘J | Ctrl+Alt+[ / ] / Ctrl+K Ctrl+0 / J |
+| Next / previous fold beside the one at the caret, the fold around it | ⌘K ⌘↓ / ⌘K ⌘↑ / ⌘K ⌘← | Ctrl+K Ctrl+↓ / ↑ / ← |
 | Select all occurrences | ⇧⌘L | Ctrl+Shift+L |
 | Expand / shrink selection | ⌃⇧⌘→ / ⌃⇧⌘← | (rebind) |
 | Join lines | ⌃J | Ctrl+J |
@@ -289,6 +293,10 @@ there is none. With several definitions the first one opens.
 region except the ones around the cursor) and "Editor: Fold All Regions" (fold only the marked regions) are palette commands
 without default shortcuts. Lines that start with `#region`, `// region`, `# region`, `-- region` or `;; region` and end with the
 matching `endregion` line fold like any other region, nested ones included; a marker without a partner is ignored.
+"Editor: Go to Next Fold" and "Editor: Go to Previous Fold" (⌘K ⌘↓ / ⌘K ⌘↑, Ctrl+K Ctrl+↓ / ↑) move the caret to the header
+of the next or previous region beside the one it is in (the next function from inside a function), and "Editor: Go to
+Parent Fold" (⌘K ⌘←, Ctrl+K Ctrl+←) to the header of the region it is in, or of the region around it when it is already on
+a header. Folds stay as they are; with no such region the caret does not move.
 
 **Centered layout.** "View: Toggle Centered Layout" (palette, View menu "Centered Layout"; no default shortcut, bind
 `workbench.toggleCenteredLayout` in `keybindings.jsonc` if you want one) keeps the editor text in a column of
@@ -439,6 +447,11 @@ width and those of each column the same height again (exactly even up to ten gro
 group to move it; closing a group's last document removes the empty group. **View: Close Empty
 Editor Group** also closes an explicitly opened empty group and cancels its pending file opening.
 The final group remains available for opening files.
+
+**View: Toggle Maximize Editor Group** (⌘K ⌘M; Ctrl+K Ctrl+M on Windows/Linux), or a double click on the free part of a
+group's tab strip, shows that group alone over the whole editor area. Running it again, the same double click, going to
+another group, splitting or closing a group brings the whole grid back at its earlier sizes. The maximized state is not
+kept across restarts.
 
 When the corresponding terminal tab is absent, ⌘1/⌘2 (Ctrl+1/Ctrl+2) focus the neighboring left/right group. The palette also provides **View:
 Focus Upper Editor Group** and **View: Focus Lower Editor Group**; all commands can be rebound
@@ -671,6 +684,14 @@ Make it yours:
   `workbench.tabs.showIcons`, `workbench.breadcrumbs.enabled`, `workbench.tree.indent`.
   Sidebar sections (Open Editors, Outline, Timeline, Graph…) fold when you click their title and
   resize when you drag their edge; the layout is remembered.
+  Right-click the status bar to hide or show its entries one by one (the remote host, branch, sync, problems,
+  forwarded ports, settings profile, language-server progress, Rust, Rust features, continuous tests, web preview,
+  the terminal button, the data path, cursor position, indentation, encoding, line ending, language mode, and
+  extensions' entries); *View: Choose Status Bar Items…* opens the same
+  menu from the keyboard and *View: Show All Status Bar Items* brings every entry back. The choice is kept in
+  `workbench.statusBar.hidden` and applies to every window. Entries that ask for attention (Restricted Mode, merge
+  conflicts, unsaved changes, file transfers, updates, notifications) cannot be hidden, and hidden entries are not
+  read out by screen readers either.
 - **Editor:** `editor.cursorWidth`, `editor.renderLineHighlight`, `editor.matchBrackets`,
   `editor.folding`, `editor.hover.enabled`, `editor.quickSuggestions`, and
   `files.associations` (`{ "*.tpl": "html" }`) next to the options listed below.
@@ -684,7 +705,10 @@ Make it yours:
   `$CURRENT_SECOND`, `$CURRENT_SECONDS_UNIX`, `$CURRENT_TIMEZONE_OFFSET` (local time), `$UUID`, `$RANDOM`, `$RANDOM_HEX`,
   `$LINE_COMMENT`, `$BLOCK_COMMENT_START` and `$BLOCK_COMMENT_END`. `${TM_SELECTED_TEXT:default}` writes the default
   when the value is empty; a value is inserted as plain text. Any other `$NAME` stays as written; transforms
-  (`${NAME/…/…/}`) are not supported and write nothing.
+  (`${NAME/…/…/}`) are not supported and write nothing. A tab stop used in several places (`${1:name} = $1`) is one
+  stop: the caret sits in its first place and the others repeat what you type, so suggestions and format-on-type work
+  as usual and Undo takes the typed text and its copies back together. Esc or Undo ends such a snippet (after that the
+  places are ordinary text), and while there is a second caret nothing is copied.
 - **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
   step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
   it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element
@@ -1402,6 +1426,15 @@ staged. The panel also shows the last commit and who the commits will be made as
 refused commit explains how to set it. Clicking a file opens a side-by-side diff; F7 jumps
 between changes. Commits made in the terminal show up on their own.
 
+**Git output.** *Git: Show Output* (or **Show Git Output** in Source Control's "…" menu) opens the Output panel on its
+**Git** channel: every git command the app ran on this window's machine (this computer or the SSH host), oldest first,
+with the time (UTC), the command line, its exit code, how long it took and its folder, and under a command that wrote
+errors the last 20 lines of them. User names and passwords or tokens in URLs, authorization headers and other
+credentials are taken out before anything is kept; what a command read on its input and its environment are never shown.
+The last 500 commands per machine are kept, in memory only. The **General** button goes back to the language servers'
+and the app's own log; *Copy Output* and *Clear Output* act on the channel shown. A clone runs in a terminal, where its
+output is shown, and is not listed here.
+
 **Staging lines.** A file's diff from Source Control stages part of a change, not only the whole file. Each changed
 line has a box at its left edge: click it to pick the line, Shift-click to pick every changed line from the last one
 clicked, or press Space to pick the change F7 is on. The header counts the picked lines; **Stage Lines** (or ↵) stages
@@ -1616,6 +1649,15 @@ choose among the group's tasks; a project with no build group gets the first tas
 (`npm: build`, not `rebuild`), and
 otherwise the whole list. *Tasks: Run Test Task* does the same with the `test` group.
 
+*Tasks: Configure Default Build Task* and *Tasks: Configure Default Test Task* list the tasks of the folder's task
+files; the one you choose gets `"group": { "kind": "build", "isDefault": true }` (or `"test"`) in its file, and the
+group's earlier default, in that file or the folder's other task file, stays in the group without being its default.
+Only those entries change: comments, order and layout stay, and the file opens to show the change. The file is read
+and written on the folder's machine, locally or on the SSH host. Nothing is written while the file has unsaved
+changes, when it is not UTF-8 text, when it no longer parses, or when two of its tasks share the chosen label; a
+default set in the workspace file is named so you can change it there. Detected tasks (npm, Make, Cargo, Go) have no entry to edit: copy one into
+`.codeyard/tasks.jsonc` (*Tasks: Configure Tasks*) to make it a default.
+
 A task from a task file runs as the file describes it, on the folder's machine (locally or on the SSH
 server):
 
@@ -1816,10 +1858,17 @@ program or process, Go, Python, Node.js, another adapter) into the existing laun
   disabled breakpoint as a muted ring, and one the debugger could not bind as a red ring.
 
 While a session runs, a toolbar floats over the editors (continue / pause, step over / into / out, restart, stop). The
-bottom panel's **Debug Console** keeps a history (↑ / ↓) and completes with Tab.
+bottom panel's **Debug Console** keeps a history (↑ / ↓) and completes with Tab. The filter field above its output
+(⌘F / Ctrl+F in the expression field, or *Debug: Filter Console*) shows only the lines that hold its text, ignoring case
+and the Turkish dotted and dotless i, and says how many of the lines match; Escape empties it. The filter changes only
+what is shown: the output is all kept, and the expression field, its history and completion work as before.
 
 - **Run Without Debugging** (⌃F5) starts the program without stopping at breakpoints.
 - **Run to Cursor** (*Debug: Run to Cursor*) continues to the cursor's line.
+- **Jump to Cursor** (*Debug: Jump to Cursor*, also in the Run menu) moves the paused program to the cursor's line
+  without running the lines in between, to run part of a function again or skip it. Only debuggers that offer it can
+  (the command says so otherwise); when the line has several places to go to, the debugger's first one is used, and a
+  line with no code is refused.
 - A **compound** in the launch file (`"compounds": [{ "name": …, "configurations": [...], "stopAll": true }]`) starts
   several configurations at once.
 - `${input:id}` asks for a value when the configuration starts (`promptString` or `pickString` in `inputs`).

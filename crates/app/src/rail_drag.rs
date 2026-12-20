@@ -179,8 +179,10 @@ impl Workbench {
         self.chrome.rail.resizing = false;
         self.load_projects_state(cx);
         cx.global_mut::<ProjectsOpen>().width = 0.;
-        if let Some(s) = &self.persist.state {
-            let _ = s.set(WIDTH_KEY, "0");
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(WIDTH_KEY, "0")
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
         cx.refresh_windows();
     }
@@ -201,8 +203,10 @@ impl Workbench {
             return;
         }
         let width = cx.try_global::<ProjectsOpen>().map_or(rail_view::RAIL_W, ProjectsOpen::width);
-        if let Some(s) = &self.persist.state {
-            let _ = s.set(WIDTH_KEY, &format!("{width:.0}"));
+        if let Some(s) = &self.persist.state
+            && let Err(e) = s.set(WIDTH_KEY, &format!("{width:.0}"))
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
         cx.notify();
     }

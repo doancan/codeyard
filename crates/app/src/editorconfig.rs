@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn resolve_walks_up_and_honours_root() {
-        let dir = std::env::temp_dir().join(format!("codeyard-ec-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("ec");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("a/b")).unwrap();
         std::fs::write(dir.join(".editorconfig"), "[*]\nindent_size = 8\ninsert_final_newline = true\n").unwrap();

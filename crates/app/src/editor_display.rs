@@ -460,6 +460,28 @@ impl EditorView {
         }
     }
 
+    pub(super) fn go_to_next_fold(&mut self, _: &GoToNextFold, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_fold(crate::fold_nav::FoldMove::Next, cx);
+    }
+
+    pub(super) fn go_to_previous_fold(&mut self, _: &GoToPreviousFold, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_fold(crate::fold_nav::FoldMove::Previous, cx);
+    }
+
+    pub(super) fn go_to_parent_fold(&mut self, _: &GoToParentFold, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_fold(crate::fold_nav::FoldMove::Parent, cx);
+    }
+
+    /// One caret on the header `step` leads to from the caret's line, at its first non-blank character; folds stay as
+    /// they are. Where there is no such region the caret does not move.
+    fn go_to_fold(&mut self, step: crate::fold_nav::FoldMove, cx: &mut Context<Self>) {
+        let line = self.buffer.char_to_line(self.buffer.cursor());
+        let Some(header) = crate::fold_nav::target(&self.fold_regions(), line, step) else { return };
+        let indent = self.buffer.line(header).chars().take_while(|c| *c == ' ' || *c == '\t').count();
+        self.buffer.set_cursor(self.buffer.line_to_char(header) + indent, false);
+        self.after_move(cx);
+    }
+
     /// Fold the region at the cursor's line, or unfold it when that line is a folded header.
     pub(super) fn toggle_fold(&mut self, _: &ToggleFold, _: &mut Window, cx: &mut Context<Self>) {
         let line = self.buffer.char_to_line(self.buffer.cursor());
@@ -518,3 +540,7 @@ mod wrap_column_tests {
         assert_eq!(wrap_columns(120, Some((3, true))), 10, "never narrower than ten columns");
     }
 }
+
+#[cfg(test)]
+#[path = "editor_fold_nav_tests.rs"]
+mod fold_nav_tests;

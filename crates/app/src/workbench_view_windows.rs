@@ -559,8 +559,10 @@ impl Workbench {
                 at: w.bounds.get().map(|b| [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from)),
             })
             .collect();
-        if let Ok(json) = serde_json::to_string(&SavedViewWindows { version: VERSION, windows }) {
-            let _ = s.set(&format!("{SAVED_KEY}:{ws}"), &json);
+        if let Ok(json) = serde_json::to_string(&SavedViewWindows { version: VERSION, windows })
+            && let Err(e) = s.set(&format!("{SAVED_KEY}:{ws}"), &json)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
         }
     }
 

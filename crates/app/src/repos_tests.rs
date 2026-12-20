@@ -8,7 +8,7 @@ use std::sync::{Arc, mpsc};
 use super::*;
 
 fn base(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-repos-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("repos-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // Paths as git prints them (macOS: /private/var/... for /var/...), so worktrees and git dirs compare as strings.

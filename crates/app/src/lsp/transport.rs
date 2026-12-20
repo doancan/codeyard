@@ -1020,7 +1020,7 @@ mod tests {
             crate::test_sshd::skip_missing("clangd");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("codeyard-lsp-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("lsp");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // Servers return the canonical path (the app opens it that way too), in the app's form on Windows.

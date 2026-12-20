@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn a_branch_named_like_an_option_never_reaches_git_as_one() {
         let Some((dir, run)) = repo("dashbranch") else { return };
-        let marker = std::env::temp_dir().join(format!("codeyard-dashbranch-marker-{}", std::process::id()));
+        let marker = crate::test_tmp::root().join("dashbranch-marker");
         let _ = std::fs::remove_file(&marker);
         // Ref names cannot hold a space, so the shell gets `${IFS}`.
         let evil = format!("--exec=touch${{IFS}}{}", marker.display());
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn remotes_add_remove_publish() {
         let Some((dir, run)) = repo("remotes") else { return };
-        let bare = std::env::temp_dir().join(format!("codeyard-bare-{}", std::process::id()));
+        let bare = crate::test_tmp::root().join("bare");
         let _ = std::fs::remove_dir_all(&bare);
         crate::test_git::git().args(["init", "-q", "--bare"]).arg(&bare).output().unwrap();
         let host = host::local();
@@ -404,7 +404,7 @@ mod tests {
         assert!(!rebase_in_progress(&host, &root));
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n");
         // Worktree: a new branch and an existing branch.
-        let wt = std::env::temp_dir().join(format!("codeyard-wt-{}", std::process::id()));
+        let wt = crate::test_tmp::root().join("wt");
         let _ = std::fs::remove_dir_all(&wt);
         assert_eq!(add_worktree(&host, &root, &wt.to_string_lossy(), "wt-new"), Ok(()));
         let list = worktrees(&host, &root).unwrap();

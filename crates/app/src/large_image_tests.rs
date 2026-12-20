@@ -23,7 +23,7 @@ thread_local! {
 }
 
 fn file(tag: &str, name: &str, data: &[u8]) -> String {
-    let dir = std::env::temp_dir().join(format!("codeyard-image-{tag}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("image-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     FOLDERS.with(|f| f.borrow_mut().push(Cleanup(dir.clone())));
     std::fs::create_dir_all(&dir).unwrap();

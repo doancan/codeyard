@@ -73,6 +73,17 @@ pub fn redact_and_cut(text: &str, home: Option<&str>, max_chars: usize) -> Strin
     if out.chars().count() <= max_chars { out } else { out.chars().take(max_chars).collect::<String>() + "…" }
 }
 
+/// `text` with only what is unmistakably a credential removed: the user and password of a URL, authorization and
+/// cookie headers, `Bearer`/`Basic` values and tokens known by their prefix. For text whose names must stay readable
+/// (a git command line: branch and file names can be long runs of letters and digits, or hold `token:`), where
+/// [`redact`]'s broader rules would hide them.
+pub fn redact_credentials(text: &str) -> String {
+    let mut out = HEADER.replace_all(text, "${1}${2}: [redacted]").into_owned();
+    out = URL_USERINFO.replace_all(&out, "${1}***@").into_owned();
+    out = BEARER.replace_all(&out, |c: &Captures| if token_shaped(&c[2]) { format!("{} {REDACTED}", &c[1]) } else { c[0].to_string() }).into_owned();
+    PREFIXED.replace_all(&out, REDACTED).into_owned()
+}
+
 /// `text` with the home folder shown as `~` and credentials removed. `home` is the current user's home folder.
 pub fn redact(text: &str, home: Option<&str>) -> String {
     let mut out = HEADER.replace_all(text, "${1}${2}: [redacted]").into_owned();

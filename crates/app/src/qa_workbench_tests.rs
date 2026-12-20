@@ -12,8 +12,10 @@ use crate::workbench::Workbench;
 
 /// Every QA fixture lives under one scratch directory (never the user's files).
 fn qa_root() -> PathBuf {
-    let base = std::env::var_os("CODEYARD_QA_TMP").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let d = base.join(format!("codeyard-qa-wb-{}", std::process::id()));
+    let d = match std::env::var_os("CODEYARD_QA_TMP") {
+        Some(base) => PathBuf::from(base).join(format!("codeyard-qa-wb-{}", std::process::id())),
+        None => crate::test_tmp::root().join("qa-wb"),
+    };
     std::fs::create_dir_all(&d).unwrap();
     crate::ui::canonical_for_test(d)
 }
@@ -26,6 +28,20 @@ pub(crate) fn fresh(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     crate::ui::canonical_for_test(&d)
+}
+
+/// Whether Cargo is installed, for a test that has the app run Cargo on a fixture project. The fixture builds into its own
+/// `target` folder: a `CARGO_TARGET_DIR` inherited from the developer's shell would share the build lock with every other
+/// Cargo on the machine (the `cargo test` running this binary among them), and the fixture's build would wait for them past
+/// the test's limit.
+pub(crate) fn cargo_for_fixtures() -> bool {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the risk `test_git::hermetic` accepts: Rust's own environment reads and process spawns take the same lock,
+        // so only C code reading the environment on another thread at this moment could race with it.
+        unsafe { std::env::remove_var("CARGO_TARGET_DIR") };
+    });
+    std::process::Command::new("cargo").arg("--version").output().is_ok()
 }
 
 /// Where Cargo itself puts build output for the project in `dir`: `CARGO_TARGET_DIR` wins over `.cargo/config.toml`, so
@@ -723,7 +739,7 @@ fn saved_window_must_be_visible_enough_on_a_display() {
 #[test]
 fn legacy_app_folder_moves_once() {
     use crate::workbench::move_legacy_dir;
-    let base = std::env::temp_dir().join(format!("codeyard-migrate-{}", std::process::id()));
+    let base = crate::test_tmp::root().join("migrate");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("codeapp/themes")).unwrap();
     std::fs::write(base.join("codeapp/settings.jsonc"), "{ \"editor.fontSize\": 15 }").unwrap();

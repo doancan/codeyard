@@ -9,7 +9,7 @@ use super::super::super::Workbench;
 use super::store;
 
 fn config(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-wbprofiles-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("wbprofiles-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

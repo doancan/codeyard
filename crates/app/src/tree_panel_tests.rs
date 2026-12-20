@@ -16,7 +16,7 @@ thread_local! {
 }
 
 fn project(tag: &str, files: &[&str]) -> String {
-    let dir = std::env::temp_dir().join(format!("codeyard-panel-{tag}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("panel-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     FOLDERS.with(|f| f.borrow_mut().push(Cleanup(dir.clone())));
     for f in files {

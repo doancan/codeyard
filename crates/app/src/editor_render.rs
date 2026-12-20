@@ -76,12 +76,16 @@ impl Render for EditorView {
         let minimap = cx.global::<Settings>().minimap && !self.minimap_hidden;
         // `language=<id>` lets key bindings test `editor.language == '…'` (extension keymaps).
         let lang = crate::snippets::lang_of_path(&self.path);
-        let key_context = match crate::ext::language_context(lang) {
+        let mut key_context = match crate::ext::language_context(lang) {
             Some(l) if self.completion.is_some() => format!("Editor completing language={l}"),
             Some(l) => format!("Editor language={l}"),
             None if self.completion.is_some() => "Editor completing".to_string(),
             None => "Editor".to_string(),
         };
+        // Several overloads in the signature popup (and no suggestion list over it): ↑/↓ choose among them.
+        if self.completion.is_none() && self.signature.as_ref().is_some_and(|s| s.overload().is_some()) {
+            key_context.push_str(" signatures");
+        }
         if bracket_on {
             self.ensure_bracket_cache();
         }
@@ -143,6 +147,11 @@ impl Render for EditorView {
                             .on_action(cx.on(Self::delete_line))
                             .on_action(cx.on(Self::select_line))
                             .on_action(cx.on(Self::fold_region))
+                            .on_action(cx.on(Self::go_to_next_fold))
+                            .on_action(cx.on(Self::go_to_previous_fold))
+                            .on_action(cx.on(Self::go_to_parent_fold))
+                            .on_action(cx.on(Self::scroll_line_up))
+                            .on_action(cx.on(Self::scroll_line_down))
                             .on_action(cx.on(Self::select_all_occurrences))
                             .on_action(cx.on(Self::delete_to_line_start))
                             .on_action(cx.on(Self::insert_line_below))
@@ -153,6 +162,9 @@ impl Render for EditorView {
                             .on_action(cx.on(Self::select_page_down))
                             .on_action(cx.on(Self::jump_to_bracket))
                             .on_action(cx.on(Self::cursor_undo))
+                            .on_action(cx.on(Self::next_signature))
+                            .on_action(cx.on(Self::previous_signature))
+                            .on_action(cx.on(Self::cursor_redo))
                             .on_action(cx.on(Self::cursors_at_line_ends))
                             .on_action(cx.on(Self::toggle_bookmark))
                             .on_action(cx.on(Self::toggle_breakpoint))

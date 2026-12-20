@@ -380,6 +380,8 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
         count: usize,
         stops: Vec<(u32, std::ops::Range<usize>)>,
         variable: &'v dyn Fn(&str) -> Option<String>,
+        /// What a bare `$n` / `${n}` writes: the text its placeholder elsewhere has (found by a first pass).
+        mirrored: std::collections::HashMap<u32, String>,
     }
     impl Out<'_> {
         fn push(&mut self, c: char) {
@@ -389,6 +391,14 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
         fn push_str(&mut self, s: &str) {
             self.text.push_str(s);
             self.count += s.chars().count();
+        }
+        /// A stop without text of its own: it repeats its placeholder's.
+        fn mirror(&mut self, n: u32) {
+            let start = self.count;
+            if let Some(text) = self.mirrored.get(&n).cloned() {
+                self.push_str(&text);
+            }
+            self.stops.push((n, start..self.count));
         }
     }
     fn parse(chars: &[char], i: &mut usize, out: &mut Out<'_>, until_brace: bool) {
@@ -409,7 +419,7 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
                     n = n * 10 + chars[j].to_digit(10).unwrap_or(0);
                     j += 1;
                 }
-                out.stops.push((n, out.count..out.count));
+                out.mirror(n);
                 *i = j;
                 continue;
             }
@@ -468,6 +478,11 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
                             j += 1;
                         }
                     }
+                    Some('}') => {
+                        out.mirror(n);
+                        *i = j + 1;
+                        continue;
+                    }
                     _ => {}
                 }
                 out.stops.push((n, start..out.count));
@@ -479,13 +494,26 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
         }
     }
     let chars: Vec<char> = s.chars().collect();
-    let mut out = Out { text: String::new(), count: 0, stops: Vec::new(), variable };
-    parse(&chars, &mut 0, &mut out, false);
-    let Out { text, mut stops, .. } = out;
-    // The first of the stops with the same number; order is 1, 2, … , with 0 last.
-    let mut seen = std::collections::HashSet::new();
-    stops.retain(|(n, _)| seen.insert(*n));
-    stops.sort_by_key(|(n, _)| if *n == 0 { u32::MAX } else { *n });
+    let run = |mirrored| {
+        let mut out = Out { text: String::new(), count: 0, stops: Vec::new(), variable, mirrored };
+        parse(&chars, &mut 0, &mut out, false);
+        (out.text, out.stops)
+    };
+    let (first, first_stops) = run(std::collections::HashMap::new());
+    // A placeholder's text, for the bare stops of the same number (`${1:ad} = $1` writes `ad = ad`); the first one wins.
+    let mut mirrored = std::collections::HashMap::new();
+    if first_stops.iter().any(|(n, r)| r.is_empty() && first_stops.iter().any(|(m, q)| m == n && !q.is_empty())) {
+        let first: Vec<char> = first.chars().collect();
+        for (n, r) in first_stops.iter().filter(|(_, r)| !r.is_empty()) {
+            mirrored.entry(*n).or_insert_with(|| first[r.clone()].iter().collect::<String>());
+        }
+    }
+    let (text, mut stops) = if mirrored.is_empty() { (first, first_stops) } else { run(mirrored) };
+    // Every place of a stop is kept (they are edited together), but only the first `$0`; order is 1, 2, … with 0 last,
+    // each stop's places in text order.
+    let mut seen_end = false;
+    stops.retain(|(n, _)| *n != 0 || !std::mem::replace(&mut seen_end, true));
+    stops.sort_by_key(|(n, r)| (if *n == 0 { u32::MAX } else { *n }, r.start));
     (text, stops)
 }
 
@@ -897,13 +925,55 @@ pub fn decode_semantic_tokens(data: &Value, legend: &[String], modifiers: &[Stri
     out
 }
 
-pub fn parse_signature(v: &Value) -> Option<(String, Option<std::ops::Range<usize>>)> {
-    let sigs = v["signatures"].as_array()?;
-    let active = v["activeSignature"].as_u64().unwrap_or(0) as usize;
-    let sig = sigs.get(active).or(sigs.first())?;
-    let label = sig["label"].as_str()?.to_string();
-    let param_ix = sig["activeParameter"].as_u64().or(v["activeParameter"].as_u64()).unwrap_or(0) as usize;
-    let range = sig["parameters"].as_array().and_then(|ps| ps.get(param_ix)).and_then(|p| match &p["label"] {
+/// One signature of a call: its label and, as a byte range of it, the parameter being typed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signature {
+    pub label: String,
+    pub active: Option<std::ops::Range<usize>>,
+}
+
+/// A `textDocument/signatureHelp` answer: every overload of the call and the one shown (never past the end).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignatureHelp {
+    pub signatures: Vec<Signature>,
+    pub active: usize,
+}
+
+impl SignatureHelp {
+    pub fn current(&self) -> &Signature {
+        &self.signatures[self.active]
+    }
+
+    /// The overload `delta` places away, wrapping around at both ends.
+    pub fn step(&mut self, delta: isize) {
+        let n = self.signatures.len() as isize;
+        self.active = (self.active as isize + delta).rem_euclid(n) as usize;
+    }
+}
+
+/// Signature help → every signature with its active parameter in bold (`None` if there is none). A signature's own
+/// `activeParameter` wins over the answer's; the server's `activeSignature` is the one shown first.
+pub fn parse_signature(v: &Value) -> Option<SignatureHelp> {
+    let shared_param = v["activeParameter"].as_u64();
+    let chosen = v["activeSignature"].as_u64().map_or(0, |a| a as usize);
+    let mut active = 0;
+    let mut signatures = Vec::new();
+    // A signature without a label cannot be shown: it is skipped, and the server's choice still points at its own.
+    for (i, sig) in v["signatures"].as_array()?.iter().enumerate() {
+        let Some(label) = sig["label"].as_str().map(str::to_string) else { continue };
+        if i == chosen {
+            active = signatures.len();
+        }
+        let param_ix = sig["activeParameter"].as_u64().or(shared_param).unwrap_or(0) as usize;
+        let parameter = parameter_range(&label, sig["parameters"].as_array().and_then(|ps| ps.get(param_ix)));
+        signatures.push(Signature { label, active: parameter });
+    }
+    (!signatures.is_empty()).then_some(SignatureHelp { signatures, active })
+}
+
+/// Where a parameter sits in its signature's label (bytes): its label is either the text itself or UTF-16 offsets.
+fn parameter_range(label: &str, param: Option<&Value>) -> Option<std::ops::Range<usize>> {
+    match &param?["label"] {
         Value::String(s) => label.find(s.as_str()).map(|i| i..i + s.len()),
         Value::Array(a) if a.len() == 2 => {
             // UTF-16 boundaries → bytes.
@@ -922,8 +992,7 @@ pub fn parse_signature(v: &Value) -> Option<(String, Option<std::ops::Range<usiz
             Some(to_byte(a16)..to_byte(b16))
         }
         _ => None,
-    });
-    Some((label, range))
+    }
 }
 
 #[cfg(test)]
@@ -956,6 +1025,20 @@ mod tests {
         assert_eq!(stops, vec![(1, 6..11), (2, 13..18), (0, 19..19)]);
         let (text, stops) = parse_snippet("${1:outer ${2:inner}}");
         assert_eq!((text.as_str(), stops), ("outer inner", vec![(1, 0..11), (2, 6..11)]));
+    }
+
+    #[test]
+    fn mirrored_stops_are_all_kept_and_take_the_placeholders_text() {
+        assert_eq!(parse_snippet("${1:ad} = $1;$0"), ("ad = ad;".into(), vec![(1, 0..2), (1, 5..7), (0, 8..8)]));
+        assert_eq!(parse_snippet("$1 ${1:ğü} ${1}"), ("ğü ğü ğü".into(), vec![(1, 0..2), (1, 3..5), (1, 6..8)]), "a mirror before its placeholder");
+        assert_eq!(parse_snippet("$2$1 $2"), (" ".into(), vec![(1, 0..0), (2, 0..0), (2, 1..1)]), "empty mirrors, in text order per stop");
+        assert_eq!(
+            parse_snippet("${1:a ${2:b}} $1"),
+            ("a b a b".into(), vec![(1, 0..3), (1, 4..7), (2, 2..3)]),
+            "a mirror copies the nested text, not its stops"
+        );
+        assert_eq!(parse_snippet("${1|x,y|}-$1"), ("x-x".into(), vec![(1, 0..1), (1, 2..3)]), "a choice's first item");
+        assert_eq!(parse_snippet("$0 $0"), (" ".into(), vec![(0, 0..0)]), "only the first $0");
     }
 
     #[test]
@@ -1048,7 +1131,33 @@ mod tests {
         assert_eq!(acts[0].title, "Düzelt", "preferred first");
 
         let sig = parse_signature(&json!({ "signatures": [{ "label": "topla(a: i32, b: i32) -> i32", "parameters": [{ "label": [6, 12] }, { "label": "b: i32" }], "activeParameter": 1 }] })).unwrap();
-        assert_eq!(&sig.0[sig.1.clone().unwrap()], "b: i32");
+        let current = sig.current();
+        assert_eq!(&current.label[current.active.clone().unwrap()], "b: i32");
+    }
+
+    #[test]
+    fn every_signature_is_kept_and_the_servers_choice_shown() {
+        let v = json!({
+            "signatures": [
+                { "label": "f(a: u8)", "parameters": [{ "label": "a: u8" }] },
+                { "label": "f(ğ: u8, b: u8)", "parameters": [{ "label": [2, 7] }, { "label": "b: u8" }], "activeParameter": 0 }
+            ],
+            "activeSignature": 1,
+            "activeParameter": 1
+        });
+        let mut help = parse_signature(&v).unwrap();
+        assert_eq!(help.active, 1);
+        assert_eq!(&help.current().label[help.current().active.clone().unwrap()], "ğ: u8", "a signature's own parameter wins");
+        help.step(1);
+        assert_eq!((help.active, help.current().active.clone()), (0, None), "wraps; the shared parameter 1 is past its end");
+        help.step(-1);
+        assert_eq!(help.active, 1, "and back");
+        let past = json!({ "signatures": [{ "label": "g()" }], "activeSignature": 5 });
+        assert_eq!(parse_signature(&past).unwrap().active, 0, "a choice past the end is the first");
+        assert_eq!(parse_signature(&json!({ "signatures": [] })), None);
+        let gap = parse_signature(&json!({ "signatures": [{}, { "label": "h()" }, { "label": "h(a: u8)" }], "activeSignature": 2 })).unwrap();
+        assert_eq!((gap.signatures.len(), gap.current().label.as_str()), (2, "h(a: u8)"), "a signature without a label is skipped");
+        assert_eq!(parse_signature(&json!(null)), None);
     }
 
     #[test]

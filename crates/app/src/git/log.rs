@@ -87,7 +87,7 @@ pub fn blame_line(host: &dyn Host, root: &str, rel: &str, line: usize, contents:
         args.extend(["--contents", "-"]);
     }
     args.extend(["--", rel]);
-    let out = host.exec("git", &args, Some(root), contents.map(String::into_bytes)).map_err(|e| e.to_string())?;
+    let out = super::exec(host, root, &args, contents.map(String::into_bytes))?;
     if !out.ok() {
         return Err(out.stderr_str());
     }

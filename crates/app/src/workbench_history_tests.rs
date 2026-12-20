@@ -8,7 +8,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use std::path::{Path, PathBuf};
 
 fn data_dir(name: &str) -> PathBuf {
-    let data = std::env::temp_dir().join(format!("codeyard-history-{name}-{}", std::process::id()));
+    let data = crate::test_tmp::root().join(format!("history-{name}"));
     let _ = std::fs::remove_dir_all(&data);
     data
 }

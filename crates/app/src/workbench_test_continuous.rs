@@ -149,7 +149,8 @@ impl Workbench {
                         (None, None) => {}
                     }
                 }
-                let jobs = continuous_run::jobs_for_saved(&t.files, &t.manifests, &saved);
+                let family = super::tests_glue::shell_family(this.remote.host.as_ref());
+                let jobs = continuous_run::jobs_for_saved(&t.files, &t.manifests, &saved, family);
                 t.continuous.reading = None;
                 if jobs.is_empty() {
                     t.continuous.in_flight.clear();

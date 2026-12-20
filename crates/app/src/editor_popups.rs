@@ -37,6 +37,8 @@ pub struct SignatureA11y {
     pub label: String,
     /// The parameter being typed.
     pub active: Option<String>,
+    /// Which overload is shown, of how many (from 1), when there are several.
+    pub overload: Option<(usize, usize)>,
     pub bounds: Option<accesskit::Rect>,
 }
 
@@ -359,9 +361,10 @@ impl EditorView {
             }
         }
         // Signature help: above the cursor's line, active parameter in bold.
-        if let Some((label, active)) = self.signature.as_ref().filter(|_| self.completion.is_none())
+        if let Some(popup) = self.signature.as_ref().filter(|_| self.completion.is_none())
             && let Some((v, x)) = self.screen_pos(self.buffer.cursor())
         {
+            let crate::lsp::Signature { label, active } = popup.help.current();
             let x = x - self.surface_origin.x;
             let y = v.bounds.top() - self.surface_origin.y - px(line_h + 10.);
             let highlights = active
@@ -387,6 +390,10 @@ impl EditorView {
                     .text_color(c(p.text))
                     .whitespace_nowrap()
                     .overflow_hidden()
+                    .flex()
+                    .gap(px(theme::SPACE[2]))
+                    // Which overload of how many; ↑/↓ change it.
+                    .children(popup.overload().map(|(at, of)| div().flex_none().text_color(c(p.text_muted)).child(format!("{at}/{of}"))))
                     .child(gpui::StyledText::new(label.clone()).with_highlights(highlights))
                     .into_any_element(),
             );
@@ -625,10 +632,14 @@ impl EditorView {
             }));
             HoverA11y { lines, bounds: frame(PopupFrame::Hover) }
         });
-        let signature = self.signature.as_ref().filter(|_| self.completion.is_none()).map(|(label, active)| SignatureA11y {
-            label: label.clone(),
-            active: active.clone().and_then(|r| label.get(r)).map(str::to_string),
-            bounds: frame(PopupFrame::Signature),
+        let signature = self.signature.as_ref().filter(|_| self.completion.is_none()).map(|popup| {
+            let sig = popup.help.current();
+            SignatureA11y {
+                label: sig.label.clone(),
+                active: sig.active.clone().and_then(|r| sig.label.get(r)).map(str::to_string),
+                overload: popup.overload(),
+                bounds: frame(PopupFrame::Signature),
+            }
         });
         PopupsA11y { hover, signature }
     }
@@ -660,7 +671,8 @@ impl EditorView {
 
     #[cfg(test)]
     pub fn set_signature_for_test(&mut self, label: &str, active: Option<std::ops::Range<usize>>, cx: &mut Context<Self>) {
-        self.signature = Some((label.to_string(), active));
+        let help = crate::lsp::SignatureHelp { signatures: vec![crate::lsp::Signature { label: label.to_string(), active }], active: 0 };
+        self.signature = Some(SignaturePopup { help, chosen: false });
         cx.notify();
     }
 

@@ -93,15 +93,21 @@ impl Workbench {
                 log: m.log.clone(),
             })
             .collect();
-        let _ = s.save_file_breakpoints(ws, &rel, &list);
+        if let Err(e) = s.save_file_breakpoints(ws, &rel, &list) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
+        }
     }
 
     /// Function breakpoints and the "active" switch live in the key-value store.
     pub(super) fn save_breakpoint_settings(&self) {
         let (Some(s), Some(ws)) = (&self.persist.state, self.persist.workspace_id) else { return };
         let names: Vec<&str> = self.dbg.bps.functions.iter().map(|f| f.name.as_str()).collect();
-        let _ = s.set(&format!("dbg.functions:{ws}"), &names.join("\n"));
-        let _ = s.set(&format!("dbg.inactive:{ws}"), if self.dbg.bps.active { "" } else { "1" });
+        if let Err(e) = s.set(&format!("dbg.functions:{ws}"), &names.join("\n")) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
+        }
+        if let Err(e) = s.set(&format!("dbg.inactive:{ws}"), if self.dbg.bps.active { "" } else { "1" }) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
+        }
     }
 
     /// A folder was opened: its watches, exception filters and breakpoints come back.
@@ -364,8 +370,12 @@ impl Workbench {
         session.set_exception_filters(&selected);
         self.dbg.exception_filters = Some(selected.clone());
         if let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) {
-            let _ = s.set(&format!("exfilters:{ws}"), &selected.join("\n"));
-            let _ = s.set(&format!("exfilters-set:{ws}"), "1");
+            if let Err(e) = s.set(&format!("exfilters:{ws}"), &selected.join("\n")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
+            }
+            if let Err(e) = s.set(&format!("exfilters-set:{ws}"), "1") {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Debug, &e);
+            }
         }
         self.notify(
             NoticeSource::Debug,

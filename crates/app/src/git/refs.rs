@@ -180,7 +180,7 @@ mod tests {
     use crate::git::{add_worktree, branches, repo, worktrees};
 
     fn bare(name: &str) -> std::path::PathBuf {
-        let bare = std::env::temp_dir().join(format!("codeyard-{name}-{}", std::process::id()));
+        let bare = crate::test_tmp::root().join(format!("git-{name}"));
         let _ = std::fs::remove_dir_all(&bare);
         crate::test_git::git().args(["init", "-q", "--bare"]).arg(&bare).output().unwrap();
         bare
@@ -381,7 +381,7 @@ mod tests {
         let Some((dir, _run)) = repo("wtremove") else { return };
         let host = host::local();
         let root = dir.to_string_lossy().into_owned();
-        let wt = std::env::temp_dir().join(format!("codeyard-wtremove-wt-{}", std::process::id()));
+        let wt = crate::test_tmp::root().join("wtremove-wt");
         let _ = std::fs::remove_dir_all(&wt);
         let path = wt.to_string_lossy().into_owned();
         assert_eq!(add_worktree(&host, &root, &path, "linked"), Ok(()));

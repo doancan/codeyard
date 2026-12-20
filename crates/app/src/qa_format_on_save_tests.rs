@@ -28,14 +28,19 @@ fn tidy(line: u32) -> Value {
 /// The server's answers do not depend on the request: `rangeFormatting` always tidies lines 1 and 3 (the lines the
 /// tests change), `formatting` every line.
 fn server(d: &Path, ranges: bool) -> Option<FakeServer> {
-    let mut capabilities = json!({ "textDocumentSync": { "openClose": true, "change": 1, "save": true }, "documentFormattingProvider": true });
-    if ranges {
-        capabilities["documentRangeFormattingProvider"] = json!(true);
-    }
     let responses = json!({
         "textDocument/rangeFormatting": { "result": [tidy(1), tidy(3)] },
         "textDocument/formatting": { "result": (0..5).map(tidy).collect::<Vec<_>>() },
     });
+    server_answering(d, ranges, responses)
+}
+
+/// A server with both kinds of formatting that answers them with `responses`.
+fn server_answering(d: &Path, ranges: bool, responses: Value) -> Option<FakeServer> {
+    let mut capabilities = json!({ "textDocumentSync": { "openClose": true, "change": 1, "save": true }, "documentFormattingProvider": true });
+    if ranges {
+        capabilities["documentRangeFormattingProvider"] = json!(true);
+    }
     FakeServer::new(&d.join("server"), &json!({ "capabilities": capabilities, "responses": responses }))
 }
 
@@ -56,6 +61,17 @@ struct Project<'a> {
 }
 
 fn project<'a>(cx: &'a mut TestAppContext, name: &str, text: &str, place: Place, mode: FormatOnSaveMode, ranges: bool) -> Option<Project<'a>> {
+    project_served(cx, name, text, place, mode, |d| server(d, ranges))
+}
+
+fn project_served<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    text: &str,
+    place: Place,
+    mode: FormatOnSaveMode,
+    server: impl FnOnce(&Path) -> Option<FakeServer>,
+) -> Option<Project<'a>> {
     let d = dir(&format!("format-mode-{name}"));
     let root = d.join("project");
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -73,7 +89,7 @@ fn project<'a>(cx: &'a mut TestAppContext, name: &str, text: &str, place: Place,
     if place == Place::Untracked {
         std::fs::write(&file, text).unwrap();
     }
-    let fake = server(&d, ranges)?;
+    let fake = server(&d)?;
     let settings = Settings {
         lsp_enabled: true,
         lsp_servers: vec![("rust".into(), Some(fake.command().into()))],
@@ -138,6 +154,37 @@ fn modifications_formats_only_the_changed_lines_in_one_undo_step(cx: &mut TestAp
     assert_eq!(p.ed.read_with(p.cx, |e, _| e.text()), changed, "one undo takes back the formatting of both lines");
     p.ed.update_in(p.cx, |e, window, cx| e.undo_edit(window, cx));
     assert_eq!(p.ed.read_with(p.cx, |e, _| e.text()), ORIGINAL);
+}
+
+/// The answer of a formatter that fails: rustfmt cannot parse the file.
+fn failing_server(d: &Path) -> Option<FakeServer> {
+    let failed = json!({ "error": { "code": -32603, "message": "rustfmt could not parse the file" } });
+    server_answering(d, true, json!({ "textDocument/formatting": failed, "textDocument/rangeFormatting": failed }))
+}
+
+/// A formatter that fails does not stop the save: the text is written as it is and the user hears why.
+#[gpui::test]
+fn a_failing_formatter_saves_the_file_unformatted_and_says_why(cx: &mut TestAppContext) {
+    let Some(mut p) = project_served(cx, "failing-file", ORIGINAL, Place::Committed, FormatOnSaveMode::File, failing_server) else { return };
+    p.change_two_lines();
+    p.save();
+    assert_eq!(p.fake.received("textDocument/formatting").len(), 1, "the whole file was asked for");
+    assert_eq!(p.disk(), "fn  a() {}\nfn  xb() {}\nfn  c() {}\nfn  xd() {}\nfn  e() {}\n");
+    let said = notice(&p.wb, p.cx);
+    assert!(said.contains("Saved without formatting") && said.contains("rustfmt could not parse the file"), "{said}");
+}
+
+/// The same for the changed lines only: one range failing leaves the file as it is, and says why.
+#[gpui::test]
+fn a_failing_range_formatter_saves_the_lines_unformatted_and_says_why(cx: &mut TestAppContext) {
+    let Some(mut p) = project_served(cx, "failing-lines", ORIGINAL, Place::Committed, FormatOnSaveMode::Modifications, failing_server) else { return };
+    p.change_two_lines();
+    p.wait_for_marks(3);
+    p.save();
+    assert!(!p.requested_ranges().is_empty(), "the changed lines were asked for");
+    assert_eq!(p.disk(), "fn  a() {}\nfn  xb() {}\nfn  c() {}\nfn  xd() {}\nfn  e() {}\n");
+    let said = notice(&p.wb, p.cx);
+    assert!(said.contains("Saved without formatting") && said.contains("rustfmt could not parse the file"), "{said}");
 }
 
 /// A server without range formatting: `modifications` saves the text as it is and says why, once.

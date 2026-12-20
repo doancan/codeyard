@@ -19,7 +19,7 @@ use crate::workbench::Workbench;
 const THEME: &str = r##"{"name":"x","colors":{"editor.background":"#101418","editor.foreground":"#d0d6dc"}}"##;
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-extupd-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("extupd-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

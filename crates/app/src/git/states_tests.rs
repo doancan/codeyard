@@ -75,7 +75,7 @@ fn operations_run_as_before_when_nothing_is_in_progress() {
 
 fn empty_repo(name: &str) -> std::path::PathBuf {
     crate::test_git::hermetic();
-    let dir = std::env::temp_dir().join(format!("codeyard-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("git-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     assert!(crate::test_git::git().args(["init", "-q"]).current_dir(&dir).status().unwrap().success());

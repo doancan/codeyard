@@ -382,7 +382,9 @@ impl Workbench {
         let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) else { return };
         let settings = cx.global::<Settings>();
         if !settings.restore_session {
-            let _ = s.set(&saved_terminals_key(ws), "");
+            if let Err(e) = s.set(&saved_terminals_key(ws), "") {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Terminals, &e);
+            }
             return;
         }
         let lines = settings.terminal_persistent_scrollback;
@@ -409,12 +411,16 @@ impl Workbench {
         // that), else the folder.
         let opened = self.roots.workspace.as_ref().map(|w| w.path.clone()).or_else(|| self.root(cx));
         // Also while the link is down: the window still holds that session, and an older value would be resumed at the next start.
-        if let (Some(alias), Some(opened), Some(session)) = (self.folder_alias(), opened, &session) {
-            let _ = s.set(&remote_session_key(&alias, &opened), session);
+        if let (Some(alias), Some(opened), Some(session)) = (self.folder_alias(), opened, &session)
+            && let Err(e) = s.set(&remote_session_key(&alias, &opened), session)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Terminals, &e);
         }
         let saved = SavedTerminals { version: 1, active, terminals, session };
-        if let Some(json) = saved.to_json() {
-            let _ = s.set(&saved_terminals_key(ws), &json);
+        if let Some(json) = saved.to_json()
+            && let Err(e) = s.set(&saved_terminals_key(ws), &json)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Terminals, &e);
         }
     }
 
@@ -700,8 +706,10 @@ impl Workbench {
             for t in &mut saved.terminals {
                 t.history = None;
             }
-            if let Some(json) = saved.to_json() {
-                let _ = s.set(&saved_terminals_key(ws), &json);
+            if let Some(json) = saved.to_json()
+                && let Err(e) = s.set(&saved_terminals_key(ws), &json)
+            {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Terminals, &e);
             }
         }
         self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("Saved terminal history cleared").into()));

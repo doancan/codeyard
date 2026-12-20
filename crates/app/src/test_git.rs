@@ -42,7 +42,7 @@ pub(crate) fn git() -> Command {
 pub(crate) fn init_by_copy(dir: &Path) {
     static TEMPLATE: OnceLock<PathBuf> = OnceLock::new();
     let template = TEMPLATE.get_or_init(|| {
-        let template = std::env::temp_dir().join(format!("codeyard-test-git-template-{}", std::process::id()));
+        let template = crate::test_tmp::root().join("test-git-template");
         let _ = std::fs::remove_dir_all(&template);
         std::fs::create_dir_all(&template).unwrap();
         let made = git().args(["init", "-q"]).current_dir(&template).status().unwrap();
@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn commits_work_without_any_configured_identity() {
-        let dir = std::env::temp_dir().join(format!("codeyard-test-git-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("test-git");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| {

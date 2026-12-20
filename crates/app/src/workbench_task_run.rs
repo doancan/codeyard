@@ -464,11 +464,23 @@ impl Workbench {
     /// The app is quitting: every task process is stopped before it returns, since the process ends right after and
     /// nothing would be left to stop them.
     pub(super) fn stop_task_runs_for_quit(&mut self) {
+        self.stop_task_runs_with(|host, proc| {
+            let _ = host.call(proto::Request::ProcKill { proc });
+        });
+    }
+
+    /// The window closes: every task process is told to stop (without waiting, the app runs on). A run waiting for output
+    /// that never comes would otherwise keep its process, and the window's connection, alive until the app quits.
+    pub(super) fn stop_task_runs_on_close(&mut self) {
+        self.stop_task_runs_with(|host, proc| host.proc_kill(proc));
+    }
+
+    fn stop_task_runs_with(&mut self, kill: impl Fn(&dyn host::Host, u32)) {
         self.jobs.pending = None;
         for live in &mut self.jobs.runs {
             live.after = None;
             for proc in live.run.cancel() {
-                let _ = live.host.call(proto::Request::ProcKill { proc });
+                kill(live.host.as_ref(), proc);
             }
         }
     }

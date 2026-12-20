@@ -56,7 +56,7 @@ pub(crate) const EDITOR: &str = "you.probe.board";
 mod when_images;
 
 fn config_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-extviews-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("extviews-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -64,7 +64,7 @@ fn config_dir(name: &str) -> PathBuf {
 
 /// The folder `config_dir(name)` made, as it is.
 fn config_dir_kept(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("codeyard-extviews-{name}-{}", std::process::id()))
+    crate::test_tmp::root().join(format!("extviews-{name}"))
 }
 
 fn install(cfg: &Path, manifest: &str, wasm: &[u8]) {

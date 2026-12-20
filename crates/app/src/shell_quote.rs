@@ -36,7 +36,7 @@ mod tests {
 
     /// Every hostile name comes back from the shell exactly as it went in, and nothing else runs.
     fn round_trip(shell: &str) {
-        let dir = std::env::temp_dir().join(format!("codeyard-quote-{}-{}", std::process::id(), shell.replace('/', "_")));
+        let dir = crate::test_tmp::root().join(format!("codeyard-quote-{}-{}", std::process::id(), shell.replace('/', "_")));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for s in HOSTILE {

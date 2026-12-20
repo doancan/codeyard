@@ -23,6 +23,8 @@ pub(super) struct DebugUi {
     /// Debug console inputs (per project) and the one ↑ / ↓ shows.
     pub(super) history: Vec<String>,
     pub(super) history_pos: Option<usize>,
+    /// The console's filter field (one per window; it filters whichever session is shown).
+    pub(super) console_filter: Option<Entity<crate::input::TextField>>,
     /// Group of the sessions a compound is starting (id, stop all together), set while they start.
     pub(super) starting_group: Option<(u64, bool)>,
     /// A configuration waiting for the answers to its `${input:…}` questions.
@@ -168,6 +170,8 @@ pub(super) struct ChromeLayout {
     pub(super) agents: super::agent_panel::AgentPanel,
     /// The Problems panel's filter and its text field (workbench_problems.rs).
     pub(super) problems: super::panels_glue::ProblemsView,
+    /// The Output panel's channel in view (workbench_git_output.rs).
+    pub(super) output_channel: super::git_output_glue::OutputChannel,
     pub(super) sidebar_w: f32,
     pub(super) resizing_sidebar: bool,
     pub(super) panel_open: bool,
@@ -382,6 +386,9 @@ pub(super) struct TabsState {
     pub(super) grid_scroll: gpui::ScrollHandle,
     pub(super) grid_viewport: std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
     pub(super) reveal_group: std::rc::Rc<std::cell::Cell<Option<GroupKey>>>,
+    /// The group shown alone over the whole editor area ("View: Toggle Maximize Editor Group"); the layout keeps every
+    /// group and its sizes, so showing the grid again restores them. Never saved with the session.
+    pub(super) maximized: Option<GroupKey>,
 }
 
 impl std::ops::Deref for TabsState {

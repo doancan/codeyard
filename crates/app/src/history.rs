@@ -194,7 +194,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("codeyard-history-{name}-{}", std::process::id()));
+        let d = crate::test_tmp::root().join(format!("history-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         d
     }

@@ -730,6 +730,17 @@ impl Workbench {
 
     // --- status items ---
 
+    /// The extension entries of the status bar now, shown or hidden: their id (`publisher.name.item`) and text.
+    pub(super) fn extension_status_entries(&self) -> Vec<(String, String)> {
+        self.cfg.exts.providers.status.iter().map(|(ext, item)| (format!("{ext}.{}", item.id), item.text.clone())).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn add_extension_status_for_test(&mut self, ext: &str, id: &str, text: &str) {
+        let item = v::StatusItem { id: id.into(), text: text.into(), tooltip: None, command: None, tone: v::Tone::Neutral };
+        self.cfg.exts.providers.status.push((ext.into(), item));
+    }
+
     fn on_set_status_item(&mut self, id: &str, mut item: v::StatusItem, cx: &mut Context<Self>) {
         let reg = crate::ext::current();
         let Some(active) = reg.active.iter().find(|e| e.id() == id) else { return };
@@ -756,12 +767,14 @@ impl Workbench {
     /// Status items of code extensions, for the status bar.
     pub(super) fn extension_status_items(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let reg = crate::ext::current();
+        let hidden = cx.global::<Settings>().status_bar_hidden.clone();
         self.cfg
             .exts
             .providers
             .status
             .iter()
             .enumerate()
+            .filter(|(_, (ext, item))| !hidden.contains(&format!("{ext}.{}", item.id)))
             .map(|(n, (ext, item))| {
                 let declared = reg.active.iter().find(|e| e.id() == ext).and_then(|e| {
                     let full = format!("{ext}.{}", item.id);

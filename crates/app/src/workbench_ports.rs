@@ -496,8 +496,10 @@ impl Workbench {
         let effects = self.ports.set.stop(id);
         self.ports.ignored.insert(remote);
         self.ports.open_when_ready.remove(&remote);
-        if let (Some(s), Some(ws)) = (self.persist.state.as_ref(), self.persist.workspace_id) {
-            let _ = s.delete_port_forward(ws, remote);
+        if let (Some(s), Some(ws)) = (self.persist.state.as_ref(), self.persist.workspace_id)
+            && let Err(e) = s.delete_port_forward(ws, remote)
+        {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::PortForwards, &e);
         }
         self.run_port_effects(effects, true, cx);
         cx.notify();
@@ -696,7 +698,9 @@ impl Workbench {
             protocol: f.protocol.as_str().into(),
             bind: bind_name(f.bind).into(),
         };
-        let _ = state.save_port_forward(ws, &saved);
+        if let Err(e) = state.save_port_forward(ws, &saved) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::PortForwards, &e);
+        }
     }
 
     /// The project opened over SSH: forward the ports saved for it (quietly; failures show on their rows).

@@ -155,9 +155,19 @@ async fn format_document_with_server(this: &WeakEntity<EditorView>, cx: &mut Asy
     let format = this.update(cx, |e, _| e.format_request().map(|(c, p)| (c, p, e.lsp_buffer_version()))).ok().flatten();
     let Some((client, params, version)) = format else { return };
     let result = cx.background_executor().spawn(async move { client.request("textDocument/formatting", params, FORMAT_TIMEOUT) }).await;
-    if let Ok(answer) = result {
-        this.update(cx, |e, cx| e.apply_lsp_edits_if_unchanged(version, &crate::lsp::parse_text_edits(&answer), cx)).ok();
+    match result {
+        Ok(answer) => {
+            this.update(cx, |e, cx| e.apply_lsp_edits_if_unchanged(version, &crate::lsp::parse_text_edits(&answer), cx)).ok();
+        }
+        Err(error) => {
+            this.update(cx, |_, cx| cx.emit(EditorEvent::Message(format_failed_notice(&error)))).ok();
+        }
     }
+}
+
+/// The file was saved as it was because the formatter failed or was too slow.
+fn format_failed_notice(error: &str) -> String {
+    crate::i18n::tf("Saved without formatting: {}", &[&error])
 }
 
 /// Each range is asked in turn within one deadline for all; the edits apply together only if every range answered.
@@ -171,13 +181,19 @@ async fn format_lines_with_server(this: &WeakEntity<EditorView>, version: u64, l
                 .into_iter()
                 .map(|params| {
                     let left = deadline.saturating_duration_since(Instant::now());
-                    client.request("textDocument/rangeFormatting", params, left).ok().map(|answer| crate::lsp::parse_text_edits(&answer))
+                    client.request("textDocument/rangeFormatting", params, left).map(|answer| crate::lsp::parse_text_edits(&answer))
                 })
-                .collect::<Option<Vec<_>>>()
+                .collect::<Result<Vec<_>, String>>()
         })
         .await;
-    if let Some(edits) = answers.and_then(crate::save_format::combine_range_edits) {
-        this.update(cx, |e, cx| e.apply_lsp_edits_if_unchanged(version, &edits, cx)).ok();
+    match answers.map(crate::save_format::combine_range_edits) {
+        Ok(Some(edits)) => {
+            this.update(cx, |e, cx| e.apply_lsp_edits_if_unchanged(version, &edits, cx)).ok();
+        }
+        Ok(None) => {}
+        Err(error) => {
+            this.update(cx, |_, cx| cx.emit(EditorEvent::Message(format_failed_notice(&error)))).ok();
+        }
     }
 }
 

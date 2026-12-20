@@ -686,7 +686,7 @@ mod tests {
         let Some(r) = Remote::new("sync-evil-remote") else { return };
         let host = host::local();
         let root = r.root();
-        let marker = std::env::temp_dir().join(format!("codeyard-evil-remote-marker-{}", std::process::id()));
+        let marker = crate::test_tmp::root().join("evil-remote-marker");
         let _ = std::fs::remove_file(&marker);
         // Ref names cannot hold a space, so the shell gets `${IFS}`.
         let evil = format!("--upload-pack=touch${{IFS}}{}", marker.display());

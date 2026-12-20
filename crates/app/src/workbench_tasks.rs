@@ -33,7 +33,7 @@ pub enum TaskGroup {
 
 impl TaskGroup {
     /// The group's name in a task file, also the word a task of no group is found by.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             TaskGroup::Build => "build",
             TaskGroup::Test => "test",
@@ -50,7 +50,7 @@ pub struct Grouping {
 
 /// `group` of a task file entry; another kind or shape puts the task in no group. This only sorts the list: when the
 /// task runs, the task engine reads the same field and reports a wrong one (`task_engine::model`).
-fn grouping(value: &Value) -> Option<Grouping> {
+pub(crate) fn grouping(value: &Value) -> Option<Grouping> {
     let kind = value.as_str().or_else(|| value["kind"].as_str())?;
     let kind = [TaskGroup::Build, TaskGroup::Test].into_iter().find(|g| g.name() == kind)?;
     Some(Grouping { kind, is_default: value["isDefault"].as_bool().unwrap_or(false) })
@@ -127,6 +127,35 @@ pub(crate) const WORKSPACE_SOURCE: &str = "workspace";
 const LEGACY_TASKS_FILE: &str = ".codeapp/tasks.jsonc";
 const TASKS_TEMPLATE: &str = "// Tasks for this project (Tasks: Run Task). ⇧⌘B runs the default task of the \"build\" group, Tasks: Run Test Task\n// the one of the \"test\" group.\n[\n  // { \"label\": \"build\", \"command\": \"make build\", \"group\": { \"kind\": \"build\", \"isDefault\": true } },\n  // { \"label\": \"test\", \"command\": \"make test\", \"group\": \"test\" },\n]\n";
 
+/// One entry of a task file: its label, its own command line and the labels it depends on; `None` when it is no task.
+fn entry(t: &Value) -> Option<(String, String, Vec<String>)> {
+    let depends: Vec<String> = match &t["dependsOn"] {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    };
+    let args: Vec<String> = t["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(shell_quote)).collect()).unwrap_or_default();
+    let command = match (t["command"].as_str(), args.is_empty()) {
+        (Some(c), true) => c.to_string(),
+        (Some(c), false) => format!("{c} {}", args.join(" ")),
+        // A combined task made only of dependencies.
+        (None, _) if !depends.is_empty() => String::new(),
+        (None, _) => return None,
+    };
+    // `options.cwd`: the command runs in that folder (variables are expanded at run time).
+    let command = match (t["options"]["cwd"].as_str(), command.is_empty()) {
+        (Some(cwd), false) => format!("cd {} && {command}", shell_quote(cwd)),
+        _ => command,
+    };
+    let label = t["label"].as_str().map(str::to_string).unwrap_or_else(|| command.clone());
+    Some((label, command, depends))
+}
+
+/// The label the task list shows for an entry of a task file; `None` when the entry is no task.
+pub(crate) fn entry_label(t: &Value) -> Option<String> {
+    entry(t).map(|(label, ..)| label)
+}
+
 /// `[ { label, command } ]` (ours) or `{ "tasks": [ { label, command, args } ] }` (VS Code).
 ///
 /// `dependsOn` (a label or list of labels) refers to tasks in the same file and runs their commands
@@ -145,25 +174,7 @@ pub fn parse_task_file(text: &str, source: &'static str) -> Vec<Task> {
     let raw: Vec<(String, String, Vec<String>, Option<Grouping>)> = items
         .iter()
         .filter_map(|t| {
-            let depends: Vec<String> = match &t["dependsOn"] {
-                Value::String(s) => vec![s.clone()],
-                Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
-                _ => Vec::new(),
-            };
-            let args: Vec<String> = t["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(shell_quote)).collect()).unwrap_or_default();
-            let command = match (t["command"].as_str(), args.is_empty()) {
-                (Some(c), true) => c.to_string(),
-                (Some(c), false) => format!("{c} {}", args.join(" ")),
-                // A combined task made only of dependencies.
-                (None, _) if !depends.is_empty() => String::new(),
-                (None, _) => return None,
-            };
-            // `options.cwd`: the command runs in that folder (variables are expanded at run time).
-            let command = match (t["options"]["cwd"].as_str(), command.is_empty()) {
-                (Some(cwd), false) => format!("cd {} && {command}", shell_quote(cwd)),
-                _ => command,
-            };
-            let label = t["label"].as_str().map(str::to_string).unwrap_or_else(|| command.clone());
+            let (label, command, depends) = entry(t)?;
             Some((label, command, depends, grouping(&t["group"])))
         })
         .collect();
@@ -368,6 +379,43 @@ fn cargo_tasks(host: &std::sync::Arc<dyn host::Host>, root: &str, build: Option<
     (tasks, left_out)
 }
 
+/// The task file a task was read from, relative to its folder: the names it may have, the first existing one being the
+/// file read. Detected tasks, extension tasks and the workspace file's tasks have none.
+fn task_file_paths(task: &Task) -> Vec<&'static str> {
+    match task.source {
+        _ if task.file.is_none() => Vec::new(),
+        "tasks.jsonc" => vec![TASKS_FILE, LEGACY_TASKS_FILE],
+        WORKSPACE_SOURCE => Vec::new(),
+        // The other task file is read under its path, which is also its source name.
+        other => vec![other],
+    }
+}
+
+/// Why "Configure Default … Task" left the task files alone.
+enum DefaultTaskFailure {
+    Host(&'static str, String),
+    NotUtf8(&'static str),
+    Edit(&'static str, crate::task_default::DefaultError),
+}
+
+impl DefaultTaskFailure {
+    fn message(&self, label: &str) -> String {
+        match self {
+            Self::Host(file, e) => crate::i18n::tf("Could not change {0}: {1}", &[file, e]),
+            Self::NotUtf8(file) => crate::i18n::tf("{0} is not UTF-8 text, so it was left unchanged.", &[file]),
+            Self::Edit(file, crate::task_default::DefaultError::Missing) => {
+                crate::i18n::tf("{0} no longer has the task “{1}”; run the command again.", &[file, &label])
+            }
+            Self::Edit(file, crate::task_default::DefaultError::Ambiguous) => {
+                crate::i18n::tf("{0} has several tasks named “{1}”; give them different labels first.", &[file, &label])
+            }
+            Self::Edit(file, crate::task_default::DefaultError::Unreadable) => {
+                crate::i18n::tf("{0} could not be read as a task list, so it was left unchanged.", &[file])
+            }
+        }
+    }
+}
+
 impl Workbench {
     /// Find the project's tasks (in the background), then continue with `then`.
     pub(super) fn detect_tasks(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Vec<Task>, &mut Window, &mut Context<Self>) + 'static) {
@@ -518,10 +566,11 @@ impl Workbench {
         let read = cx.background_executor().spawn(async move {
             let package = host.read(&pj_path).ok().map(|(d, _)| String::from_utf8_lossy(&d).into_owned());
             let context = lookup_rel.ends_with(".rs").then(|| crate::cargo_project::context_on_host(host.as_ref(), &lookup_root, &lookup_rel)).flatten();
-            (package, context)
+            let python = lookup_rel.ends_with(".py").then(|| super::tests_glue::host_python(host.as_ref()));
+            (package, context, python)
         });
         cx.spawn(async move |this, cx| {
-            let (package_json, context) = read.await;
+            let (package_json, context, python) = read.await;
             let handle = this.update(cx, |this, _| this.window_handle).ok();
             let Some(handle) = handle else { return };
             cx.update_window(handle, |_, window, cx| {
@@ -529,7 +578,9 @@ impl Workbench {
                     if this.active_root(cx).as_deref() != Some(root.as_str()) || this.lsp.generation != generation {
                         return;
                     }
-                    match crate::testrun::plan_in_crate(&rel, &text, line, whole_file, package_json.as_deref(), context.as_ref()) {
+                    // `Task::shell` names no shell: the command is quoted for the one the host runs.
+                    let family = crate::task_run::Family::of(None, this.remote.host.info().os == "windows");
+                    match crate::testrun::plan_in_crate(&rel, &text, line, whole_file, package_json.as_deref(), context.as_ref(), family) {
                         Some(run) if run.command.starts_with("cargo test") => {
                             // Through cargo-nextest when `rust.testRunner` and the machine allow it.
                             this.with_nextest_choice(root.clone(), window, cx, move |this, nextest, window, cx| {
@@ -545,7 +596,10 @@ impl Workbench {
                                 this.run_task(Task::shell(run.label, command, "test"), window, cx);
                             });
                         }
-                        Some(run) => this.run_task(Task::shell(run.label, run.command, "test"), window, cx),
+                        Some(run) => {
+                            let command = python.map_or_else(|| run.command.clone(), |python| crate::testrun::with_python(&run.command, python));
+                            this.run_task(Task::shell(run.label, command, "test"), window, cx)
+                        }
                         None => {
                             this.notify(
                                 NoticeSource::Tasks,
@@ -689,6 +743,129 @@ impl Workbench {
         if !d.is_empty() {
             ed.update(cx, |e, cx| e.set_diagnostics(d, cx));
         }
+    }
+
+    /// "Tasks: Configure Default Build Task" / "… Test Task": the tasks of the folder's task files to choose from. A
+    /// default the workspace file sets wins over the folder's, so it is pointed at instead of shadowed.
+    pub(super) fn configure_default_task(&mut self, kind: TaskGroup, cx: &mut Context<Self>) {
+        // With no folder, `detect_tasks` says where tasks come from.
+        let asked = self.active_root(cx);
+        self.detect_tasks(cx, move |this, tasks, window, cx| {
+            // Another folder became active while the tasks were read: they belong to the earlier one.
+            let Some(root) = this.active_root(cx).filter(|now| asked.as_ref() == Some(now)) else { return };
+            let default = Some(Grouping { kind, is_default: true });
+            if let Some(shared) = tasks.iter().find(|t| t.source == WORKSPACE_SOURCE && t.group == default) {
+                let message = match kind {
+                    TaskGroup::Build => crate::i18n::tf("The workspace file makes “{0}” the default build task; change it there.", &[&shared.label]),
+                    TaskGroup::Test => crate::i18n::tf("The workspace file makes “{0}” the default test task; change it there.", &[&shared.label]),
+                };
+                this.notify(NoticeSource::Tasks, Notice::Info(message.into()));
+                cx.notify();
+                return;
+            }
+            let tasks: Vec<Task> = tasks.into_iter().filter(|t| !task_file_paths(t).is_empty()).collect();
+            if tasks.is_empty() {
+                let message = crate::i18n::t("No task file lists a task to make the default. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.");
+                this.notify(NoticeSource::Tasks, Notice::Info(message.into()));
+                cx.notify();
+                return;
+            }
+            if this.overlay.is_some() {
+                this.close_overlay(window, cx);
+            }
+            let current = crate::i18n::t("current default");
+            let items = tasks
+                .iter()
+                .map(|t| {
+                    let detail = if t.group == default { format!("{} · {current}", t.detail()) } else { t.detail() };
+                    PickItem { label: t.label.clone().into(), detail: Some(detail.into()), keys: None }
+                })
+                .collect();
+            let title = match kind {
+                TaskGroup::Build => crate::i18n::t("Default build task"),
+                TaskGroup::Test => crate::i18n::t("Default test task"),
+            };
+            let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], title, "", None, cx));
+            this.show_overlay(picker, OverlayKind::DefaultTask { kind, root, tasks }, window, cx);
+        });
+    }
+
+    /// Makes `chosen` the default of `kind` in its task file and clears that group's default in the folder's other task
+    /// file, each edited in place. Every edit is made before anything is written, so a file that cannot be read or edited
+    /// changes nothing; the chosen task's file is written last, so if a write fails the error names that file and the
+    /// earlier default is gone rather than winning over the new one. Then the file opens to show the change.
+    pub(super) fn set_default_task(&mut self, kind: TaskGroup, root: String, chosen: Task, tasks: Vec<Task>, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen_paths = task_file_paths(&chosen);
+        if chosen_paths.is_empty() {
+            return;
+        }
+        let mut sources: Vec<Vec<&'static str>> = Vec::new();
+        for paths in std::iter::once(task_file_paths(&chosen)).chain(tasks.iter().map(task_file_paths)) {
+            if !paths.is_empty() && !sources.contains(&paths) {
+                sources.push(paths);
+            }
+        }
+        let unsaved = self.all_editors().into_iter().find_map(|ed| {
+            let ed = ed.read(cx);
+            // Separators compared alike: a Windows editor path may use `\` where the joined one has `/`.
+            let same = |a: &str, b: &str| a.replace('\\', "/") == b.replace('\\', "/");
+            let open = ed.on_same_machine(&self.remote.host) && sources.iter().flat_map(|paths| paths.iter()).any(|rel| same(&ed.path, &ui::join(&root, rel)));
+            (open && ed.is_dirty()).then(|| ed.name.to_string())
+        });
+        if let Some(name) = unsaved {
+            self.notify(NoticeSource::Tasks, Notice::Warning(crate::i18n::tf("Save {0} first: it has changes that are not saved.", &[&name]).into()));
+            cx.notify();
+            return;
+        }
+        let host = self.remote.host.clone();
+        let label = chosen.label.clone();
+        let task = cx.background_executor().spawn(async move {
+            let mut writes = Vec::new();
+            let mut opened = None;
+            for paths in &sources {
+                // The file the task list was read from: the first of the names that exists.
+                let Some(&rel) = paths.iter().find(|rel| host.stat(&ui::join(&root, rel)).is_ok()) else { continue };
+                let path = ui::join(&root, rel);
+                let (data, hash) = host.read(&path).map_err(|e| DefaultTaskFailure::Host(rel, e.to_string()))?;
+                let text = String::from_utf8(data).map_err(|_| DefaultTaskFailure::NotUtf8(rel))?;
+                let edited = if *paths == chosen_paths {
+                    opened = Some(path.clone());
+                    crate::task_default::make_default(&text, &label, kind)
+                } else {
+                    crate::task_default::clear_default(&text, kind)
+                };
+                let edited = edited.map_err(|e| DefaultTaskFailure::Edit(rel, e))?;
+                if edited != text {
+                    writes.push((rel, path, edited, hash));
+                }
+            }
+            let opened = opened.ok_or(DefaultTaskFailure::Edit(chosen_paths[0], crate::task_default::DefaultError::Missing))?;
+            // The chosen task's file came first: it is written last.
+            for (rel, path, edited, hash) in writes.into_iter().rev() {
+                host.write(&path, edited.into_bytes(), Some(hash)).map_err(|e| DefaultTaskFailure::Host(rel, e.to_string()))?;
+            }
+            Ok::<_, DefaultTaskFailure>(opened)
+        });
+        let label = chosen.label;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(path) => {
+                        let message = match kind {
+                            TaskGroup::Build => crate::i18n::tf("“{0}” is now the default build task.", &[&label]),
+                            TaskGroup::Test => crate::i18n::tf("“{0}” is now the default test task.", &[&label]),
+                        };
+                        this.open_file(path, window, cx);
+                        this.notify(NoticeSource::Tasks, Notice::Info(message.into()));
+                    }
+                    Err(failure) => this.notify(NoticeSource::Tasks, Notice::Error(failure.message(&label).into())),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// "Tasks: Configure Tasks": `.codeyard/tasks.jsonc` (create with an example if missing).

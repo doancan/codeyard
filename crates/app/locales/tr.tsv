@@ -169,6 +169,13 @@ Editor: Fold Level 5	Düzenleyici: 5. Düzeye Katla
 Editor: Fold Level 6	Düzenleyici: 6. Düzeye Katla
 Editor: Fold Level 7	Düzenleyici: 7. Düzeye Katla
 Editor: Fold Recursively	Düzenleyici: Özyinelemeli Katla
+Editor: Go to Next Fold	Düzenleyici: Sonraki Katlama Bölgesine Git
+Editor: Go to Previous Fold	Düzenleyici: Önceki Katlama Bölgesine Git
+Editor: Go to Parent Fold	Düzenleyici: Üst Katlama Bölgesine Git
+Editor: Scroll Line Up	Düzenleyici: Bir Satır Yukarı Kaydır
+Editor: Scroll Line Down	Düzenleyici: Bir Satır Aşağı Kaydır
+Editor: Cursor Undo	Düzenleyici: İmleç Geri Al
+Editor: Cursor Redo	Düzenleyici: İmleç Yinele
 Editor: Unfold Recursively	Düzenleyici: Özyinelemeli Katlamayı Aç
 Editor: Select All Occurrences of Find Match	Düzenleyici: Bulunan Tüm Eşleşmeleri Seç
 Editor: Expand Selection	Düzenleyici: Seçimi Genişlet
@@ -253,6 +260,7 @@ Go: Symbol in Workspace…	Gezin: Çalışma Alanındaki Sembol…
 Editor: Quick Fix…	Düzenleyici: Hızlı Düzeltme…
 Editor: Trigger Parameter Hints	Düzenleyici: Parametre İpuçlarını Göster
 No parameter hints here	Burada parametre ipucu yok
+Signature {} of {}, ↑ ↓ to change	İmza {}/{}, değiştirmek için ↑ ↓
 Editor: Organize Imports	Düzenleyici: İçe Aktarmaları Düzenle
 Editor: Source Action…	Düzenleyici: Kaynak Eylemi…
 Editor: Refactor…	Düzenleyici: Yeniden Düzenle…
@@ -3201,6 +3209,7 @@ Interface scale of every window, from 0.75 (75%) to 2 (200%); View: Zoom In and 
 {} crashed three times and is turned off until Codeyard restarts.	{} üç kez çöktü; Codeyard yeniden başlayana kadar kapalı.
 {} cannot run: codeyard-exthost is missing beside Codeyard.	{} çalışamıyor: Codeyard'ın yanında codeyard-exthost yok.
 {0} could not start: {1}	{0} başlatılamadı: {1}
+{0} failed: {1}	{0} başarısız oldu: {1}
 {0} failed to start: {1}	{0} başlarken hata verdi: {1}
 {} crashed three times in a minute and was turned off.	{} bir dakikada üç kez çöktü ve kapatıldı.
 denied ({0}); add to [permissions]: {1}	reddedildi ({0}); [permissions] bölümüne ekleyin: {1}
@@ -3301,6 +3310,7 @@ the extension was reloaded	eklenti yeniden yüklendi
 {0}, from {1}	{0}, kaynak: {1}
 Formatted by {}	{} tarafından biçimlendirildi
 Saved without formatting: {0}: {1}	Biçimlendirmeden kaydedildi: {0}: {1}
+Saved without formatting: {}	Biçimlendirmeden kaydedildi: {}
 Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: kaynak denetiminde bu dosyanın değişen satırlarını bulmak için özgün hali yok (editor.formatOnSaveMode)
 Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: biçimlendirici yalnızca değişen satırları biçimlendiremiyor (editor.formatOnSaveMode)
 Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: tek tek biçimlendirilemeyecek kadar çok değişiklik var (editor.formatOnSaveMode)
@@ -5146,3 +5156,61 @@ Git: Stage All Changes	Git: Tüm Değişiklikleri Stage'e Al
 Git: Unstage All Changes	Git: Tüm Değişiklikleri Stage'den Çıkar
 Stage All Changes	Tüm Değişiklikleri Stage'e Al
 Unstage All Changes	Tüm Değişiklikleri Stage'den Çıkar
+View: Toggle Maximize Editor Group	Görünüm: Düzenleyici Grubunu Büyütmeyi Aç/Kapat
+Maximize Editor Group	Düzenleyici Grubunu Büyüt
+Tasks: Configure Default Build Task	Görevler: Varsayılan Derleme Görevini Yapılandır
+Tasks: Configure Default Test Task	Görevler: Varsayılan Test Görevini Yapılandır
+current default	şu anki varsayılan
+Default build task	Varsayılan derleme görevi
+Default test task	Varsayılan test görevi
+The workspace file makes “{0}” the default build task; change it there.	Çalışma alanı dosyası “{0}” görevini varsayılan derleme görevi yapıyor; değişikliği orada yapın.
+The workspace file makes “{0}” the default test task; change it there.	Çalışma alanı dosyası “{0}” görevini varsayılan test görevi yapıyor; değişikliği orada yapın.
+No task file lists a task to make the default. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	Varsayılan yapılabilecek bir görev hiçbir görev dosyasında yok. “Görevler: Görevleri Yapılandır” komutu .codeyard/tasks.jsonc dosyasını oluşturur.
+Save {0} first: it has changes that are not saved.	Önce {0} dosyasını kaydedin: kaydedilmemiş değişiklikleri var.
+“{0}” is now the default build task.	“{0}” artık varsayılan derleme görevi.
+“{0}” is now the default test task.	“{0}” artık varsayılan test görevi.
+Could not change {0}: {1}	{0} değiştirilemedi: {1}
+{0} is not UTF-8 text, so it was left unchanged.	{0} UTF-8 metin değil, bu yüzden değiştirilmedi.
+{0} no longer has the task “{1}”; run the command again.	{0} artık “{1}” görevini içermiyor; komutu yeniden çalıştırın.
+{0} could not be read as a task list, so it was left unchanged.	{0} görev listesi olarak okunamadı, bu yüzden değiştirilmedi.
+View: Choose Status Bar Items…	Görünüm: Durum Çubuğu Öğelerini Seç…
+View: Show All Status Bar Items	Görünüm: Tüm Durum Çubuğu Öğelerini Göster
+Show All Items	Tüm Öğeleri Göster
+Remote Host	Uzak Sunucu
+Git Branch	Git Dalı
+Git Sync	Git Eşitleme
+Settings Profile	Ayar Profili
+Language Server Progress	Dil Sunucusu İlerlemesi
+Rust Features	Rust Özellikleri
+Continuous Tests	Sürekli Testler
+Data Path	Veri Yolu
+Cursor Position	İmleç Konumu
+Indentation	Girinti
+Encoding	Kodlama
+Line Ending	Satır Sonu
+Language Mode	Dil Modu
+{0} has several tasks named “{1}”; give them different labels first.	{0} içinde “{1}” adlı birden çok görev var; önce onlara farklı adlar verin.
+Could not save your layout and view settings; they will not be restored next time.	Yerleşim ve görünüm ayarlarınız kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your breakpoints and debug settings; they will not be restored next time.	Kesme noktalarınız ve hata ayıklama ayarlarınız kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your port forwards; they will not be restored next time.	Port yönlendirmeleriniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your bookmarks; they will not be restored next time.	Yer imleriniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save which folders you trust; Codeyard may ask again.	Güvendiğiniz klasörler kaydedilemedi; Codeyard yeniden sorabilir.
+Could not save your command history; it will not be restored next time.	Komut geçmişiniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Could not save your open and pinned projects; they will not be restored next time.	Açık ve sabitlenmiş projeleriniz kaydedilemedi; bir sonraki açılışta geri yüklenmeyecek.
+Filter console	Konsolu süz
+{0} of {1} lines	{1} satırdan {0} tanesi
+No lines match the filter.	Süzgece uyan satır yok.
+Debug: Filter Console	Hata Ayıklama: Konsolu Süz
+Show Git Output	Git Çıktısını Göster
+Git: Show Output	Git: Çıktıyı Göster
+General	Genel
+No git commands yet. The git commands the app runs appear here.	Henüz git komutu yok. Uygulamanın çalıştırdığı git komutları burada görünür.
+exit {}	çıkış {}
+ended by a signal	bir sinyalle sonlandı
+not run: {}	çalıştırılamadı: {}
+Debug: Jump to Cursor	Hata Ayıklama: İmlece Atla
+Jump to Cursor	İmlece Atla
+Jump to Cursor moves a paused program: start debugging and pause it first.	İmlece Atla duraklatılmış bir programı taşır: önce hata ayıklamayı başlatıp programı duraklatın.
+This debugger cannot jump to another line.	Bu hata ayıklayıcı başka bir satıra atlayamıyor.
+Line {} has no code to jump to.	{}. satırda atlanacak kod yok.
+Could not jump: {}	Atlanamadı: {}

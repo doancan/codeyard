@@ -37,6 +37,7 @@ mod coverage;
 mod coverage_run;
 mod crash;
 mod dap;
+mod debug_console_filter;
 mod debug_model;
 mod diagnostics;
 mod dock_attention;
@@ -146,12 +147,14 @@ mod file_batch;
 mod file_icons_assets;
 mod file_icons_drawn;
 mod find;
+mod fold_nav;
 mod folder_settings;
 mod fsutil;
 #[cfg(test)]
 mod fuzz_parsers_tests;
 mod fuzzy;
 mod git;
+mod git_log;
 #[cfg(test)]
 mod git_sync_tests;
 mod github;
@@ -205,6 +208,8 @@ mod product_quality_tests;
 #[cfg(test)]
 mod qa_debug_attach_tests;
 #[cfg(test)]
+mod qa_debug_jump_tests;
+#[cfg(test)]
 mod qa_debug_rust_tests;
 #[cfg(test)]
 mod qa_debug_tests;
@@ -257,6 +262,8 @@ mod settings_page;
 mod shortcuts_page;
 mod snippet_vars;
 mod snippets;
+mod status_items;
+mod task_default;
 #[cfg(test)]
 mod text_scale_tests;
 #[cfg(test)]
@@ -297,6 +304,8 @@ mod test_lsp;
 mod test_paths;
 #[cfg(test)]
 mod test_sshd;
+#[cfg(test)]
+mod test_tmp;
 mod testexp;
 mod testrun;
 #[cfg(test)]
@@ -520,6 +529,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-pagedown", SelectPageDown, ed),
         KeyBinding::new("secondary-shift-\\", JumpToBracket, ed),
         KeyBinding::new("secondary-u", CursorUndo, ed),
+        KeyBinding::new("secondary-shift-u", CursorRedo, ed),
         KeyBinding::new("shift-alt-i", CursorsAtLineEnds, ed),
         KeyBinding::new("alt-secondary-k", ToggleBookmark, ed),
         KeyBinding::new("alt-secondary-l", NextBookmark, ed),
@@ -545,6 +555,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-k secondary-[", FoldRecursively, ed),
         KeyBinding::new("secondary-k secondary-]", UnfoldRecursively, ed),
         KeyBinding::new("secondary-k secondary-j", UnfoldAll, ed),
+        KeyBinding::new("secondary-k secondary-down", GoToNextFold, ed),
+        KeyBinding::new("secondary-k secondary-up", GoToPreviousFold, ed),
+        KeyBinding::new("secondary-k secondary-left", GoToParentFold, ed),
         KeyBinding::new("alt-z", ToggleWordWrap, None),
         KeyBinding::new("ctrl-shift-m", ToggleTabFocusMode, None),
         // macOS: ⌃- / ⌃⇧-. Elsewhere Ctrl+- is zoom out: like VS Code, Ctrl+Alt+-.
@@ -562,6 +575,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", DebugPause, None),
         KeyBinding::new("ctrl-f5", workbench::RunWithoutDebugging, None),
         KeyBinding::new("up", workbench::ConsoleHistoryPrev, Some("DebugRepl")),
+        KeyBinding::new("secondary-f", workbench::FocusConsoleFilter, Some("DebugRepl")),
         KeyBinding::new("down", workbench::ConsoleHistoryNext, Some("DebugRepl")),
         KeyBinding::new("tab", workbench::ConsoleComplete, Some("DebugRepl")),
         KeyBinding::new("shift-f11", DebugStepOut, None),
@@ -576,6 +590,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-k u", CloseSavedEditors, None),
         KeyBinding::new("secondary-k secondary-enter", KeepEditor, None),
         KeyBinding::new("secondary-k f", CloseFolder, None),
+        KeyBinding::new("secondary-k secondary-m", ToggleMaximizeEditorGroup, None),
         KeyBinding::new("secondary-shift-s", SaveAs, None),
         KeyBinding::new("alt-up", MoveLineUp, ed),
         KeyBinding::new("alt-down", MoveLineDown, ed),
@@ -650,6 +665,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", CompletionAccept, Some("completing")),
         KeyBinding::new("tab", CompletionAccept, Some("completing")),
         KeyBinding::new("escape", CompletionDismiss, Some("completing")),
+        // While the signature popup shows several overloads (never with the completion list open).
+        KeyBinding::new("up", PreviousSignature, Some("signatures")),
+        KeyBinding::new("down", NextSignature, Some("signatures")),
         // File tree
         KeyBinding::new("up", t::SelectPrev, tr),
         KeyBinding::new("down", t::SelectNext, tr),
@@ -729,6 +747,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-right", SelectEnd, ed),
         KeyBinding::new("cmd-up", DocStart, ed),
         KeyBinding::new("cmd-down", DocEnd, ed),
+        // ⌃↑/⌃↓ belong to Mission Control on macOS.
+        KeyBinding::new("ctrl-shift-up", ScrollLineUp, ed),
+        KeyBinding::new("ctrl-shift-down", ScrollLineDown, ed),
         KeyBinding::new("cmd-shift-up", SelectDocStart, ed),
         KeyBinding::new("cmd-shift-down", SelectDocEnd, ed),
         KeyBinding::new("alt-cmd-f", FindReplace, ed),
@@ -774,6 +795,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-delete", DeleteWordRight, ed),
         KeyBinding::new("ctrl-home", DocStart, ed),
         KeyBinding::new("ctrl-end", DocEnd, ed),
+        KeyBinding::new("ctrl-up", ScrollLineUp, ed),
+        KeyBinding::new("ctrl-down", ScrollLineDown, ed),
         KeyBinding::new("ctrl-shift-home", SelectDocStart, ed),
         KeyBinding::new("ctrl-shift-end", SelectDocEnd, ed),
         KeyBinding::new("ctrl-y", Redo, ed),
@@ -1431,6 +1454,7 @@ fn main() {
             }
             workbench::remember_open_projects(cx);
             host::ssh::close_all_masters();
+            host::askpass::shutdown();
             if let Some(dir) = workbench::crash_dir() {
                 crash::session::end(&dir);
             }

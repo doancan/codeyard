@@ -1114,3 +1114,50 @@ fn cursor_steps_on_a_huge_single_line_do_not_scan_the_whole_line() {
     }
     assert_eq!(b.len_chars(), 500_000 * 8 - 100);
 }
+
+#[test]
+fn left_marks_stay_put_when_text_goes_in_right_at_them() {
+    let mut b = Buffer::from_str("ab");
+    b.set_marks(1, vec![1]);
+    b.set_left_marks(2, vec![1, 2]);
+    b.set_cursor(1, false);
+    b.insert("ğü");
+    assert_eq!(b.marks(1), &[3], "an ordinary mark is pushed along");
+    assert_eq!(b.marks(2), &[1, 4], "a left mark stays at the insertion point; past it, it shifts");
+    b.set_selection(0..3, false);
+    b.insert("x");
+    assert_eq!(b.marks(2), &[0, 2], "inside a deleted range it goes to its start");
+    b.set_marks(2, vec![0]);
+    b.set_cursor(0, false);
+    b.insert("y");
+    assert_eq!(b.marks(2), &[1], "set again as an ordinary mark, it is pushed again");
+}
+
+#[test]
+fn cursor_redo_brings_back_what_cursor_undo_took() {
+    let mut b = Buffer::from_str("şey şey şey\nşey\n");
+    b.set_cursor(0, false);
+    b.select_next_occurrence();
+    b.select_next_occurrence();
+    b.select_next_occurrence();
+    let three = b.selections();
+    assert_eq!(three, vec![0..3, 4..7, 8..11]);
+    assert!(!b.redo_cursor(), "nothing undone yet");
+    assert!(b.undo_cursor() && b.undo_cursor());
+    assert_eq!(b.selections(), vec![0..3]);
+    assert!(b.redo_cursor());
+    assert_eq!(b.selections(), vec![0..3, 4..7]);
+    assert!(b.redo_cursor());
+    assert_eq!(b.selections(), three);
+    assert!(!b.redo_cursor(), "nothing left to redo");
+    assert!(b.undo_cursor(), "and undo works again after a redo");
+    assert_eq!(b.selections(), vec![0..3, 4..7]);
+
+    // A new cursor after an undo starts a new branch: the undone ones cannot come back.
+    b.add_cursor_vertical(1);
+    assert!(!b.redo_cursor());
+    // An edit forgets both directions.
+    assert!(b.undo_cursor());
+    b.insert("x");
+    assert!(!b.redo_cursor() && !b.undo_cursor());
+}

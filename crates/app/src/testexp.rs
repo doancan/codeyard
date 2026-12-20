@@ -437,9 +437,10 @@ pub fn outcomes(job: &Job, output: &str, exit: Option<i32>) -> Vec<((String, Str
     out
 }
 
-/// `cargo test` arguments that pick the test binary (`-p name`, `--test name`), for building it without running.
-pub fn cargo_select_args(command: &str) -> Result<Vec<String>, String> {
-    crate::cargo_args::selection(command)
+/// `cargo test` arguments that pick the test binary (`-p name`, `--test name`), for building it without running; `family`
+/// is the shell the command was written for.
+pub fn cargo_select_args(command: &str, family: crate::task_run::Family) -> Result<Vec<String>, String> {
+    crate::cargo_args::selection(command, family)
 }
 
 /// Test binaries from `cargo test --no-run --message-format=json`: (target name, kind, path).
@@ -663,8 +664,8 @@ ERROR t/test_u.py::test_db - fixture 'db' not found
 
     #[test]
     fn debugging_a_test_builds_the_runner_configuration() {
-        assert_eq!(cargo_select_args("cargo test -p app --test api x::y -- --exact").unwrap(), ["-p", "app", "--test", "api"]);
-        assert!(cargo_select_args("cargo test x").unwrap().is_empty());
+        assert_eq!(cargo_select_args("cargo test -p app --test api x::y -- --exact", crate::task_run::Family::Posix).unwrap(), ["-p", "app", "--test", "api"]);
+        assert!(cargo_select_args("cargo test x", crate::task_run::Family::Posix).unwrap().is_empty());
         let json = r#"{"reason":"compiler-artifact","target":{"name":"app","kind":["bin"]},"profile":{"test":true},"executable":"/t/app-1"}
 {"reason":"compiler-artifact","target":{"name":"dep","kind":["lib"]},"profile":{"test":false},"executable":null}
 not json

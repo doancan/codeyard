@@ -40,7 +40,7 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nbytes";
 
     fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("codeyard-image-paste-{name}-{}", std::process::id()));
+        let d = crate::test_tmp::root().join(format!("image-paste-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

@@ -278,6 +278,65 @@ impl Workbench {
         }
     }
 
+    /// "Debug: Jump to Cursor": the paused program moves to the cursor's line without running the code between, when
+    /// the adapter offers it (`supportsGotoTargetsRequest`). The adapter's first target on the line is used; the
+    /// program stays paused, and the adapter's stop shows where it is.
+    pub(in crate::workbench) fn jump_to_cursor(&mut self, _: &super::JumpToCursor, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.dbg.cur().filter(|d| matches!(d.status, DebugStatus::Stopped(_))) else {
+            return self.tell(crate::i18n::t("Jump to Cursor moves a paused program: start debugging and pause it first.").into(), cx);
+        };
+        let Some(session) = d.session.clone().filter(|s| s.supports("supportsGotoTargetsRequest")) else {
+            return self.tell(crate::i18n::t("This debugger cannot jump to another line.").into(), cx);
+        };
+        let (sid, thread) = (d.id, d.thread);
+        let Some(ed) = self.active_editor().cloned() else { return };
+        let (path, line) = {
+            let e = ed.read(cx);
+            (e.path.clone(), e.cursor_position().0)
+        };
+        let ask = session.clone();
+        let task = cx.background_executor().spawn(async move { ask.goto_targets(&path, line as u32) });
+        cx.spawn(async move |this, cx| {
+            let targets = task.await;
+            let jump = this
+                .update(cx, |this, cx| {
+                    // The answer is for the program as it was: it must still be this session, paused on that thread.
+                    if !this.dbg.cur().is_some_and(|d| d.id == sid && d.thread == thread && matches!(d.status, DebugStatus::Stopped(_))) {
+                        return None;
+                    }
+                    match targets.as_deref() {
+                        Ok([target, ..]) => {
+                            let target = *target;
+                            Some(cx.background_executor().spawn(async move { session.goto(thread, target) }))
+                        }
+                        Ok([]) => {
+                            this.tell(crate::i18n::tf("Line {} has no code to jump to.", &[&line]), cx);
+                            None
+                        }
+                        Err(e) => {
+                            this.say(crate::i18n::tf("Could not jump: {}", &[&e]), cx);
+                            None
+                        }
+                    }
+                })
+                .ok()
+                .flatten();
+            // The stop that follows a jump comes as an event like any other; a refusal is said.
+            if let Some(Err(e)) = match jump {
+                Some(jump) => Some(jump.await),
+                None => None,
+            } {
+                this.update(cx, |this, cx| this.say(crate::i18n::tf("Could not jump: {}", &[&e]), cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn tell(&mut self, message: String, cx: &mut Context<Self>) {
+        self.notify(NoticeSource::Debug, Notice::Info(message.into()));
+        cx.notify();
+    }
+
     /// The program stopped or ended after Run to Cursor: the temporary breakpoint goes from the adapter.
     pub(super) fn after_run_to_cursor(&mut self, path: String) {
         self.push_breakpoints(&path);

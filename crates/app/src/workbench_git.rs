@@ -500,6 +500,7 @@ impl Workbench {
             (crate::i18n::t("Stage All Changes"), Box::new(GitStageAll), true),
             (crate::i18n::t("Unstage All Changes"), Box::new(GitUnstageAll), false),
             (crate::i18n::t("Discard All Changes"), Box::new(GitDiscardAll), false),
+            (crate::i18n::t("Show Git Output"), Box::new(ShowGitOutput), true),
         ];
         // "Pull Automatically" is checked while `git.autoPull` pulls at all (`open` or `always`).
         let auto_pull = cx.global::<crate::settings::Settings>().git_auto_pull != "off";

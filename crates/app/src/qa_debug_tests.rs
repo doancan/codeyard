@@ -217,6 +217,10 @@ fn values_pages_stack_pages_set_value_completion_and_restart_frame(cx: &mut Test
     wb.update(cx, |wb, cx| wb.set_console_input_for_test("1 + poi", cx));
     wb.update(cx, |wb, cx| wb.console_complete(cx));
     wait_secs(cx, 10, "completed", |cx| wb.read_with(cx, |wb, cx| wb.console_input_for_test(cx)) == "1 + point");
+    // The word starts after a character of more than one byte.
+    wb.update(cx, |wb, cx| wb.set_console_input_for_test("a→poi", cx));
+    wb.update(cx, |wb, cx| wb.console_complete(cx));
+    wait_secs(cx, 10, "completed after an arrow", |cx| wb.read_with(cx, |wb, cx| wb.console_input_for_test(cx)) == "a→point");
     wb.update(cx, |wb, cx| wb.set_console_input_for_test("p", cx));
     wb.update(cx, |wb, cx| wb.console_complete(cx));
     wait_secs(cx, 10, "listed", |cx| snap(cx).is_some_and(|s| s.3.iter().any(|l| l == "point  print")));
@@ -349,6 +353,69 @@ fn a_compound_starts_its_sessions_together_and_stop_all_stops_them(cx: &mut Test
     wait_secs(cx, 10, "both paused", |cx| stack(cx).iter().filter(|r| r.contains("paused on")).count() == 2);
     run(&wb, cx, "Debug: Stop");
     wait_secs(cx, 10, "both ended", |cx| stack(cx).iter().filter(|r| r.contains("(ended)")).count() == 2);
+}
+
+/// Breakpoints set while the program runs that the adapter refuses as a whole are shown as not set, with its reason,
+/// instead of waiting for a verdict that never comes.
+#[gpui::test]
+fn breakpoints_the_adapter_refuses_during_a_session_say_why(cx: &mut TestAppContext) {
+    if !crate::test_lsp::have_python() {
+        return;
+    }
+    let home = project("dbg-refused-home");
+    let (dir, log) = fake_project("dbg-refused");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    let (_, ed) = open_main(&wb, &dir, cx);
+    ed.update(cx, |e, cx| e.toggle_breakpoint_at(4, cx));
+    run(&wb, cx, "Debug: Start Debugging");
+    let snap = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.debug_snapshot());
+    wait_secs(cx, 10, "stopped on the breakpoint", |cx| snap(cx).is_some_and(|s| s.0 == "stopped:breakpoint"));
+    // The fake adapter refuses every request for refused.c.
+    std::fs::write(dir.join("refused.c"), "int a;\nint b;\nint c;\n").unwrap();
+    let refused = crate::ui::local_path(&dir.join("refused.c"));
+    wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(refused.clone(), window, cx));
+    cx.run_until_parked();
+    let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    ed.update(cx, |e, cx| {
+        e.toggle_breakpoint_at(0, cx);
+        e.toggle_breakpoint_at(2, cx);
+    });
+    wait_secs(cx, 10, "the request sent", |_| log_lines(&log, "setBreakpoints").last().is_some_and(|l| l.contains("refused.c")));
+    wait_secs(cx, 10, "the refusal shown", |cx| wb.read_with(cx, |wb, _| wb.breakpoints_for_test(&refused)) == vec![(0, true, "no"), (2, true, "no")]);
+    let reasons: Vec<String> = ed.read_with(cx, |e, _| {
+        e.breakpoints()
+            .into_iter()
+            .map(|(_, m)| match &m.verified {
+                crate::debug_model::Verified::No(reason) => reason.clone().unwrap_or_default(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    });
+    assert!(reasons.iter().all(|r| r.contains("the source is newer than the program")), "{reasons:?}");
+}
+
+/// A session still open when its window closes is ended the way Stop ends it: the adapter is told to disconnect (and end
+/// the program it launched), instead of being left to die with the connection, or not at all.
+#[gpui::test]
+fn closing_the_window_ends_its_debug_sessions(cx: &mut TestAppContext) {
+    if !crate::test_lsp::have_python() {
+        return;
+    }
+    let home = project("dbg-close-home");
+    let (dir, log) = fake_project("dbg-close");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    wb.update_in(cx, |wb, window, cx| wb.show_panel_named("debug", window, cx));
+    wait_secs(cx, 10, "the catalog", |cx| wb.read_with(cx, |wb, _| wb.debug_catalog_for_test()) == vec!["Fake"]);
+    wb.update_in(cx, |wb, window, cx| wb.start_named_for_test("Fake", window, cx));
+    wait_secs(cx, 10, "the session to start", |_| !log_lines(&log, "configurationDone").is_empty());
+    assert!(log_lines(&log, "disconnect").is_empty());
+    drop(wb);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    wait_secs(cx, 10, "the adapter told to disconnect", |_| !log_lines(&log, "disconnect").is_empty());
+    assert!(log_lines(&log, "disconnect")[0].contains("\"terminateDebuggee\": true"), "{:?}", log_lines(&log, "disconnect"));
 }
 
 /// An adapter (or whatever answered on its port) asking to run a program in a terminal that was never offered is refused.

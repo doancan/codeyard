@@ -13,7 +13,7 @@ const DMG: &str = "macos-arm64.dmg";
 /// A fresh folder under the temp dir, removed when the guard drops.
 pub(crate) fn scratch(name: &str) -> (PathBuf, RemoveOnDrop) {
     static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!("codeyard-update-{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let dir = crate::test_tmp::root().join(format!("codeyard-update-{name}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&dir).unwrap();
     (dir.clone(), RemoveOnDrop::new(dir))
 }

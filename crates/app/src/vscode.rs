@@ -357,6 +357,11 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.unfold" => "editor.unfold",
         "editor.foldAll" => "editor.foldAll",
         "editor.unfoldAll" => "editor.unfoldAll",
+        "editor.gotoNextFold" => "editor.gotoNextFold",
+        "editor.gotoPreviousFold" => "editor.gotoPreviousFold",
+        "editor.gotoParentFold" => "editor.gotoParentFold",
+        "scrollLineUp" => "editor.scrollLineUp",
+        "scrollLineDown" => "editor.scrollLineDown",
         "workbench.action.moveEditorToNextGroup" | "workbench.action.moveEditorToPreviousGroup" => "workbench.moveEditorToOtherGroup",
         "workbench.action.quit" => "workbench.quit",
         "undo" => "editor.undo",
@@ -390,6 +395,10 @@ pub fn map_command(cmd: &str) -> Option<&'static str> {
         "editor.action.refactor" => "editor.refactor",
         "editor.action.triggerSuggest" => "editor.triggerSuggest",
         "editor.action.triggerParameterHints" => "editor.triggerParameterHints",
+        "showNextParameterHint" => "editor.nextSignature",
+        "showPrevParameterHint" => "editor.previousSignature",
+        "cursorUndo" => "editor.cursorUndo",
+        "cursorRedo" => "editor.cursorRedo",
         "editor.action.showHover" => "editor.showHover",
         "cursorWordLeft" => "editor.cursorWordLeft",
         "cursorWordRight" => "editor.cursorWordRight",
@@ -532,7 +541,7 @@ mod tests {
     /// does not panic either.
     #[test]
     fn theme_files_that_are_not_objects_are_skipped() {
-        let dir = std::env::temp_dir().join(format!("codeyard-theme-shapes-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("theme-shapes");
         std::fs::create_dir_all(&dir).unwrap();
         for (name, text) in [("array.json", "[1, 2]"), ("string.json", "\"dark\""), ("number.json", "7")] {
             std::fs::write(dir.join(name), text).unwrap();
@@ -545,7 +554,7 @@ mod tests {
 
     #[test]
     fn windows_import_finds_roaming_settings_and_installed_themes_without_home() {
-        let dir = std::env::temp_dir().join(format!("codeyard-vscode-windows-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("import-windows");
         let roaming = dir.join("AppData/Roaming");
         let user = roaming.join("Code/User");
         std::fs::create_dir_all(&user).unwrap();
@@ -683,7 +692,7 @@ mod tests {
 
     #[test]
     fn finds_installed_theme_with_include() {
-        let root = std::env::temp_dir().join(format!("codeyard-vsext-{}", std::process::id()));
+        let root = crate::test_tmp::root().join("vsext");
         let ext = root.join("acme.tema-1.0.0");
         std::fs::create_dir_all(ext.join("themes")).unwrap();
         std::fs::write(ext.join("package.json"), r#"{"contributes":{"themes":[{"label":"%t%","uiTheme":"vs-dark","path":"./themes/kat.json"}]}}"#).unwrap();

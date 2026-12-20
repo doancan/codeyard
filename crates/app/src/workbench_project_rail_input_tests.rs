@@ -119,7 +119,7 @@ fn go_to_project_at_uses_display_order(cx: &mut TestAppContext) {
     w[2].update(cx, |wb, window, cx| wb.go_to_project_at(&GoToProjectAt { index: 0 }, window, cx)).unwrap();
     cx.run_until_parked();
     assert_eq!(front(cx), Some(ids[2]), "past the last, and 0, do nothing");
-    let file = std::env::temp_dir().join(format!("codeyard-goto-{}.jsonc", std::process::id()));
+    let file = crate::test_tmp::root().join(format!("codeyard-goto-{}.jsonc", std::process::id()));
     std::fs::write(&file, r#"[{ "key": "ctrl-alt-shift-f7", "command": "workbench.goToProjectAt", "args": { "index": 3 } }]"#).unwrap();
     let warnings = cx.update(|cx| crate::apply_keymap(cx, Some(&file)));
     assert!(warnings.is_empty(), "{warnings:?}");

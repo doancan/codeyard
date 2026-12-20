@@ -252,8 +252,10 @@ impl Workbench {
         }
         self.finish_rail_resize(cx);
         if std::mem::take(&mut self.chrome.resizing_sidebar) {
-            if let Some(s) = &self.persist.state {
-                let _ = s.set("sidebar_w", &format!("{:.0}", self.chrome.sidebar_w));
+            if let Some(s) = &self.persist.state
+                && let Err(e) = s.set("sidebar_w", &format!("{:.0}", self.chrome.sidebar_w))
+            {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
             }
             cx.notify();
         }
@@ -264,8 +266,12 @@ impl Workbench {
         }
         if std::mem::take(&mut self.chrome.resizing_panel) {
             if let Some(s) = &self.persist.state {
-                let _ = s.set("panel_h", &format!("{:.0}", self.chrome.panel_h));
-                let _ = s.set("panel_w", &format!("{:.0}", self.chrome.panel_w));
+                if let Err(e) = s.set("panel_h", &format!("{:.0}", self.chrome.panel_h)) {
+                    self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+                }
+                if let Err(e) = s.set("panel_w", &format!("{:.0}", self.chrome.panel_w)) {
+                    self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+                }
             }
             cx.notify();
         }
