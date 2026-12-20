@@ -1106,24 +1106,27 @@ mod tests {
         assert_eq!(completion(&long, MAX_SCAN + 5, '>', Flavor::Html), None);
     }
 
-    /// Asserts that `run` over the text `build(4 * N)` takes about four times as long as over `build(N)`, not sixteen
-    /// times: a ratio of the best of a few runs, rather than a wall-clock limit, so a busy machine slows both sizes alike.
+    /// Asserts that `run` over the text `build(8 * N)` takes about eight times as long as over `build(N)`, not sixty-four
+    /// times. The two sizes take turns and each keeps its best time, so load on a busy machine (other tests running
+    /// alongside) slows both alike instead of landing on one of them; the wide gap between linear and quadratic leaves
+    /// room for what noise is left.
     fn assert_linear_time(build: impl Fn(usize) -> String, run: impl Fn(&[char])) {
-        let best_time = |size: usize| {
-            let chars: Vec<char> = build(size).chars().collect();
-            (0..5)
-                .map(|_| {
-                    let started = std::time::Instant::now();
-                    run(&chars);
-                    started.elapsed()
-                })
-                .min()
-                .unwrap()
+        const SMALL: usize = 6_250;
+        const FACTOR: u32 = 8;
+        let small_text: Vec<char> = build(SMALL).chars().collect();
+        let large_text: Vec<char> = build(SMALL * FACTOR as usize).chars().collect();
+        let time = |chars: &[char]| {
+            let started = std::time::Instant::now();
+            run(chars);
+            started.elapsed()
         };
-        let small = best_time(12_500);
-        let large = best_time(50_000);
-        // Linear is about 4×, quadratic about 16×; 10× leaves room for noise and still fails a quadratic scan.
-        assert!(large < small * 10, "4× the text took {:.1}× as long ({small:?} → {large:?})", large.as_secs_f64() / small.as_secs_f64());
+        let (mut small, mut large) = (std::time::Duration::MAX, std::time::Duration::MAX);
+        for _ in 0..7 {
+            small = small.min(time(&small_text));
+            large = large.min(time(&large_text));
+        }
+        // Linear is about 8×, quadratic about 64×; 24× still fails a quadratic scan.
+        assert!(large < small * (3 * FACTOR), "{FACTOR}× the text took {:.1}× as long ({small:?} → {large:?})", large.as_secs_f64() / small.as_secs_f64());
     }
 
     #[test]
