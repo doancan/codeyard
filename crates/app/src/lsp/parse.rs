@@ -239,6 +239,11 @@ impl CompletionItem {
 /// being typed (the one containing the cursor); words near the cursor come first. At most `limit` words.
 pub fn buffer_words(text: &str, cursor: usize, limit: usize) -> Vec<CompletionItem> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    // What is typed of the word before the cursor; another copy of it (a mirrored snippet stop repeats it as it is
+    // typed) is no suggestion.
+    let cursor = cursor.min(text.len());
+    let typed_start = text[..cursor].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(cursor, |(i, _)| i);
+    let typed = &text[typed_start..cursor];
     let mut best: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let mut start = None;
     for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
@@ -248,7 +253,7 @@ pub fn buffer_words(text: &str, cursor: usize, limit: usize) -> Vec<CompletionIt
                 start = None;
                 let word = &text[s..i];
                 // The word containing the cursor is the one being typed; single letters and numbers are not suggestions.
-                if (s..=i).contains(&cursor) || word.chars().count() < 2 || word.chars().all(|c| c.is_ascii_digit()) {
+                if (s..=i).contains(&cursor) || (!typed.is_empty() && word == typed) || word.chars().count() < 2 || word.chars().all(|c| c.is_ascii_digit()) {
                     continue;
                 }
                 let dist = if i <= cursor { cursor - i } else { s - cursor };
@@ -380,6 +385,8 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
         count: usize,
         stops: Vec<(u32, std::ops::Range<usize>)>,
         variable: &'v dyn Fn(&str) -> Option<String>,
+        /// What a bare `$n` / `${n}` writes: the text its placeholder elsewhere has (found by a first pass).
+        mirrored: std::collections::HashMap<u32, String>,
     }
     impl Out<'_> {
         fn push(&mut self, c: char) {
@@ -389,6 +396,14 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
         fn push_str(&mut self, s: &str) {
             self.text.push_str(s);
             self.count += s.chars().count();
+        }
+        /// A stop without text of its own: it repeats its placeholder's.
+        fn mirror(&mut self, n: u32) {
+            let start = self.count;
+            if let Some(text) = self.mirrored.get(&n).cloned() {
+                self.push_str(&text);
+            }
+            self.stops.push((n, start..self.count));
         }
     }
     fn parse(chars: &[char], i: &mut usize, out: &mut Out<'_>, until_brace: bool) {
@@ -409,7 +424,7 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
                     n = n * 10 + chars[j].to_digit(10).unwrap_or(0);
                     j += 1;
                 }
-                out.stops.push((n, out.count..out.count));
+                out.mirror(n);
                 *i = j;
                 continue;
             }
@@ -468,6 +483,11 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
                             j += 1;
                         }
                     }
+                    Some('}') => {
+                        out.mirror(n);
+                        *i = j + 1;
+                        continue;
+                    }
                     _ => {}
                 }
                 out.stops.push((n, start..out.count));
@@ -479,13 +499,26 @@ pub fn parse_snippet_with(s: &str, variable: &dyn Fn(&str) -> Option<String>) ->
         }
     }
     let chars: Vec<char> = s.chars().collect();
-    let mut out = Out { text: String::new(), count: 0, stops: Vec::new(), variable };
-    parse(&chars, &mut 0, &mut out, false);
-    let Out { text, mut stops, .. } = out;
-    // The first of the stops with the same number; order is 1, 2, … , with 0 last.
-    let mut seen = std::collections::HashSet::new();
-    stops.retain(|(n, _)| seen.insert(*n));
-    stops.sort_by_key(|(n, _)| if *n == 0 { u32::MAX } else { *n });
+    let run = |mirrored| {
+        let mut out = Out { text: String::new(), count: 0, stops: Vec::new(), variable, mirrored };
+        parse(&chars, &mut 0, &mut out, false);
+        (out.text, out.stops)
+    };
+    let (first, first_stops) = run(std::collections::HashMap::new());
+    // A placeholder's text, for the bare stops of the same number (`${1:ad} = $1` writes `ad = ad`); the first one wins.
+    let mut mirrored = std::collections::HashMap::new();
+    if first_stops.iter().any(|(n, r)| r.is_empty() && first_stops.iter().any(|(m, q)| m == n && !q.is_empty())) {
+        let first: Vec<char> = first.chars().collect();
+        for (n, r) in first_stops.iter().filter(|(_, r)| !r.is_empty()) {
+            mirrored.entry(*n).or_insert_with(|| first[r.clone()].iter().collect::<String>());
+        }
+    }
+    let (text, mut stops) = if mirrored.is_empty() { (first, first_stops) } else { run(mirrored) };
+    // Every place of a stop is kept (they are edited together), but only the first `$0`; order is 1, 2, … with 0 last,
+    // each stop's places in text order.
+    let mut seen_end = false;
+    stops.retain(|(n, _)| *n != 0 || !std::mem::replace(&mut seen_end, true));
+    stops.sort_by_key(|(n, r)| (if *n == 0 { u32::MAX } else { *n }, r.start));
     (text, stops)
 }
 
@@ -959,6 +992,20 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_stops_are_all_kept_and_take_the_placeholders_text() {
+        assert_eq!(parse_snippet("${1:ad} = $1;$0"), ("ad = ad;".into(), vec![(1, 0..2), (1, 5..7), (0, 8..8)]));
+        assert_eq!(parse_snippet("$1 ${1:ğü} ${1}"), ("ğü ğü ğü".into(), vec![(1, 0..2), (1, 3..5), (1, 6..8)]), "a mirror before its placeholder");
+        assert_eq!(parse_snippet("$2$1 $2"), (" ".into(), vec![(1, 0..0), (2, 0..0), (2, 1..1)]), "empty mirrors, in text order per stop");
+        assert_eq!(
+            parse_snippet("${1:a ${2:b}} $1"),
+            ("a b a b".into(), vec![(1, 0..3), (1, 4..7), (2, 2..3)]),
+            "a mirror copies the nested text, not its stops"
+        );
+        assert_eq!(parse_snippet("${1|x,y|}-$1"), ("x-x".into(), vec![(1, 0..1), (1, 2..3)]), "a choice's first item");
+        assert_eq!(parse_snippet("$0 $0"), (" ".into(), vec![(0, 0..0)]), "only the first $0");
+    }
+
+    #[test]
     fn snippet_variables_are_written_as_text_and_defaults_stand_in() {
         let vars = |name: &str| match name {
             "TM_FILENAME" => Some("şablon.rs".to_string()),
@@ -995,6 +1042,8 @@ mod tests {
         assert!(words.contains(&"dünya".to_string()), "Turkish letters are word characters");
         assert_eq!(buffer_words(&"kelime ".repeat(10), 0, 5).len(), 1);
         assert!(buffer_words("", 0, 10).is_empty());
+        let copies: Vec<String> = buffer_words("uz = uz; uzun", 2, 10).into_iter().map(|w| w.label).collect();
+        assert_eq!(copies, vec!["uzun"], "a copy of the word being typed elsewhere (a mirrored snippet stop) is no suggestion either");
     }
 
     #[test]

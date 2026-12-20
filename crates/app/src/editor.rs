@@ -695,8 +695,8 @@ pub struct EditorView {
     /// While selecting with the mouse outside the text area: (direction and speed: screen lines/step), continuous scrolling.
     drag_outside: Option<isize>,
     autoscroll_task: Option<gpui::Task<()>>,
-    /// Current stop in the active snippet session (navigated with Tab/Shift+Tab).
-    snippet_stop: Option<usize>,
+    /// The snippet being filled in (navigated with Tab/Shift+Tab).
+    snippet: Option<SnippetSession>,
     /// Expand/shrink selection history: (previous selections, expanded selections).
     expand_stack: Vec<(Vec<Range<usize>>, Selections)>,
     /// Line <-> screen line (wrapping and folding; 1:1 if neither exists) and what was used
@@ -723,8 +723,26 @@ type RowTarget = Result<usize, (usize, usize, usize)>;
 /// (version, length, wrap column, fold headers)
 type DisplayKey = (u64, usize, Option<usize>, Vec<usize>);
 
-/// Key of snippet stops in buffer marks: [start0, end0, start1, end1, ...].
+/// Key of snippet stops in buffer marks: [start0, end0, start1, end1, ...], every place of every stop in Tab order.
 const SNIPPET_MARKS: usize = 97;
+/// The start of the current snippet stop's first place, as a left mark (text typed right at it goes into the stop).
+const SNIPPET_STOP_START: usize = 94;
+
+/// A snippet being filled in. Its places are in `SNIPPET_MARKS`, stop by stop; the first place of a stop holds the caret
+/// and the others repeat its text.
+struct SnippetSession {
+    /// How many places each stop has, in Tab order.
+    places: Vec<usize>,
+    /// The current stop.
+    stop: usize,
+}
+
+impl SnippetSession {
+    /// Index of the current stop's first place among all places.
+    fn first_place(&self) -> usize {
+        self.places[..self.stop].iter().sum()
+    }
+}
 /// Linked tag editing: [start of the typed name, start of its counterpart].
 const LINK_MARKS: usize = 95;
 /// View-specific marks have disjoint namespaces, separate from document marks.
@@ -1107,7 +1125,7 @@ impl EditorView {
             hscroll: px(0.),
             slot: 0,
             parked: vec![None, None],
-            snippet_stop: None,
+            snippet: None,
             word_drag: None,
             cursor_on: true,
             conflicts,

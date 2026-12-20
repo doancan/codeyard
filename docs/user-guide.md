@@ -697,7 +697,10 @@ Make it yours:
   `$CURRENT_SECOND`, `$CURRENT_SECONDS_UNIX`, `$CURRENT_TIMEZONE_OFFSET` (local time), `$UUID`, `$RANDOM`, `$RANDOM_HEX`,
   `$LINE_COMMENT`, `$BLOCK_COMMENT_START` and `$BLOCK_COMMENT_END`. `${TM_SELECTED_TEXT:default}` writes the default
   when the value is empty; a value is inserted as plain text. Any other `$NAME` stays as written; transforms
-  (`${NAME/…/…/}`) are not supported and write nothing.
+  (`${NAME/…/…/}`) are not supported and write nothing. A tab stop used in several places (`${1:name} = $1`) is one
+  stop: the caret sits in its first place and the others repeat what you type, so suggestions and format-on-type work
+  as usual and Undo takes the typed text and its copies back together. Esc, Undo or a second caret ends the snippet;
+  after that the places are ordinary text.
 - **Emmet wrap:** "Emmet: Wrap with Abbreviation…" asks for an abbreviation and wraps every selection with it, as one undo
   step (HTML, XML, Vue, Svelte, PHP, JSX and TSX files; in style sheets it says it does not apply). With nothing selected
   it wraps the text of the current line and keeps its indentation. The text goes inside the deepest last element

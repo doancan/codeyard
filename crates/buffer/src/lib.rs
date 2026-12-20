@@ -135,6 +135,9 @@ pub struct Buffer {
     /// Markers of the view layer (key → character positions; e.g. the starts of
     /// folds). They shift on every edit, like selections.
     marks: Vec<(usize, Vec<usize>)>,
+    /// Keys of `marks` that stay where they are when text is inserted exactly at them (the start of a range that
+    /// grows as you type into it); other marks are pushed forward.
+    left_marks: Vec<usize>,
     /// Cursor before multi-cursor began: Esc returns to it (like VS Code).
     origin: Option<usize>,
     /// ⌘U: selections before the cursor was added (the last one added is undone).
@@ -223,6 +226,7 @@ impl Buffer {
             lsp: None,
             parked: Vec::new(),
             marks: Vec::new(),
+            left_marks: Vec::new(),
             origin: None,
             cursor_history: Vec::new(),
             word_search: false,
@@ -338,9 +342,10 @@ impl Buffer {
             // Markers are tied to line starts: text inserted exactly at one pushes it forward
             // (when a line is inserted before a heading, the fold moves with the heading).
             let map_mark = |p: usize| if p == at && remove_chars == 0 { p + inserted } else { map(p) };
-            for (_, list) in &mut self.marks {
+            for (key, list) in &mut self.marks {
+                let left = self.left_marks.contains(key);
                 for p in list.iter_mut() {
-                    *p = map_mark(*p);
+                    *p = if left { map(*p) } else { map_mark(*p) };
                 }
             }
             for (_, sels, _) in &mut self.parked {
@@ -381,10 +386,17 @@ impl Buffer {
     }
 
     pub fn set_marks(&mut self, key: usize, list: Vec<usize>) {
+        self.left_marks.retain(|k| *k != key);
         self.marks.retain(|(k, _)| *k != key);
         if !list.is_empty() {
             self.marks.push((key, list));
         }
+    }
+
+    /// Like `set_marks`, but text inserted exactly at one of these marks goes after it: the mark stays put.
+    pub fn set_left_marks(&mut self, key: usize, list: Vec<usize>) {
+        self.set_marks(key, list);
+        self.left_marks.push(key);
     }
 
     /// View closed: forget the saved selections.

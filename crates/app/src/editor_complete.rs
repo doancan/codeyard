@@ -301,12 +301,7 @@ impl EditorView {
         self.buffer.replace_all(parts);
         let start = (main.start as isize + shift) as usize;
         // Snippet: mark the tab stops (they shift as you type), select the first placeholder.
-        if item.stops.len() > 1 || item.stops.first().is_some_and(|(_, r)| !r.is_empty()) {
-            let marks = item.stops.iter().flat_map(|(_, r)| [start + r.start, start + r.end]).collect();
-            self.buffer.set_marks(SNIPPET_MARKS, marks);
-            self.snippet_stop = Some(0);
-            self.select_snippet_stop(0);
-        } else {
+        if !self.start_snippet(start, &item.stops) {
             let at = start + item.cursor.unwrap_or_else(|| item.insert.chars().count());
             self.buffer.set_cursor(at, false);
         }
@@ -420,13 +415,7 @@ impl EditorView {
         }
         let start = range.start;
         self.buffer.replace_all(vec![(range, text)]);
-        self.end_snippet();
-        if stops.len() > 1 || stops.first().is_some_and(|(_, r)| !r.is_empty()) {
-            let marks = stops.iter().flat_map(|(_, r)| [start + r.start, start + r.end]).collect();
-            self.buffer.set_marks(SNIPPET_MARKS, marks);
-            self.snippet_stop = Some(0);
-            self.select_snippet_stop(0);
-        } else {
+        if !self.start_snippet(start, &stops) {
             self.buffer.set_cursor(start + stops.first().map_or(len, |(_, r)| r.start), false);
         }
         self.after_edit(cx);
@@ -482,25 +471,71 @@ impl EditorView {
         true
     }
 
-    pub(super) fn select_snippet_stop(&mut self, i: usize) {
+    /// A snippet went in at `start`: a session over its `stops` (in Tab order, each stop's places in text order) when
+    /// there is anything to visit, with the first stop selected; `false` (no session) otherwise. Text just written into
+    /// a stop of the session before it reaches that stop's other places first.
+    pub(super) fn start_snippet(&mut self, start: usize, stops: &[(u32, Range<usize>)]) -> bool {
+        self.sync_snippet_mirrors();
+        self.end_snippet();
+        if stops.len() < 2 && stops.first().is_none_or(|(_, r)| r.is_empty()) {
+            return false;
+        }
+        let (mut marks, mut places) = (Vec::new(), Vec::new());
+        for (i, (n, r)) in stops.iter().enumerate() {
+            let same_stop = i > 0 && stops[i - 1].0 == *n;
+            // A place inside an earlier place of the same stop (`${1:a $1}`) would copy into itself: it is left out.
+            if same_stop && marks.last().is_some_and(|end| start + r.start < *end) {
+                continue;
+            }
+            if same_stop {
+                *places.last_mut().unwrap_or(&mut 0) += 1;
+            } else {
+                places.push(1);
+            }
+            marks.extend([start + r.start, start + r.end]);
+        }
+        self.buffer.set_marks(SNIPPET_MARKS, marks);
+        self.snippet = Some(SnippetSession { places, stop: 0 });
+        self.enter_snippet_stop(0);
+        true
+    }
+
+    /// Select the first place of stop `i`. Its start becomes a left mark: text typed at it goes into the stop.
+    fn enter_snippet_stop(&mut self, i: usize) {
+        let Some(session) = self.snippet.as_mut() else { return };
+        session.stop = i;
+        let first = session.first_place();
         let marks = self.buffer.marks(SNIPPET_MARKS).to_vec();
-        if let (Some(&a), Some(&b)) = (marks.get(2 * i), marks.get(2 * i + 1)) {
+        if let (Some(&a), Some(&b)) = (marks.get(2 * first), marks.get(2 * first + 1)) {
+            self.buffer.set_left_marks(SNIPPET_STOP_START, vec![a]);
             self.buffer.set_selection(a..b, false);
         }
+    }
+
+    /// Leaving the current stop: its first place's start goes back with the others (where Shift+Tab finds it).
+    fn leave_snippet_stop(&mut self) {
+        let Some(session) = &self.snippet else { return };
+        let first = session.first_place();
+        let mut marks = self.buffer.marks(SNIPPET_MARKS).to_vec();
+        if let (Some(&a), Some(slot)) = (self.buffer.marks(SNIPPET_STOP_START).first(), marks.get_mut(2 * first)) {
+            *slot = a;
+            self.buffer.set_marks(SNIPPET_MARKS, marks);
+        }
+        self.buffer.set_marks(SNIPPET_STOP_START, Vec::new());
     }
 
     /// Tab/Shift+Tab inside a snippet: next/previous stop. The session ends at the last stop.
     /// If there is no session, `false` (normal Tab).
     pub(super) fn snippet_jump(&mut self, forward: bool) -> bool {
-        let Some(cur) = self.snippet_stop else { return false };
-        let count = self.buffer.marks(SNIPPET_MARKS).len() / 2;
+        let Some(session) = &self.snippet else { return false };
+        let (cur, count) = (session.stop, session.places.len());
         let next = if forward { cur + 1 } else { cur.saturating_sub(1) };
         if next >= count {
             self.end_snippet();
             return false;
         }
-        self.snippet_stop = Some(next);
-        self.select_snippet_stop(next);
+        self.leave_snippet_stop();
+        self.enter_snippet_stop(next);
         if next + 1 == count {
             self.end_snippet(); // last stop ($0): stay there
         }
@@ -508,8 +543,60 @@ impl EditorView {
     }
 
     pub(super) fn end_snippet(&mut self) {
-        self.snippet_stop = None;
+        self.snippet = None;
         self.buffer.set_marks(SNIPPET_MARKS, Vec::new());
+        self.buffer.set_marks(SNIPPET_STOP_START, Vec::new());
+    }
+
+    /// After an edit: the current stop's other places take its first place's text, as one undo step with the edit. Only
+    /// with one caret inside that place; the other places come after it, so the caret and everything before it stay.
+    pub(super) fn sync_snippet_mirrors(&mut self) {
+        let Some(session) = &self.snippet else { return };
+        let (first, count) = (session.first_place(), session.places[session.stop]);
+        let marks = self.buffer.marks(SNIPPET_MARKS).to_vec();
+        let (Some(&start), Some(&end)) = (self.buffer.marks(SNIPPET_STOP_START).first(), marks.get(2 * first + 1)) else { return };
+        let len = self.buffer.len_chars();
+        let caret = self.buffer.cursor();
+        if count < 2 || self.buffer.cursor_count() != 1 || start > end || end > len || !(start..=end).contains(&caret) {
+            return;
+        }
+        let text = self.buffer.text_range(start..end);
+        let text_len = text.chars().count();
+        let (mut edits, mut moved, mut shift, mut previous_end) = (Vec::new(), Vec::new(), 0isize, end);
+        for k in 1..count {
+            let (Some(&a), Some(&b)) = (marks.get(2 * (first + k)), marks.get(2 * (first + k) + 1)) else { return };
+            // Places run in text order after the first one; anything else means an edit merged them: copy nothing.
+            if a < previous_end || b < a || b > len {
+                return;
+            }
+            previous_end = b;
+            if self.buffer.text_range(a..b) != text {
+                edits.push((a..b, text.clone()));
+            }
+            let at = a.saturating_add_signed(shift);
+            shift += text_len as isize - (b - a) as isize;
+            moved.push((first + k, at));
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let selection = self.buffer.selections().first().cloned().unwrap_or(caret..caret);
+        self.buffer.apply_edits(edits);
+        self.buffer.chain_last_undo();
+        // A copy written right where the caret is (`$1$1`) must not push the caret along.
+        if selection.is_empty() {
+            self.buffer.set_cursor(caret, false);
+        } else {
+            self.buffer.set_selection(selection.clone(), caret == selection.start);
+        }
+        let mut marks = self.buffer.marks(SNIPPET_MARKS).to_vec();
+        // A copy written right at the first place's end (`$1$1`) must not grow that place either.
+        marks[2 * first + 1] = end;
+        for (place, at) in moved {
+            marks[2 * place] = at;
+            marks[2 * place + 1] = at + text_len;
+        }
+        self.buffer.set_marks(SNIPPET_MARKS, marks);
     }
 
     // --- Hover and go to definition ---
@@ -518,6 +605,9 @@ impl EditorView {
 #[cfg(test)]
 #[path = "editor_parameter_hints_tests.rs"]
 mod parameter_hints_tests;
+#[cfg(test)]
+#[path = "editor_snippet_mirror_tests.rs"]
+mod snippet_mirror_tests;
 #[cfg(test)]
 #[path = "editor_snippet_vars_tests.rs"]
 mod snippet_vars_tests;

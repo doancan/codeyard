@@ -43,6 +43,7 @@ impl EditorView {
                 self.display_key = None;
             }
         }
+        self.sync_snippet_mirrors();
         self.rebuild_folds_soon(cx);
         if !self.buffer.marks(LINK_MARKS).is_empty() {
             self.sync_linked_tag();
@@ -308,7 +309,7 @@ impl EditorView {
 
     /// First multi-cursor to single cursor, then clear the selection.
     pub(super) fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.snippet_stop.is_some() {
+        if self.snippet.is_some() {
             self.end_snippet();
         }
         if self.signature.take().is_some() || self.peek.take().is_some() || self.close_picker(cx) {
