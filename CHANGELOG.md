@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-20
+
 ### Fixed
 
 - Typing `>` or `/` in a long HTML, XML or JSX document with many open tags (long lists of unclosed `<li>` or `<p>`,
@@ -2797,6 +2799,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.24.1]: https://github.com/doancan/codeyard/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/doancan/codeyard/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/doancan/codeyard/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/doancan/codeyard/compare/v0.22.1...v0.23.0
