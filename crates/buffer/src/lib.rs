@@ -135,10 +135,15 @@ pub struct Buffer {
     /// Markers of the view layer (key → character positions; e.g. the starts of
     /// folds). They shift on every edit, like selections.
     marks: Vec<(usize, Vec<usize>)>,
+    /// Keys of `marks` that stay where they are when text is inserted exactly at them (the start of a range that
+    /// grows as you type into it); other marks are pushed forward.
+    left_marks: Vec<usize>,
     /// Cursor before multi-cursor began: Esc returns to it (like VS Code).
     origin: Option<usize>,
     /// ⌘U: selections before the cursor was added (the last one added is undone).
     cursor_history: Vec<(Vec<Sel>, usize)>,
+    /// What ⌘U took back, for cursor redo (the last one undone last); a new cursor or an edit forgets it.
+    cursor_future: Vec<(Vec<Sel>, usize)>,
     /// ⌘D started by selecting a word from a bare cursor: subsequent matches must be whole words.
     word_search: bool,
     /// The next edit is a Backspace (marker for merging).
@@ -223,8 +228,10 @@ impl Buffer {
             lsp: None,
             parked: Vec::new(),
             marks: Vec::new(),
+            left_marks: Vec::new(),
             origin: None,
             cursor_history: Vec::new(),
+            cursor_future: Vec::new(),
             word_search: false,
             next_is_delete: false,
             moved_since_edit: false,
@@ -338,9 +345,10 @@ impl Buffer {
             // Markers are tied to line starts: text inserted exactly at one pushes it forward
             // (when a line is inserted before a heading, the fold moves with the heading).
             let map_mark = |p: usize| if p == at && remove_chars == 0 { p + inserted } else { map(p) };
-            for (_, list) in &mut self.marks {
+            for (key, list) in &mut self.marks {
+                let left = self.left_marks.contains(key);
                 for p in list.iter_mut() {
-                    *p = map_mark(*p);
+                    *p = if left { map(*p) } else { map_mark(*p) };
                 }
             }
             for (_, sels, _) in &mut self.parked {
@@ -381,10 +389,17 @@ impl Buffer {
     }
 
     pub fn set_marks(&mut self, key: usize, list: Vec<usize>) {
+        self.left_marks.retain(|k| *k != key);
         self.marks.retain(|(k, _)| *k != key);
         if !list.is_empty() {
             self.marks.push((key, list));
         }
+    }
+
+    /// Like `set_marks`, but text inserted exactly at one of these marks goes after it: the mark stays put.
+    pub fn set_left_marks(&mut self, key: usize, list: Vec<usize>) {
+        self.set_marks(key, list);
+        self.left_marks.push(key);
     }
 
     /// View closed: forget the saved selections.
@@ -575,10 +590,7 @@ impl Buffer {
                 primary = sels.len() - 1;
             }
         }
-        self.cursor_history.push((self.sels.clone(), self.primary));
-        if self.cursor_history.len() > 100 {
-            self.cursor_history.remove(0);
-        }
+        self.remember_cursors();
         self.sels = sels;
         self.primary = primary;
         self.word_search = false;
@@ -617,10 +629,7 @@ impl Buffer {
     }
 
     fn add_sel(&mut self, sel: Sel) {
-        self.cursor_history.push((self.sels.clone(), self.primary));
-        if self.cursor_history.len() > 100 {
-            self.cursor_history.remove(0);
-        }
+        self.remember_cursors();
         if self.sels.len() == 1 {
             self.origin = Some(self.sels[0].cursor);
         }
@@ -980,6 +989,7 @@ impl Buffer {
     /// cursors are placed by shifting with this function instead of at the end of the inserted text.
     fn edit_parts(&mut self, raw: Vec<(Range<usize>, String)>, place: Place, typing: bool) {
         self.cursor_history.clear();
+        self.cursor_future.clear();
         self.word_search = false;
         let n = self.len_chars();
         let mut parts: Vec<Part> = Vec::with_capacity(raw.len());
@@ -1203,14 +1213,36 @@ impl Buffer {
         self.compose_start.is_some()
     }
 
+    /// Before adding cursors: the selections as they are, for ⌘U (the last 100). Undone ones can no longer come back.
+    pub(crate) fn remember_cursors(&mut self) {
+        self.cursor_history.push((self.sels.clone(), self.primary));
+        if self.cursor_history.len() > 100 {
+            self.cursor_history.remove(0);
+        }
+        self.cursor_future.clear();
+    }
+
     /// ⌘U: undo the last cursor addition.
     pub fn undo_cursor(&mut self) -> bool {
-        let Some((sels, primary)) = self.cursor_history.pop() else { return false };
+        let Some(before) = self.cursor_history.pop() else { return false };
+        self.cursor_future.push((self.sels.clone(), self.primary));
+        self.restore_cursors(before);
+        true
+    }
+
+    /// ⇧⌘U: bring back the cursors the last ⌘U took.
+    pub fn redo_cursor(&mut self) -> bool {
+        let Some(after) = self.cursor_future.pop() else { return false };
+        self.cursor_history.push((self.sels.clone(), self.primary));
+        self.restore_cursors(after);
+        true
+    }
+
+    fn restore_cursors(&mut self, (sels, primary): (Vec<Sel>, usize)) {
         let n = self.len_chars();
         self.sels = sels.into_iter().map(|s| Sel { cursor: s.cursor.min(n), anchor: s.anchor.map(|a| a.min(n)), goal: None }).collect();
         self.primary = primary.min(self.sels.len() - 1);
         self.normalize();
-        true
     }
 
     /// ⇧⌥I: a cursor at the end of each selected line.
@@ -1228,7 +1260,7 @@ impl Buffer {
         if ends.is_empty() {
             return;
         }
-        self.cursor_history.push((self.sels.clone(), self.primary));
+        self.remember_cursors();
         self.sels = ends.into_iter().map(Sel::at).collect();
         self.primary = self.sels.len() - 1;
         self.normalize();

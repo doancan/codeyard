@@ -127,9 +127,10 @@ pub fn nextest_words(args: &[String], libtest: &[String], report_skips: bool) ->
     Some(words)
 }
 
-/// The nextest command for a `cargo test …` command line; `None` when it is not one, or nextest cannot run it.
+/// The nextest command for a `cargo test …` command line written for the host's shell (`testrun` plans it for
+/// `Family::of(None, windows)`); `None` when it is not one, or nextest cannot run it.
 pub fn convert(command: &str, windows: bool, report_skips: bool) -> Option<String> {
-    let words = crate::cargo_args::words(command)?;
+    let words = crate::cargo_args::words_in(command, crate::task_run::Family::of(None, windows))?;
     let [cargo, test, rest @ ..] = words.as_slice() else { return None };
     if cargo != "cargo" || test != "test" {
         return None;

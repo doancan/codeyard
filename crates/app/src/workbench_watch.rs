@@ -469,7 +469,7 @@ mod mark_tests {
 
     #[test]
     fn a_rewrite_within_the_same_clock_tick_changes_the_mark() {
-        let dir = std::env::temp_dir().join(format!("cy-file-mark-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("cy-file-mark");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.jsonc");
         std::fs::write(&path, "{}").unwrap();

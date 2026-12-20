@@ -295,7 +295,7 @@ pub fn log(host: &dyn Host, root: &str, limit: usize, scope: Scope) -> Result<Ve
         // "index on …" parent; the Stashes section lists them), notes, replaced and rewritten-away refs to the history.
         args.splice(1..1, ["--branches", "--tags", "--remotes", "HEAD"]);
     }
-    let out = host.exec("git", &args, Some(root), None).map_err(|e| e.to_string())?;
+    let out = crate::git::exec(host, root, &args, None)?;
     if !out.ok() {
         let err = out.stderr_str();
         // No commits at all: not an error, an empty graph.
@@ -312,7 +312,7 @@ pub fn log(host: &dyn Host, root: &str, limit: usize, scope: Scope) -> Result<Ve
 pub fn incoming(host: &dyn Host, root: &str, limit: usize) -> std::collections::HashSet<String> {
     // The graph shows `limit` commits at most, so a branch far behind its upstream does not read the rest.
     let n = format!("-n{limit}");
-    match host.exec("git", &["rev-list", &n, "HEAD..@{upstream}"], Some(root), None) {
+    match crate::git::exec(host, root, &["rev-list", &n, "HEAD..@{upstream}"], None) {
         Ok(out) if out.ok() => out.stdout_str().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
         _ => Default::default(),
     }
@@ -322,7 +322,7 @@ pub fn incoming(host: &dyn Host, root: &str, limit: usize) -> std::collections::
 /// upstream (every commit would be "unpushed" then, which says nothing), or without a HEAD.
 pub fn outgoing(host: &dyn Host, root: &str, limit: usize) -> std::collections::HashSet<String> {
     let n = format!("-n{limit}");
-    match host.exec("git", &["rev-list", &n, "@{upstream}..HEAD"], Some(root), None) {
+    match crate::git::exec(host, root, &["rev-list", &n, "@{upstream}..HEAD"], None) {
         Ok(out) if out.ok() => out.stdout_str().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
         _ => Default::default(),
     }
@@ -330,9 +330,7 @@ pub fn outgoing(host: &dyn Host, root: &str, limit: usize) -> std::collections::
 
 /// Files a commit changed: (status letter, path, old path).
 pub fn changed_files(host: &dyn Host, root: &str, hash: &str) -> Result<Vec<(char, String, Option<String>)>, String> {
-    let out = host
-        .exec("git", &["-c", "core.quotepath=off", "show", "--name-status", "--format=", "-M", "--first-parent", hash], Some(root), None)
-        .map_err(|e| e.to_string())?;
+    let out = crate::git::exec(host, root, &["-c", "core.quotepath=off", "show", "--name-status", "--format=", "-M", "--first-parent", hash], None)?;
     if !out.ok() {
         return Err(out.stderr_str());
     }

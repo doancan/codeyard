@@ -43,6 +43,7 @@ impl EditorView {
                 self.display_key = None;
             }
         }
+        self.sync_snippet_mirrors();
         self.rebuild_folds_soon(cx);
         if !self.buffer.marks(LINK_MARKS).is_empty() {
             self.sync_linked_tag();
@@ -74,6 +75,30 @@ impl EditorView {
             }));
         }
         self.after_move(cx);
+    }
+
+    pub(super) fn scroll_line_up(&mut self, _: &ScrollLineUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_rows(-1, cx);
+    }
+
+    pub(super) fn scroll_line_down(&mut self, _: &ScrollLineDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_rows(1, cx);
+    }
+
+    /// Move the view by `rows` screen rows (a folded region and each wrapped piece are one), leaving the caret and the
+    /// popups alone; the view stops at the top and at the end. The new top is a whole row, even after a trackpad
+    /// left it between two.
+    fn scroll_rows(&mut self, rows: isize, cx: &mut Context<Self>) {
+        let Some(row_h) = self.visible.first().map(|v| v.bounds.size.height).filter(|h| *h > px(0.)) else { return };
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (offset, max) = (handle.offset(), handle.max_offset().height);
+        let top_row = (-offset.y / row_h).round() + rows as f32;
+        let top = (row_h * top_row).clamp(px(0.), max.max(px(0.)));
+        if top == -offset.y {
+            return;
+        }
+        handle.set_offset(point(offset.x, -top));
+        cx.notify();
     }
 
     /// Keep the cursor visible horizontally (4 columns of slack at the edge).
@@ -308,7 +333,7 @@ impl EditorView {
 
     /// First multi-cursor to single cursor, then clear the selection.
     pub(super) fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.snippet_stop.is_some() {
+        if self.snippet.is_some() {
             self.end_snippet();
         }
         if self.signature.take().is_some() || self.peek.take().is_some() || self.close_picker(cx) {
@@ -348,3 +373,7 @@ impl EditorView {
 
     // --- Language server ---
 }
+
+#[cfg(test)]
+#[path = "editor_scroll_line_tests.rs"]
+mod scroll_line_tests;

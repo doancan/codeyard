@@ -243,15 +243,15 @@ fn project_files_survive_hostile_text() {
         let pj = r#"{"devDependencies":{"vitest":"1"}}"#;
         for (rel, frame) in [("src/a.rs", "#[test]\nfn "), ("a_test.go", "func Test"), ("test_a.py", "class TestA:\n    def test_"), ("a.test.ts", "it(\"")] {
             for text in framed(t, &[frame]) {
-                let cases = crate::testrun::cases(rel, &text, Some(pj));
+                let cases = crate::testrun::cases(rel, &text, Some(pj), crate::task_run::Family::Posix);
                 let lines = text.lines().count();
                 // Each plan walks up from the cursor: on the largest texts once is enough to find a panic (the time a whole
                 // file of tests takes has its own test).
                 let cursors: &[usize] = if text.len() > 200_000 { &[usize::MAX] } else { &[0, lines / 2, lines.saturating_sub(1), lines + 5] };
                 for &line in cursors {
-                    let _ = crate::testrun::plan(rel, &text, line, false, Some(pj));
+                    let _ = crate::testrun::plan(rel, &text, line, false, Some(pj), crate::task_run::Family::Posix);
                 }
-                let _ = crate::testrun::plan(rel, &text, 0, true, Some(pj));
+                let _ = crate::testrun::plan(rel, &text, 0, true, Some(pj), crate::task_run::Family::Posix);
                 assert!(cases.len() <= text.lines().count(), "{rel}: more tests than lines");
             }
         }
@@ -272,7 +272,9 @@ fn program_output_survives_hostile_text() {
             }
             let _ = crate::problems::parse_output(&text, "/w");
             let _ = crate::testexp::test_executables(&text);
-            let _ = crate::testexp::cargo_select_args(&text);
+            for family in [crate::task_run::Family::Posix, crate::task_run::Family::Cmd, crate::task_run::Family::PowerShell] {
+                let _ = crate::testexp::cargo_select_args(&text, family);
+            }
         }
         for text in framed(t, &["LISTEN 0 128 ", "  0: 0100007F:", "p1\ncnode\nn"]) {
             let _ = crate::ports::parse_ss(&text);
@@ -378,7 +380,7 @@ fn finding_the_tests_of_a_huge_test_file_is_linear() {
     let go: String = (0..n).map(|i| format!("func Test{i}(t *testing.T) {{\n}}\n")).collect();
     let js = "describe('a', () => {\n".to_string() + &(0..n).map(|i| format!("  it('t{i}', () => {{}});\n")).collect::<String>() + "});\n";
     for (rel, text) in [("src/a.rs", rust), ("test_a.py", py), ("a_test.go", go), ("a.test.ts", js)] {
-        let found = crate::testrun::cases(rel, &text, Some(r#"{"devDependencies":{"jest":"1"}}"#));
+        let found = crate::testrun::cases(rel, &text, Some(r#"{"devDependencies":{"jest":"1"}}"#), crate::task_run::Family::Posix);
         assert_eq!(found.len(), n, "{rel}");
     }
 }

@@ -470,7 +470,7 @@ fn a_failing_background_fetch_only_sets_the_tooltip(cx: &mut TestAppContext) {
 fn checking_out_a_pull_request_never_runs_a_command_named_by_the_repository(cx: &mut TestAppContext) {
     let f = Fixture::new("sync-pr-evil");
     let (wb, cx) = opened(cx, &f, quiet());
-    let marker = std::env::temp_dir().join(format!("codeyard-pr-marker-{}", std::process::id()));
+    let marker = crate::test_tmp::root().join("pr-marker");
     let _ = std::fs::remove_file(&marker);
     let evil = format!("--upload-pack=touch${{IFS}}{}", marker.display());
     git_in(&f.dir, &["config", &format!("remote.{evil}.url"), "https://github.com/someone/repo.git"]);

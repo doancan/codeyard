@@ -106,7 +106,7 @@ impl Buffer {
         if all.is_empty() {
             return;
         }
-        self.cursor_history.push((self.sels.clone(), self.primary));
+        self.remember_cursors();
         if self.sels.len() == 1 {
             self.origin = Some(sel.cursor);
         }

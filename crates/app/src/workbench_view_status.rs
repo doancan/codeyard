@@ -1,6 +1,7 @@
 //! Workbench: rendering: status bar.
 
 use super::*;
+use crate::status_items::StatusItem;
 
 /// Status bar entries: icon size, gap between icon and label, and horizontal padding of the hover area.
 const SB_ICON: f32 = 16.;
@@ -65,6 +66,9 @@ impl Workbench {
             (width - 400. - BELL_RESERVE - if detail_width >= 720. { 120. } else { 0. } - if detail_width >= 1100. { 200. } else { 0. }).max(NOTICE_MIN);
         let branch = self.vcs.branch.clone();
         let restricted = self.restricted_root(cx).is_some();
+        // Entries the user hid from the bar's context menu (`workbench.statusBar.hidden`).
+        let hidden = cx.global::<Settings>().status_bar_hidden.clone();
+        let shown = |item: StatusItem| !hidden.iter().any(|id| id == item.id());
         // Errors and notices with buttons go in the card at bottom right (error_toast); only plain info and warnings here.
         let notice = match &self.notice() {
             _ if self.toast_is_card() => None,
@@ -89,6 +93,13 @@ impl Workbench {
             .text_size(px(text::XS.0))
             .text_color(c(p.text_muted))
             .child(a11y::landmark(a11y::Landmark::Status, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_status_bar_menu(ev.position, window, cx);
+                }),
+            )
             .when_some(self.roots.file_operation.clone(), |d, progress| {
                 let processed = progress.completed.load(std::sync::atomic::Ordering::Acquire);
                 let label = crate::i18n::tf("Files: {0}/{1}", &[&processed, &progress.total]);
@@ -105,7 +116,7 @@ impl Workbench {
                         .on_click(cx.listener(|this, _, window, cx| this.cancel_file_operation(&CancelFileOperation, window, cx))),
                 )
             })
-            .child(
+            .when(shown(StatusItem::Remote), |d| d.child(
                 item()
                     .id("remote-indicator")
                     .relative()
@@ -131,7 +142,7 @@ impl Workbench {
                         |d, tip| d.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()),
                     )
                     .on_click(cx.listener(|this, _, w, cx| this.show_remote(&ShowRemote, w, cx))),
-            )
+            ))
             .when(restricted, |d| {
                 let tip = crate::i18n::t("Restricted Mode: tasks, debugging, and the project's terminal shell and language servers are switched off until you trust this folder. Click to manage trust.");
                 // A soft warning tint with warning-coloured text: noticeable without being the loudest block in the window.
@@ -166,7 +177,7 @@ impl Workbench {
                 let dirty = self.git_status().is_some_and(|s| !s.changes.is_empty());
                 let running = self.vcs.sync.running == Some(sync_glue::Running::Sync);
                 let tip = self.sync_tooltip();
-                d.child(
+                d.when(shown(StatusItem::Branch), |d| d.child(
                     item()
                         .id("sb-branch")
                         .relative()
@@ -182,8 +193,8 @@ impl Workbench {
                         }))
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(b.clone())).into())
                         .on_click(cx.listener(|this, _, window, cx| this.show_branch_picker(window, cx))),
-                )
-                .child(
+                ))
+                .when(shown(StatusItem::Sync), |d| d.child(
                     item()
                         .id("sb-sync")
                         .child(ctl("sb-sync", if sync.is_empty() { tip.to_string() } else { format!("{sync}. {tip}") }, |this, w, cx| {
@@ -201,9 +212,9 @@ impl Workbench {
                         .when(labels && unpublished && !running, |d| d.child(crate::i18n::t("Publish Branch")))
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into())
                         .on_click(cx.listener(|this, _, window, cx| this.git_sync_auto(window, cx))),
-                )
+                ))
             })
-            .child({
+            .when(shown(StatusItem::Problems), |d| d.child({
                 // Problems: error and warning counts (click: open the panel).
                 let (errors, warnings) = self.problem_counts();
                 let count = |glyph: &'static str, n: usize, color: u32| {
@@ -225,7 +236,7 @@ impl Workbench {
                     .child(count("alert", warnings, p.warning))
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(crate::i18n::tf("{0} errors, {1} warnings", &[&errors, &warnings]).into())).into())
                     .on_click(cx.listener(|this, _, w, cx| this.show_problems(&ShowProblems, w, cx)))
-            })
+            }))
             .when(cx.global::<Settings>().tab_focus_mode, |d| {
                 d.child(
                     item()
@@ -253,7 +264,7 @@ impl Workbench {
             })
             .when(self.active_forwards() > 0 && width >= 800., |d| {
                 let n = self.active_forwards();
-                d.child(
+                d.when(shown(StatusItem::Ports), |d| d.child(
                     item()
                         .id("ports-indicator")
                         .debug_selector(|| "ports-indicator".into())
@@ -263,7 +274,7 @@ impl Workbench {
                         .child(icon("plug", SB_ICON, p.text_muted))
                         .child(div().child(n.to_string()))
                         .on_click(cx.listener(|this, _, w, cx| this.show_ports(&ShowPorts, w, cx))),
-                )
+                ))
             })
             // The active settings profile; nothing is shown while the default profile is in use.
             .when_some(self.cfg.profile.clone().filter(|_| width >= 700.), |d, name| {
@@ -272,7 +283,7 @@ impl Workbench {
                 let switch = |this: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>| {
                     this.switch_profile(&super::settings_ui::profiles_glue::SwitchProfile, w, cx)
                 };
-                d.child(
+                d.when(shown(StatusItem::Profile), |d| d.child(
                     item()
                         .id("sb-profile")
                         .child(ctl("sb-profile", format!("{label}. {tip}"), switch))
@@ -282,7 +293,7 @@ impl Workbench {
                         .child(div().max_w(px(140.)).truncate().child(name))
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into())
                         .on_click(cx.listener(move |this, _, w, cx| switch(this, w, cx))),
-                )
+                ))
             })
             // `--no-extensions`: always said, so a missing theme or language is never a mystery.
             .when(crate::ext::turned_off(), |d| {
@@ -316,7 +327,7 @@ impl Workbench {
                         .on_click(cx.listener(|this, _, w, cx| this.ask_cancel_transfer(w, cx))),
                 )
             })
-            .when_some(self.lsp.progress.clone().filter(|_| detail_width >= 1000.), |d, t| {
+            .when_some(self.lsp.progress.clone().filter(|_| detail_width >= 1000. && shown(StatusItem::LanguageServer)), |d, t| {
                 d.child(
                     item()
                         .flex_shrink()
@@ -325,9 +336,9 @@ impl Workbench {
                         .child(div().min_w_0().max_w(px(180.)).truncate().child(t)),
                 )
             })
-            .children(self.rust_status_item(p, width, cx))
-            .children(self.rust_features_item(p, width, cx))
-            .children(self.continuous_status_item(p, cx))
+            .children(self.rust_status_item(p, width, cx).filter(|_| shown(StatusItem::Rust)))
+            .children(self.rust_features_item(p, width, cx).filter(|_| shown(StatusItem::RustFeatures)))
+            .children(self.continuous_status_item(p, cx).filter(|_| shown(StatusItem::ContinuousTests)))
             .child(
                 div()
                     .debug_selector(|| "status-notice-area".into())
@@ -339,7 +350,7 @@ impl Workbench {
                     // after the text was measured as wide as it is, and the box would just cut it off at its edge.
                     .when_some(notice, |d, (m, color)| d.child(div().debug_selector(|| "status-notice".into()).w(px(notice_max)).px(px(SB_PAD)).text_color(c(color)).truncate().child(m))),
             )
-            .children(self.web_preview_status(p, cx))
+            .children(self.web_preview_status(p, cx).filter(|_| shown(StatusItem::WebPreview)))
             .children(self.extension_status_items(p, cx))
             .when_some(self.update_status_item(), |d, update| {
                 let bg = super::view_update_glue::tone_color(update.tone, p);
@@ -399,7 +410,7 @@ impl Workbench {
                     None => crate::i18n::t("Toggle Panel").into(),
                 };
                 let tooltip = tip.clone();
-                d.child(
+                d.when(shown(StatusItem::Terminal), |d| d.child(
                     item()
                         .id("sb-terminal")
                         .child(ctl("sb-terminal", tip.to_string(), |this, w, cx| this.toggle_panel(&TogglePanel, w, cx)))
@@ -408,7 +419,7 @@ impl Workbench {
                         .child(icon("terminal", SB_ICON, if self.chrome.panel_open { p.text } else { p.text_muted }))
                         .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
                         .on_click(cx.listener(|this, _, w, cx| this.toggle_panel(&TogglePanel, w, cx))),
-                )
+                ))
             })
             .when(conflicts > 0, |d| {
                 d.child(
@@ -431,7 +442,7 @@ impl Workbench {
             })
             // --- data ---
             .when_some(self.data_path_label(cx).filter(|_| detail_width >= 1000.), |d, label| {
-                d.child(
+                d.when(shown(StatusItem::DataPath), |d| d.child(
                     item()
                         .id("sb-data-path")
                         .child(ctl("sb-data-path", format!("{label}. {}", crate::i18n::t("Copy the path at the cursor")), |this, w, cx| {
@@ -442,7 +453,7 @@ impl Workbench {
                         .child(div().max_w(px(140.)).truncate().child(label))
                         .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Copy the path at the cursor").into())).into())
                         .on_click(cx.listener(|this, _, window, cx| this.data_copy_path(&DataCopyPath, window, cx))),
-                )
+                ))
             })
             .when_some(editor_info, |d, (pos, indent, eol, dirty, saving, language, encoding)| {
                 d.when(saving, |d| {
@@ -468,7 +479,7 @@ impl Workbench {
                     )
                 })
                 .when(detail_width >= 720., |d| {
-                    d.child(
+                    d.when(shown(StatusItem::Position), |d| d.child(
                         item()
                             .id("sb-position")
                             .relative()
@@ -478,10 +489,10 @@ impl Workbench {
                             .child(div().max_w(px(180.)).truncate().child(pos))
                             .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Go to Line/Column (⌃G)").into())).into())
                             .on_click(cx.listener(|this, _, window, cx| this.go_to_line(&GoToLine, window, cx))),
-                    )
+                    ))
                 })
                 .when(detail_width >= 1100., |d| {
-                    d.child(
+                    d.when(shown(StatusItem::Indentation), |d| d.child(
                         item()
                             .id("sb-indent")
                             .relative()
@@ -490,8 +501,8 @@ impl Workbench {
                             .hover(|d| d.bg(c(p.surface_hover)))
                             .child(indent)
                             .on_click(cx.listener(|this, _, window, cx| this.show_indent_picker(window, cx))),
-                    )
-                    .child(
+                    ))
+                    .when(shown(StatusItem::Encoding), |d| d.child(
                         item()
                             .id("sb-encoding")
                             .relative()
@@ -501,8 +512,8 @@ impl Workbench {
                             .child(encoding)
                             .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Reopen with Encoding…").into())).into())
                             .on_click(cx.listener(|this, _, window, cx| this.show_encoding_picker(false, window, cx))),
-                    )
-                    .child(
+                    ))
+                    .when(shown(StatusItem::LineEnding), |d| d.child(
                         item()
                             .id("sb-eol")
                             .relative()
@@ -511,10 +522,10 @@ impl Workbench {
                             .hover(|d| d.bg(c(p.surface_hover)))
                             .child(eol)
                             .on_click(cx.listener(|this, _, window, cx| this.show_eol_picker(window, cx))),
-                    )
+                    ))
                 })
                 .when(detail_width >= 900., |d| {
-                    d.child(
+                    d.when(shown(StatusItem::Language), |d| d.child(
                         item()
                             .id("sb-language")
                             .relative()
@@ -524,7 +535,7 @@ impl Workbench {
                             .child(div().max_w(px(120.)).truncate().child(language))
                             .tooltip(|_, cx| cx.new(|_| Tooltip(crate::i18n::t("Select Language Mode").into())).into())
                             .on_click(cx.listener(|this, _, window, cx| this.show_language_picker(window, cx))),
-                    )
+                    ))
                 })
             })
     }

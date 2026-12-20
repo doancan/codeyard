@@ -721,7 +721,7 @@ mod tests {
     use crate::compare_logic::{self as logic, Row};
 
     fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("codeyard-cmpops-{name}-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join(format!("cmpops-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         crate::ui::canonical_for_test(&dir)

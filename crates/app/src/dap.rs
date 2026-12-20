@@ -234,6 +234,34 @@ fn substitute(args: &[String], port: u16) -> Vec<String> {
 /// Longest error text (characters) taken from an adapter: it ends up in a toast or the console.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
+/// How long a request sent during a session without waiting (breakpoints, a step) is waited for in the background.
+const ASYNC_ANSWER: Duration = Duration::from_secs(15);
+
+/// The debug console line for a request sent without waiting that the adapter refused or did not answer within `wait`;
+/// `None` when it succeeded, or when the session had ended by then (`alive` is false): the adapter stopping fails every
+/// request still waiting, and the end of the session is told on its own.
+fn failure_text(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, wait: Duration, alive: &AtomicBool) -> Option<String> {
+    let reason = match answer.recv_timeout(wait) {
+        Ok(Ok(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        Ok(Err(reason)) => crate::i18n::tf("{0} failed: {1}", &[&command, &reason]),
+        Err(mpsc::RecvTimeoutError::Timeout) => crate::i18n::tf("{}: no answer from the debug adapter", &[&command]),
+    };
+    alive.load(Ordering::Relaxed).then(|| format!("{reason}\n"))
+}
+
+/// The verdicts on `sent` breakpoints of a request made during a session. A request the adapter refused as a whole, or did
+/// not answer in time, leaves each of them not set with the reason (else they would wait for a verdict that never comes);
+/// `None` when the session ended first.
+fn breakpoint_answer(answer: &mpsc::Receiver<Result<Value, String>>, command: &str, sent: usize, wait: Duration) -> Option<Vec<BpResult>> {
+    let reason = match answer.recv_timeout(wait) {
+        Ok(Ok(body)) => return Some(parse_bp_results(&body)),
+        Ok(Err(reason)) => reason,
+        Err(mpsc::RecvTimeoutError::Timeout) => crate::i18n::tf("{}: no answer from the debug adapter", &[&command]),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+    };
+    Some(vec![BpResult { verified: false, message: Some(clip_message(&reason)), ..BpResult::default() }; sent])
+}
+
 fn clip_message(text: &str) -> String {
     crate::lsp::clip_text(text, MAX_MESSAGE_CHARS)
 }
@@ -735,7 +763,7 @@ impl Session {
     /// Change while running: no response awaited (reaches the adapter before the next `continue`).
     pub fn set_exception_filters(&self, filters: &[String]) {
         *self.exception_pref.lock_recover() = Some(filters.to_vec());
-        let _ = self.request_async("setExceptionBreakpoints", json!({ "filters": filters }));
+        self.report_failure("setExceptionBreakpoints", self.request_async("setExceptionBreakpoints", json!({ "filters": filters })));
     }
 
     pub fn set_root(&self, root: &str) {
@@ -788,9 +816,8 @@ impl Session {
         let first = answers.swap_remove(0);
         let (events, path, sent) = (self.events.clone(), path.to_string(), bps.iter().map(|b| b.line).collect::<Vec<_>>());
         let _ = std::thread::Builder::new().name("dap-bp".into()).spawn(move || {
-            if let Ok(Ok(answer)) = first.recv_timeout(Duration::from_secs(15)) {
-                let _ = events.send(DapEvent::BreakpointsSet { path, sent, results: parse_bp_results(&answer) });
-            }
+            let Some(results) = breakpoint_answer(&first, "setBreakpoints", sent.len(), ASYNC_ANSWER) else { return };
+            let _ = events.send(DapEvent::BreakpointsSet { path, sent, results });
         });
     }
 
@@ -801,11 +828,10 @@ impl Session {
             return;
         }
         let answer = self.request_async("setFunctionBreakpoints", Self::function_args(functions));
-        let events = self.events.clone();
+        let (events, sent) = (self.events.clone(), functions.len());
         let _ = std::thread::Builder::new().name("dap-fbp".into()).spawn(move || {
-            if let Ok(Ok(a)) = answer.recv_timeout(Duration::from_secs(15)) {
-                let _ = events.send(DapEvent::FunctionBreakpointsSet(parse_bp_results(&a)));
-            }
+            let Some(results) = breakpoint_answer(&answer, "setFunctionBreakpoints", sent, ASYNC_ANSWER) else { return };
+            let _ = events.send(DapEvent::FunctionBreakpointsSet(results));
         });
     }
 
@@ -867,7 +893,7 @@ impl Session {
     /// Without awaiting a response (order is kept: reaches the adapter before the next `continue`).
     pub fn set_data_breakpoints_async(&self, data_ids: &[String]) {
         let list: Vec<Value> = data_ids.iter().map(|id| json!({ "dataId": id, "accessType": "write" })).collect();
-        let _ = self.request_async("setDataBreakpoints", json!({ "breakpoints": list }));
+        self.report_failure("setDataBreakpoints", self.request_async("setDataBreakpoints", json!({ "breakpoints": list })));
     }
 
     pub fn supports_data_breakpoints(&self) -> bool {
@@ -885,9 +911,21 @@ impl Session {
         Ok((parse_frames(&r), r["totalFrames"].as_u64().map(|n| n as usize)))
     }
 
+    /// The places on `line` (1-based) of the file at `path` the program can be moved to (`gotoTargets`).
+    pub fn goto_targets(&self, path: &str, line: u32) -> Result<Vec<i64>, String> {
+        let r = self.request("gotoTargets", json!({ "source": { "path": path }, "line": line }), Duration::from_secs(15))?;
+        Ok(r["targets"].as_array().map(|a| a.iter().filter_map(|t| t["id"].as_i64()).collect()).unwrap_or_default())
+    }
+
+    /// Move the paused thread to a target of `goto_targets` without running the code between (`goto`; the adapter then
+    /// reports a stop).
+    pub fn goto(&self, thread_id: i64, target_id: i64) -> Result<(), String> {
+        self.request("goto", json!({ "threadId": thread_id, "targetId": target_id }), Duration::from_secs(15)).map(|_| ())
+    }
+
     /// Restart the program from a frame (`restartFrame`; the adapter then reports a stop).
     pub fn restart_frame(&self, frame_id: i64) {
-        let _ = self.request_async("restartFrame", json!({ "frameId": frame_id }));
+        self.report_failure("restartFrame", self.request_async("restartFrame", json!({ "frameId": frame_id })));
     }
 
     /// Change a variable in a scope or object; returns the value as the adapter shows it now.
@@ -950,7 +988,21 @@ impl Session {
 
     /// `continue`, `next`, `stepIn`, `stepOut`, `pause`.
     pub fn control(&self, command: &str, thread_id: i64) {
-        let _ = self.request_async(command, json!({ "threadId": thread_id }));
+        self.report_failure(command, self.request_async(command, json!({ "threadId": thread_id })));
+    }
+
+    /// A request sent without waiting (a step, Continue, Pause): if the adapter refuses it or does not answer, the debug
+    /// console says so, instead of the button seeming to do nothing.
+    fn report_failure(&self, command: &str, answer: mpsc::Receiver<Result<Value, String>>) {
+        let (events, name, alive) = (self.events.clone(), command.to_string(), self.alive.clone());
+        let watcher = std::thread::Builder::new().name("dap-answer".into()).spawn(move || {
+            if let Some(text) = failure_text(&answer, &name, ASYNC_ANSWER, &alive) {
+                let _ = events.send(DapEvent::Output { category: "stderr".into(), text });
+            }
+        });
+        if let Err(e) = watcher {
+            crate::diagnostics::log::warn("debug", format_args!("cannot watch the answer to {command}: {e}"));
+        }
     }
 
     /// Close the session: the program ends too; the adapter is killed if it doesn't exit shortly.
@@ -1102,334 +1154,5 @@ pub fn parse_variables(body: &Value) -> Vec<Variable> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reader_that_panics_ends_the_session_and_says_so_once() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (events, inbox) = mpsc::channel();
-        let session = Session::build(Writer::Tcp(Mutex::new(stream)), None, None, events, true);
-        let (answer, waiting) = mpsc::channel();
-        session.pending.lock_recover().insert(1, answer);
-        guard_reader(|| panic!("the reader exploded on purpose"), || session.connection_lost());
-        assert!(!session.is_alive());
-        assert!(waiting.try_recv().unwrap().is_err(), "a request that waits for an answer is released with an error");
-        assert_eq!(inbox.try_recv(), Ok(DapEvent::AdapterExited(None)));
-        assert_eq!(inbox.try_recv(), Ok(DapEvent::ConnectionLost));
-        session.connection_lost();
-        assert!(inbox.try_recv().is_err(), "the loss is reported once");
-    }
-
-    #[test]
-    fn a_normal_adapter_exit_is_not_a_lost_connection() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (events, inbox) = mpsc::channel();
-        let session = Session::build(Writer::Tcp(Mutex::new(stream)), None, None, events, true);
-        session.on_exit(Some(0));
-        assert_eq!(inbox.try_recv(), Ok(DapEvent::AdapterExited(Some(0))));
-        assert!(inbox.try_recv().is_err(), "no lost-connection notice for a normal exit");
-        session.connection_lost();
-        assert!(inbox.try_recv().is_err(), "and a session that already ended cannot be lost again");
-    }
-
-    #[test]
-    fn a_reader_that_ends_normally_reports_nothing() {
-        let mut lost = false;
-        guard_reader(|| {}, || lost = true);
-        assert!(!lost);
-    }
-
-    #[test]
-    fn parses_stack_scopes_and_variables() {
-        let frames = parse_frames(&json!({ "stackFrames": [
-            { "id": 1000, "name": "main", "source": { "path": "/p/main.c" }, "line": 7, "column": 5 },
-            { "id": 1001, "name": "_start", "line": 0, "column": 0 },
-            { "id": 1002, "name": "_dyld_start", "source": { "path": "/usr/lib/dyld`_dyld_start" }, "line": 1, "column": 0 },
-        ] }));
-        assert_eq!(frames.len(), 3);
-        assert_eq!(frames[2].path, None, "lldb's fake path doesn't count as a file");
-        assert_eq!((frames[0].id, frames[0].name.as_str(), frames[0].path.as_deref(), frames[0].line), (1000, "main", Some("/p/main.c"), 7));
-        assert_eq!(frames[1].path, None, "frame without source");
-        let scopes = parse_scopes(&json!({ "scopes": [{ "name": "Locals", "variablesReference": 3 }] }));
-        assert_eq!(scopes, vec![Scope { name: "Locals".into(), reference: 3 }]);
-        let vars = parse_variables(&json!({ "variables": [
-            { "name": "x", "value": "42", "type": "int", "variablesReference": 0 },
-            { "name": "p", "value": "{...}", "variablesReference": 9 },
-        ] }));
-        assert_eq!(vars[0], Variable { name: "x".into(), value: "42".into(), ty: Some("int".into()), reference: 0, ..Default::default() });
-        assert_eq!((vars[1].reference, vars[1].ty.clone()), (9, None));
-        assert!(parse_frames(&json!({})).is_empty() && parse_variables(&Value::Null).is_empty());
-    }
-
-    /// Deterministic fake adapter (tests): the `launch` response comes after `configurationDone`;
-    /// stops at the first breakpoint (line 3 if none), `next` advances one line, `continue`
-    /// goes to the next breakpoint or ends the program. `argv[1]` is the log every command is written to.
-    pub(crate) fn write_fake_adapter(dir: &std::path::Path) -> std::path::PathBuf {
-        let script = dir.join("fake-dap.py");
-        std::fs::write(
-            &script,
-            r#"#!/usr/bin/env python3
-import sys, json
-log = open(sys.argv[1], 'a')
-def read():
-    headers = {}
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            sys.exit(0)
-        line = line.strip()
-        if not line:
-            break
-        k, v = line.split(b':', 1)
-        headers[k.strip().lower()] = v.strip()
-    return json.loads(sys.stdin.buffer.read(int(headers[b'content-length'])))
-seq = [0]
-def send(m):
-    seq[0] += 1
-    m['seq'] = seq[0]
-    b = json.dumps(m).encode()
-    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(b) + b)
-    sys.stdout.buffer.flush()
-def ok(req, body=None):
-    send({'type': 'response', 'request_seq': req['seq'], 'success': True, 'command': req['command'], 'body': body or {}})
-def event(name, body=None):
-    send({'type': 'event', 'event': name, 'body': body or {}})
-bps = {}
-logs = {}
-values = {}
-def extras():
-    return bool(launch and launch['arguments'].get('extras'))
-launch = None
-cur = 3
-def stop(reason):
-    event('stopped', {'reason': reason, 'threadId': 1, 'allThreadsStopped': True})
-while True:
-    m = read()
-    if m.get('type') == 'response':
-        continue
-    cmd = m.get('command')
-    log.write(cmd + ' ' + json.dumps(m.get('arguments', {}), sort_keys=True) + '\n'); log.flush()
-    a = m.get('arguments', {})
-    if cmd == 'initialize':
-        ok(m, {'supportsConfigurationDoneRequest': True, 'supportsDataBreakpoints': True, 'supportsFunctionBreakpoints': True,
-               'supportsSetVariable': True, 'supportsCompletionsRequest': True, 'supportsRestartFrame': True, 'exceptionBreakpointFilters': [{'filter': 'raised', 'label': 'Raised Exceptions'}, {'filter': 'uncaught', 'label': 'Uncaught Exceptions', 'default': True}]})
-        event('initialized')
-    elif cmd in ('launch', 'attach'):
-        launch = m
-        if a.get('fail'):
-            send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': 'launch', 'message': 'cannot run ' + a['program']})
-            launch = None
-    elif cmd == 'setBreakpoints':
-        # A breakpoint with condition "skip" doesn't stop; a logpoint doesn't stop, it writes its message.
-        entries = a.get('breakpoints', [])
-        bps[a['source']['path']] = sorted(b['line'] for b in entries if b.get('condition') != 'skip' and 'logMessage' not in b)
-        for b in entries:
-            if 'logMessage' in b:
-                logs.setdefault(a['source']['path'], {})[b['line']] = b['logMessage']
-        # Lines past 10 have no code: not verified, with a reason.
-        ok(m, {'breakpoints': [{'id': l, 'verified': l <= 10, 'line': l, 'message': None if l <= 10 else 'no code on this line'} for l in a.get('lines', [])]})
-    elif cmd == 'setFunctionBreakpoints':
-        ok(m, {'breakpoints': [{'verified': b['name'] != 'missing'} for b in a.get('breakpoints', [])]})
-    elif cmd == 'configurationDone':
-        ok(m)
-        # `sneak`: ask for a terminal although the client did not offer one (a hostile peer would).
-        if launch and (launch['arguments'].get('console') == 'integratedTerminal' or launch['arguments'].get('sneak')):
-            send({'type': 'request', 'command': 'runInTerminal', 'arguments': {'kind': 'integrated', 'title': 'Fake program', 'cwd': launch['arguments'].get('cwd', '/'),
-                  'args': ['sh', '-c', 'echo ran-in-terminal > ' + launch['arguments']['marker']], 'env': {'FAKE_ENV': 'yes'}}})
-        if launch and launch['arguments'].get('noDebug'):
-            ok(launch)
-            event('output', {'category': 'stdout', 'output': 'ran without debugging\n'})
-            event('exited', {'exitCode': 0})
-            event('terminated')
-        elif launch:
-            ok(launch)
-            event('output', {'category': 'stdout', 'output': 'hello from the program\n'})
-            src = launch['arguments'].get('source')
-            lines = bps.get(src, [])
-            if launch['arguments'].get('stopOnEntry'):
-                # As lldb-dap does: the stop on entry is reported as an exception "signal SIGSTOP".
-                cur = 1
-                event('stopped', {'reason': 'exception', 'description': 'signal SIGSTOP', 'threadId': 1, 'allThreadsStopped': True})
-            else:
-                cur = lines[0] if lines else 3
-                stop('breakpoint')
-    elif cmd == 'setExceptionBreakpoints':
-        ok(m, {})
-    elif cmd == 'dataBreakpointInfo':
-        ok(m, {'dataId': 'var:' + a['name'], 'description': a['name'] + ' (4 bytes)', 'accessTypes': ['write']})
-    elif cmd == 'setDataBreakpoints':
-        ok(m, {'breakpoints': [{'verified': True} for _ in a.get('breakpoints', [])]})
-    elif cmd == 'threads':
-        ok(m, {'threads': [{'id': 1, 'name': 'main'}, {'id': 2, 'name': 'worker'}]})
-    elif cmd == 'stackTrace' and extras():
-        # A deep stack, paged: 45 frames in all.
-        src = launch['arguments'].get('source')
-        start, levels = a.get('startFrame', 0), a.get('levels', 20)
-        frames = [{'id': 200 + i, 'name': 'main' if i == 0 else 'frame%d' % i, 'source': {'path': src} if i == 0 else {}, 'line': cur if i == 0 else 0, 'column': 1, 'canRestart': i == 0}
-                  for i in range(start, min(45, start + levels))]
-        ok(m, {'stackFrames': frames, 'totalFrames': 45})
-    elif cmd == 'stackTrace':
-        src = launch['arguments'].get('source') if launch else None
-        ok(m, {'stackFrames': [
-            {'id': 100, 'name': 'main', 'source': {'path': src}, 'line': cur, 'column': 1},
-            {'id': 101, 'name': 'caller', 'line': 0, 'column': 0}]})
-    elif cmd == 'scopes':
-        ok(m, {'scopes': [{'name': 'Locals', 'variablesReference': 10}]})
-    elif cmd == 'variables' and a['variablesReference'] == 12:
-        # 250 elements, asked for a page at a time, plus one named field.
-        if a.get('filter') == 'named':
-            ok(m, {'variables': [{'name': 'length', 'value': '250', 'variablesReference': 0}]})
-        else:
-            start, count = a.get('start', 0), a.get('count', 250)
-            ok(m, {'variables': [{'name': '[%d]' % i, 'value': str(i * i), 'variablesReference': 0} for i in range(start, min(250, start + count))]})
-    elif cmd == 'variables':
-        if a['variablesReference'] == 10:
-            vs = [{'name': 'x', 'value': values.get('x', str(cur * 10)), 'type': 'int', 'variablesReference': 0, 'evaluateName': 'x'},
-                  {'name': 'point', 'value': '{x, y}', 'type': 'Point', 'variablesReference': 11}]
-            if extras():
-                vs.append({'name': 'big', 'value': 'array(250)', 'variablesReference': 12, 'indexedVariables': 250, 'evaluateName': 'big'})
-            ok(m, {'variables': vs})
-        else:
-            ok(m, {'variables': [{'name': 'x', 'value': '1', 'variablesReference': 0}, {'name': 'y', 'value': '2', 'variablesReference': 0}]})
-    elif cmd in ('next', 'stepIn', 'stepOut'):
-        ok(m)
-        cur += 1
-        stop('step')
-    elif cmd == 'continue':
-        ok(m, {'allThreadsContinued': True})
-        src = launch['arguments'].get('source') if launch else None
-        later = [l for l in bps.get(src, []) if l > cur]
-        for l, msg in sorted(logs.get(src, {}).items()):
-            if l > cur and (not later or l < later[0]):
-                event('output', {'category': 'console', 'output': 'LOG ' + msg + '\n'})
-        if later:
-            cur = later[0]
-            stop('breakpoint')
-        else:
-            event('exited', {'exitCode': 0})
-            event('terminated')
-    elif cmd == 'setVariable':
-        values[a['name']] = a['value']
-        ok(m, {'value': a['value']})
-    elif cmd == 'completions':
-        word = a['text'][:a['column'] - 1].split(' ')[-1]
-        ok(m, {'targets': [{'label': t} for t in ['point', 'print', 'x'] if t.startswith(word)]})
-    elif cmd == 'restartFrame':
-        ok(m)
-        cur = 3
-        stop('restart')
-    elif cmd == 'evaluate':
-        ok(m, {'result': 'eval:' + a['expression'], 'variablesReference': 0})
-    elif cmd == 'disconnect':
-        ok(m)
-        sys.exit(0)
-    else:
-        send({'type': 'response', 'request_seq': m['seq'], 'success': False, 'command': cmd, 'message': 'unsupported'})
-"#,
-        )
-        .unwrap();
-        #[cfg(unix)]
-        crate::test_files::make_executable(&script);
-        script
-    }
-
-    fn wait_event(rx: &mpsc::Receiver<DapEvent>, want: impl Fn(&DapEvent) -> bool) -> DapEvent {
-        let start = std::time::Instant::now();
-        loop {
-            let left = Duration::from_secs(10).saturating_sub(start.elapsed());
-            let ev = rx.recv_timeout(left).expect("expected DAP event did not arrive");
-            if want(&ev) {
-                return ev;
-            }
-        }
-    }
-
-    #[test]
-    fn session_runs_to_a_breakpoint_steps_and_finishes() {
-        if !crate::test_lsp::have_python() {
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("codeyard-dap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("log.txt");
-        let _ = std::fs::remove_file(&log);
-        let script = write_fake_adapter(&dir);
-        let (tx, rx) = mpsc::channel();
-        let host: Arc<dyn Host> = Arc::new(host::local());
-        let session =
-            Session::start(host, crate::test_lsp::python(), vec![script.to_string_lossy().into_owned(), log.to_string_lossy().into_owned()], None, tx).unwrap();
-        let src = "/p/main.c".to_string();
-        let mut bps = BTreeMap::new();
-        bps.insert(src.clone(), vec![Breakpoint::at(5), Breakpoint::at(9)]);
-        session.begin("fake", "launch", json!({ "program": "/p/a.out", "source": src }), &bps, &[]).unwrap();
-
-        // Output event and first stop: line 5.
-        wait_event(&rx, |e| matches!(e, DapEvent::Output { text, .. } if text.contains("hello")));
-        let DapEvent::Stopped { thread_id, reason, .. } = wait_event(&rx, |e| matches!(e, DapEvent::Stopped { .. })) else { unreachable!() };
-        assert_eq!((thread_id, reason.as_str()), (1, "breakpoint"));
-        let frames = session.stack_trace(1).unwrap();
-        assert_eq!((frames[0].line, frames[0].path.as_deref()), (5, Some("/p/main.c")));
-        let scopes = session.scopes(frames[0].id).unwrap();
-        let vars = session.variables(scopes[0].reference).unwrap();
-        assert_eq!((vars[0].name.as_str(), vars[0].value.as_str()), ("x", "50"));
-        let point = session.variables(vars[1].reference).unwrap();
-        assert_eq!(point.iter().map(|v| v.value.as_str()).collect::<Vec<_>>(), ["1", "2"]);
-        assert_eq!(session.evaluate(Some(100), "x + 1", "repl").unwrap().0, "eval:x + 1");
-
-        // Step: line 6; continue: second breakpoint at line 9; continue: the program ends.
-        session.control("next", 1);
-        wait_event(&rx, |e| matches!(e, DapEvent::Stopped { reason, .. } if reason == "step"));
-        assert_eq!(session.stack_trace(1).unwrap()[0].line, 6);
-        session.control("continue", 1);
-        wait_event(&rx, |e| matches!(e, DapEvent::Stopped { reason, .. } if reason == "breakpoint"));
-        assert_eq!(session.stack_trace(1).unwrap()[0].line, 9);
-        session.control("continue", 1);
-        wait_event(&rx, |e| matches!(e, DapEvent::Exited(0)));
-        wait_event(&rx, |e| matches!(e, DapEvent::Terminated));
-        session.stop();
-        wait_event(&rx, |e| matches!(e, DapEvent::AdapterExited(_)));
-
-        // Order: initialize → launch → setBreakpoints → setExceptionBreakpoints → configurationDone.
-        let order: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(|l| l.split(' ').next().unwrap().to_string()).collect();
-        assert_eq!(&order[..5], ["initialize", "launch", "setBreakpoints", "setExceptionBreakpoints", "configurationDone"], "{order:?}");
-    }
-
-    #[test]
-    fn launch_failure_is_reported_with_the_adapters_message() {
-        if !crate::test_lsp::have_python() {
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("codeyard-dap-fail-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = write_fake_adapter(&dir);
-        let (tx, _rx) = mpsc::channel();
-        let host: Arc<dyn Host> = Arc::new(host::local());
-        let session = Session::start(
-            host,
-            crate::test_lsp::python(),
-            vec![script.to_string_lossy().into_owned(), dir.join("log.txt").to_string_lossy().into_owned()],
-            None,
-            tx,
-        )
-        .unwrap();
-        let err = session.begin("fake", "launch", json!({ "program": "/nope", "fail": true }), &BTreeMap::new(), &[]).unwrap_err();
-        assert!(err.contains("cannot run /nope"), "{err}");
-        session.stop();
-    }
-
-    #[test]
-    fn a_missing_adapter_is_an_error_not_a_hang() {
-        let (tx, _rx) = mpsc::channel();
-        let host: Arc<dyn Host> = Arc::new(host::local());
-        let r = Session::start(host, "/definitely/not/an/adapter", Vec::new(), None, tx);
-        if let Ok(session) = r {
-            // The process may start and die right away: `begin` must fail without waiting for a timeout.
-            let started = std::time::Instant::now();
-            assert!(session.begin("x", "launch", json!({}), &BTreeMap::new(), &[]).is_err());
-            assert!(started.elapsed() < Duration::from_secs(20));
-        }
-    }
-}
+#[path = "dap_tests.rs"]
+pub(crate) mod tests;

@@ -60,11 +60,14 @@ fn rust_hardening_failed_test_builds_reject_partial_artifacts_and_missing_exit_s
 fn rust_hardening_cargo_argument_decoding_preserves_shell_quoted_paths_as_literal_argv() {
     for name in ["space name", "quote'name", "$(touch marker)", "a;b", "dollar$HOME", "Türkçe crate"] {
         let command = format!("cargo test --manifest-path {} --test=api a::b -- --exact", crate::shell_quote::word(&format!("{name}/Cargo.toml")));
-        assert_eq!(crate::cargo_args::selection(&command).unwrap(), ["--manifest-path", &format!("{name}/Cargo.toml"), "--test", "api"]);
+        assert_eq!(
+            crate::cargo_args::selection(&command, crate::task_run::Family::Posix).unwrap(),
+            ["--manifest-path", &format!("{name}/Cargo.toml"), "--test", "api"]
+        );
     }
-    assert!(crate::cargo_args::selection("cargo test --test 'unterminated").is_err());
-    assert!(crate::cargo_args::selection("cargo test --manifest-path").is_err());
-    assert!(crate::cargo_args::selection("echo test --test api").is_err());
+    assert!(crate::cargo_args::selection("cargo test --test 'unterminated", crate::task_run::Family::Posix).is_err());
+    assert!(crate::cargo_args::selection("cargo test --manifest-path", crate::task_run::Family::Posix).is_err());
+    assert!(crate::cargo_args::selection("echo test --test api", crate::task_run::Family::Posix).is_err());
 }
 
 #[test]
@@ -84,15 +87,18 @@ fn rust_hardening_test_plans_use_the_nearest_manifest_instead_of_guessing_the_pa
     let rel = "packages/folder name/src/nested/checks.rs";
     let context = context_from_files(rel, &manifests).unwrap();
     let source = "#[test]\nfn works() {}\n";
-    let run = crate::testrun::plan_in_crate(rel, source, 1, false, None, Some(&context)).unwrap();
+    let run = crate::testrun::plan_in_crate(rel, source, 1, false, None, Some(&context), crate::task_run::Family::Posix).unwrap();
     assert_eq!(run.id, "nested::checks::works");
     assert_eq!(run.command, "cargo test --manifest-path 'packages/folder name/Cargo.toml' nested::checks::works -- --exact");
-    let cases = crate::testrun::cases_in_crate(rel, source, None, Some(&context));
+    let cases = crate::testrun::cases_in_crate(rel, source, None, Some(&context), crate::task_run::Family::Posix);
     assert_eq!(cases[0].run, run);
 }
 
 #[test]
 fn rust_hardening_real_virtual_workspace_respects_features_target_names_and_custom_output() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
+        return;
+    }
     let dir = crate::qa_workbench_tests::fresh("rust-hardening-real-cargo-workspace");
     std::fs::create_dir_all(dir.join("member path/src")).unwrap();
     std::fs::create_dir_all(dir.join(".cargo")).unwrap();

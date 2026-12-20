@@ -419,7 +419,9 @@ impl Workbench {
     pub(super) fn toggle_pin_recent(&mut self, r: RecentWorkspace, cx: &mut Context<Self>) {
         let Some(s) = &self.persist.state else { return };
         let pinned = !self.persist.pinned.iter().any(|(h, p)| *h == r.host && *p == r.path);
-        let _ = s.set_workspace_pinned(r.host.as_deref(), &r.path, pinned);
+        if let Err(e) = s.set_workspace_pinned(r.host.as_deref(), &r.path, pinned) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Projects, &e);
+        }
         self.reload_recent(cx);
     }
 
@@ -548,7 +550,9 @@ impl Workbench {
         let e = ed.read(cx);
         let Some(rel) = self.rel(&e.path, cx) else { return };
         let lines: Vec<(usize, Option<String>)> = e.bookmark_lines().into_iter().map(|l| (l, None)).collect();
-        let _ = s.save_file_bookmarks(ws, &rel, &lines);
+        if let Err(e) = s.save_file_bookmarks(ws, &rel, &lines) {
+            self.persist_failed(crate::workbench::notifications_glue::failures::Area::Bookmarks, &e);
+        }
     }
 
     /// "Bookmarks: List…": all bookmarks in the project (current lines in open files).

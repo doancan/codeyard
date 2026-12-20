@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-20
+
+### Fixed
+
+- Windows: Run Test at Cursor, Run Tests in File, the Testing view and continuous test runs quote Go, JavaScript and
+  Python test commands for cmd. Before, a test, file or folder name was put in single quotes, which cmd does not read
+  (and `^` in a Go test pattern was taken as cmd's escape), so the command failed.
+- Closing a window stops its running tasks and ends its debug sessions as Stop does. Before, a task that printed nothing
+  more (a server, a watcher) ran on until the app quit, and a debug adapter was never told to disconnect, so a launched
+  program and an SSH forward of the debug port could stay behind.
+- Format on save: when the language server fails to format or does not answer in time, the file is still saved and the
+  status bar says why it was saved unformatted. Before, nothing told you the formatting had not happened.
+- Debugging: breakpoints added while the program runs that the debug adapter refuses, or does not answer for, are marked
+  as not set with the adapter's reason, instead of waiting for a verdict that never came.
+- Windows over SSH: lldb-dap starts in your home folder on the server instead of the root of whichever drive the server's
+  agent started on.
+- On a Windows host, Rust test commands (Run Test at Cursor, the Testing view, Continuous Test Run, the gutter without
+  rust-analyzer) are quoted for cmd, so a crate in a folder with a space runs; Python tests start `python` or `py`,
+  whichever the host has, instead of `python3`.
+- A step, Continue or Pause the debug adapter refuses or never answers, and a refused exception filter, data
+  breakpoint or Restart Frame, now say why in the debug console instead of the button seeming to do nothing.
+- When the state database stops accepting writes, losing breakpoints, bookmarks, port forwards, trusted folders,
+  command history, open and pinned projects or layout choices is now reported once per kind, like tabs and terminals
+  already were.
+- The private folder of the ssh/git password bridge is removed when the app quits, and the folders that a crashed or
+  killed Codeyard left in the temporary folder are removed at the next start. Before, every run left one behind.
+- Debug console: Tab no longer crashes the app when the word being completed follows a character such as `→` or `€`.
+
+### Added
+
+- Snippets: a tab stop used in several places (`${1:name} = $1`) is edited in all of them at once; a plain suggestion
+  accepted there goes to every place and Tab moves on.
+- Editor: Go to Next Fold and Go to Previous Fold (⌘K ⌘↓ / ⌘K ⌘↑, Ctrl+K Ctrl+↓ / ↑) and Go to Parent Fold (⌘K ⌘←,
+  Ctrl+K Ctrl+←).
+- Editor: Cursor Redo (⇧⌘U, Ctrl+Shift+U) brings back a selection change that Cursor Undo took away.
+- Parameter hints: ↓ and ↑ move between a function's overloads, the popup shows which one (`2/3`), and the choice stays
+  while you type the next parameter.
+- Editor: Scroll Line Up and Scroll Line Down (⌃⇧↑ / ⌃⇧↓, Ctrl+↑ / Ctrl+↓) scroll one line without moving the caret.
+- View: Toggle Maximize Editor Group (⌘K ⌘M) shows the focused editor group alone; running it again, double clicking the
+  free part of the tab strip or going to another group brings the other groups back at their earlier sizes.
+- Tasks: Configure Default Build Task and Configure Default Test Task make the chosen task its group's default in the
+  task file, keeping the file's comments and layout and clearing the group's earlier default.
+- Status bar: right-click it to hide or show single entries, extensions' entries included; the choice is kept in
+  `workbench.statusBar.hidden`, and View: Show All Status Bar Items brings them all back.
+- Debug Console: a filter field above the output shows only the lines holding its text, with a count of the lines that
+  match (⌘F / Ctrl+F in the expression field, or Debug: Filter Console); the input history and completion are unchanged.
+- Git: Show Output (also in Source Control's "…" menu) lists the git commands the app ran, locally or on the SSH host,
+  with exit code, duration and the end of the error output, in the Output panel's new Git channel; credentials in URLs
+  and other secrets are taken out.
+- Debug: Jump to Cursor moves the paused program to the cursor's line without running the lines in between, with
+  debuggers that offer it.
+
 ## [0.23.1] - 2026-12-20
 
 ### Fixed
@@ -2731,6 +2783,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.24.0]: https://github.com/doancan/codeyard/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/doancan/codeyard/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/doancan/codeyard/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/doancan/codeyard/compare/v0.22.0...v0.22.1

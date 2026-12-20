@@ -54,6 +54,8 @@ pub(in crate::workbench) enum Part {
     Console,
     ConsoleLog,
     ConsoleInput,
+    /// The Debug Console's filter field.
+    ConsoleFilter,
     /// The Extensions view's Installed tab, Market tab, search field and list (0 to 3).
     ExtControl(u8),
     /// A row of the Extensions view's Installed or Market list.

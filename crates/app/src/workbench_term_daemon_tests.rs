@@ -24,7 +24,7 @@ fn daemon(name: &str) -> std::path::PathBuf {
 
 /// [`daemon`], and its registry: a test that must know when the daemon has noticed a window going away waits on it.
 fn daemon_with_registry(name: &str) -> (std::path::PathBuf, std::sync::Arc<agent::daemon::Registry>) {
-    let dir = std::env::temp_dir().join(format!("codeyard-app-termd-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("app-termd-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let sock = dir.join("d.sock");
     let s2 = sock.clone();
@@ -989,7 +989,7 @@ fn mismatching_daemon(sock: &std::path::Path, first_hello: impl FnOnce() + Send 
 fn a_mismatch_starts_a_persistent_daemon_of_our_own(cx: &mut gpui::TestAppContext) {
     let home = crate::qa_workbench_tests::fresh("termd-mismatch-home");
     let dir = crate::qa_workbench_tests::project("termd-mismatch");
-    let base = std::env::temp_dir().join(format!("codeyard-app-termd-mismatch-{}", std::process::id()));
+    let base = crate::test_tmp::root().join("app-termd-mismatch");
     let _ = std::fs::remove_dir_all(&base);
     let (legacy, ours) = (base.join(agent::daemon::LEGACY_SOCKET), base.join(agent::daemon::socket_name(proto::VERSION)));
     let registry = std::sync::Arc::new(agent::daemon::Registry::default());
@@ -1127,7 +1127,7 @@ impl Drop for Ends {
 }
 
 fn old_daemon_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-app-termd-olddir-{name}-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join(format!("app-termd-olddir-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

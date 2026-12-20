@@ -28,7 +28,7 @@ pub struct Case {
 
 /// Every test the planners would find in a file (`package_json` for JavaScript runners). The file is read once: a file with
 /// thousands of tests costs about as much as one with a few.
-pub fn cases(rel: &str, text: &str, package_json: Option<&str>) -> Vec<Case> {
+pub fn cases(rel: &str, text: &str, package_json: Option<&str>, family: Family) -> Vec<Case> {
     let ext = rel.rsplit_once('.').map(|(_, e)| e).unwrap_or_default();
     let starts: &Regex = match ext {
         "rs" => &RUST_FN,
@@ -37,7 +37,7 @@ pub fn cases(rel: &str, text: &str, package_json: Option<&str>) -> Vec<Case> {
         "py" => &PY_DEF,
         _ => return Vec::new(),
     };
-    let src = Source::new(rel, text, package_json);
+    let src = Source::new(rel, text, package_json, family);
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<Case> = Vec::new();
     for (i, line) in src.lines.iter().enumerate() {
@@ -55,11 +55,11 @@ pub fn cases(rel: &str, text: &str, package_json: Option<&str>) -> Vec<Case> {
     out
 }
 
-pub fn cases_in_crate(rel: &str, text: &str, package_json: Option<&str>, context: Option<&crate::cargo_project::CrateContext>) -> Vec<Case> {
-    let Some(context) = context.filter(|_| rel.ends_with(".rs")) else { return cases(rel, text, package_json) };
-    let mut found = cases(&context.relative, text, package_json);
+pub fn cases_in_crate(rel: &str, text: &str, package_json: Option<&str>, context: Option<&crate::cargo_project::CrateContext>, family: Family) -> Vec<Case> {
+    let Some(context) = context.filter(|_| rel.ends_with(".rs")) else { return cases(rel, text, package_json, family) };
+    let mut found = cases(&context.relative, text, package_json, family);
     for case in &mut found {
-        use_manifest(&mut case.run, &context.manifest);
+        use_manifest(&mut case.run, &context.manifest, family);
     }
     found
 }
@@ -71,10 +71,11 @@ pub fn plan_in_crate(
     whole_file: bool,
     package_json: Option<&str>,
     context: Option<&crate::cargo_project::CrateContext>,
+    family: Family,
 ) -> Option<TestRun> {
-    let Some(context) = context.filter(|_| rel.ends_with(".rs")) else { return plan(rel, text, cursor, whole_file, package_json) };
-    let mut run = plan(&context.relative, text, cursor, whole_file, package_json)?;
-    use_manifest(&mut run, &context.manifest);
+    let Some(context) = context.filter(|_| rel.ends_with(".rs")) else { return plan(rel, text, cursor, whole_file, package_json, family) };
+    let mut run = plan(&context.relative, text, cursor, whole_file, package_json, family)?;
+    use_manifest(&mut run, &context.manifest, family);
     if whole_file {
         run.label = format!("test: {rel}");
         run.id = rel.to_string();
@@ -82,9 +83,9 @@ pub fn plan_in_crate(
     Some(run)
 }
 
-fn use_manifest(run: &mut TestRun, manifest: &str) {
+fn use_manifest(run: &mut TestRun, manifest: &str, family: Family) {
     if let Some(tail) = run.command.strip_prefix("cargo test") {
-        run.command = format!("cargo test --manifest-path {}{tail}", word(manifest));
+        run.command = format!("cargo test --manifest-path {}{tail}", shell_word(manifest, family));
     }
 }
 
@@ -97,12 +98,14 @@ struct Source<'a> {
     blocks: std::cell::OnceCell<Vec<Vec<usize>>>,
     /// The JavaScript runner, from package.json.
     runner: Option<&'static str>,
+    /// The shell the command is typed into.
+    family: Family,
 }
 
 impl<'a> Source<'a> {
-    fn new(rel: &'a str, text: &'a str, package_json: Option<&str>) -> Self {
+    fn new(rel: &'a str, text: &'a str, package_json: Option<&str>, family: Family) -> Self {
         let lines: Vec<&str> = text.lines().collect();
-        Source { rel, lines, blocks: std::cell::OnceCell::new(), runner: js_runner(package_json) }
+        Source { rel, lines, blocks: std::cell::OnceCell::new(), runner: js_runner(package_json), family }
     }
 
     /// The blocks that enclose line `i`.
@@ -120,8 +123,8 @@ impl<'a> Source<'a> {
         let rel = self.rel;
         match rel.rsplit_once('.').map(|(_, e)| e)? {
             "rs" => rust(self, cursor, whole_file),
-            "go" if rel.ends_with("_test.go") => go(rel, &self.lines, cursor, whole_file),
-            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => js(rel, &self.lines, cursor, whole_file, self.runner),
+            "go" if rel.ends_with("_test.go") => go(self, cursor, whole_file),
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => js(self, cursor, whole_file),
             "py" => python(self, cursor, whole_file),
             _ => None,
         }
@@ -147,8 +150,37 @@ fn enclosing(lines: &[&str], block: &Regex) -> Vec<Vec<usize>> {
 }
 
 // Test names, folder and file names come from the repository (`crates/$(cmd)/src/a.rs` is a legal path), and the command
-// is typed into the user's shell, which may be fish: see `shell_quote`.
-use crate::shell_quote::{quote, word};
+// is typed into the shell the host runs: a POSIX shell, which may be fish (see `shell_quote`), or on Windows `cmd`.
+use crate::task_run::{Family, shell_word};
+
+/// `s` as one word of a command line for `family`: always quoted for a POSIX shell, quoted when needed for the others.
+fn quote(s: &str, family: Family) -> String {
+    match family {
+        Family::Posix => crate::shell_quote::quote(s),
+        Family::Cmd | Family::PowerShell => shell_word(s, family),
+    }
+}
+
+/// The program planned Python test commands start with.
+pub const PYTHON: &str = "python3";
+
+/// The Python a host runs tests with: `python3` where that is its usual name; on Windows the first that `works` (is
+/// there and runs) of `python`, which a virtual environment and the python.org installer provide, and `py`, the
+/// installer's launcher.
+pub fn python_for(windows: bool, works: impl Fn(&str) -> bool) -> &'static str {
+    if !windows {
+        return PYTHON;
+    }
+    ["python", "py"].into_iter().find(|program| works(program)).unwrap_or(PYTHON)
+}
+
+/// `command` started with `python` instead of the planned one.
+pub fn with_python(command: &str, python: &str) -> String {
+    match command.strip_prefix(PYTHON).filter(|rest| rest.starts_with(' ')) {
+        Some(rest) => format!("{python}{rest}"),
+        None => command.to_string(),
+    }
+}
 
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
@@ -164,13 +196,15 @@ static PY_DEF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)(?:async\s+
 static PY_CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)class\s+(Test\w*)").unwrap());
 
 /// `rel`: root-relative path, `text`: file contents, `cursor`: 0-based line.
-/// `whole_file`: all tests in the file. `package_json`: the root package.json (for JS).
-pub fn plan(rel: &str, text: &str, cursor: usize, whole_file: bool, package_json: Option<&str>) -> Option<TestRun> {
-    Source::new(rel, text, package_json).plan(cursor, whole_file)
+/// `whole_file`: all tests in the file. `package_json`: the root package.json (for JS). `family`: the shell that runs the command.
+pub fn plan(rel: &str, text: &str, cursor: usize, whole_file: bool, package_json: Option<&str>, family: Family) -> Option<TestRun> {
+    Source::new(rel, text, package_json, family).plan(cursor, whole_file)
 }
 
 fn rust(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
     let (rel, lines) = (src.rel, &src.lines);
+    // Unquoted where plain, as `cargo_args` reads the command back for the same shell.
+    let word = |s: &str| shell_word(s, src.family);
     // `crates/app/src/x.rs` → `-p app`; `tests/x.rs` → `--test x`.
     let parts: Vec<&str> = rel.split('/').collect();
     let (pkg, inner) = match parts.as_slice() {
@@ -222,9 +256,10 @@ fn rust(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
     None
 }
 
-fn go(rel: &str, lines: &[&str], cursor: usize, whole_file: bool) -> Option<TestRun> {
+fn go(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
+    let (rel, lines, family) = (src.rel, &src.lines, src.family);
     let dir = rel.rsplit_once('/').map_or(".", |(d, _)| d);
-    let pkg = if dir == "." { "./.".to_string() } else { word(&format!("./{dir}")) };
+    let pkg = if dir == "." { "./.".to_string() } else { shell_word(&format!("./{dir}"), family) };
     if whole_file {
         let all: Vec<String> = lines.iter().filter_map(|l| GO_TEST.captures(l).map(|c| c[1].to_string())).collect();
         if all.is_empty() {
@@ -232,12 +267,12 @@ fn go(rel: &str, lines: &[&str], cursor: usize, whole_file: bool) -> Option<Test
         }
         return Some(TestRun {
             label: format!("test: {rel}"),
-            command: format!("go test {pkg} -run {}", quote(&format!("^({})$", all.join("|")))),
+            command: format!("go test {pkg} -run {}", quote(&format!("^({})$", all.join("|")), family)),
             id: rel.to_string(),
         });
     }
     let name = (0..=cursor).rev().find_map(|i| GO_TEST.captures(lines[i]).map(|c| c[1].to_string()))?;
-    Some(TestRun { label: format!("test: {name}"), command: format!("go test {pkg} -run {}", quote(&format!("^{name}$"))), id: name })
+    Some(TestRun { label: format!("test: {name}"), command: format!("go test {pkg} -run {}", quote(&format!("^{name}$"), family)), id: name })
 }
 
 /// The project's JavaScript test runner, from the root package.json.
@@ -255,10 +290,11 @@ pub fn js_runner(package_json: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn js(rel: &str, lines: &[&str], cursor: usize, whole_file: bool, runner: Option<&str>) -> Option<TestRun> {
-    let runner = runner?;
+fn js(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
+    let (rel, lines, family) = (src.rel, &src.lines, src.family);
+    let runner = src.runner?;
     if whole_file {
-        return Some(TestRun { label: format!("test: {rel}"), command: format!("{runner} {}", quote(rel)), id: rel.to_string() });
+        return Some(TestRun { label: format!("test: {rel}"), command: format!("{runner} {}", quote(rel, family)), id: rel.to_string() });
     }
     // Nearest it/test; if none, the nearest describe.
     let case = |kinds: &[&str]| {
@@ -268,13 +304,13 @@ fn js(rel: &str, lines: &[&str], cursor: usize, whole_file: bool, runner: Option
         })
     };
     let name = case(&["it", "test"]).or_else(|| case(&["describe"]))?;
-    Some(TestRun { label: format!("test: {name}"), command: format!("{runner} {} -t {}", quote(rel), quote(&name)), id: name })
+    Some(TestRun { label: format!("test: {name}"), command: format!("{runner} {} -t {}", quote(rel, family), quote(&name, family)), id: name })
 }
 
 fn python(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
-    let (rel, lines) = (src.rel, &src.lines);
+    let (rel, lines, family) = (src.rel, &src.lines, src.family);
     if whole_file {
-        return Some(TestRun { label: format!("test: {rel}"), command: format!("python3 -m pytest {}", quote(rel)), id: rel.to_string() });
+        return Some(TestRun { label: format!("test: {rel}"), command: format!("{PYTHON} -m pytest {}", quote(rel, family)), id: rel.to_string() });
     }
     let (i, def) = (0..=cursor).rev().find_map(|i| PY_DEF.captures(lines[i]).map(|c| (i, (c[1].len(), c[2].to_string()))))?;
     // If inside a class (indent > 0), the nearest less-indented `class Test…` above.
@@ -285,12 +321,21 @@ fn python(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
         id.push_str(&format!("::{class}"));
     }
     id.push_str(&format!("::{}", def.1));
-    Some(TestRun { label: format!("test: {}", def.1), command: format!("python3 -m pytest {}", quote(&id)), id })
+    Some(TestRun { label: format!("test: {}", def.1), command: format!("{PYTHON} -m pytest {}", quote(&id, family)), id })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plan for a POSIX shell, the form most tests read.
+    fn plan(rel: &str, text: &str, cursor: usize, whole_file: bool, package_json: Option<&str>) -> Option<TestRun> {
+        super::plan(rel, text, cursor, whole_file, package_json, Family::Posix)
+    }
+
+    fn cases(rel: &str, text: &str, package_json: Option<&str>) -> Vec<Case> {
+        super::cases(rel, text, package_json, Family::Posix)
+    }
 
     /// The one-pass block lookup gives what walking up from each line gave, on random nesting of every shape.
     #[test]
@@ -395,6 +440,62 @@ mod tests {
         assert_eq!(plan("t/test_u.py", src, 8, false, None).unwrap().command, "python3 -m pytest 't/test_u.py::TestUser::test_name'");
         assert_eq!(plan("t/test_u.py", src, 1, false, None).unwrap().command, "python3 -m pytest 't/test_u.py::test_top'");
         assert_eq!(plan("t/test_u.py", src, 0, true, None).unwrap().command, "python3 -m pytest 't/test_u.py'");
+    }
+
+    /// A Windows host runs a test command with `cmd`, which takes neither single quotes nor `^` outside double quotes: Go,
+    /// A Rust test in a member whose folder has a space: cmd and PowerShell get their own quotes, and the Cargo options and
+    /// the nextest command are read back from them unchanged.
+    #[test]
+    fn a_rust_test_in_a_folder_with_a_space_is_quoted_for_the_windows_shells() {
+        let src = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {}\n}\n";
+        let context = crate::cargo_project::CrateContext { manifest: "my tool/Cargo.toml".into(), relative: "src/lib.rs".into() };
+        let run = |family| plan_in_crate("my tool/src/lib.rs", src, 3, false, None, Some(&context), family).unwrap().command;
+        assert_eq!(run(Family::Posix), "cargo test --manifest-path 'my tool/Cargo.toml' tests::adds -- --exact");
+        assert_eq!(run(Family::Cmd), r#"cargo test --manifest-path "my tool/Cargo.toml" tests::adds -- --exact"#);
+        assert_eq!(run(Family::PowerShell), "cargo test --manifest-path 'my tool/Cargo.toml' tests::adds -- --exact");
+        for family in [Family::Posix, Family::Cmd, Family::PowerShell] {
+            assert_eq!(crate::cargo_args::selection(&run(family), family).unwrap(), ["--manifest-path", "my tool/Cargo.toml"], "{family:?}");
+        }
+        assert_eq!(
+            crate::rust_toolchain::nextest::convert(&run(Family::Cmd), true, false).as_deref(),
+            Some(r#"cargo nextest run --no-fail-fast --manifest-path "my tool/Cargo.toml" tests::adds -- --exact"#)
+        );
+    }
+
+    /// A Windows host runs the Python it has; elsewhere `python3` stays.
+    #[test]
+    fn python_tests_start_the_python_the_host_has() {
+        assert_eq!(python_for(false, |_| true), "python3");
+        assert_eq!(python_for(true, |p| p == "python"), "python");
+        assert_eq!(python_for(true, |p| p == "py"), "py", "only the launcher is installed");
+        assert_eq!(python_for(true, |_| false), "python3", "nothing answers: the planned name, whose error the run shows");
+        assert_eq!(with_python("python3 -m pytest t/test_u.py", "py"), "py -m pytest t/test_u.py");
+        assert_eq!(with_python("cargo test", "py"), "cargo test");
+        assert_eq!(with_python("python3x -m pytest", "py"), "python3x -m pytest");
+    }
+
+    /// JavaScript and Python commands are quoted for the shell that runs them.
+    #[test]
+    fn commands_are_quoted_for_cmd_and_powershell() {
+        let go = "package x\n\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\n";
+        let run =
+            |rel: &str, src: &str, line: usize, whole: bool, pj: Option<&str>, family: Family| super::plan(rel, src, line, whole, pj, family).unwrap().command;
+        assert_eq!(run("pkg/x/a_test.go", go, 2, false, None, Family::Cmd), r#"go test ./pkg/x -run "^TestA$""#);
+        assert_eq!(run("pkg/x/a_test.go", go, 0, true, None, Family::Cmd), r#"go test ./pkg/x -run "^(TestA|TestB)$""#);
+        assert_eq!(run("my pkg/a_test.go", go, 2, false, None, Family::Cmd), r#"go test "./my pkg" -run "^TestA$""#);
+        assert_eq!(run("pkg/x/a_test.go", go, 2, false, None, Family::PowerShell), "go test ./pkg/x -run '^TestA$'");
+
+        let jest = Some(r#"{ "devDependencies": { "jest": "^29" } }"#);
+        let js = "it(`say \"hi\" to 100% & more`, () => {});\nit(\"it's\", () => {});\n";
+        assert_eq!(run("src/m.test.ts", js, 0, false, jest, Family::Cmd), r#"npx jest src/m.test.ts -t "say ""hi"" to 100"^%" & more""#);
+        assert_eq!(run("src/m.test.ts", js, 1, false, jest, Family::Cmd), "npx jest src/m.test.ts -t it's");
+        assert_eq!(run("src/m.test.ts", js, 1, false, jest, Family::PowerShell), "npx jest src/m.test.ts -t 'it''s'");
+        assert_eq!(run("my tests/m.test.ts", js, 0, true, jest, Family::Cmd), r#"npx jest "my tests/m.test.ts""#);
+
+        let py = "class TestUser:\n    def test_name(self):\n        pass\n";
+        assert_eq!(run("t/test_u.py", py, 1, false, None, Family::Cmd), "python3 -m pytest t/test_u.py::TestUser::test_name");
+        assert_eq!(run("my tests/test_u.py", py, 0, true, None, Family::Cmd), r#"python3 -m pytest "my tests/test_u.py""#);
+        assert_eq!(super::cases("t/test_u.py", py, None, Family::Cmd)[0].run.command, "python3 -m pytest t/test_u.py::TestUser::test_name");
     }
 
     #[test]

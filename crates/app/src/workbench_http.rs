@@ -273,7 +273,7 @@ impl Workbench {
 mod tests {
     #[test]
     fn a_body_file_reached_through_a_link_is_found() {
-        let dir = std::env::temp_dir().join(format!("codeyard-http-link-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("http-link");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::fs::write(dir.join("real/ok.json"), "{}").unwrap();

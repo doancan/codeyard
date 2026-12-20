@@ -26,7 +26,7 @@ fn minimap(cx: &mut VisualTestContext) -> bool {
 
 #[gpui::test]
 fn settings_rows_show_their_values_and_change_like_the_pointer_does(cx: &mut gpui::TestAppContext) {
-    let cfg = std::env::temp_dir().join(format!("codeyard-config-a11y-settings-{}", std::process::id()));
+    let cfg = crate::test_tmp::root().join("config-a11y-settings");
     let _ = std::fs::remove_dir_all(&cfg);
     std::fs::create_dir_all(&cfg).unwrap();
     let dir = project("a11y-settings");
@@ -100,7 +100,7 @@ fn settings_rows_show_their_values_and_change_like_the_pointer_does(cx: &mut gpu
 #[gpui::test]
 fn the_shortcuts_page_lists_commands_and_acts_only_on_a_listed_one(cx: &mut gpui::TestAppContext) {
     let dir = project("a11y-shortcuts");
-    let cfg = std::env::temp_dir().join(format!("codeyard-config-a11y-shortcuts-{}", std::process::id()));
+    let cfg = crate::test_tmp::root().join("config-a11y-shortcuts");
     let _ = std::fs::remove_dir_all(&cfg);
     std::fs::create_dir_all(&cfg).unwrap();
     let (wb, cx) = setup_with_config(cx, &cfg);

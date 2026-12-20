@@ -101,6 +101,7 @@ ctrl-alt-up
 ctrl-backspace
 ctrl-cmd-f
 ctrl-delete
+ctrl-down
 ctrl-end
 ctrl-f11
 ctrl-f5
@@ -143,6 +144,7 @@ ctrl-shift-v
 ctrl-space
 ctrl-t
 ctrl-tab
+ctrl-up
 ctrl-y
 delete
 down
@@ -216,17 +218,21 @@ secondary-k secondary-[
 secondary-k secondary-]
 secondary-k secondary-c
 secondary-k secondary-d
+secondary-k secondary-down
 secondary-k secondary-enter
 secondary-k secondary-f
 secondary-k secondary-h
 secondary-k secondary-i
 secondary-k secondary-j
 secondary-k secondary-k
+secondary-k secondary-left
+secondary-k secondary-m
 secondary-k secondary-o
 secondary-k secondary-q
 secondary-k secondary-shift-d
 secondary-k secondary-t
 secondary-k secondary-u
+secondary-k secondary-up
 secondary-k secondary-w
 secondary-k u
 secondary-k z
@@ -265,6 +271,7 @@ secondary-shift-r
 secondary-shift-s
 secondary-shift-space
 secondary-shift-t
+secondary-shift-u
 secondary-shift-v
 secondary-shift-z
 secondary-space

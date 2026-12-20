@@ -205,7 +205,7 @@ mod tests {
     fn a_default_windows_terminal_goes_to_the_folder_typed_for_it() {
         use std::io::Read;
         use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir().join(format!("codeyard cd 100%OS% a&b {}", std::process::id()));
+        let dir = crate::test_tmp::root().join("codeyard cd 100%OS% a&b ");
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
         // Recorded as shell integration reports a folder: forward slashes.

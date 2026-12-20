@@ -209,7 +209,7 @@ fn account_names_come_from_the_usual_fields_and_are_cleaned() {
 
 #[test]
 fn a_second_codeyard_hands_the_callback_to_the_running_one() {
-    let dir = std::env::temp_dir().join(format!("codeyard-ext-callback-{}", std::process::id()));
+    let dir = crate::test_tmp::root().join("ext-callback");
     let file = callback_port_file(&dir);
     let rx = listen_for_callbacks(&file).unwrap();
     let url = "codeyard://ext/you.deploy/callback?code=c&state=s";

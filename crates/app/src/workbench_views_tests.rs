@@ -128,7 +128,7 @@ fn closing_a_terminal_tab_returns_it_to_the_panel_still_running(cx: &mut gpui::T
 
 #[gpui::test]
 fn changing_or_closing_the_folder_returns_editor_area_terminals_to_the_panel(cx: &mut gpui::TestAppContext) {
-    let base = std::env::temp_dir().join(format!("codeyard-term-tabs-{}", std::process::id()));
+    let base = crate::test_tmp::root().join("term-tabs");
     let (one, two) = (base.join("one"), base.join("two"));
     std::fs::create_dir_all(&one).unwrap();
     std::fs::create_dir_all(&two).unwrap();

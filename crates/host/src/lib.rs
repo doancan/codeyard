@@ -835,6 +835,15 @@ pub struct RemoteHost {
     remote: bool,
 }
 
+impl RemoteHost {
+    /// The same connection under another label (`Host::label`, what the app names the machine by and keys its
+    /// per-machine records with).
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
+    }
+}
+
 /// 128 random bits as hex, for secrets (session ids, tokens): the system's random device on Unix; elsewhere keys of
 /// the standard library's hasher, which it takes from the system's random source.
 pub fn random_token() -> String {

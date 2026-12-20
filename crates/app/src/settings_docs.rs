@@ -8,6 +8,12 @@ use crate::workbench::settings_ui::{CATALOG, Kind, current};
 pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
     ("theme", "theme id or `auto`", "`auto`", "Colour theme; `auto` follows the system light/dark setting. Picked with the theme picker (⌘K ⌘T)."),
     ("editor.rulers", "list of columns", "`[]`", "Draw vertical rulers at these columns, e.g. `[80, 120]`."),
+    (
+        "workbench.statusBar.hidden",
+        "list of entry ids",
+        "`[]`",
+        "Status bar entries left out of the bar; set by right-clicking the bar (or *View: Choose Status Bar Items…*) and cleared by *View: Show All Status Bar Items*. Built-in ids: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; an extension's entry is hidden by its id, `publisher.name.item`.",
+    ),
     ("files.exclude", "list of globs", "`[]`", "Hide matching paths from the explorer and from file lists, e.g. `[\"**/node_modules\"]`."),
     (
         "explorer.fileNesting.patterns",

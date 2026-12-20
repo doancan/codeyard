@@ -188,8 +188,9 @@ fn a_missing_nextest_is_believed_for_a_while_and_a_found_one_stays() {
 
 #[test]
 fn windows_hosts_get_double_quotes_and_refuse_what_cmd_and_powershell_read_differently() {
-    assert_eq!(convert("cargo test -p app 'a b' -- --exact", true, false).as_deref(), Some("cargo nextest run --no-fail-fast -p app \"a b\" -- --exact"));
-    assert_eq!(convert("cargo test -p app 'it\"s' -- --exact", true, false), None, "a quote in a name cannot be written for both shells");
+    // A command for a Windows host is written for cmd, as the test planner writes it there.
+    assert_eq!(convert("cargo test -p app \"a b\" -- --exact", true, false).as_deref(), Some("cargo nextest run --no-fail-fast -p app \"a b\" -- --exact"));
+    assert_eq!(convert("cargo test -p app \"it\"\"s\" -- --exact", true, false), None, "a quote in a name cannot be written for both shells");
     assert_eq!(convert("cargo test -p app 'a b' -- --exact", false, false).as_deref(), Some("cargo nextest run --no-fail-fast -p app 'a b' -- --exact"));
 }
 

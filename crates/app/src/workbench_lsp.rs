@@ -1103,7 +1103,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_out_of_the_root_does_not_count() {
-        let base = std::env::temp_dir().join(format!("codeyard-inside-{}", std::process::id()));
+        let base = crate::test_tmp::root().join("inside");
         let _ = std::fs::remove_dir_all(&base);
         let (root, elsewhere) = (base.join("root"), base.join("elsewhere"));
         std::fs::create_dir_all(&root).unwrap();

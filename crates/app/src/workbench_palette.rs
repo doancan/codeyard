@@ -165,7 +165,14 @@ impl Workbench {
             Command::action("Editor: Fold Level 7", editor::FoldLevel7),
             Command::action("Editor: Fold Recursively", editor::FoldRecursively),
             Command::action("Editor: Unfold Recursively", editor::UnfoldRecursively),
+            Command::action("Editor: Go to Next Fold", editor::GoToNextFold),
+            Command::action("Editor: Go to Previous Fold", editor::GoToPreviousFold),
+            Command::action("Editor: Go to Parent Fold", editor::GoToParentFold),
+            Command::action("Editor: Scroll Line Up", editor::ScrollLineUp),
+            Command::action("Editor: Scroll Line Down", editor::ScrollLineDown),
             Command::action("Editor: Select All Occurrences of Find Match", editor::SelectAllOccurrences),
+            Command::action("Editor: Cursor Undo", editor::CursorUndo),
+            Command::action("Editor: Cursor Redo", editor::CursorRedo),
             Command::action("Editor: Expand Selection", editor::ExpandSelection),
             Command::action("Editor: Shrink Selection", editor::ShrinkSelection),
             Command::action("Editor: Join Lines", editor::JoinLines),
@@ -325,6 +332,8 @@ impl Workbench {
             Command::action("Test: Toggle Coverage", ToggleCoverage),
             Command::action("Test: Toggle Continuous Run", ToggleContinuousRun),
             Command::action("Tasks: Configure Tasks", ConfigureTasks),
+            Command::action("Tasks: Configure Default Build Task", ConfigureDefaultBuildTask),
+            Command::action("Tasks: Configure Default Test Task", ConfigureDefaultTestTask),
             Command::action("Merge Conflict: Open Merge Editor", OpenMergeEditor),
             // GitHub's and every extension provider's (#186); found by its old name and "Merge Requests" too.
             Command::action(PULL_REQUESTS_COMMAND, ShowPullRequests),
@@ -378,6 +387,7 @@ impl Workbench {
             Command::action("Workspace: Trust This Folder", TrustWorkspace),
             Command::action("Workspace: Manage Workspace Trust…", ManageWorkspaceTrust),
             Command::action("Git: Copy Permalink", CopyGitPermalink),
+            Command::action("Git: Show Output", ShowGitOutput),
             Command::action("Git: Copy Changes as Patch", CopyChangesAsPatch),
             Command::action("Source Control: Open All Changes", OpenAllChanges),
             Command::action("Git: Apply Patch from Clipboard", ApplyPatchFromClipboard),
@@ -502,6 +512,9 @@ impl Workbench {
             Command::action("View: Split Editor Left", SplitEditorLeft),
             Command::action("View: Split Editor Up", SplitEditorUp),
             Command::action("View: Reset Editor Group Sizes", ResetEditorGroupSizes),
+            Command::action("View: Toggle Maximize Editor Group", ToggleMaximizeEditorGroup),
+            Command::action("View: Choose Status Bar Items…", ChooseStatusBarItems),
+            Command::action("View: Show All Status Bar Items", ShowAllStatusBarItems),
             Command::action("View: Split Editor Down", SplitEditorDown),
             Command::action("View: Close Empty Editor Group", CloseEmptyEditorGroup),
             Command::action("View: Move Editor into Other Group", MoveEditorToOtherGroup),
@@ -545,6 +558,8 @@ impl Workbench {
             Command::action("Terminal: Select All", crate::terminal::TermSelectAll),
             Command::action("Debug: Run Without Debugging", RunWithoutDebugging),
             Command::action("Debug: Run to Cursor", RunToCursor),
+            Command::action("Debug: Jump to Cursor", JumpToCursor),
+            Command::action("Debug: Filter Console", FocusConsoleFilter),
             Command::action("Debug: Add Configuration…", AddDebugConfiguration),
             Command::action("Debug: Attach to Process…", AttachToProcess),
             Command::action("Debug: Open Launch Configuration", OpenLaunchConfiguration),
@@ -1003,6 +1018,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.run_task(task, window, cx);
             }
+            (OverlayKind::DefaultTask { kind, root, tasks }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let (kind, root, chosen, tasks) = (*kind, root.clone(), tasks[*index].clone(), tasks.clone());
+                self.close_overlay(window, cx);
+                self.set_default_task(kind, root, chosen, tasks, window, cx);
+            }
             (OverlayKind::ExceptionFilters(list), PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let id = list[*index].0.clone();
                 self.close_overlay(window, cx);
@@ -1295,6 +1315,7 @@ impl Workbench {
                 | OverlayKind::ForgetRecent(_)
                 | OverlayKind::Favorites(_)
                 | OverlayKind::Tasks(_)
+                | OverlayKind::DefaultTask { .. }
                 | OverlayKind::DebugConfigs(_)
                 | OverlayKind::LaunchInput(_)
                 | OverlayKind::AttachProcess { .. }

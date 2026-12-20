@@ -229,7 +229,7 @@ fn rust_debugging_with_a_toolchain_without_formatters_says_so_in_turkish(cx: &mu
 
 fn have_real_tools() -> bool {
     let have = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().map(|o| o.status.success()).unwrap_or(false);
-    if have("cargo", &["--version"]) && (have("lldb-dap", &["--help"]) || have("xcrun", &["-f", "lldb-dap"])) {
+    if crate::qa_workbench_tests::cargo_for_fixtures() && (have("lldb-dap", &["--help"]) || have("xcrun", &["-f", "lldb-dap"])) {
         return true;
     }
     crate::test_sshd::skip_missing("cargo,lldb-dap,xcrun");

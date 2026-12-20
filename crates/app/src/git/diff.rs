@@ -278,7 +278,7 @@ fn join(marks: &mut Vec<Range<usize>>, r: Range<usize>, line: &str) {
 pub fn write_index(host: &dyn Host, root: &str, rel: &str, content: &str) -> Result<(), String> {
     let entry = git_ok(host, root, &["--literal-pathspecs", "ls-files", "-s", "--", rel])?;
     let mode = entry.split_whitespace().next().unwrap_or("100644");
-    let out = host.exec("git", &["hash-object", "-w", "--stdin"], Some(root), Some(content.as_bytes().to_vec())).map_err(|e| e.to_string())?;
+    let out = super::exec(host, root, &["hash-object", "-w", "--stdin"], Some(content.as_bytes().to_vec()))?;
     if !out.ok() {
         return Err(out.stderr_str());
     }
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn stage_hunks_writes_only_the_chosen_block_to_the_index() {
-        let dir = std::env::temp_dir().join(format!("codeyard-hunk-{}", std::process::id()));
+        let dir = crate::test_tmp::root().join("hunk");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = |args: &[&str]| crate::test_git::git().args(args).current_dir(&dir).output().ok().filter(|o| o.status.success());

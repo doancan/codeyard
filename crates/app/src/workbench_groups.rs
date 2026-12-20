@@ -102,6 +102,8 @@ impl state_glue::TabsState {
         }
         let old = self.layout.focused();
         if old != key.id {
+            // A hidden group taking focus brings the whole grid back.
+            self.maximized = None;
             let Some(next) = self.groups.remove(&key.id) else { return false };
             let previous = std::mem::replace(&mut self.current, next);
             self.groups.insert(old, previous);
@@ -115,10 +117,30 @@ impl state_glue::TabsState {
         let old = self.layout.focused();
         let new = self.layout.split(old, direction)?;
         self.revision = self.revision.wrapping_add(1);
+        self.maximized = None;
         let previous = std::mem::take(&mut self.current);
         self.groups.insert(old, previous);
         self.reveal_group.set(Some(self.current_key()));
         Ok(self.current_key_with_id(new))
+    }
+
+    /// The group shown alone, while it is still the focused group of a grid of more than one.
+    pub(super) fn maximized(&self) -> Option<GroupId> {
+        self.maximized.filter(|key| self.contains_key(*key) && key.id == self.layout.focused() && self.layout.groups().len() > 1).map(|key| key.id)
+    }
+
+    /// Shows the focused group alone, or the whole grid again; a single group has nothing to hide.
+    pub(super) fn toggle_maximized(&mut self) -> bool {
+        if self.maximized().is_some() {
+            self.maximized = None;
+        } else if self.layout.groups().len() > 1 {
+            self.maximized = Some(self.current_key());
+            self.resizing = None;
+        } else {
+            return false;
+        }
+        self.reveal_group.set(Some(self.current_key()));
+        true
     }
 
     fn current_key_with_id(&self, id: GroupId) -> GroupKey {
@@ -134,6 +156,7 @@ impl state_glue::TabsState {
             return false;
         }
         self.revision = self.revision.wrapping_add(1);
+        self.maximized = None;
         if was_current {
             self.current = self.groups.remove(&self.layout.focused()).expect("layout group has state");
         } else {
@@ -350,8 +373,16 @@ impl Workbench {
             return;
         }
         self.tabs.layout.even_sizes();
+        self.tabs.maximized = None;
         self.persist_session(cx);
         cx.notify();
+    }
+
+    /// "View: Toggle Maximize Editor Group": the focused group alone over the editor area, or the grid again.
+    pub(super) fn toggle_maximize_group(&mut self, _: &ToggleMaximizeEditorGroup, _: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.toggle_maximized() {
+            cx.notify();
+        }
     }
 
     pub(super) fn split_editor(&mut self, _: &SplitEditor, window: &mut Window, cx: &mut Context<Self>) {

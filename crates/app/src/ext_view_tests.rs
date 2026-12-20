@@ -9,7 +9,7 @@ use crate::ui::ActiveTheme;
 use crate::workbench::Workbench;
 
 pub(crate) fn config_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("codeyard-extview-{name}-{}", std::process::id()));
+    let d = crate::test_tmp::root().join(format!("extview-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

@@ -113,8 +113,12 @@ impl Workbench {
     pub(super) fn save_views(&self) {
         if let Some(s) = &self.persist.state {
             let ids: Vec<&str> = self.chrome.in_secondary.iter().map(|v| view_id(*v)).collect();
-            let _ = s.set("secondary_views", &ids.join(","));
-            let _ = s.set("secondary_open", self.chrome.secondary.map(view_id).unwrap_or(""));
+            if let Err(e) = s.set("secondary_views", &ids.join(",")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+            }
+            if let Err(e) = s.set("secondary_open", self.chrome.secondary.map(view_id).unwrap_or("")) {
+                self.persist_failed(crate::workbench::notifications_glue::failures::Area::Layout, &e);
+            }
         }
     }
 

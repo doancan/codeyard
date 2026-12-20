@@ -599,7 +599,7 @@ fn tree_files() -> [(&'static str, &'static str); 5] {
 }
 
 fn cargo_present() -> bool {
-    std::process::Command::new("cargo").arg("--version").output().is_ok()
+    crate::qa_workbench_tests::cargo_for_fixtures()
 }
 
 /// The text of the page that opened.

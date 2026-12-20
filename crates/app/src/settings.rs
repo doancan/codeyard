@@ -276,6 +276,8 @@ pub struct Settings {
     /// Values of settings that installed extensions declare (`ext.<publisher.name>.<key>`), checked against their type.
     pub ext_settings: std::collections::BTreeMap<String, Value>,
     pub status_bar: bool,
+    /// Status bar entries hidden from the bar's context menu (`crate::status_items` ids, or an extension entry's id).
+    pub status_bar_hidden: Vec<String>,
     pub activity_bar: bool,
     /// Explorer indent width (px).
     pub tree_indent: f32,
@@ -509,6 +511,7 @@ impl Default for Settings {
             extension_registries: Vec::new(),
             ext_settings: std::collections::BTreeMap::new(),
             status_bar: true,
+            status_bar_hidden: Vec::new(),
             activity_bar: true,
             tree_indent: theme::layout::TREE_INDENT,
             confirm_delete: true,
@@ -927,6 +930,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("workbench.statusBar.visible") {
         s.status_bar = v;
+    }
+    if let Some(v) = r.strings("workbench.statusBar.hidden") {
+        s.status_bar_hidden = v;
     }
     if let Some(v) = r.bool("workbench.activityBar.visible") {
         s.activity_bar = v;
@@ -1359,6 +1365,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "workbench.iconTheme",
         "workbench.startupEditor",
         "workbench.statusBar.visible",
+        "workbench.statusBar.hidden",
         "workbench.activityBar.visible",
         "workbench.tree.indent",
         "workbench.fontFamily",

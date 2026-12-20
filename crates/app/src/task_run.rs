@@ -183,6 +183,11 @@ fn quote(value: &str, quoting: Option<Quoting>, family: Family) -> String {
 /// The quotes PowerShell reads as a single quote: the ASCII one and the typographic ones a path may hold.
 const POWERSHELL_SINGLE_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
 
+/// Whether PowerShell reads `c` as a single quote.
+pub(crate) fn is_powershell_single_quote(c: char) -> bool {
+    POWERSHELL_SINGLE_QUOTES.contains(&c)
+}
+
 /// `value` as one PowerShell single-quoted word: every kind of single quote in it is doubled, so none ends the string.
 pub(crate) fn powershell_single(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
