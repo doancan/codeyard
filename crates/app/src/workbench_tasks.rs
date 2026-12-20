@@ -742,12 +742,11 @@ impl Workbench {
     /// "Tasks: Configure Default Build Task" / "… Test Task": the tasks of the folder's task files to choose from. A
     /// default the workspace file sets wins over the folder's, so it is pointed at instead of shadowed.
     pub(super) fn configure_default_task(&mut self, kind: TaskGroup, cx: &mut Context<Self>) {
-        let Some(root) = self.active_root(cx) else { return };
+        // With no folder, `detect_tasks` says where tasks come from.
+        let asked = self.active_root(cx);
         self.detect_tasks(cx, move |this, tasks, window, cx| {
             // Another folder became active while the tasks were read: they belong to the earlier one.
-            if this.active_root(cx).as_ref() != Some(&root) {
-                return;
-            }
+            let Some(root) = this.active_root(cx).filter(|now| asked.as_ref() == Some(now)) else { return };
             let default = Some(Grouping { kind, is_default: true });
             if let Some(shared) = tasks.iter().find(|t| t.source == WORKSPACE_SOURCE && t.group == default) {
                 let message = match kind {
@@ -804,7 +803,7 @@ impl Workbench {
             let ed = ed.read(cx);
             // Separators compared alike: a Windows editor path may use `\` where the joined one has `/`.
             let same = |a: &str, b: &str| a.replace('\\', "/") == b.replace('\\', "/");
-            let open = ed.uses_host(&self.remote.host) && sources.iter().flat_map(|paths| paths.iter()).any(|rel| same(&ed.path, &ui::join(&root, rel)));
+            let open = ed.on_same_machine(&self.remote.host) && sources.iter().flat_map(|paths| paths.iter()).any(|rel| same(&ed.path, &ui::join(&root, rel)));
             (open && ed.is_dirty()).then(|| ed.name.to_string())
         });
         if let Some(name) = unsaved {

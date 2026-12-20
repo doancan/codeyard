@@ -91,6 +91,16 @@ fn configure_default_task_without_a_task_file_explains(cx: &mut TestAppContext) 
     assert!(!dir.join(".codeyard").exists(), "nothing is created");
 }
 
+/// With no folder open the command says where tasks come from, as running a task does.
+#[gpui::test]
+fn configure_default_task_without_a_folder_explains(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = setup(cx);
+    run(&wb, "Tasks: Configure Default Build Task", cx);
+    assert!(wb.read_with(cx, |wb, _| wb.overlay.is_none()), "no picker");
+    assert_eq!(notice(&wb, cx), "Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.");
+}
+
 /// The task file open with unsaved changes is left as it is, and the message says why.
 #[gpui::test]
 fn configure_default_task_leaves_an_unsaved_task_file_alone(cx: &mut TestAppContext) {
