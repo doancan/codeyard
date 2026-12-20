@@ -20,6 +20,16 @@ pub(crate) fn plain_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+/// A remote's address as git takes it: a URL, `host:path`, a local path (`C:\…` too), spaces allowed; never one git
+/// would read as an option, and never one split over lines. Surrounding spaces are left out.
+pub(crate) fn remote_url(url: &str) -> Result<&str, String> {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with('-') || url.contains(['\0', '\n', '\r']) {
+        return Err(crate::i18n::tf("“{}” is not a usable remote URL", &[&url.escape_debug()]));
+    }
+    Ok(url)
+}
+
 pub fn parse_branches(out: &str) -> (Vec<String>, Vec<String>) {
     let (mut local, mut remote) = (Vec::new(), Vec::new());
     for line in out.lines() {
@@ -236,6 +246,7 @@ pub fn init(host: &dyn Host, dir: &str) -> Result<(), String> {
 }
 
 pub fn add_remote(host: &dyn Host, root: &str, name: &str, url: &str) -> Result<(), String> {
+    let (name, url) = (plain_name(name)?, remote_url(url)?);
     git_ok(host, root, &["remote", "add", "--", name, url]).map(|_| ())
 }
 

@@ -19,7 +19,11 @@ fn a_command_is_kept_with_its_outcome_duration_and_error_output() {
     assert_eq!(got[0].outcome, Outcome::Exited(Some(128)));
     assert_eq!(got[0].stderr, "fatal: could not read from remote repository.");
     let _en = crate::i18n::LangGuard::set("en");
-    assert_eq!(lines(&got), ["14:03:22  git fetch --prune origin  exit 128 · 1.2 s · /work/proj", "    fatal: could not read from remote repository."]);
+    let when = clock(50_602, crate::datalens_decode::local_offset(50_602));
+    assert_eq!(
+        lines(&got),
+        [format!("{when}  git fetch --prune origin  exit 128 · 1.2 s · /work/proj"), "    fatal: could not read from remote repository.".into()]
+    );
 }
 
 #[test]
@@ -123,15 +127,96 @@ fn each_host_keeps_its_last_commands() {
     let (a, b) = (host("cap-a"), host("cap-b"));
     ran(&b, &["status"], 0, "");
     for i in 0..KEEP + 7 {
+        ran(&a, &["commit", "-m", &i.to_string()], 0, "");
+    }
+    for i in 0..KEEP_READS + 3 {
         ran(&a, &["rev-parse", &i.to_string()], 0, "");
     }
     let kept = entries(&a);
-    assert_eq!(kept.len(), KEEP);
-    assert_eq!(kept[0].command, "git rev-parse 7", "the oldest went first");
+    assert_eq!(kept.len(), KEEP + KEEP_READS);
+    assert_eq!(kept[0].command, "git commit -m 7", "the oldest went first");
+    assert_eq!(kept[KEEP].command, "git rev-parse 3", "the reads keep their own share");
     assert_eq!(entries(&b).len(), 1, "another host's commands stay");
     clear(&a);
     assert!(entries(&a).is_empty());
     assert_eq!(entries(&b).len(), 1);
+}
+
+/// The status and ref reads a window runs on every refresh, as `git::status` and the branch list run them.
+const REFRESH: [&[&str]; 4] = [
+    &["--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "-uall"],
+    &["rev-parse", "--abbrev-ref", "HEAD"],
+    &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
+    &["config", "--null", "--get-regexp", r"^remote\..*\."],
+];
+
+#[test]
+fn background_reads_never_push_out_what_the_user_ran() {
+    let h = host("flood");
+    ran(&h, &["commit", "-q", "-m", "work"], 0, "");
+    ran(&h, &["fetch", "--prune", "origin"], 0, "");
+    for _ in 0..KEEP {
+        for args in REFRESH {
+            ran(&h, args, 0, "");
+        }
+    }
+    let kept = entries(&h);
+    let commands: Vec<&str> = kept.iter().map(|e| e.command.as_str()).collect();
+    assert!(commands.contains(&"git commit -q -m work") && commands.contains(&"git fetch --prune origin"), "{:?}", &commands[..3]);
+    assert!(kept.len() < KEEP, "the reads keep a small share of the log: {}", kept.len());
+    assert!(commands.last().unwrap().contains("get-regexp"), "the latest reads are still shown");
+}
+
+#[test]
+fn reads_are_told_from_operations_by_their_subcommand() {
+    for args in REFRESH {
+        assert!(reads_only(args), "{args:?}");
+    }
+    let reads: [&[&str]; 10] = [
+        &["--literal-pathspecs", "-c", "core.quotepath=off", "log", "--follow", "-n", "50", "--", "a.rs"],
+        &["show", "-s", "--format=%H", "HEAD"],
+        &["config", "--get", "diff.algorithm"],
+        &["stash", "list", "--format=%H"],
+        &["worktree", "list", "--porcelain"],
+        &["remote", "get-url", "--", "origin"],
+        &["remote", "-v"],
+        &["branch", "--show-current"],
+        &["symbolic-ref", "-q", "HEAD"],
+        &["--version"],
+    ];
+    for args in reads {
+        assert!(reads_only(args), "{args:?}");
+    }
+    let operations: [&[&str]; 16] = [
+        &["tag", "-a", "-m", "-l", "--", "v1"],
+        &["branch", "-m", "-l", "renamed"],
+        &["commit", "-q", "-m", "status"],
+        &["-c", "core.editor=true", "rebase", "--continue"],
+        &["fetch", "--prune", "origin"],
+        &["ls-remote", "--tags", "origin"],
+        &["push", "-u", "origin", "main"],
+        &["config", "remote.origin.url", "https://host/r.git"],
+        &["config", "--unset", "diff.algorithm"],
+        &["stash", "push", "-q"],
+        &["worktree", "add", "--", "../wt", "main"],
+        &["remote", "add", "--", "upstream", "https://host/r.git"],
+        &["remote", "show", "origin"],
+        &["branch", "-m", "--", "old", "new"],
+        &["symbolic-ref", "HEAD", "refs/heads/main"],
+        &["-c", "log.x=y"],
+    ];
+    for args in operations {
+        assert!(!reads_only(args), "{args:?}");
+    }
+}
+
+#[test]
+fn times_are_shown_in_the_users_time_zone() {
+    assert_eq!(clock(50_602, Some(0)), "14:03:22");
+    assert_eq!(clock(50_602, Some(5 * 3600 + 1800)), "19:33:22");
+    assert_eq!(clock(50_602, Some(-15 * 3600)), "23:03:22", "back over midnight");
+    assert_eq!(clock(86_000, Some(3 * 3600)), "02:53:20", "on to the next day");
+    assert_eq!(clock(50_602, None), "14:03:22 UTC", "a zone the system cannot tell is named");
 }
 
 #[test]
@@ -141,7 +226,8 @@ fn a_command_that_could_not_start_says_why() {
     record(&h, "/w", &["status"], Err("connection to agent lost".into()), UNIX_EPOCH, Duration::ZERO);
     assert_eq!(futures::executor::block_on(futures::StreamExt::next(&mut changes)), Some(()), "a watcher is told");
     let _en = crate::i18n::LangGuard::set("en");
-    assert_eq!(lines(&entries(&h)), ["00:00:00  git status  not run: connection to agent lost · 0 µs · /w"]);
+    let when = clock(0, crate::datalens_decode::local_offset(0));
+    assert_eq!(lines(&entries(&h)), [format!("{when}  git status  not run: connection to agent lost · 0 µs · /w")]);
 }
 
 /// Every git command goes through `git::exec`, so none is missing from the log: no other source file runs `git` itself.

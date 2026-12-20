@@ -134,3 +134,25 @@ fn git_output_on_an_ssh_host(cx: &mut TestAppContext) {
     let kept = crate::git_log::lines(&crate::git_log::entries(&other.label()));
     assert!(ours(&kept, &local_root).iter().any(|l| l.contains(" status ")), "they are kept for this computer");
 }
+
+/// What a window runs on its own (opening a repository, Source Control, refreshes) only reads: none of it takes the
+/// share of the commands the user runs.
+#[gpui::test]
+fn the_background_reads_of_a_window_are_kept_as_reads(cx: &mut TestAppContext) {
+    let dir = repo("git-output-background");
+    let (wb, cx) = setup(cx);
+    wb.update(cx, |wb, _| wb.remote.host = this_computer("git-output-background"));
+    open(&wb, &dir, cx);
+    wait_secs(cx, 30, "the repository's status", |cx| wb.read_with(cx, |wb, _| wb.git_status().is_some()));
+    run(&wb, "View: Source Control", cx);
+    std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+    }
+    let label = wb.read_with(cx, |wb, _| wb.remote.host.label());
+    let kept = crate::git_log::entries(&label);
+    assert!(kept.len() > 3, "the window read the repository: {kept:#?}");
+    let operations: Vec<&str> = kept.iter().filter(|e| !e.read).map(|e| e.command.as_str()).collect();
+    assert!(operations.is_empty(), "{operations:#?}");
+}

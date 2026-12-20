@@ -3,7 +3,7 @@
 
 use host::Host;
 
-use super::{git, git_ok, plain_name, remotes};
+use super::{git, git_ok, plain_name, remote_url, remotes};
 
 /// A branch with what the picker shows next to its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -146,11 +146,7 @@ pub fn rename_remote(host: &dyn Host, root: &str, old: &str, new: &str) -> Resul
 }
 
 pub fn set_remote_url(host: &dyn Host, root: &str, name: &str, url: &str) -> Result<(), String> {
-    plain_name(name)?;
-    let url = url.trim();
-    if url.is_empty() || url.starts_with('-') {
-        return Err(crate::i18n::tf("“{}” is not a usable remote URL", &[&url.escape_debug()]));
-    }
+    let (name, url) = (plain_name(name)?, remote_url(url)?);
     git_ok(host, root, &["remote", "set-url", "--", name, url]).map(|_| ())
 }
 

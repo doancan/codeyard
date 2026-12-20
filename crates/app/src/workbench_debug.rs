@@ -17,7 +17,7 @@ use crate::dap::{self, DapEvent, Frame, Scope, Variable};
 use crate::debug_config::{self, LaunchConfig};
 use crate::input::{FieldEvent, TextField};
 use crate::picker::{PickItem, Picker, Source as PickSource};
-use crate::ui::{self, Palette, c, icon, layout, text};
+use crate::ui::{self, Palette, c, icon, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DebugStatus {
@@ -228,12 +228,14 @@ mod save;
 #[path = "workbench_debug_breakpoints.rs"]
 mod breakpoints;
 #[path = "workbench_debug_console.rs"]
-mod console_view;
+pub(super) mod console_view;
 #[path = "workbench_debug_launch.rs"]
 mod launch;
 #[cfg(test)]
 #[path = "workbench_debug_testing.rs"]
 mod testing;
+#[path = "workbench_debug_toolbar.rs"]
+mod toolbar;
 #[path = "workbench_debug_view.rs"]
 mod view;
 pub use launch::PendingLaunch;
@@ -1342,76 +1344,6 @@ impl Workbench {
                 cx.background_executor().spawn(async move { s.stop() }).detach();
             }
         }
-    }
-
-    // --- UI ---
-
-    /// The floating toolbar over the editors while a session is live: continue or pause, step over, into and out,
-    /// restart and stop. It follows the focused session.
-    pub(super) fn debug_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let d = self.dbg.cur().filter(|d| !matches!(d.status, DebugStatus::Ended(_)))?;
-        let stopped = matches!(d.status, DebugStatus::Stopped(_));
-        let running = d.status == DebugStatus::Running;
-        let dim = |on: bool| if on { 1.0 } else { 0.35 };
-        let bar = div()
-            .id("debug-toolbar")
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE[1]))
-            .p(px(theme::SPACE[1]))
-            .rounded(px(theme::radius::MD))
-            .border_1()
-            .border_color(c(p.border))
-            .bg(c(p.surface_raised))
-            .shadow_md()
-            .child(icon("bug-play", layout::ICON - 2., p.text_muted))
-            .child(div().opacity(dim(stopped || running)).child(if running {
-                ui::icon_button("dbg-pause", "pause", crate::i18n::t("Pause (F6)"), p).on_click(cx.listener(|this, _, _, cx| this.debug_control("pause", cx)))
-            } else {
-                ui::icon_button("dbg-continue", "play", crate::i18n::t("Continue (F5)"), p)
-                    .on_click(cx.listener(|this, _, _, cx| this.debug_control("continue", cx)))
-            }))
-            .child(
-                div().opacity(dim(stopped)).child(
-                    ui::icon_button("dbg-over", "step-over", crate::i18n::t("Step Over (F10)"), p)
-                        .on_click(cx.listener(|this, _, _, cx| this.debug_control("next", cx))),
-                ),
-            )
-            .child(
-                div().opacity(dim(stopped)).child(
-                    ui::icon_button("dbg-into", "step-into", crate::i18n::t("Step Into (F11)"), p)
-                        .on_click(cx.listener(|this, _, _, cx| this.debug_control("stepIn", cx))),
-                ),
-            )
-            .child(
-                div().opacity(dim(stopped)).child(
-                    ui::icon_button("dbg-out", "step-out", crate::i18n::t("Step Out (⇧F11)"), p)
-                        .on_click(cx.listener(|this, _, _, cx| this.debug_control("stepOut", cx))),
-                ),
-            )
-            .child(
-                ui::icon_button("dbg-restart", "rotate-ccw", crate::i18n::t("Restart (⇧⌘F5)"), p)
-                    .on_click(cx.listener(|this, _, w, cx| this.restart_debugging(&super::RestartDebugging, w, cx))),
-            )
-            .child(
-                ui::icon_button("dbg-stop", "square", crate::i18n::t("Stop (⇧F5)"), p)
-                    .on_click(cx.listener(|this, _, w, cx| this.stop_debugging(&super::StopDebugging, w, cx))),
-            )
-            // Which session the buttons act on, when there are several.
-            .when(self.dbg.sessions.len() > 1, |b| {
-                b.child(div().px(px(theme::SPACE[2])).text_size(px(text::XS.0)).text_color(c(p.text_muted)).whitespace_nowrap().child(d.config.name.clone()))
-            });
-        Some(
-            div()
-                .absolute()
-                .top(px(layout::TABBAR_H + theme::SPACE[2]))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(bar.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
-                .into_any_element(),
-        )
     }
 }
 

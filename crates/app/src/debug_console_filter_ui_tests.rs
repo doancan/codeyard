@@ -153,3 +153,60 @@ fn the_console_filter_is_in_the_accessibility_tree(cx: &mut gpui::TestAppContext
     let field = filter_field(&wb, cx);
     assert!(cx.update(|window, cx| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window)));
 }
+
+/// A console long enough to scroll, drawn.
+fn long_session(cx: &mut gpui::TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = session_with_lines(cx);
+    wb.update(cx, |wb, cx| {
+        for n in 0..200 {
+            wb.push_console_line_for_test("stdout", &format!("line {n}"));
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (wb, cx)
+}
+
+/// Draws the window again (a scroll request applies on the next paint) and gives the console's offset and its most.
+fn scroll(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (gpui::Pixels, gpui::Pixels) {
+    wb.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    wb.read_with(cx, |wb, _| (wb.dbg.console_scroll.offset().y, wb.dbg.console_scroll.max_offset().height))
+}
+
+fn escape_filter(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let field = filter_field(wb, cx);
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "");
+}
+
+/// At the last line before filtering, the console is back at the last line once Escape empties the filter.
+#[gpui::test]
+fn clearing_the_filter_keeps_the_console_at_its_last_line(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = long_session(cx);
+    wb.read_with(cx, |wb, _| wb.dbg.console_scroll.scroll_to_bottom());
+    let (offset, most) = scroll(&wb, cx);
+    assert!(most > px(0.), "the console scrolls");
+    assert_eq!(offset, -most, "at the last line before filtering");
+    for text in ["line 1", "line 19"] {
+        set_filter(&wb, text, cx);
+    }
+    escape_filter(&wb, cx);
+    let (offset, most) = scroll(&wb, cx);
+    assert_eq!(offset, -most, "still at the last line");
+}
+
+/// Scrolled up before filtering, the console comes back to the same place once the filter is emptied.
+#[gpui::test]
+fn clearing_the_filter_keeps_a_scrolled_console_where_it_was(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = long_session(cx);
+    wb.read_with(cx, |wb, _| wb.dbg.console_scroll.set_offset(gpui::point(px(0.), px(-300.))));
+    let (offset, most) = scroll(&wb, cx);
+    assert!(most > px(600.), "the console scrolls well past the place");
+    assert_eq!(offset, px(-300.));
+    set_filter(&wb, "line 7", cx);
+    escape_filter(&wb, cx);
+    assert_eq!(scroll(&wb, cx).0, px(-300.), "where it was");
+}
