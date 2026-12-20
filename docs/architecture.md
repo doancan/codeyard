@@ -164,7 +164,7 @@ kept in `crates/app/testdata/rust-analyzer` and `crates/app/testdata/nextest`.
 | Data tools | `serde_json` (key order kept), `toml`, `yaml-rust2` through the schema crate | convert and query JSON, YAML, TOML and .env in `datalens*.rs`; pure functions on text, a query language with no I/O |
 | Spelling | `spellbook` (pure Rust Hunspell) | English built in, other languages installable |
 
-No server and no account; the extension registry is not live yet. Outbound requests: SchemaStore and schema downloads (cached 7 days, can be disabled),
+Local editing requires no server or account. Outbound requests include the Yard extension registry, SchemaStore and schema downloads (cached 7 days, can be disabled),
 dictionary installs, GitHub pull request listing, requests sent from `.http` files, update checks and crates.io lookups for
 `Cargo.toml` (index.crates.io and crates.io, only the crate names and what the user types; see
 [Cargo dependencies](user-guide.md#cargo-dependencies)). The update check is the one the app starts by itself, and only when the
@@ -415,13 +415,11 @@ Deliberate, with the reason:
   slow client queues at most that many matches. Terminal output is capped at 32 MB of unparsed bytes (the excess is dropped with
   a visible note; the exit event is never dropped). File-change reports and language-server diagnostics/progress are *folded*
   while the UI is busy (`ui::bridge_coalescing`: one entry per watched path, one diagnostics list per file, one progress line),
-  which loses nothing because a later report replaces an earlier one. **Process output (language servers, debug adapters) is
-  still an unbounded queue in memory**, on purpose: those messages must never be dropped, and a bounded queue would have to
-  block the connection reader, which is shared by every call, terminal, search and the heartbeat (two missed pings tear the
-  connection down). Real back-pressure needs per-stream credit in the protocol (the client acknowledges bytes, the agent stops
-  reading the child's pipe when the window is used up), which means a protocol version bump; until then the bound is
-  "whatever a server writes while the UI is stalled", and the other LSP/DAP events (messages, questions, log lines, debug
-  output) are queued in order without folding.
+  which loses nothing because a later report replaces an earlier one. Language servers and debug adapters use
+  `Host::service_spawn` on local and SSH connections. Each service queues up to 1,024 process events carrying at most
+  64 KiB each (64 MiB of raw payload). On overflow the reader disconnects that stream and requests termination of
+  the affected process. This keeps the shared reader available for heartbeats, terminals and other services.
+  Ordinary task output and subsequent UI events such as questions and log lines have separate queues outside this cap.
 - **Diff drivers.** The editor never runs `git diff` itself (it diffs with `similar`), so external diff programs are not
   reached; `git log --follow` and `--name-only` run no drivers.
 - Remote `.http` requests and `$schema` downloads in a trusted folder ask once per new host and session (`http.confirmRequests`,

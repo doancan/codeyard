@@ -81,7 +81,7 @@ fn spawn_replies_whose_receivers_disappeared_do_not_keep_event_registrations() {
     let (tx, rx) = mpsc::channel();
     let (events, _) = mpsc::channel();
     drop(rx);
-    host.shared.waiters.locked().insert(901, Waiter::ProcSpawn(tx, events));
+    host.shared.waiters.locked().insert(901, Waiter::ProcSpawn(tx, ProcSink::Regular(events)));
     host.shared.route(Frame { id: 901, body: Response::ProcSpawned { proc: 78 } });
     assert!(!host.shared.procs.locked().contains_key(&78));
 }
@@ -1015,4 +1015,34 @@ fn the_bridge_marker_is_found_after_what_the_shell_printed() {
     let flood = vec![b'x'; SHELL_NOISE_LIMIT + proto::ATTACH_SYNC.len() + 10];
     let error = skip_to_attach_sync(&mut &flood[..]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn stalled_service_disconnects_without_losing_other_streams() {
+    let shared = Shared::default();
+    let (a, stalled) = mpsc::sync_channel(1);
+    let (b, live) = mpsc::sync_channel(1);
+    shared.procs.locked().insert(3, ProcSink::Service(a));
+    shared.procs.locked().insert(4, ProcSink::Service(b));
+    for proc in [3, 3, 4] {
+        shared.route(Frame { id: 0, body: Response::ProcOutput { proc, data: vec![1] } });
+    }
+    assert!(matches!(stalled.recv(), Ok(ProcEvent::Output(_))));
+    assert!(matches!(stalled.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    assert!(matches!(live.recv(), Ok(ProcEvent::Output(_))));
+    shared.route(Frame { id: 0, body: Response::ProcExit { proc: 4, code: Some(0) } });
+    assert!(matches!(live.recv(), Ok(ProcEvent::Exit(Some(0)))));
+    assert!(shared.procs.locked().is_empty());
+}
+
+#[test]
+fn a_service_rejects_oversized_frames_and_never_blocks_on_exit() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let sink = ProcSink::Service(tx);
+    assert!(!sink.send(ProcEvent::Output(vec![1; 65537])));
+    assert!(sink.send(ProcEvent::Output(vec![1; 65536])));
+    assert!(!sink.send(ProcEvent::Exit(Some(0))));
+    drop(sink);
+    assert!(matches!(rx.recv(), Ok(ProcEvent::Output(_))));
+    assert!(rx.recv().is_err());
 }
