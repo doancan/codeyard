@@ -325,6 +325,8 @@ impl Workbench {
             Command::action("Test: Toggle Coverage", ToggleCoverage),
             Command::action("Test: Toggle Continuous Run", ToggleContinuousRun),
             Command::action("Tasks: Configure Tasks", ConfigureTasks),
+            Command::action("Tasks: Configure Default Build Task", ConfigureDefaultBuildTask),
+            Command::action("Tasks: Configure Default Test Task", ConfigureDefaultTestTask),
             Command::action("Merge Conflict: Open Merge Editor", OpenMergeEditor),
             // GitHub's and every extension provider's (#186); found by its old name and "Merge Requests" too.
             Command::action(PULL_REQUESTS_COMMAND, ShowPullRequests),
@@ -1004,6 +1006,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.run_task(task, window, cx);
             }
+            (OverlayKind::DefaultTask { kind, root, tasks }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let (kind, root, chosen, tasks) = (*kind, root.clone(), tasks[*index].clone(), tasks.clone());
+                self.close_overlay(window, cx);
+                self.set_default_task(kind, root, chosen, tasks, window, cx);
+            }
             (OverlayKind::ExceptionFilters(list), PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let id = list[*index].0.clone();
                 self.close_overlay(window, cx);
@@ -1296,6 +1303,7 @@ impl Workbench {
                 | OverlayKind::ForgetRecent(_)
                 | OverlayKind::Favorites(_)
                 | OverlayKind::Tasks(_)
+                | OverlayKind::DefaultTask { .. }
                 | OverlayKind::DebugConfigs(_)
                 | OverlayKind::LaunchInput(_)
                 | OverlayKind::AttachProcess { .. }

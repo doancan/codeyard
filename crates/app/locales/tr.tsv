@@ -5148,3 +5148,18 @@ Stage All Changes	Tüm Değişiklikleri Stage'e Al
 Unstage All Changes	Tüm Değişiklikleri Stage'den Çıkar
 View: Toggle Maximize Editor Group	Görünüm: Düzenleyici Grubunu Büyütmeyi Aç/Kapat
 Maximize Editor Group	Düzenleyici Grubunu Büyüt
+Tasks: Configure Default Build Task	Görevler: Varsayılan Derleme Görevini Yapılandır
+Tasks: Configure Default Test Task	Görevler: Varsayılan Test Görevini Yapılandır
+current default	şu anki varsayılan
+Default build task	Varsayılan derleme görevi
+Default test task	Varsayılan test görevi
+The workspace file makes “{0}” the default build task; change it there.	Çalışma alanı dosyası “{0}” görevini varsayılan derleme görevi yapıyor; değişikliği orada yapın.
+The workspace file makes “{0}” the default test task; change it there.	Çalışma alanı dosyası “{0}” görevini varsayılan test görevi yapıyor; değişikliği orada yapın.
+No task file lists a task to make the default. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	Varsayılan yapılabilecek bir görev hiçbir görev dosyasında yok. “Görevler: Görevleri Yapılandır” komutu .codeyard/tasks.jsonc dosyasını oluşturur.
+Save {0} first: it has changes that are not saved.	Önce {0} dosyasını kaydedin: kaydedilmemiş değişiklikleri var.
+“{0}” is now the default build task.	“{0}” artık varsayılan derleme görevi.
+“{0}” is now the default test task.	“{0}” artık varsayılan test görevi.
+Could not change {0}: {1}	{0} değiştirilemedi: {1}
+{0} is not UTF-8 text, so it was left unchanged.	{0} UTF-8 metin değil, bu yüzden değiştirilmedi.
+{0} no longer has the task “{1}”; run the command again.	{0} artık “{1}” görevini içermiyor; komutu yeniden çalıştırın.
+{0} could not be read as a task list, so it was left unchanged.	{0} görev listesi olarak okunamadı, bu yüzden değiştirilmedi.

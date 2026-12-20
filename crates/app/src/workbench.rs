@@ -90,6 +90,9 @@ mod ext_hosts_glue;
 mod ext_scm_glue;
 #[path = "ext_ui_render.rs"]
 mod ext_ui_glue;
+#[cfg(test)]
+#[path = "task_default_ui_tests.rs"]
+mod task_default_ui_tests;
 pub use ext_ui_glue::ext_table_keys;
 #[path = "workbench_ext_view.rs"]
 mod ext_view_glue;
@@ -509,6 +512,8 @@ actions!(
         DebugStepOut,
         ShowDebugPanel,
         ConfigureTasks,
+        ConfigureDefaultBuildTask,
+        ConfigureDefaultTestTask,
         TogglePanelPosition,
         MoveViewToSecondarySideBar,
         MoveViewToPrimarySideBar,

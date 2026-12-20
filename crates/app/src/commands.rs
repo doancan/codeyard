@@ -424,6 +424,8 @@ registry! {
     "debug.installJsDebug" => wb::InstallJsDebug,
     "test.runFile" => wb::RunFileTests,
     "tasks.configure" => wb::ConfigureTasks,
+    "tasks.configureDefaultBuild" => wb::ConfigureDefaultBuildTask,
+    "tasks.configureDefaultTest" => wb::ConfigureDefaultTestTask,
     "bookmarks.clear" => ed::ClearBookmarks,
     "terminal.clear.all" => wb::ClearTerminal,
     "workbench.saveAs" => wb::SaveAs,

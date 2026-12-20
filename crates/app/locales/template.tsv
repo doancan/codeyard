@@ -684,6 +684,7 @@ Could not add “{}”: cargo is not available and its version is not known offl
 Could not allow the server: {}	
 Could not be compared	
 Could not blame: {}	
+Could not change {0}: {1}	
 Could not change {}	
 Could not clear the recent terminal commands: {}	
 Could not compare: {}	
@@ -897,8 +898,10 @@ Dec
 Decoded here only: nothing is sent or logged	
 Default	
 Default CLI builder	
+Default build task	
 Default features	
 Default terminal profile	
+Default test task	
 Default: build for this machine	
 Default: {}	
 Delay for afterDelay (ms)	
@@ -2136,6 +2139,7 @@ No symbols found.
 No symbols in this file	
 No symbols match the filter.	
 No symbols matching “{}”	
+No task file lists a task to make the default. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	
 No task is running.	
 No tasks found. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.	
 No terminal is in front in the editor area.	
@@ -2993,6 +2997,7 @@ Save the file to finish, then stage it in Source Control.
 Save theme	
 Save to Downloads	
 Save user@host to ~/.ssh/config and connect	
+Save {0} first: it has changes that are not saved.	
 Saved a copy to {}	
 Saved as {}. You kept typing while it was saving, so the original tab stays open with your latest changes.	
 Saved memory (MiB)	
@@ -3376,6 +3381,8 @@ Task “{}” needs an open file.
 Task “{}” runs in the background but its problem matcher has no endsPattern, so nothing can wait for it.	
 Tasks	
 Tasks, tests and debugging	
+Tasks: Configure Default Build Task	
+Tasks: Configure Default Test Task	
 Tasks: Configure Tasks	
 Tasks: Rerun Last Task	
 Tasks: Restart Running Task	
@@ -3660,6 +3667,8 @@ The version that was on disk was not kept: Local History does not keep this serv
 The view could not move to a new window: {}	
 The workspace changed. Open the source project and review its container configuration again.	
 The workspace file lists no folder that exists on this computer.	
+The workspace file makes “{0}” the default build task; change it there.	
+The workspace file makes “{0}” the default test task; change it there.	
 The workspace file no longer exists on this computer.	
 The workspace has no extra folders.	
 The {} dictionary is installed and on.	
@@ -4179,6 +4188,7 @@ crates.io could not be reached (offline?)
 curl is not installed on {0}; install it or set http.runOn to {1}	
 curl returned no response headers	
 current	
+current default	
 current project	
 cyx is in {}; add that folder to PATH to use it in a terminal	
 cyx is installed in {}: run cyx new theme my-theme in a terminal	
@@ -4553,6 +4563,7 @@ your words
 {0} contains code, which needs a sandbox this system does not provide: {1}	
 {0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.	
 {0} could not be read ({1})	
+{0} could not be read as a task list, so it was left unchanged.	
 {0} could not draw this view: {1}	
 {0} could not start: {1}	
 {0} errors, {1} warnings	
@@ -4563,6 +4574,7 @@ your words
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	
 {0} is back at version {1}.	
+{0} is not UTF-8 text, so it was left unchanged.	
 {0} is not installed on {1}. Install it with `{2}`.	
 {0} is now published by {1}, not {2} as before; review it with Extensions: Install from Registry…	
 {0} is signed in to {1} as {2}.	
@@ -4580,6 +4592,7 @@ your words
 {0} may no longer: {1}	
 {0} may now connect to {1}.	
 {0} needs strings, got {1} and {2}	
+{0} no longer has the task “{1}”; run the command again.	
 {0} now tracks {1}	
 {0} of them is already on {1}: the next Sync brings it back.|{0} of them are already on {1}: the next Sync brings them back.	
 {0} of {1} MB	
@@ -4901,6 +4914,8 @@ your words
 “{0}” cannot be written in {1}: not changed.	
 “{0}” found more than {1} problems: only the first {1} are shown.	
 “{0}” is not a valid regular expression ({1}). Escape special characters with a backslash.	
+“{0}” is now the default build task.	
+“{0}” is now the default test task.	
 “{0}” now uses {1}	
 “{}” already exists. Replace it?	
 “{}” and its folders can run programs through their tasks, debug configurations and project settings. Only continue if you trust where this workspace came from.	

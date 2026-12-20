@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - View: Toggle Maximize Editor Group (⌘K ⌘M) shows the focused editor group alone; running it again, double clicking the
   free part of the tab strip or going to another group brings the other groups back at their earlier sizes.
+- Tasks: Configure Default Build Task and Configure Default Test Task make the chosen task its group's default in the
+  task file, keeping the file's comments and layout and clearing the group's earlier default.
 
 ## [0.23.1] - 2026-12-20
 

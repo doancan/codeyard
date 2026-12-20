@@ -57,6 +57,12 @@ pub(super) enum OverlayKind {
     Favorites(Vec<String>),
     /// "Tasks: Run Task…"
     Tasks(Vec<tasks::Task>),
+    /// "Tasks: Configure Default Build Task" / "… Test Task": the folder and the tasks of its task files.
+    DefaultTask {
+        kind: tasks::TaskGroup,
+        root: String,
+        tasks: Vec<tasks::Task>,
+    },
     /// A Rust picker: runnables to run or debug, target triples to build for.
     RustChoice(super::rust_glue::Choice),
     /// Extra folder to remove from the workspace.

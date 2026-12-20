@@ -1621,6 +1621,15 @@ choose among the group's tasks; a project with no build group gets the first tas
 (`npm: build`, not `rebuild`), and
 otherwise the whole list. *Tasks: Run Test Task* does the same with the `test` group.
 
+*Tasks: Configure Default Build Task* and *Tasks: Configure Default Test Task* list the tasks of the folder's task
+files; the one you choose gets `"group": { "kind": "build", "isDefault": true }` (or `"test"`) in its file, and the
+group's earlier default, in that file or the folder's other task file, stays in the group without being its default.
+Only those entries change: comments, order and layout stay, and the file opens to show the change. The file is read
+and written on the folder's machine, locally or on the SSH host. Nothing is written while the file has unsaved
+changes, when it is not UTF-8 text, or when it no longer parses; a default set in the workspace file is named so you
+can change it there. Detected tasks (npm, Make, Cargo, Go) have no entry to edit: copy one into
+`.codeyard/tasks.jsonc` (*Tasks: Configure Tasks*) to make it a default.
+
 A task from a task file runs as the file describes it, on the folder's machine (locally or on the SSH
 server):
 

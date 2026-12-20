@@ -257,6 +257,7 @@ mod settings_page;
 mod shortcuts_page;
 mod snippet_vars;
 mod snippets;
+mod task_default;
 #[cfg(test)]
 mod text_scale_tests;
 #[cfg(test)]
