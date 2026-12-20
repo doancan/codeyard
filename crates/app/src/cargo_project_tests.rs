@@ -93,6 +93,9 @@ fn rust_hardening_test_plans_use_the_nearest_manifest_instead_of_guessing_the_pa
 
 #[test]
 fn rust_hardening_real_virtual_workspace_respects_features_target_names_and_custom_output() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
+        return;
+    }
     let dir = crate::qa_workbench_tests::fresh("rust-hardening-real-cargo-workspace");
     std::fs::create_dir_all(dir.join("member path/src")).unwrap();
     std::fs::create_dir_all(dir.join(".cargo")).unwrap();

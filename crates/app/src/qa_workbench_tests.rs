@@ -28,6 +28,19 @@ pub(crate) fn fresh(name: &str) -> PathBuf {
     crate::ui::canonical_for_test(&d)
 }
 
+/// Whether Cargo is installed, for a test that has the app run Cargo on a fixture project. The fixture builds into its own
+/// `target` folder: a `CARGO_TARGET_DIR` inherited from the developer's shell would share the build lock with every other
+/// Cargo on the machine (the `cargo test` running this binary among them), and the fixture's build would wait for them past
+/// the test's limit.
+pub(crate) fn cargo_for_fixtures() -> bool {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: as `test_git::hermetic`: set once, before this process starts the fixture's Cargo; later calls only wait.
+        unsafe { std::env::remove_var("CARGO_TARGET_DIR") };
+    });
+    std::process::Command::new("cargo").arg("--version").output().is_ok()
+}
+
 /// Where Cargo itself puts build output for the project in `dir`: `CARGO_TARGET_DIR` wins over `.cargo/config.toml`, so
 /// a test must ask Cargo rather than assume the folder its fixture configures.
 pub(crate) fn cargo_target_directory(dir: &std::path::Path) -> String {

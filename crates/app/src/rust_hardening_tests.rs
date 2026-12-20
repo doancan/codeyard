@@ -3,7 +3,7 @@
 #[test]
 fn rust_hardening_discovers_parameterized_async_test_attributes_and_raw_identifiers() {
     let source = "#[tokio::test(flavor = \"current_thread\")]\nasync fn asynchronous() {}\n\n#[test]\nfn r#type() {}\n";
-    let cases = crate::testrun::cases("src/lib.rs", source, None);
+    let cases = crate::testrun::cases("src/lib.rs", source, None, crate::task_run::Family::Posix);
     assert_eq!(cases.iter().map(|c| c.run.id.as_str()).collect::<Vec<_>>(), ["asynchronous", "type"]);
 }
 
@@ -83,6 +83,9 @@ fn rust_hardening_debug_at_cursor_does_not_run_a_test_above_a_helper(cx: &mut gp
 
 #[gpui::test]
 fn rust_hardening_failed_real_test_build_reaches_problems_and_never_starts_a_session(cx: &mut gpui::TestAppContext) {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
+        return;
+    }
     let _en = crate::i18n::LangGuard::set("en");
     let dir = crate::qa_workbench_tests::fresh("rust-hardening-build-error");
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -109,6 +112,9 @@ fn rust_hardening_failed_real_test_build_reaches_problems_and_never_starts_a_ses
 
 #[gpui::test]
 fn rust_hardening_detected_workspace_target_reaches_dap_with_the_real_cargo_artifact(cx: &mut gpui::TestAppContext) {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
+        return;
+    }
     let python = if cfg!(windows) { "python" } else { "python3" };
     if std::process::Command::new(python).arg("-V").output().is_err() {
         crate::test_sshd::skip_missing(python);
@@ -220,6 +226,9 @@ fn rust_hardening_stop_cancels_a_debug_start_waiting_for_saves(cx: &mut gpui::Te
 
 #[gpui::test]
 fn rust_hardening_stop_cancels_a_pending_real_test_build_before_its_reply(cx: &mut gpui::TestAppContext) {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
+        return;
+    }
     let _en = crate::i18n::LangGuard::set("en");
     let dir = crate::qa_workbench_tests::fresh("rust-hardening-stop-during-build");
     std::fs::create_dir_all(dir.join("src")).unwrap();

@@ -19,7 +19,7 @@ const MANIFEST: &str = "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = 
 fn the_feature_picker_writes_the_checked_features(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let Some(mut f) = fixture(cx, "features", json!({}), json!({})) else { return };
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     std::fs::write(f.root.join("Cargo.toml"), MANIFEST).unwrap();
@@ -55,7 +55,7 @@ fn the_feature_picker_writes_the_checked_features(cx: &mut TestAppContext) {
 fn a_folder_that_is_not_a_cargo_project_gets_a_notice(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let Some(mut f) = fixture(cx, "features-none", json!({}), json!({})) else { return };
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     std::fs::remove_file(f.root.join("Cargo.toml")).unwrap();
@@ -71,7 +71,7 @@ fn a_folder_that_is_not_a_cargo_project_gets_a_notice(cx: &mut TestAppContext) {
 fn the_features_are_those_of_the_active_files_package(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
     let Some(mut f) = fixture(cx, "features-members", json!({}), json!({})) else { return };
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     let package = |name: &str, features: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\n{features}");
@@ -140,7 +140,7 @@ fn the_cargo_commands_ask_before_they_run_in_a_folder_that_is_not_trusted(cx: &m
 #[gpui::test]
 fn the_packages_are_read_again_when_a_manifest_changes_on_disk(cx: &mut TestAppContext) {
     let Some(mut f) = fixture(cx, "members-watch", json!({}), json!({})) else { return };
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     let root = crate::ui::local_path(&f.root);

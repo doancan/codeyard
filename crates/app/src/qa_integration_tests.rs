@@ -697,7 +697,7 @@ fn qa_lsp_format_on_paste_and_type(cx: &mut TestAppContext) {
 /// runs only the test under the cursor and its panic lands in Problems at the right line.
 #[gpui::test]
 fn qa_run_test_at_cursor_reports_the_failing_assert(cx: &mut TestAppContext) {
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     let dir = qa_dir("qa-runtest");
@@ -732,7 +732,7 @@ fn qa_run_test_at_cursor_reports_the_failing_assert(cx: &mut TestAppContext) {
 /// outcome; the file with a failure opens and shows the failure's first line under the failed test.
 #[gpui::test]
 fn qa_testing_view_finds_runs_and_reports_tests(cx: &mut TestAppContext) {
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     let dir = qa_dir("qa-testing");
@@ -759,7 +759,7 @@ fn qa_testing_view_finds_runs_and_reports_tests(cx: &mut TestAppContext) {
 /// Stopping a run: the runner is killed at once and the tests go back to what they showed before.
 #[gpui::test]
 fn qa_testing_view_stop_ends_the_run(cx: &mut TestAppContext) {
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !crate::qa_workbench_tests::cargo_for_fixtures() {
         return;
     }
     let dir = qa_dir("qa-testing-stop");
@@ -947,7 +947,7 @@ fn qa_debug_real_lldb_dap_session(cx: &mut TestAppContext) {
 #[gpui::test]
 fn qa_debug_real_cargo_project_without_config(cx: &mut TestAppContext) {
     let have = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().map(|o| o.status.success()).unwrap_or(false);
-    if !(have("cargo", &["--version"]) && (have("lldb-dap", &["--help"]) || have("xcrun", &["-f", "lldb-dap"]))) {
+    if !(crate::qa_workbench_tests::cargo_for_fixtures() && (have("lldb-dap", &["--help"]) || have("xcrun", &["-f", "lldb-dap"]))) {
         crate::test_sshd::skip_missing("cargo,lldb-dap,xcrun");
         return;
     }
