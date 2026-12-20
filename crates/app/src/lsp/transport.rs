@@ -224,14 +224,8 @@ impl Client {
         }
         let mut client = Client { config, host, proc: id, next_id: AtomicI64::new(1), pending, alive, settings, capabilities: Value::Null };
         // A server that never answers (or answers with an error) must not be left running: the caller only sees the Err and
-        // marks the slot failed, and a later restart would spawn a second process next to this one.
-        let init = match client.request("initialize", initialize_params(root, client.config.init_options.as_ref()), init_timeout) {
-            Ok(init) => init,
-            Err(e) => {
-                client.host.proc_kill(client.proc);
-                return Err(e);
-            }
-        };
+        // marks the slot failed, and a later restart would spawn a second process next to this one (`Drop` kills it).
+        let init = client.request("initialize", initialize_params(root, client.config.init_options.as_ref()), init_timeout)?;
         client.capabilities = init["capabilities"].clone();
         client.notify("initialized", json!({}));
         client.notify_settings();
@@ -305,7 +299,17 @@ impl Client {
         }
         self.host.proc_kill(self.proc);
     }
+}
 
+/// The last handle to a server ends it: its reader thread holds the host until the process exits, so a server nobody
+/// stops would keep running, and keep its window's host connection open, until the app quits.
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.host.proc_kill(self.proc);
+    }
+}
+
+impl Client {
     /// Whether the server announced this character as a completion trigger.
     pub fn is_trigger(&self, ch: char) -> bool {
         self.capabilities["completionProvider"]["triggerCharacters"].as_array().is_some_and(|a| a.iter().any(|t| t.as_str().is_some_and(|t| t.starts_with(ch))))
