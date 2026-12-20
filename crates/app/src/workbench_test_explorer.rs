@@ -72,6 +72,11 @@ pub(super) fn shell_family(host: &dyn Host) -> crate::task_run::Family {
     crate::task_run::Family::of(None, host.info().os == "windows")
 }
 
+/// The Python the host runs tests with (`testrun::python_for`), asked by running it there; blocks, call off the UI thread.
+pub(super) fn host_python(host: &dyn Host) -> &'static str {
+    crate::testrun::python_for(host.info().os == "windows", |program| host.exec(program, &["--version"], None, None).is_ok_and(|o| o.code == Some(0)))
+}
+
 /// The shell and its arguments running `command` with its errors in the same stream (the process's own error stream is
 /// dropped): `cmd` on a Windows host, local or over SSH, `sh` everywhere else.
 pub(super) fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
@@ -274,6 +279,16 @@ impl Workbench {
                     planned
                 }
             };
+            let python = if jobs.iter().any(|job| job.kind == Kind::Python) {
+                let host = host.clone();
+                cx.background_executor().spawn(async move { host_python(host.as_ref()) }).await
+            } else {
+                "python3"
+            };
+            let jobs: Vec<Job> = jobs
+                .into_iter()
+                .map(|job| if job.kind == Kind::Python { Job { command: crate::testrun::with_python(&job.command, python), ..job } } else { job })
+                .collect();
             let reports = crate::coverage_run::reports(&jobs);
             let mut missing = Vec::new();
             let ran = !jobs.is_empty();
@@ -484,7 +499,7 @@ impl Workbench {
                             test.id = run.id;
                         }
                     }
-                    let mut args = testexp::cargo_select_args(&test.command)?;
+                    let mut args = testexp::cargo_select_args(&test.command, shell_family(host.as_ref()))?;
                     args.insert(0, "test".into());
                     args.extend(["--no-run".into(), "--message-format=json".into()]);
                     let output = host

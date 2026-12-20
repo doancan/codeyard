@@ -566,10 +566,11 @@ impl Workbench {
         let read = cx.background_executor().spawn(async move {
             let package = host.read(&pj_path).ok().map(|(d, _)| String::from_utf8_lossy(&d).into_owned());
             let context = lookup_rel.ends_with(".rs").then(|| crate::cargo_project::context_on_host(host.as_ref(), &lookup_root, &lookup_rel)).flatten();
-            (package, context)
+            let python = lookup_rel.ends_with(".py").then(|| super::tests_glue::host_python(host.as_ref()));
+            (package, context, python)
         });
         cx.spawn(async move |this, cx| {
-            let (package_json, context) = read.await;
+            let (package_json, context, python) = read.await;
             let handle = this.update(cx, |this, _| this.window_handle).ok();
             let Some(handle) = handle else { return };
             cx.update_window(handle, |_, window, cx| {
@@ -595,7 +596,10 @@ impl Workbench {
                                 this.run_task(Task::shell(run.label, command, "test"), window, cx);
                             });
                         }
-                        Some(run) => this.run_task(Task::shell(run.label, run.command, "test"), window, cx),
+                        Some(run) => {
+                            let command = python.map_or_else(|| run.command.clone(), |python| crate::testrun::with_python(&run.command, python));
+                            this.run_task(Task::shell(run.label, command, "test"), window, cx)
+                        }
                         None => {
                             this.notify(
                                 NoticeSource::Tasks,

@@ -272,7 +272,9 @@ fn program_output_survives_hostile_text() {
             }
             let _ = crate::problems::parse_output(&text, "/w");
             let _ = crate::testexp::test_executables(&text);
-            let _ = crate::testexp::cargo_select_args(&text);
+            for family in [crate::task_run::Family::Posix, crate::task_run::Family::Cmd, crate::task_run::Family::PowerShell] {
+                let _ = crate::testexp::cargo_select_args(&text, family);
+            }
         }
         for text in framed(t, &["LISTEN 0 128 ", "  0: 0100007F:", "p1\ncnode\nn"]) {
             let _ = crate::ports::parse_ss(&text);

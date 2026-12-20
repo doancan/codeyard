@@ -58,7 +58,8 @@ fn rust_hardening_unreported_tests_cannot_keep_an_earlier_pass_after_a_failed_bu
 fn rust_hardening_debug_build_preserves_target_features_and_manifest_arguments() {
     assert_eq!(
         crate::testexp::cargo_select_args(
-            "cargo test --manifest-path 'member with spaces/Cargo.toml' --bin worker --features 'cli,serde' --no-default-features tests::works -- --exact"
+            "cargo test --manifest-path 'member with spaces/Cargo.toml' --bin worker --features 'cli,serde' --no-default-features tests::works -- --exact",
+            crate::task_run::Family::Posix
         )
         .unwrap(),
         ["--manifest-path", "member with spaces/Cargo.toml", "--bin", "worker", "--features", "cli,serde", "--no-default-features"]

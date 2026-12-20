@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as not set with the adapter's reason, instead of waiting for a verdict that never came.
 - Windows over SSH: lldb-dap starts in your home folder on the server instead of the root of whichever drive the server's
   agent started on.
+- On a Windows host, Rust test commands (Run Test at Cursor, the Testing view, Continuous Test Run, the gutter without
+  rust-analyzer) are quoted for cmd, so a crate in a folder with a space runs; Python tests start `python` or `py`,
+  whichever the host has, instead of `python3`.
 - A step, Continue or Pause the debug adapter refuses or never answers, and a refused exception filter, data
   breakpoint or Restart Frame, now say why in the debug console instead of the button seeming to do nothing.
 - When the state database stops accepting writes, losing breakpoints, bookmarks, port forwards, trusted folders,

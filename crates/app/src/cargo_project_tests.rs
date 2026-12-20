@@ -60,11 +60,14 @@ fn rust_hardening_failed_test_builds_reject_partial_artifacts_and_missing_exit_s
 fn rust_hardening_cargo_argument_decoding_preserves_shell_quoted_paths_as_literal_argv() {
     for name in ["space name", "quote'name", "$(touch marker)", "a;b", "dollar$HOME", "Türkçe crate"] {
         let command = format!("cargo test --manifest-path {} --test=api a::b -- --exact", crate::shell_quote::word(&format!("{name}/Cargo.toml")));
-        assert_eq!(crate::cargo_args::selection(&command).unwrap(), ["--manifest-path", &format!("{name}/Cargo.toml"), "--test", "api"]);
+        assert_eq!(
+            crate::cargo_args::selection(&command, crate::task_run::Family::Posix).unwrap(),
+            ["--manifest-path", &format!("{name}/Cargo.toml"), "--test", "api"]
+        );
     }
-    assert!(crate::cargo_args::selection("cargo test --test 'unterminated").is_err());
-    assert!(crate::cargo_args::selection("cargo test --manifest-path").is_err());
-    assert!(crate::cargo_args::selection("echo test --test api").is_err());
+    assert!(crate::cargo_args::selection("cargo test --test 'unterminated", crate::task_run::Family::Posix).is_err());
+    assert!(crate::cargo_args::selection("cargo test --manifest-path", crate::task_run::Family::Posix).is_err());
+    assert!(crate::cargo_args::selection("echo test --test api", crate::task_run::Family::Posix).is_err());
 }
 
 #[test]

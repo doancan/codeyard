@@ -203,11 +203,12 @@ pub fn fallback_items(rel: &str, text: &str, context: Option<&CrateContext>, opt
     if !rel.ends_with(".rs") {
         return Vec::new();
     }
-    // Only Rust files get here, and their commands are read back as POSIX words (`cargo_args`).
-    let mut out: Vec<Item> = crate::testrun::cases_in_crate(rel, text, None, context, crate::task_run::Family::Posix)
+    // Written for the host's shell, and read back the same way (`cargo_args`, `nextest::convert`).
+    let family = crate::task_run::Family::of(None, options.windows);
+    let mut out: Vec<Item> = crate::testrun::cases_in_crate(rel, text, None, context, family)
         .into_iter()
         .map(|case| {
-            let debug = crate::cargo_args::selection(&case.run.command).ok().map(|selected| {
+            let debug = crate::cargo_args::selection(&case.run.command, family).ok().map(|selected| {
                 let mut build_args = vec!["test".to_string()];
                 build_args.extend(selected);
                 build_args.push("--no-run".into());
