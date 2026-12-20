@@ -1452,7 +1452,9 @@ while True:
 
     // Task: the active file is in the extra folder, so the command runs there.
     run(&wb, cx, "Tasks: Run Build Task");
-    wait_for(cx, "task ran in the web root", |_| web.join("cwd.txt").exists() && web.join("base.txt").exists());
+    // The shell creates each file before it writes to it: wait for the text, not for the file.
+    let written = |name: &str| std::fs::read_to_string(web.join(name)).is_ok_and(|text| !text.trim().is_empty());
+    wait_for(cx, "task ran in the web root", |_| written("cwd.txt") && written("base.txt"));
     assert_eq!(std::fs::read_to_string(web.join("cwd.txt")).unwrap().trim().replace('\\', "/"), crate::ui::local_path(&web));
     assert_eq!(std::fs::read_to_string(web.join("base.txt")).unwrap().trim(), web.file_name().unwrap().to_str().unwrap());
     assert!(!api.join("cwd.txt").exists(), "must not run in the first root");
