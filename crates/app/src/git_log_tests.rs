@@ -187,7 +187,9 @@ fn reads_are_told_from_operations_by_their_subcommand() {
     for args in reads {
         assert!(reads_only(args), "{args:?}");
     }
-    let operations: [&[&str]; 14] = [
+    let operations: [&[&str]; 16] = [
+        &["tag", "-a", "-m", "-l", "--", "v1"],
+        &["branch", "-m", "-l", "renamed"],
         &["commit", "-q", "-m", "status"],
         &["-c", "core.editor=true", "rebase", "--continue"],
         &["fetch", "--prune", "origin"],

@@ -96,6 +96,7 @@ fn a_repository_is_cloned_from_any_address(cx: &mut TestAppContext) {
     wait_ticking(cx, "the clone", |_| target.join(".git/HEAD").exists() && target.join("README.md").exists());
     assert_eq!(git_in(&target, &["rev-parse", "HEAD"]), git_in(&root, &["rev-parse", "HEAD"]));
 }
+
 #[test]
 fn every_text_field_checks_what_it_asks_for() {
     use crate::picker::InputKind;

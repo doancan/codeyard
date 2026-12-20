@@ -2,8 +2,7 @@
 //! is kept with its host, folder, command line, exit code, duration and the end of its error output. Credentials in
 //! URLs, authorization headers and known tokens are taken out before anything is kept
 //! (`diagnostics::redact::redact_credentials`; branch and file names stay as they are); what the command reads on its
-//! input and its environment (the askpass helper) are never kept. The last [`KEEP`] commands of each host are kept, in
-//! memory only.
+//! input and its environment (the askpass helper) are never kept. The log is in memory only.
 //!
 //! A refresh reads the repository again and again (status, refs, config): those reads would soon push out what the user
 //! ran. So a read-only query ([`reads_only`]) and every other command (an operation: commit, fetch, push, checkout, …)
@@ -175,8 +174,11 @@ pub fn reads_only(args: &[&str]) -> bool {
             None => return false,
         }
     };
-    let rest: Vec<&str> = rest.collect();
+    // Options end at `--`; what follows is names and paths.
+    let rest: Vec<&str> = rest.take_while(|a| *a != "--").collect();
     let has = |flags: &[&str]| rest.iter().any(|a| flags.contains(a));
+    // A listing flag can also be the value of a message (`tag -a -m -l v1`): a command that writes is never a read.
+    let writes = || has(&["-a", "-m", "-F", "-s", "-u", "-f", "-d", "-D", "-M", "-c", "-C", "--delete", "--move", "--copy"]);
     let positional: Vec<&str> = rest.iter().copied().filter(|a| !a.starts_with('-')).collect();
     match command {
         c if READ_COMMANDS.contains(&c) => true,
@@ -184,8 +186,8 @@ pub fn reads_only(args: &[&str]) -> bool {
         "stash" => matches!(positional.first(), Some(&"list" | &"show")),
         "worktree" => positional.first() == Some(&"list"),
         "remote" => matches!(positional.first(), None | Some(&"get-url")),
-        "branch" => has(&["--show-current", "--list", "-l"]),
-        "tag" => has(&["--list", "-l"]),
+        "branch" => has(&["--show-current", "--list", "-l"]) && !writes(),
+        "tag" => has(&["--list", "-l"]) && !writes(),
         "symbolic-ref" => positional.len() <= 1 && !has(&["-d", "--delete"]),
         _ => false,
     }
