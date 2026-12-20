@@ -3309,6 +3309,7 @@ the extension was reloaded	eklenti yeniden yüklendi
 {0}, from {1}	{0}, kaynak: {1}
 Formatted by {}	{} tarafından biçimlendirildi
 Saved without formatting: {0}: {1}	Biçimlendirmeden kaydedildi: {0}: {1}
+Saved without formatting: {}	Biçimlendirmeden kaydedildi: {}
 Saved without formatting: source control has no original of this file to find the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: kaynak denetiminde bu dosyanın değişen satırlarını bulmak için özgün hali yok (editor.formatOnSaveMode)
 Saved without formatting: the formatter cannot format only the modified lines (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: biçimlendirici yalnızca değişen satırları biçimlendiremiyor (editor.formatOnSaveMode)
 Saved without formatting: too many modified places to format one by one (editor.formatOnSaveMode)	Biçimlendirmeden kaydedildi: tek tek biçimlendirilemeyecek kadar çok değişiklik var (editor.formatOnSaveMode)

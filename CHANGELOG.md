@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Closing a window stops its running tasks and ends its debug sessions as Stop does. Before, a task that printed nothing
   more (a server, a watcher) ran on until the app quit, and a debug adapter was never told to disconnect, so a launched
   program and an SSH forward of the debug port could stay behind.
+- Format on save: when the language server fails to format or does not answer in time, the file is still saved and the
+  status bar says why it was saved unformatted. Before, nothing told you the formatting had not happened.
 
 ### Added
 
