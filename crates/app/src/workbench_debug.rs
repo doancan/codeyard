@@ -273,11 +273,21 @@ fn launch_session(
     // lldb resolves a relative source path to an absolute one if the file exists in the adapter's cwd, which
     // breaks matching against debug info built with the logical path. So the adapter starts outside the project
     // (the program's own `cwd` goes in the `launch` arguments).
-    let neutral = if cfg!(windows) && !host.is_remote() { std::env::temp_dir().to_string_lossy().into_owned() } else { "/".to_string() };
-    let adapter_cwd = if adapter.id == "lldb-dap" { neutral } else { root.to_string() };
+    let adapter_cwd = if adapter.id == "lldb-dap" { neutral_folder(host.info(), host.is_remote(), &std::env::temp_dir()) } else { root.to_string() };
     dap::Session::start(host, &adapter.command, adapter.args, Some(adapter_cwd), tx)
         .map(|session| (session, config, rust))
         .map_err(|e| (crate::i18n::tf("Could not start the debug adapter: {}", &[&e]), String::new()))
+}
+
+/// A folder outside any project for the debug adapter to start in, on the host it runs on: `/` on a Unix host. A Windows
+/// host's `/` is the root of whichever drive the agent started on, so there the local temporary folder or, over SSH, the
+/// user's home.
+fn neutral_folder(info: &proto::HostInfo, remote: bool, local_temp: &std::path::Path) -> String {
+    match (info.os == "windows", remote) {
+        (false, _) => "/".to_string(),
+        (true, false) => local_temp.to_string_lossy().into_owned(),
+        (true, true) => info.home.clone(),
+    }
 }
 
 /// A pre-launch command (build) in the folder; an error carries its output.

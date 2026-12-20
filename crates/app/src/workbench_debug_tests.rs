@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// The adapter starts outside the project on the host that runs it: a Windows host over SSH gets a folder of its own, not
+/// a local one or `/`.
+#[test]
+fn the_adapter_starts_in_a_folder_of_its_own_host() {
+    let host = |os: &str, home: &str| proto::HostInfo {
+        version: proto::VERSION,
+        os: os.into(),
+        arch: "x86_64".into(),
+        home: home.into(),
+        hostname: "build".into(),
+        resumed: false,
+    };
+    let temp = std::path::Path::new("/local/tmp");
+    assert_eq!(neutral_folder(&host("macos", "/Users/u"), false, temp), "/");
+    assert_eq!(neutral_folder(&host("linux", "/home/u"), true, temp), "/");
+    assert_eq!(neutral_folder(&host("windows", r"C:\Users\u"), false, temp), "/local/tmp");
+    assert_eq!(neutral_folder(&host("windows", r"C:\Users\u"), true, temp), r"C:\Users\u");
+}
+
 #[test]
 fn inline_values_cover_the_function_up_to_the_stop_line() {
     let src: Vec<String> = ["int helper(void);", "", "int add(int a, int b) {", "    int sum = a + b;", "    // sum is unused here", "    return sum;", "}"]
