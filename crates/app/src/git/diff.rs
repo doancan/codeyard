@@ -278,7 +278,7 @@ fn join(marks: &mut Vec<Range<usize>>, r: Range<usize>, line: &str) {
 pub fn write_index(host: &dyn Host, root: &str, rel: &str, content: &str) -> Result<(), String> {
     let entry = git_ok(host, root, &["--literal-pathspecs", "ls-files", "-s", "--", rel])?;
     let mode = entry.split_whitespace().next().unwrap_or("100644");
-    let out = host.exec("git", &["hash-object", "-w", "--stdin"], Some(root), Some(content.as_bytes().to_vec())).map_err(|e| e.to_string())?;
+    let out = super::exec(host, root, &["hash-object", "-w", "--stdin"], Some(content.as_bytes().to_vec()))?;
     if !out.ok() {
         return Err(out.stderr_str());
     }

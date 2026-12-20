@@ -77,7 +77,7 @@ fn trim(path: &str) -> &str {
 
 /// Which repository `dir` belongs to. `Ok(None)`: none. `Err`: the host could not run Git at all.
 fn probe(host: &dyn Host, dir: &str) -> Result<Option<Probe>, String> {
-    let out = host.exec("git", &["rev-parse", "--show-toplevel", "--show-prefix", "--absolute-git-dir"], Some(dir), None).map_err(|e| e.to_string())?;
+    let out = crate::git::exec(host, dir, &["rev-parse", "--show-toplevel", "--show-prefix", "--absolute-git-dir"], None)?;
     if out.code == Some(127) {
         return Err(crate::i18n::t("git is not installed on this host").into());
     }

@@ -5201,3 +5201,10 @@ Filter console	Konsolu süz
 {0} of {1} lines	{1} satırdan {0} tanesi
 No lines match the filter.	Süzgece uyan satır yok.
 Debug: Filter Console	Hata Ayıklama: Konsolu Süz
+Show Git Output	Git Çıktısını Göster
+Git: Show Output	Git: Çıktıyı Göster
+General	Genel
+No git commands yet. The git commands the app runs appear here.	Henüz git komutu yok. Uygulamanın çalıştırdığı git komutları burada görünür.
+exit {}	çıkış {}
+ended by a signal	bir sinyalle sonlandı
+not run: {}	çalıştırılamadı: {}

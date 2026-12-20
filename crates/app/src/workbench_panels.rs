@@ -162,7 +162,7 @@ impl Workbench {
                 ]
             }
             Bottom::Output => {
-                let has_output = !self.lsp.output.is_empty();
+                let has_output = !self.output_channel_is_empty();
                 vec![
                     PanelAction::command("output-copy", "copy", t("Copy Output"), |this, _, cx| this.copy_output(cx)).enabled(has_output),
                     PanelAction::command("output-clear", "eraser", t("Clear Output"), |this, _, cx| this.clear_output(cx)).enabled(has_output),
@@ -216,18 +216,6 @@ impl Workbench {
             .collect();
         out.push(div().w(px(1.)).h(px(16.)).mx(px(theme::SPACE[2])).flex_none().bg(c(p.border)).into_any_element());
         out
-    }
-
-    /// The text of Output as one string, a line each.
-    pub(super) fn copy_output(&mut self, cx: &mut Context<Self>) {
-        let text = self.lsp.output.iter().map(String::as_str).collect::<Vec<_>>().join("\n");
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-    }
-
-    /// Empties Output.
-    pub(super) fn clear_output(&mut self, cx: &mut Context<Self>) {
-        self.lsp.output.clear();
-        cx.notify();
     }
 
     /// The bottom panel's own tabs (Problems, Output, Debug Console while debugging, Ports, Terminal).
@@ -447,35 +435,6 @@ impl Workbench {
     #[cfg(test)]
     pub fn output_lines(&self) -> Vec<String> {
         self.lsp.output.iter().cloned().collect()
-    }
-
-    /// Last 400 lines, pinned to the bottom.
-    pub(super) fn output_view(&self, p: &Palette) -> AnyElement {
-        if self.lsp.output.is_empty() {
-            return div()
-                .px(px(theme::SPACE[6]))
-                .py(px(theme::SPACE[3]))
-                .text_color(c(p.text_muted))
-                .child(crate::i18n::t("No output yet. Language server logs appear here."))
-                .into_any_element();
-        }
-        let skip = self.lsp.output.len().saturating_sub(400);
-        let rows: Vec<AnyElement> = self
-            .lsp
-            .output
-            .iter()
-            .skip(skip)
-            .map(|l| {
-                div()
-                    .px(px(theme::SPACE[4]))
-                    .whitespace_nowrap()
-                    .font_family(crate::ui::MONO_FONT)
-                    .text_size(px(text::XS.0))
-                    .child(l.clone())
-                    .into_any_element()
-            })
-            .collect();
-        div().id("output").size_full().overflow_y_scroll().children(rows).into_any_element()
     }
 
     pub(super) fn show_problems(&mut self, _: &ShowProblems, _: &mut Window, cx: &mut Context<Self>) {

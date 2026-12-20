@@ -474,7 +474,7 @@ pub fn commit(host: &dyn Host, root: &str, message: &str, opts: CommitOptions) -
         }
     }
     let stdin = (!keep_message).then(|| message.as_bytes().to_vec());
-    let out = host.exec("git", &args, Some(root), stdin).map_err(|e| e.to_string())?;
+    let out = super::exec(host, root, &args, stdin)?;
     if out.ok() {
         Ok(git_ok(host, root, &["log", "-1", "--format=%h %s"]).unwrap_or_default().trim().to_string())
     } else {

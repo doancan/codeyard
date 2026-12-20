@@ -387,6 +387,7 @@ impl Workbench {
             Command::action("Workspace: Trust This Folder", TrustWorkspace),
             Command::action("Workspace: Manage Workspace Trust…", ManageWorkspaceTrust),
             Command::action("Git: Copy Permalink", CopyGitPermalink),
+            Command::action("Git: Show Output", ShowGitOutput),
             Command::action("Git: Copy Changes as Patch", CopyChangesAsPatch),
             Command::action("Source Control: Open All Changes", OpenAllChanges),
             Command::action("Git: Apply Patch from Clipboard", ApplyPatchFromClipboard),

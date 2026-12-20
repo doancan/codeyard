@@ -423,10 +423,8 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &CollapseFolders, _, cx| this.roots.primary.update(cx, |t, cx| t.collapse_all(cx))))
             .on_action(cx.listener(Self::show_output))
-            .on_action(cx.listener(|this, _: &ClearOutput, _, cx| {
-                this.lsp.output.clear();
-                cx.notify();
-            }))
+            .on_action(cx.listener(Self::show_git_output))
+            .on_action(cx.listener(|this, _: &ClearOutput, _, cx| this.clear_output(cx)))
             .on_action(cx.listener(Self::split_terminal))
             .on_action(cx.listener(Self::go_forward))
             .on_action(cx.listener(Self::reopen_closed_editor))

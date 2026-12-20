@@ -1416,6 +1416,7 @@ Friday
 From the base image	
 From the registry “{}”: not looked up.	
 From the {0} registry, published by {1}	
+General	
 Get Pre-releases	
 Get only releases of this extension from now on	
 Git Branch	
@@ -1489,6 +1490,7 @@ Git: Rename Branch…
 Git: Rename Remote…	
 Git: Revert Selected Lines	
 Git: Set Upstream Branch…	
+Git: Show Output	
 Git: Show Stash…	
 Git: Stage All Changes	
 Git: Stage Selected Lines	
@@ -2087,6 +2089,7 @@ No folder is open.
 No folder yet	
 No forwarded port has a page to open.	
 No git changes to revert	
+No git commands yet. The git commands the app runs appear here.	
 No hosts in ~/.ssh/config. Add one with +.	
 No images	
 No implementations found	
@@ -3166,6 +3169,7 @@ Show Compose Logs
 Show Compose Services	
 Show Coverage	
 Show Errors	
+Show Git Output	
 Show Information	
 Show Installed	
 Show Only Failed Tests	
@@ -4259,6 +4263,7 @@ enabled by default
 enables: {}	
 ended	
 ended before it was ready	
+ended by a signal	
 entry	
 entry {0} needs {1} and {2}	
 entry {0}: {1} must be a whole number such as 1	
@@ -4268,6 +4273,7 @@ env must be an object of texts
 env.{} is not used: a name of letters, digits and _ with a text value	
 event	
 exception	
+exit {}	
 expected a list [ … ]	
 expected an object of patterns	
 expected an object with path, args, env or color	
@@ -4375,6 +4381,7 @@ not pushed yet
 not run	
 not run: a dependency failed	
 not run: too many tasks in the background	
+not run: {}	
 not running	
 not selected	
 not set	

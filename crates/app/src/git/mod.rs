@@ -49,13 +49,24 @@ pub use tag::*;
 pub use worktree::parse_worktree_entries;
 pub use worktree::{Worktree, worktree_entries};
 
+/// Every git command of the app runs here: on `host` (this computer or an SSH host, through its agent) in `cwd`, with
+/// `stdin` for the command to read. Each one is kept in the git command log (`git_log`) for the Output panel's Git
+/// channel. Exit codes are the caller's to read; `Err` is a command that could not be started.
+pub(crate) fn exec(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
+    let (started, clock) = (std::time::SystemTime::now(), std::time::Instant::now());
+    let out = host.exec("git", args, Some(cwd), stdin).map_err(|e| e.to_string());
+    let kept = out.as_ref().map(|o| (o.code, o.stderr.as_slice())).map_err(Clone::clone);
+    crate::git_log::record(&host.label(), cwd, args, kept, started, clock.elapsed());
+    out
+}
+
 fn git(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<host::ExecOutput, String> {
     git_stdin(host, cwd, args, None)
 }
 
 /// `git` with `stdin` for the command to read.
 fn git_stdin(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
-    let out = host.exec("git", args, Some(cwd), stdin).map_err(|e| e.to_string())?;
+    let out = exec(host, cwd, args, stdin)?;
     if out.code == Some(127) {
         return Err(crate::i18n::t("git is not installed on this host").into());
     }

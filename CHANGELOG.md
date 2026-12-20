@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `workbench.statusBar.hidden`, and View: Show All Status Bar Items brings them all back.
 - Debug Console: a filter field above the output shows only the lines holding its text, with a count of the lines that
   match (⌘F / Ctrl+F in the expression field, or Debug: Filter Console); the input history and completion are unchanged.
+- Git: Show Output (also in Source Control's "…" menu) lists the git commands the app ran, locally or on the SSH host,
+  with exit code, duration and the end of the error output, in the Output panel's new Git channel; credentials in URLs
+  and other secrets are taken out.
 
 ## [0.23.1] - 2026-12-20
 

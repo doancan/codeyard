@@ -154,6 +154,7 @@ mod fsutil;
 mod fuzz_parsers_tests;
 mod fuzzy;
 mod git;
+mod git_log;
 #[cfg(test)]
 mod git_sync_tests;
 mod github;

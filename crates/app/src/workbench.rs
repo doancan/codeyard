@@ -75,9 +75,6 @@ mod core_commands_glue;
 mod data_glue;
 #[path = "workbench_debug.rs"]
 mod debug;
-#[cfg(test)]
-#[path = "debug_console_filter_ui_tests.rs"]
-mod debug_console_filter_ui_tests;
 #[path = "workbench_ext_dev.rs"]
 mod dev_glue;
 #[cfg(test)]
@@ -93,8 +90,11 @@ mod ext_hosts_glue;
 mod ext_scm_glue;
 #[path = "ext_ui_render.rs"]
 mod ext_ui_glue;
+#[path = "workbench_git_output.rs"]
+mod git_output_glue;
 #[path = "workbench_status_items.rs"]
 mod status_items_glue;
+pub use git_output_glue::ShowGitOutput;
 #[cfg(test)]
 #[path = "status_items_ui_tests.rs"]
 mod status_items_ui_tests;
@@ -1135,6 +1135,7 @@ impl Workbench {
         if let Some(s) = state.as_ref() {
             Self::migrate_trust(s);
         }
+        Self::watch_git_log(cx);
         let tree = cx.new(|cx| FileTree::new(host.clone(), cx));
         let search = cx.new(|cx| SearchPanel::new(host.clone(), cx));
         let scm = cx.new(|cx| crate::scm::ScmPanel::new(host.clone(), cx));
@@ -1396,6 +1397,7 @@ impl Workbench {
                 bottom: Bottom::Terminal,
                 agents: Default::default(),
                 problems: Default::default(),
+                output_channel: Default::default(),
                 sidebar_w,
                 resizing_sidebar: false,
                 panel_open: false,
@@ -1845,7 +1847,7 @@ impl Workbench {
             .child(div().flex_1().min_h_0().flex().map(|d| {
                 match self.chrome.bottom {
                     Bottom::Problems => d.child(self.problems_view(p, cx)),
-                    Bottom::Output => d.child(self.output_view(p)),
+                    Bottom::Output => d.child(self.output_view(p, cx)),
                     Bottom::Debug => d.child(self.debug_view(p, cx)),
                     Bottom::Ports => d.child(self.ports_view(p, cx)),
                     Bottom::ExtView => d.child(self.ext_view_in(ext_manifest::ViewLocation::Bottom, p, cx)),

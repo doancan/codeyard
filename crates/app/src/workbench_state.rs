@@ -170,6 +170,8 @@ pub(super) struct ChromeLayout {
     pub(super) agents: super::agent_panel::AgentPanel,
     /// The Problems panel's filter and its text field (workbench_problems.rs).
     pub(super) problems: super::panels_glue::ProblemsView,
+    /// The Output panel's channel in view (workbench_git_output.rs).
+    pub(super) output_channel: super::git_output_glue::OutputChannel,
     pub(super) sidebar_w: f32,
     pub(super) resizing_sidebar: bool,
     pub(super) panel_open: bool,

@@ -241,8 +241,11 @@ impl Workbench {
         tabs.push((Bottom::Ports, t("Ports").to_string(), self.active_forwards()));
         tabs.push((Bottom::Terminal, t("Terminal").to_string(), 0));
         let output = (self.chrome.bottom == Bottom::Output).then(|| {
-            let skip = self.lsp.output.len().saturating_sub(MAX_OUTPUT_LINES);
-            self.lsp.output.iter().skip(skip).cloned().collect::<Vec<_>>().join("\n")
+            let lines = self.output_channel_tail(MAX_OUTPUT_LINES);
+            if lines.is_empty() {
+                return self.output_empty_text().to_string();
+            }
+            lines.join("\n")
         });
         Some(PanelSnap { tabs, selected: self.chrome.bottom, output, console: self.a11y_console(window, cx) })
     }

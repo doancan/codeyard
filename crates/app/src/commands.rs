@@ -457,6 +457,7 @@ registry! {
     "git.pull" => wb::GitPull,
     "git.push" => wb::GitPush,
     "git.fetch" => wb::GitFetch,
+    "git.showOutput" => wb::ShowGitOutput,
     "git.sync" => wb::GitSync,
     // --- git-sync ---
     "git.pullRebase" => wb::GitPullRebase,
