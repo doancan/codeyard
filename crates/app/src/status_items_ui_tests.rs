@@ -85,8 +85,8 @@ fn the_palette_opens_the_status_bar_menu(cx: &mut TestAppContext) {
     assert_eq!(checked(&wb, "Problems", cx), Some(false));
 }
 
-/// An extension's entry is listed by its id and hidden like the built-in ones; an id hidden earlier whose extension is
-/// gone stays in the menu so it can be shown again.
+/// An extension's entry is listed by its text and id and hidden like the built-in ones; an id hidden earlier whose
+/// extension is gone stays in the menu so it can be shown again.
 #[gpui::test]
 fn extension_entries_can_be_hidden_by_their_id(cx: &mut TestAppContext) {
     let _en = crate::i18n::LangGuard::set("en");
@@ -99,11 +99,13 @@ fn extension_entries_can_be_hidden_by_their_id(cx: &mut TestAppContext) {
         cx.notify();
     });
     right_click_status_bar(cx);
-    assert_eq!(checked(&wb, "acme.tools.clock", cx), Some(true));
+    assert_eq!(checked(&wb, "12:00 (acme.tools.clock)", cx), Some(true));
     assert_eq!(checked(&wb, "gone.ext.item", cx), Some(false));
-    select(&wb, "acme.tools.clock", cx);
+    select(&wb, "12:00 (acme.tools.clock)", cx);
     let settings = std::fs::read_to_string(config.join("settings.jsonc")).unwrap();
     assert!(settings.contains("[\"gone.ext.item\",\"acme.tools.clock\"]"), "{settings}");
+    // The settings reload drops the entries of extensions that are not running (this one is only a stand-in), so the
+    // hidden id is listed on its own, unchecked, and can be shown again.
     right_click_status_bar(cx);
     assert_eq!(checked(&wb, "acme.tools.clock", cx), Some(false));
 }

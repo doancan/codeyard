@@ -406,6 +406,9 @@ impl DefaultTaskFailure {
             Self::Edit(file, crate::task_default::DefaultError::Missing) => {
                 crate::i18n::tf("{0} no longer has the task “{1}”; run the command again.", &[file, &label])
             }
+            Self::Edit(file, crate::task_default::DefaultError::Ambiguous) => {
+                crate::i18n::tf("{0} has several tasks named “{1}”; give them different labels first.", &[file, &label])
+            }
             Self::Edit(file, crate::task_default::DefaultError::Unreadable) => {
                 crate::i18n::tf("{0} could not be read as a task list, so it was left unchanged.", &[file])
             }
@@ -739,7 +742,12 @@ impl Workbench {
     /// "Tasks: Configure Default Build Task" / "… Test Task": the tasks of the folder's task files to choose from. A
     /// default the workspace file sets wins over the folder's, so it is pointed at instead of shadowed.
     pub(super) fn configure_default_task(&mut self, kind: TaskGroup, cx: &mut Context<Self>) {
+        let Some(root) = self.active_root(cx) else { return };
         self.detect_tasks(cx, move |this, tasks, window, cx| {
+            // Another folder became active while the tasks were read: they belong to the earlier one.
+            if this.active_root(cx).as_ref() != Some(&root) {
+                return;
+            }
             let default = Some(Grouping { kind, is_default: true });
             if let Some(shared) = tasks.iter().find(|t| t.source == WORKSPACE_SOURCE && t.group == default) {
                 let message = match kind {
@@ -750,7 +758,6 @@ impl Workbench {
                 cx.notify();
                 return;
             }
-            let Some(root) = this.active_root(cx) else { return };
             let tasks: Vec<Task> = tasks.into_iter().filter(|t| !task_file_paths(t).is_empty()).collect();
             if tasks.is_empty() {
                 let message = crate::i18n::t("No task file lists a task to make the default. “Tasks: Configure Tasks” creates .codeyard/tasks.jsonc.");
@@ -779,7 +786,9 @@ impl Workbench {
     }
 
     /// Makes `chosen` the default of `kind` in its task file and clears that group's default in the folder's other task
-    /// files, each edited in place; nothing is written unless every file can be. Then the file opens to show the change.
+    /// file, each edited in place. Every edit is made before anything is written, so a file that cannot be read or edited
+    /// changes nothing; the chosen task's file is written last, so if a write fails the error names that file and the
+    /// earlier default is gone rather than winning over the new one. Then the file opens to show the change.
     pub(super) fn set_default_task(&mut self, kind: TaskGroup, root: String, chosen: Task, tasks: Vec<Task>, window: &mut Window, cx: &mut Context<Self>) {
         let chosen_paths = task_file_paths(&chosen);
         if chosen_paths.is_empty() {
@@ -793,7 +802,9 @@ impl Workbench {
         }
         let unsaved = self.all_editors().into_iter().find_map(|ed| {
             let ed = ed.read(cx);
-            let open = sources.iter().flat_map(|paths| paths.iter()).any(|rel| ed.path == ui::join(&root, rel));
+            // Separators compared alike: a Windows editor path may use `\` where the joined one has `/`.
+            let same = |a: &str, b: &str| a.replace('\\', "/") == b.replace('\\', "/");
+            let open = ed.uses_host(&self.remote.host) && sources.iter().flat_map(|paths| paths.iter()).any(|rel| same(&ed.path, &ui::join(&root, rel)));
             (open && ed.is_dirty()).then(|| ed.name.to_string())
         });
         if let Some(name) = unsaved {
@@ -824,7 +835,8 @@ impl Workbench {
                 }
             }
             let opened = opened.ok_or(DefaultTaskFailure::Edit(chosen_paths[0], crate::task_default::DefaultError::Missing))?;
-            for (rel, path, edited, hash) in writes {
+            // The chosen task's file came first: it is written last.
+            for (rel, path, edited, hash) in writes.into_iter().rev() {
                 host.write(&path, edited.into_bytes(), Some(hash)).map_err(|e| DefaultTaskFailure::Host(rel, e.to_string()))?;
             }
             Ok::<_, DefaultTaskFailure>(opened)

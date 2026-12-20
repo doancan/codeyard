@@ -114,15 +114,21 @@ pub fn toggled(hidden: &[String], id: &str) -> Vec<String> {
     }
 }
 
-/// The entries of the context menu: every built-in entry of this platform, then the extension entries shown now, then
-/// ids hidden earlier that are neither (an extension that is off now), so each can be shown again. (id, label, shown)
-pub fn menu_rows(hidden: &[String], extension_items: &[String]) -> Vec<(String, String, bool)> {
+/// The entries of the context menu: every built-in entry of this platform, then the extension entries in the bar now
+/// (`extension_items`: id and current text, labelled "text (id)"), then ids hidden earlier that are neither (an
+/// extension that is off now), so each can be shown again. (id, label, shown)
+pub fn menu_rows(hidden: &[String], extension_items: &[(String, String)]) -> Vec<(String, String, bool)> {
     let shown = |id: &str| !hidden.iter().any(|h| h == id);
     let mut rows: Vec<(String, String, bool)> =
         StatusItem::ALL.into_iter().filter(|i| i.on_this_platform()).map(|i| (i.id().to_string(), i.label().to_string(), shown(i.id()))).collect();
-    for id in extension_items.iter().chain(hidden) {
+    for (id, text) in extension_items {
         if !rows.iter().any(|(known, ..)| known == id) {
-            rows.push((id.clone(), id.clone(), shown(id)));
+            rows.push((id.clone(), format!("{text} ({id})"), shown(id)));
+        }
+    }
+    for id in hidden {
+        if !rows.iter().any(|(known, ..)| known == id) {
+            rows.push((id.clone(), id.clone(), false));
         }
     }
     rows
@@ -146,11 +152,12 @@ mod tests {
     fn menu_lists_builtin_extension_and_stale_hidden_entries_once() {
         let _en = crate::i18n::LangGuard::set("en");
         let hidden = vec!["acme.tools.clock".to_string(), "editor.eol".to_string(), "gone.ext.item".to_string()];
-        let rows = menu_rows(&hidden, &["acme.tools.clock".to_string(), "acme.tools.weather".to_string()]);
+        let ext = |id: &str, text: &str| (id.to_string(), text.to_string());
+        let rows = menu_rows(&hidden, &[ext("acme.tools.clock", "12:00"), ext("acme.tools.weather", "Güneşli")]);
         let row = |id: &str| rows.iter().find(|(i, ..)| i == id).cloned().unwrap_or_else(|| panic!("{id}"));
         assert_eq!(row("editor.eol"), ("editor.eol".into(), "Line Ending".into(), false));
         assert!(row("git.branch").2);
-        assert!(!row("acme.tools.clock").2);
+        assert_eq!(row("acme.tools.clock"), ("acme.tools.clock".into(), "12:00 (acme.tools.clock)".into(), false));
         assert!(row("acme.tools.weather").2);
         assert!(!row("gone.ext.item").2, "an entry that is gone can still be shown again");
         assert_eq!(rows.iter().filter(|(i, ..)| i == "acme.tools.clock").count(), 1);

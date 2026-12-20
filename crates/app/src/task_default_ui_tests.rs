@@ -153,3 +153,21 @@ fn configure_default_task_on_an_ssh_host(cx: &mut TestAppContext) {
     let text = std::fs::read_to_string(tasks_file(&dir)).unwrap();
     assert_eq!(default_of(&text, TaskGroup::Build).as_deref(), Some("sürüm derle"));
 }
+
+/// Two tasks with the same label: the message asks for different labels and the file is left as it is.
+#[gpui::test]
+fn configure_default_task_refuses_a_label_two_tasks_share(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let text = "[\n  { \"label\": \"derle\", \"command\": \"make\" },\n  { \"label\": \"derle\", \"command\": \"make all\" },\n]\n";
+    let dir = folder("default-task-twins", text.as_bytes());
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    run(&wb, "Tasks: Configure Default Build Task", cx);
+    let picker = wb.read_with(cx, |wb, _| wb.overlay.as_ref().map(|o| o.picker.clone())).expect("the task picker");
+    picker.update(cx, |p, cx| p.set_query("derle".into(), cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(notice(&wb, cx), ".codeyard/tasks.jsonc has several tasks named “derle”; give them different labels first.");
+    assert_eq!(std::fs::read_to_string(tasks_file(&dir)).unwrap(), text);
+}

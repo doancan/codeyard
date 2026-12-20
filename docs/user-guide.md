@@ -677,8 +677,9 @@ Make it yours:
   Sidebar sections (Open Editors, Outline, Timeline, Graph…) fold when you click their title and
   resize when you drag their edge; the layout is remembered.
   Right-click the status bar to hide or show its entries one by one (the remote host, branch, sync, problems,
-  ports, profile, language-server progress, Rust, continuous tests, web preview, cursor position, indentation,
-  encoding, line ending, language mode, and extensions' entries); *View: Choose Status Bar Items…* opens the same
+  forwarded ports, settings profile, language-server progress, Rust, Rust features, continuous tests, web preview,
+  the terminal button, the data path, cursor position, indentation, encoding, line ending, language mode, and
+  extensions' entries); *View: Choose Status Bar Items…* opens the same
   menu from the keyboard and *View: Show All Status Bar Items* brings every entry back. The choice is kept in
   `workbench.statusBar.hidden` and applies to every window. Entries that ask for attention (Restricted Mode, merge
   conflicts, unsaved changes, file transfers, updates, notifications) cannot be hidden, and hidden entries are not
@@ -1633,8 +1634,8 @@ files; the one you choose gets `"group": { "kind": "build", "isDefault": true }`
 group's earlier default, in that file or the folder's other task file, stays in the group without being its default.
 Only those entries change: comments, order and layout stay, and the file opens to show the change. The file is read
 and written on the folder's machine, locally or on the SSH host. Nothing is written while the file has unsaved
-changes, when it is not UTF-8 text, or when it no longer parses; a default set in the workspace file is named so you
-can change it there. Detected tasks (npm, Make, Cargo, Go) have no entry to edit: copy one into
+changes, when it is not UTF-8 text, when it no longer parses, or when two of its tasks share the chosen label; a
+default set in the workspace file is named so you can change it there. Detected tasks (npm, Make, Cargo, Go) have no entry to edit: copy one into
 `.codeyard/tasks.jsonc` (*Tasks: Configure Tasks*) to make it a default.
 
 A task from a task file runs as the file describes it, on the folder's machine (locally or on the SSH

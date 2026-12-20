@@ -4589,6 +4589,7 @@ your words
 {0} files and {1} folders go from {2} ({3}) to {4} ({5}). Files that exist there are replaced; anything that changed since the scan is left alone.	
 {0} for “{1}”: press Enter to save, or the next key of a sequence. Escape cancels.	
 {0} has no package for {1}	
+{0} has several tasks named “{1}”; give them different labels first.	
 {0} is back at version {1}.	
 {0} is not UTF-8 text, so it was left unchanged.	
 {0} is not installed on {1}. Install it with `{2}`.	

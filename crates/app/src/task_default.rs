@@ -15,6 +15,8 @@ pub enum DefaultError {
     Unreadable,
     /// No entry of the file has the label any more (the file changed since the tasks were listed).
     Missing,
+    /// Several entries have the label: which one was chosen cannot be told.
+    Ambiguous,
 }
 
 /// `text` with the entry labelled `label` the default task of `kind`, and every other default of `kind` in the file
@@ -41,7 +43,10 @@ fn rewrite(text: &str, label: Option<&str>, kind: TaskGroup) -> Result<String, D
             return Err(DefaultError::Unreadable);
         };
         let is_default = grouping(&entry["group"]) == default;
-        if target.is_none() && label.is_some() && entry_label(&entry).as_deref() == label {
+        if label.is_some() && entry_label(&entry).as_deref() == label {
+            if target.is_some() {
+                return Err(DefaultError::Ambiguous);
+            }
             target = Some(range.clone());
             if !is_default {
                 edits.push(set_group(text, range, kind).ok_or(DefaultError::Unreadable)?);

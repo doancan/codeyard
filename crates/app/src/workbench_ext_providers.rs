@@ -730,9 +730,9 @@ impl Workbench {
 
     // --- status items ---
 
-    /// The ids of the extension entries in the status bar now (`publisher.name.item`), shown or hidden.
-    pub(super) fn extension_status_ids(&self) -> Vec<String> {
-        self.cfg.exts.providers.status.iter().map(|(ext, item)| format!("{ext}.{}", item.id)).collect()
+    /// The extension entries of the status bar now, shown or hidden: their id (`publisher.name.item`) and text.
+    pub(super) fn extension_status_entries(&self) -> Vec<(String, String)> {
+        self.cfg.exts.providers.status.iter().map(|(ext, item)| (format!("{ext}.{}", item.id), item.text.clone())).collect()
     }
 
     #[cfg(test)]

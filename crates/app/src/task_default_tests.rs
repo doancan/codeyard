@@ -87,3 +87,12 @@ fn refuses_broken_or_foreign_files() {
     assert_eq!(make_default("[ { \"label\": \"a\", \"command\": \"x\" } ]", "b", TaskGroup::Build), Err(DefaultError::Missing));
     assert_eq!(clear_default("{ \"version\": \"2.0.0\" }", TaskGroup::Build), Err(DefaultError::Unreadable));
 }
+
+/// Two entries with the chosen label: which one was picked cannot be told, so nothing is changed.
+#[test]
+fn refuses_a_label_two_entries_share() {
+    let text = "[ { \"label\": \"derle\", \"command\": \"make\" }, { \"label\": \"derle\", \"command\": \"make all\", \"group\": { \"kind\": \"build\", \"isDefault\": true } } ]";
+    assert_eq!(make_default(text, "derle", TaskGroup::Build), Err(DefaultError::Ambiguous));
+    let cleared = clear_default(text, TaskGroup::Build).expect("clearing does not need a unique label");
+    assert_eq!(cleared, text.replace("{ \"kind\": \"build\", \"isDefault\": true }", "\"build\""));
+}

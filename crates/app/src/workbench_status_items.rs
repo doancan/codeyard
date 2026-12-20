@@ -17,7 +17,7 @@ impl Workbench {
     /// Right-click on the status bar: one checked row per entry that can be hidden, then "Show All Items".
     pub(super) fn open_status_bar_menu(&mut self, position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let hidden = cx.global::<Settings>().status_bar_hidden.clone();
-        let rows = menu_rows(&hidden, &self.extension_status_ids());
+        let rows = menu_rows(&hidden, &self.extension_status_entries());
         let show_all = crate::i18n::t("Show All Items");
         let mut entries: Vec<(&str, Box<dyn gpui::Action>, bool)> =
             rows.iter().map(|(id, label, _)| (label.as_str(), Box::new(ToggleStatusBarItem { id: id.clone() }) as Box<dyn gpui::Action>, false)).collect();
