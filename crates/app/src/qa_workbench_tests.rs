@@ -35,7 +35,8 @@ pub(crate) fn fresh(name: &str) -> PathBuf {
 pub(crate) fn cargo_for_fixtures() -> bool {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        // SAFETY: as `test_git::hermetic`: set once, before this process starts the fixture's Cargo; later calls only wait.
+        // SAFETY: the risk `test_git::hermetic` accepts: Rust's own environment reads and process spawns take the same lock,
+        // so only C code reading the environment on another thread at this moment could race with it.
         unsafe { std::env::remove_var("CARGO_TARGET_DIR") };
     });
     std::process::Command::new("cargo").arg("--version").output().is_ok()

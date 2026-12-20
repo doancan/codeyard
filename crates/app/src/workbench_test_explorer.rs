@@ -67,13 +67,13 @@ impl TestingState {
     }
 }
 
-/// The shell and its arguments running `command` with its errors in the same stream (the process's own error stream is
-/// dropped): `cmd` on a Windows host, local or over SSH, `sh` everywhere else.
 /// The family of the shell `shell` runs a test command with: test commands are quoted for it.
 pub(super) fn shell_family(host: &dyn Host) -> crate::task_run::Family {
     crate::task_run::Family::of(None, host.info().os == "windows")
 }
 
+/// The shell and its arguments running `command` with its errors in the same stream (the process's own error stream is
+/// dropped): `cmd` on a Windows host, local or over SSH, `sh` everywhere else.
 pub(super) fn shell(host: &dyn Host, command: &str) -> (&'static str, Vec<String>) {
     if host.info().os == "windows" { ("cmd", vec!["/C".into(), format!("{command} 2>&1")]) } else { ("sh", vec!["-c".into(), format!("exec {command} 2>&1")]) }
 }

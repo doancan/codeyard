@@ -158,7 +158,7 @@ fn quitting_stops_running_tasks_before_the_app_ends(cx: &mut gpui::TestAppContex
     start(&wb, cx, &dir, "serve");
     wait_ticking(cx, "the task to run", |_| std::fs::read_to_string(dir.join("leader.pid")).is_ok_and(|s| s.ends_with('\n')));
     let leader: i32 = std::fs::read_to_string(dir.join("leader.pid")).unwrap().trim().parse().unwrap();
-    wb.update(cx, |wb, _| wb.stop_task_runs_now());
+    wb.update(cx, |wb, _| wb.stop_task_runs_for_quit());
     // Synchronous: the process is gone before the quit handler returns, without running the executor.
     let gone = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(10));
