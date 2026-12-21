@@ -62,6 +62,34 @@ fn grid_placements(node: &crate::editor_layout::Node, bounds: gpui::Bounds<gpui:
     grid_placements(second, second_bounds, out);
 }
 
+/// The group the floating debug toolbar sits in: of the groups along the top of the grid, the one with the most width
+/// in view, the one nearest the middle on a tie. `viewport` is the grid's size in the last frame (none yet: `None`) and
+/// `offset` its scroll. It follows the layout and the window, not focus. Both come from the last frame, so after a
+/// resize the toolbar may stay a frame in its old group (always inside one group).
+fn toolbar_group(root: &crate::editor_layout::Node, viewport: gpui::Size<gpui::Pixels>, offset: gpui::Point<gpui::Pixels>) -> Option<u8> {
+    const SAME: f32 = 0.5;
+    if viewport.width <= px(0.) || viewport.height <= px(0.) {
+        return None;
+    }
+    let content = viewport.max(&grid_minimum(root));
+    let mut placements = Vec::new();
+    grid_placements(root, gpui::Bounds::new(offset, content), &mut placements);
+    let view = gpui::Bounds::new(gpui::Point::default(), viewport);
+    // (group, width in view, distance of its middle from the view's middle), for the groups along the top.
+    let top_row: Vec<(u8, f32, f32)> = placements
+        .iter()
+        .filter_map(|part| match part {
+            GridPlacement::Pane(id, bounds) if (bounds.top() - offset.y) / px(1.) < SAME => {
+                let shown = bounds.intersect(&view);
+                Some((*id, shown.size.width / px(1.), ((shown.center().x - view.center().x) / px(1.)).abs()))
+            }
+            _ => None,
+        })
+        .collect();
+    let widest = top_row.iter().map(|(_, width, _)| *width).fold(0., f32::max);
+    top_row.iter().filter(|(_, width, _)| widest > 0. && widest - width < SAME).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, _, _)| *id)
+}
+
 /// `content` at `width` (logical px) in the middle of the area, or the whole area where that is narrower. The editor's own
 /// bounds are the column, so wrapping, hit-testing, the minimap and the scrollbars follow it.
 fn centered_column(content: AnyElement, width: f32) -> AnyElement {
@@ -80,6 +108,9 @@ impl Workbench {
         let mut focused_main = Some(main);
         let groups = self.tabs.layout.groups();
         let maximized = self.tabs.maximized();
+        let toolbar_group = maximized
+            .or_else(|| toolbar_group(self.tabs.layout.root(), self.tabs.grid_viewport.get(), self.tabs.grid_scroll.offset()))
+            .unwrap_or_else(|| self.tabs.layout.focused());
         for (index, &id) in groups.iter().enumerate() {
             if maximized.is_some_and(|shown| shown != id) {
                 continue;
@@ -127,6 +158,12 @@ impl Workbench {
             } else {
                 state.active.and_then(|a| state.editors.get(a)).map(|ed| editor::slot_view(ed.clone(), usize::from(id)).into_any_element()).unwrap_or_else(hint)
             };
+            let shows_tabs = (!state.editors.is_empty() && cx.global::<Settings>().show_tabs)
+                || state.diff.is_some()
+                || state.large.is_some()
+                || state.page.is_some()
+                || !state.searches.is_empty()
+                || !state.terminals.is_empty();
             let pane = div()
                 .id(("editor-group", usize::from(id)))
                 .debug_selector(move || format!("editor-group-{id}"))
@@ -137,15 +174,7 @@ impl Workbench {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .when(
-                    (!state.editors.is_empty() && cx.global::<Settings>().show_tabs)
-                        || state.diff.is_some()
-                        || state.large.is_some()
-                        || state.page.is_some()
-                        || !state.searches.is_empty()
-                        || !state.terminals.is_empty(),
-                    |d| d.child(self.tabs(key, p, cx)),
-                )
+                .when(shows_tabs, |d| d.child(self.tabs(key, p, cx)))
                 .when(focused, |d| {
                     d.children(
                         (!state.diff_active && !state.large_active && !state.page_active && cx.global::<Settings>().breadcrumbs)
@@ -158,6 +187,7 @@ impl Workbench {
                     focused && self.tab_editor().is_some() && !state.diff_active && !state.large_active && !state.page_active && state.open_error.is_none(),
                     |d| d.child(a11y::landmark(a11y::Landmark::Editor, cx)),
                 ))
+                .when(id == toolbar_group, |d| d.children(self.debug_toolbar(shows_tabs, p, cx)))
                 .when(empty_split, |d| {
                     let label = crate::i18n::t("View: Close Empty Editor Group");
                     let surface = crate::i18n::tf("Editor group {}", &[&(index + 1)]);

@@ -555,6 +555,12 @@ fn paths_with_non_ascii_keys_and_text_before_the_cursor() {
 }
 
 #[test]
+fn jsonc_paths_skip_comments() {
+    let doc = "{\n  // tasks: \"x\": [1]\n  \"version\": \"2.0.0\",\n  /* block, \"y\": { */\n  \"tasks\": [{ \"label\": \"bu|ild\" }]\n}\n";
+    assert_eq!(path(doc, Format::Json), ".tasks[0].label");
+}
+
+#[test]
 fn json_path_survives_half_typed_text() {
     assert_eq!(path(r#"{"a": {"b": [1, 2], "c": |"#, Format::Json), ".a.c");
     assert_eq!(path(r#"{"a": [{"x": 1}, {"y": |"#, Format::Json), ".a[1].y");

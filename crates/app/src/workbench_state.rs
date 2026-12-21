@@ -25,6 +25,10 @@ pub(super) struct DebugUi {
     pub(super) history_pos: Option<usize>,
     /// The console's filter field (one per window; it filters whichever session is shown).
     pub(super) console_filter: Option<Entity<crate::input::TextField>>,
+    /// The console's output rows.
+    pub(super) console_scroll: gpui::ScrollHandle,
+    /// Where the output stood when the filter began to narrow it (restored when the filter is emptied).
+    pub(super) console_unfiltered_at: Option<debug::console_view::ConsoleAnchor>,
     /// Group of the sessions a compound is starting (id, stop all together), set while they start.
     pub(super) starting_group: Option<(u64, bool)>,
     /// A configuration waiting for the answers to its `${input:…}` questions.

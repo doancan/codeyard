@@ -11,7 +11,7 @@ use crate::qa_workbench_tests::{open, project, setup};
 use crate::workbench::Workbench;
 
 /// A project with a 12-line `main.c` and a launch configuration running the scripted adapter with `extra` arguments.
-fn fake_project(name: &str, extra: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn fake_project(name: &str, extra: &str) -> (PathBuf, PathBuf) {
     let dir = project(name);
     let log = dir.join("dap.log");
     let script = crate::dap::tests::write_fake_adapter(&dir);
@@ -36,7 +36,7 @@ fn run(wb: &Entity<Workbench>, cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
-fn log_lines(log: &Path, prefix: &str) -> Vec<String> {
+pub(crate) fn log_lines(log: &Path, prefix: &str) -> Vec<String> {
     std::fs::read_to_string(log).unwrap_or_default().lines().filter(|l| l.starts_with(prefix)).map(str::to_string).collect()
 }
 
@@ -45,7 +45,7 @@ fn notice(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
 }
 
 /// Starts the program, paused on line 3; returns main.c's path and editor.
-fn paused(wb: &Entity<Workbench>, dir: &Path, cx: &mut VisualTestContext) -> (String, Entity<crate::editor::EditorView>) {
+pub(crate) fn paused(wb: &Entity<Workbench>, dir: &Path, cx: &mut VisualTestContext) -> (String, Entity<crate::editor::EditorView>) {
     open(wb, dir, cx);
     let main = crate::ui::local_path(&dir.join("main.c"));
     wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(main.clone(), window, cx));

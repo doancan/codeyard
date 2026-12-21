@@ -130,3 +130,21 @@ fn the_path_at_the_cursor_is_copied_and_shown(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(".servers[1].host"));
 }
+
+/// At the top of a document (before its first key, or in a comment between keys) there is no path: the status bar
+/// shows no Data Path item instead of a lone "."; inside a key of a JSONC file with comments it shows the path.
+#[gpui::test]
+fn no_path_is_shown_at_the_root_of_a_jsonc_file(cx: &mut TestAppContext) {
+    let d = dir("path-root");
+    let file = d.join("tasks.jsonc");
+    std::fs::write(&file, "{\n  // tasks\n  \"version\": \"2.0.0\",\n  \"tasks\": [{ \"label\": \"build\" }]\n}\n").unwrap();
+    let (wb, cx) = setup(cx, &d.join("config"));
+    let ed = open(&wb, &file, cx);
+    let label = |line: usize, col: usize, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| e.set_cursor_line_col_for_test(line, col, cx));
+        wb.read_with(cx, |wb, cx| wb.data_path_label(cx))
+    };
+    assert_eq!(label(0, 0, cx), None, "before the first key");
+    assert_eq!(label(1, 6, cx), None, "in a comment");
+    assert_eq!(label(3, 26, cx).as_deref(), Some(".tasks[0].label"));
+}

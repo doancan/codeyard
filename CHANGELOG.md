@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-20
+
+### Fixed
+
+- Typing `>` or `/` in a long HTML, XML or JSX document with many open tags (long lists of unclosed `<li>` or `<p>`,
+  deeply nested elements, stray closing tags) stays fast: the time to find the tag to close grows with the document,
+  no longer with its square. Go to Matching Tag is faster in such documents too.
+- Source Control: Add Remote, Edit Remote URL and Clone Repository accept any repository address (`https://…`,
+  `git@host:org/repo.git`, `ssh://…`, `file://…`, a local or Windows path). Before, any address with a `/` was refused
+  with "Names can't contain / or be . or ..". Renaming a branch or creating one from another accepts `feature/x`, and
+  other text fields (a worktree path, a watch expression, a log filter, a stash message, a setting's value, Save Local
+  Copy's path, …) no longer hold their text to the rule of a file name.
+- The Git output keeps the commands you ran: the status and ref reads every refresh makes have their own smaller share
+  (the last 100 reads), so they no longer push commits and fetches out of the last 500 commands within minutes. Times
+  are shown in your local time instead of UTC.
+
 ## [0.24.0] - 2026-12-20
 
 ### Fixed
@@ -2783,6 +2799,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.24.1]: https://github.com/doancan/codeyard/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/doancan/codeyard/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/doancan/codeyard/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/doancan/codeyard/compare/v0.22.1...v0.23.0
