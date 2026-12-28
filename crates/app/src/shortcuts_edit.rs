@@ -56,7 +56,6 @@ pub fn read_entries(text: &str) -> Result<Vec<FileEntry>, String> {
         .collect())
 }
 
-/// The file's line ending, so a line added to a Windows file is a Windows line.
 /// Adds `{ "key": …, "command": …, "when": … }` before the list's closing bracket. The line before gets a comma when it
 /// needs one. A missing or empty file becomes a list holding just the entry.
 pub fn add_entry(text: &str, keys: &str, command: Option<&str>, when: Option<&str>) -> String {

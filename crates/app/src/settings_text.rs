@@ -249,7 +249,7 @@ pub fn set_path_in(text: &str, path: &[&str], value: Option<&Value>) -> std::io:
     }
 }
 
-/// Whether the file uses Windows line endings.
+/// The file's line ending, so a line added to a Windows file is a Windows line.
 fn line_ending(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
