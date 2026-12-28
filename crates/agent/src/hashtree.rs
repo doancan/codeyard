@@ -121,7 +121,11 @@ fn walk(q: &Query, cancel: &AtomicBool, mut emit: impl FnMut(Vec<HashRecord>)) -
                 }
             }
             Err(e) => {
-                let Some(rel) = error_path(&e).and_then(|p| p.strip_prefix(q.root).ok()).filter(|r| !r.as_os_str().is_empty()) else { continue };
+                let Some(rel) = error_path(&e).and_then(|p| p.strip_prefix(q.root).ok()).filter(|r| !r.as_os_str().is_empty()) else {
+                    // The root itself, or a listing that broke off: there is no row for it, and without one a part is missing unseen.
+                    let text = e.to_string();
+                    return Err(crate::map_err(q.root, e.into_io_error().unwrap_or_else(|| io::Error::other(text))));
+                };
                 let (path, text) = (crate::relative_path(rel), error_text(&e));
                 match held.as_mut() {
                     Some(h) if h.path == path => h.error = Some(text),
@@ -366,6 +370,22 @@ mod tests {
         assert!(out.iter().any(|r| r.path == "ok" && r.hash.is_some()));
         fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_an_error_and_not_an_empty_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp("denied-root");
+        fs::write(dir.join("inner"), "1").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o311)).unwrap();
+        // Running as root reads everything: the test would prove nothing.
+        let proves = fs::read_dir(&dir).is_err();
+        let query = Query { root: &dir, ignore: &[], gitignore: false, limit: 10, only: None };
+        let answer = run(&query, &AtomicBool::new(false), |_| {});
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!proves || matches!(answer, Err(Error::PermissionDenied(_))));
     }
 
     #[test]
