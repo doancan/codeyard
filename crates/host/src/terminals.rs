@@ -11,6 +11,30 @@ const ORPHAN_BYTES: usize = 256 * 1024;
 const ORPHAN_TERMINALS: usize = 16;
 
 impl Shared {
+    /// Count `received` more bytes of `pty`'s output and give the receipts due for them: the agent stops reading a terminal
+    /// that is a window ahead of them, so one that prints without end cannot fill the connection the others share.
+    pub(super) fn confirm(&self, pty: u32, received: usize) {
+        let due = {
+            let mut unconfirmed = self.unconfirmed.locked();
+            let bytes = unconfirmed.entry(pty).or_default();
+            *bytes += received;
+            let due = *bytes / proto::PTY_RECEIPT;
+            *bytes %= proto::PTY_RECEIPT;
+            due
+        };
+        for _ in 0..due {
+            self.give_receipt(pty);
+        }
+    }
+
+    pub(super) fn give_receipt(&self, pty: u32) {
+        if let Err(e) = self.post(0, &Request::PtyStatus { pty })
+            && e.kind() == std::io::ErrorKind::WouldBlock
+        {
+            self.stalled();
+        }
+    }
+
     /// An event of a terminal nobody listens to (yet).
     pub(super) fn orphan(&self, pty: u32, event: PtyEvent) {
         let mut orphans = self.orphans.locked();
@@ -184,6 +208,41 @@ mod tests {
         second.pty_input(pty.id, b"echo still-here\n".to_vec());
         read_until(back, "still-here");
         assert_eq!(second.pty_list().unwrap(), vec![pty.id]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Far more than a window of output (`proto::PTY_WINDOW`) reaches the client whole, on the first connection and on one
+    /// that resumed the session: the receipts keep up.
+    #[test]
+    fn long_output_arrives_whole_before_and_after_a_resume() {
+        let dir = std::env::temp_dir().join(format!("codeyard-host-receipts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sock = dir.join("t.sock");
+        let s2 = sock.clone();
+        std::thread::spawn(move || agent::daemon::run(&s2));
+        let flood = |host: &RemoteHost, pty: &Pty| {
+            host.pty_input(pty.id, b"yes 0123456 | head -c 2000000 | tr -d '\\n'; echo end-$((40+2))\n".to_vec());
+            let (deadline, mut seen) = (Instant::now() + Duration::from_secs(30), Vec::new());
+            while !seen.ends_with(b"end-42\r\n") && !String::from_utf8_lossy(&seen[seen.len().saturating_sub(200)..]).contains("end-42") {
+                assert!(Instant::now() < deadline, "stopped after {} bytes", seen.len());
+                if let Ok(PtyEvent::Output(d)) = pty.events.recv_timeout(Duration::from_millis(200)) {
+                    seen.extend(d);
+                }
+            }
+            assert!(seen.len() >= 2_000_000 * 7 / 8, "{} bytes", seen.len());
+        };
+        let (t, close) = transport(&sock);
+        let (first, _) = RemoteHost::attach_session(t, close, "receipts", "Local").unwrap();
+        let pty = first.pty_spawn_ex(PtySpec { cols: 80, rows: 24, shell: Some("/bin/sh".into()), ..Default::default() }).unwrap();
+        let (instance, secret) = first.pty_token(pty.id).unwrap();
+        flood(&first, &pty);
+        drop(first);
+        let (t, close) = transport(&sock);
+        let (second, resumed) = RemoteHost::attach_session(t, close, "receipts", "Local").unwrap();
+        assert!(resumed);
+        let (back, _) = second.pty_adopt(pty.id, instance, secret).unwrap();
+        flood(&second, &back);
+        second.end_session();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

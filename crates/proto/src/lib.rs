@@ -23,6 +23,15 @@ pub const EXCLUSIVE_SESSION: &str = "x-";
 /// (`~/.zshenv`, `~/.bashrc`) run before the bridge and may print to stdout; the client skips everything up to this.
 pub const ATTACH_SYNC: &[u8] = b"\0codeyard-attach\0";
 
+/// Terminal output an agent may have on its way to a client: once this much of one terminal has not been confirmed by receipts,
+/// the agent stops reading that terminal, so its program waits as it would for a slow screen. What is on its way sits ahead
+/// of every other terminal's echo in the connection's buffers (ssh alone takes 2 MB), so this is what bounds that wait.
+pub const PTY_WINDOW: usize = 256 * 1024;
+/// Output one receipt confirms: a `PtyStatus` with id 0, which asks nothing (no one waits for the answer). An agent from
+/// before receipts ignores it, and an agent holds output back only on a connection that has given one (for terminal 0, which
+/// does not exist, when it opens), so neither side needs the other to know them (docs/decisions/0004-terminal-output-receipts.md).
+pub const PTY_RECEIPT: usize = 64 * 1024;
+
 /// Compared in the handshake; on mismatch the agent is reinstalled.
 pub const VERSION: u32 = 19;
 

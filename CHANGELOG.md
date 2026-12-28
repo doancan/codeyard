@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Terminal links now open across wrapped rows. Cmd-click (Ctrl-click on Windows and Linux) also opens Codex `sandbox:` links when the file is accessible on the workspace host or in the project.
+- Terminals no longer freeze together. A program that did not read its input (a busy full-screen program under a moving mouse) held every terminal of its project for up to 10 seconds; it now holds only its own.
+- SSH: a terminal that prints without pause no longer delays typing in the other terminals of the host, and Ctrl+C stops it sooner. On a 1 MB/s connection an echo that took 2.6 seconds takes 0.3.
+- SSH: a shell that closed its terminal and kept running no longer holds the other terminals of its project on Linux servers.
+- macOS: terminals on this computer keep drawing while many requests wait for a server that stopped answering.
 
 ## [0.24.1] - 2026-12-20
 
