@@ -1475,6 +1475,7 @@ impl Workbench {
                 pending_path: None,
                 wanted_path: None,
                 connection_origin: None,
+                reconnect_hold: None,
                 ssh_hosts: host::ssh::list_hosts(),
                 bundle: Arc::new(crate::bundled_agents::discover()),
                 asks: Default::default(),

@@ -12,6 +12,7 @@ pub mod forward;
 mod handshake;
 mod outbox;
 mod programs;
+mod reconnect;
 pub mod ssh;
 pub mod ssh_config;
 pub mod ssh_hosts;
@@ -25,6 +26,8 @@ use handshake::handshake;
 #[cfg(test)]
 use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
+pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
+use reconnect::{Reconnect, reader_loop};
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -263,6 +266,16 @@ pub trait Host: Send + Sync + 'static {
     fn keep_for(&self, secs: u64) {
         let _ = secs;
     }
+
+    /// Keep this connection from being established again by itself while a newer one to its session is being made; a live
+    /// connection stays. `None` where nothing reconnects.
+    fn hold_reconnect(&self) -> Option<ReconnectHold> {
+        None
+    }
+
+    /// A newer connection has this one's session: end this one for good, leaving the session alone. What the server had
+    /// already sent on it still arrives; then its terminals' events end.
+    fn retire(&self) {}
 
     /// The session's open terminals.
     fn pty_list(&self) -> Result<Vec<u32>> {
@@ -529,15 +542,6 @@ impl Transport {
 /// Establishes a new connection (called again on reconnect).
 pub type Connector = Arc<dyn Fn() -> Result<Transport> + Send + Sync>;
 
-/// Reconnect attempts (the server-side session waits as long).
-pub const RECONNECT_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// How long reconnecting is tried: 5 minutes by default; tests shorten it with `CODEYARD_RECONNECT_WINDOW_SECS`
-/// (otherwise "connection permanently lost" can't be exercised).
-fn reconnect_window() -> std::time::Duration {
-    std::env::var("CODEYARD_RECONNECT_WINDOW_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(RECONNECT_WINDOW, std::time::Duration::from_secs)
-}
-
 #[derive(Default)]
 struct Shared {
     waiters: Mutex<HashMap<u32, Waiter>>,
@@ -552,6 +556,8 @@ struct Shared {
     /// Watch set to resend on reconnect.
     last_watch: Mutex<Option<Vec<String>>>,
     closing: std::sync::atomic::AtomicBool,
+    /// What reconnecting waits for (reconnect.rs).
+    reconnect: reconnect::Control,
     /// The session is meant to outlive this connection (a terminal daemon's): no `Bye` when it is dropped.
     keep_session: AtomicBool,
     /// Ends the connection itself when the host is dropped (a socket whose read half the reader thread still holds).
@@ -773,6 +779,7 @@ impl Shared {
             let _ = tx.send(PtyEvent::Exit(None));
         }
         self.end_procs();
+        self.reconnect.notify();
     }
 
     /// Processes end with the connection (the agent terminates them too).
@@ -1183,108 +1190,6 @@ impl RemoteHost {
     }
 }
 
-struct Reconnect {
-    connector: Connector,
-    ssh_identity: Option<(String, String)>,
-}
-
-/// Reader thread: dispatch frames; after a drop reconnect (if there is a connector)
-/// and keep reading on the same thread.
-fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>, reconnect: Option<Reconnect>, session: Option<String>) {
-    loop {
-        let why = loop {
-            match proto::read_frame::<Response>(&mut reader) {
-                Ok(Some(frame)) => shared.route(frame),
-                Ok(None) => break "the agent closed the connection".to_string(),
-                Err(e) => break e.to_string(),
-            }
-        };
-        let (Some(Reconnect { connector, ssh_identity }), false) = (&reconnect, shared.closing.load(Ordering::Relaxed)) else {
-            shared.fail(why);
-            return;
-        };
-        // Pending calls get "no connection" right away; terminals stay open.
-        *shared.broken.locked() = Some(format!("reconnecting ({why})"));
-        shared.clear_writer();
-        shared.waiters.locked().clear();
-        if let Some(mut c) = shared.child.locked().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        let clock = clock::current();
-        let deadline = clock.now() + reconnect_window();
-        let mut delay = std::time::Duration::from_secs(1);
-        let mut attempt = 0;
-        let mut error = why;
-        loop {
-            attempt += 1;
-            shared.emit(ConnStatus::Reconnecting { attempt, error: error.clone() });
-            clock.sleep(delay);
-            if shared.closing.load(Ordering::Relaxed) {
-                shared.fail("closed".into());
-                return;
-            }
-            match connector().and_then(|t| handshake(t, session.as_deref())) {
-                Ok((info, r, w, mut child, stderr)) => {
-                    // If the window closed during reconnect nobody owns the new connection: don't leak ssh or the session.
-                    if shared.closing.load(Ordering::Relaxed) {
-                        if let Some(c) = child.as_mut() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        shared.fail("closed".into());
-                        return;
-                    }
-                    if ssh_identity.as_ref().is_some_and(|(hostname, home)| *hostname != info.hostname || *home != info.home) {
-                        if let Some(c) = child.as_mut() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        let why = "the SSH host or account changed; reconnect explicitly to open it".to_string();
-                        *shared.broken.locked() = Some(why.clone());
-                        shared.fail(why.clone());
-                        shared.emit(ConnStatus::Lost(why));
-                        return;
-                    }
-                    if let Err(e) = shared.set_writer(w) {
-                        if let Some(c) = child.as_mut() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        error = e.to_string();
-                        continue;
-                    }
-                    *shared.child.locked() = child;
-                    *shared.stderr.locked() = stderr;
-                    if !info.resumed {
-                        // The server lost the session: terminals are gone.
-                        for (_, tx) in shared.ptys.locked().drain() {
-                            let _ = tx.send(PtyEvent::Exit(None));
-                        }
-                    }
-                    shared.end_procs();
-                    *shared.broken.locked() = None;
-                    if let Some(paths) = shared.last_watch.locked().clone() {
-                        let _ = shared.post(0, &Request::Watch { paths });
-                    }
-                    shared.emit(ConnStatus::Connected { resumed: info.resumed });
-                    reader = shared.counted_reader(r);
-                    break;
-                }
-                Err(e) => {
-                    error = e.to_string();
-                    if clock.now() >= deadline {
-                        shared.fail(format!("gave up reconnecting: {error}"));
-                        shared.emit(ConnStatus::Lost(error));
-                        return;
-                    }
-                    delay = (delay * 2).min(std::time::Duration::from_secs(15));
-                }
-            }
-        }
-    }
-}
-
 impl Host for RemoteHost {
     fn info(&self) -> &HostInfo {
         &self.info
@@ -1300,6 +1205,12 @@ impl Host for RemoteHost {
     }
     fn keep_session(&self) {
         self.shared.keep_session.store(true, Ordering::Relaxed);
+    }
+    fn hold_reconnect(&self) -> Option<ReconnectHold> {
+        Some(self.shared.hold())
+    }
+    fn retire(&self) {
+        self.shared.retire();
     }
     fn keep_for(&self, secs: u64) {
         self.notify(Request::KeepFor { secs });
@@ -1487,5 +1398,7 @@ impl Drop for RemoteHost {
 mod copy_tests;
 #[cfg(test)]
 mod exec_cancel_tests;
+#[cfg(all(test, unix))]
+mod reconnect_tests;
 #[cfg(test)]
 mod tests;

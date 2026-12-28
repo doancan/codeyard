@@ -332,6 +332,8 @@ pub(super) struct RemoteState {
     pub(super) conn: Conn,
     /// State of the still-open workspace while a different connection is pending.
     pub(super) connection_origin: Option<Conn>,
+    /// While Reload Window makes a new connection to this window's session: keeps the present one from taking it back.
+    pub(super) reconnect_hold: Option<host::ReconnectHold>,
     /// Folder to open once connected (if picked from recents).
     pub(super) pending_path: Option<String>,
     /// The folder of an SSH project whose first connection is being made or failed (nothing is open yet): the project is

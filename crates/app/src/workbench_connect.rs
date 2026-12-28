@@ -158,6 +158,9 @@ impl Workbench {
         // The folder's saved session, so the terminals kept in it can be taken back (restore on).
         let pending = self.remote.pending_path.clone();
         let session = cx.global::<Settings>().restore_session.then(|| self.claim_remote_session(&alias, pending.as_deref())).flatten();
+        // The session this window is in (Reload Window): its present connection must not take it back from the new one.
+        let replaces = session.is_some() && session == self.remote.host.session();
+        let hold = replaces.then(|| self.remote.host.hold_reconnect()).flatten();
         self.connect_using(alias, window, cx, move |progress| async move {
             let remote = if target == LOCAL_AGENT_ALIAS {
                 host::ssh::spawn_local_agent(&bundle)
@@ -166,6 +169,16 @@ impl Workbench {
             }?;
             Ok(Arc::new(remote) as Arc<dyn Host>)
         });
+        // Let go of below when no attempt started.
+        self.remote.reconnect_hold = hold.filter(|_| matches!(self.remote.conn, Conn::Connecting { .. }));
+    }
+
+    /// A connection that was made but is not used (the files got unsaved changes, the attempt was given up): one that took this
+    /// window's own session leaves it alone, so the present connection finds its terminals there; any other session ends with it.
+    fn discard_connection(&mut self, unused: &Arc<dyn Host>) {
+        if unused.session().is_some() && unused.session() == self.remote.host.session() {
+            unused.keep_session();
+        }
     }
 
     fn connect_using<F>(&mut self, alias: String, window: &mut Window, cx: &mut Context<Self>, connector: impl FnOnce(Arc<AtomicU8>) -> F)
@@ -227,15 +240,20 @@ impl Workbench {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
                 if !matches!(&this.remote.conn, Conn::Connecting { step: current, .. } if Arc::ptr_eq(current, &step)) {
+                    result.iter().for_each(|unused| this.discard_connection(unused));
                     return;
                 }
                 if crate::docker::is_target(&alias) && !cx.global::<Settings>().docker_enabled {
+                    result.iter().for_each(|unused| this.discard_connection(unused));
                     this.cancel_pending_connection();
                     cx.notify();
                     return;
                 }
                 // Files can become dirty while the network request is in flight.
-                if result.is_ok() && this.refuse_switch_if_dirty(cx) {
+                if let Ok(unused) = &result
+                    && this.refuse_switch_if_dirty(cx)
+                {
+                    this.discard_connection(unused);
                     this.cancel_pending_connection();
                     cx.notify();
                     return;
@@ -252,6 +270,7 @@ impl Workbench {
                         this.attach_host(remote, alias, window, cx);
                     }
                     Err(e) => {
+                        this.remote.reconnect_hold = None;
                         let message: SharedString = e.to_string().into();
                         if let Some(s) = &this.persist.state {
                             let _ = s.record_host_error(&alias, &message);
@@ -286,6 +305,7 @@ impl Workbench {
             self.remote.wanted_path = None;
             self.persist.opening_recent = None;
             self.remote.docker.monitor.browser.terminal_target = None;
+            self.remote.reconnect_hold = None;
         }
     }
 
@@ -312,7 +332,11 @@ impl Workbench {
         self.flush_backups(cx);
         self.persist_session(cx);
         self.persist.workspace_id = None;
-        self.remote.host = host;
+        let replaced = std::mem::replace(&mut self.remote.host, host);
+        if replaced.session().is_some() && replaced.session() == self.remote.host.session() && !Arc::ptr_eq(&replaced, &self.remote.host) {
+            replaced.retire();
+        }
+        self.remote.reconnect_hold = None;
         self.claim_attached_session();
         self.listen_fs(cx);
         self.listen_status(alias.clone(), cx);

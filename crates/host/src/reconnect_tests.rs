@@ -1,0 +1,123 @@
+//! Reconnecting against a real agent daemon on a Unix socket: replaced connections, how long it is tried, what ends it.
+
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::AtomicUsize;
+use std::time::{Duration, Instant};
+
+use super::*;
+
+/// A daemon on a socket of its own, and the connections made to it.
+struct Daemon {
+    dir: std::path::PathBuf,
+    sock: std::path::PathBuf,
+}
+
+impl Daemon {
+    fn start(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("cy-reconnect-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sock = dir.join("d.sock");
+        let at = sock.clone();
+        std::thread::spawn(move || agent::daemon::run(&at));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while UnixStream::connect(&sock).is_err() {
+            assert!(Instant::now() < deadline, "the daemon listens");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Daemon { dir, sock }
+    }
+
+    /// Connects to the daemon as an ssh bridge does; counts the attempts in `made`.
+    fn connector(&self, made: &Arc<AtomicUsize>) -> Connector {
+        let (sock, made) = (self.sock.clone(), made.clone());
+        Arc::new(move || {
+            made.fetch_add(1, Ordering::SeqCst);
+            let stream = UnixStream::connect(&sock).map_err(|e| HostError::Disconnected(e.to_string()))?;
+            Ok(Transport::pipes(Box::new(stream.try_clone().unwrap()), Box::new(stream)))
+        })
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Reload Window over a live connection: the daemon ends the replaced connection at once, and its host (something may still
+/// hold it) must not connect again and take the session back from the new one, which would take it back in turn, for ever.
+#[test]
+fn a_replaced_connection_does_not_take_its_session_back() {
+    let daemon = Daemon::start("replaced");
+    let (old_made, new_made) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let old = RemoteHost::connect(daemon.connector(&old_made), "w".into(), "ssh://fixture").unwrap();
+    let hold = old.hold_reconnect();
+    let new = RemoteHost::connect(daemon.connector(&new_made), "w".into(), "ssh://fixture").unwrap();
+    assert!(new.info().resumed);
+    old.retire();
+    drop(hold);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!((old_made.load(Ordering::SeqCst), new_made.load(Ordering::SeqCst)), (1, 1), "neither connected again");
+    assert!(new.stat("/").is_ok(), "the new connection serves the session");
+    wait_for("the replaced one is over", || old.shared.broken().is_some());
+}
+
+/// The newer connection could not be made: the held host goes on, and takes its session back if it lost it meanwhile.
+#[test]
+fn a_held_connection_goes_on_when_the_newer_one_fails() {
+    let daemon = Daemon::start("held");
+    let (old_made, new_made) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let old = RemoteHost::connect(daemon.connector(&old_made), "w".into(), "ssh://fixture").unwrap();
+    let hold = old.hold_reconnect();
+    assert!(old.stat("/").is_ok(), "a live connection stays while the newer one is made");
+    let new = RemoteHost::connect(daemon.connector(&new_made), "w".into(), "ssh://fixture").unwrap();
+    // It got the session, then the window could not take it (unsaved files): it leaves the session alone.
+    new.keep_session();
+    drop(new);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(old_made.load(Ordering::SeqCst), 1, "held");
+    let status = old.status_events();
+    drop(hold);
+    wait_for("the old one is back in its session", || matches!(status.try_recv(), Ok(ConnStatus::Connected { resumed: true })));
+    assert!(old.stat("/").is_ok());
+}
+
+/// What the server sent before the newer connection came still reaches the terminals of the replaced one, then their events end.
+#[test]
+fn a_retired_connection_hands_over_all_it_received() {
+    let daemon = Daemon::start("handover");
+    let made = Arc::new(AtomicUsize::new(0));
+    let old = RemoteHost::connect(daemon.connector(&made), "w".into(), "ssh://fixture").unwrap();
+    let pty = old.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap();
+    let (instance, secret) = old.pty_token(pty.id).unwrap();
+    old.pty_input(pty.id, b"i=0; while [ $i -lt 20000 ]; do i=$((i+1)); echo n-$i; done; echo all-$((1+1))\n".to_vec());
+    let hold = old.hold_reconnect();
+    let new = RemoteHost::connect(daemon.connector(&made), "w".into(), "ssh://fixture").unwrap();
+    old.retire();
+    drop(hold);
+    let (back, _) = new.pty_adopt(pty.id, instance, secret).unwrap();
+    let mut text = Vec::new();
+    loop {
+        match pty.events.recv_timeout(Duration::from_secs(10)).expect("the old events end") {
+            PtyEvent::Output(data) => text.extend(data),
+            PtyEvent::Exit(code) => break assert_eq!(code, None),
+        }
+    }
+    while !String::from_utf8_lossy(&text).contains("all-2") {
+        if let PtyEvent::Output(data) = back.events.recv_timeout(Duration::from_secs(10)).expect("the new events go on") {
+            text.extend(data);
+        }
+    }
+    let text = String::from_utf8_lossy(&text).replace('\r', "");
+    let numbers: Vec<usize> = text.lines().filter_map(|l| l.strip_prefix("n-")?.parse().ok()).collect();
+    assert_eq!(numbers, (1..=20000).collect::<Vec<_>>(), "nothing lost, repeated or out of order at the seam");
+    new.end_session();
+}
