@@ -224,7 +224,8 @@ fn a_retired_connection_hands_over_all_it_received() {
         }
     }
     let text = String::from_utf8_lossy(&text).replace('\r', "");
-    let numbers: Vec<usize> = text.lines().filter_map(|l| l.strip_prefix("n-")?.parse().ok()).collect();
+    // The prompt may come after the echo of the typed line, right before the first number.
+    let numbers: Vec<usize> = text.lines().filter_map(|l| l.rsplit_once("n-")?.1.parse().ok()).collect();
     assert_eq!(numbers, (1..=20000).collect::<Vec<_>>(), "nothing lost, repeated or out of order at the seam");
     new.end_session();
 }
