@@ -1338,6 +1338,8 @@ impl Render for TerminalView {
             Some(c) => crate::i18n::tf("Process exited with code {}. Press any key to close.", &[&c]),
             None => crate::i18n::t("Process ended. Press any key to close.").to_string(),
         });
+        let exit_line =
+            exit_line.or_else(|| self.waits_for_its_shell().then(|| crate::i18n::t("Waiting for the connection to this terminal's shell.").to_string()));
         div()
             .id("terminal")
             .key_context("Terminal")

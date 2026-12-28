@@ -1261,3 +1261,6 @@ fn a_saved_session_on_the_unversioned_daemon_is_found_while_ours_runs(cx: &mut g
 
 #[path = "workbench_term_reconnect_tests.rs"]
 mod reconnect;
+
+#[path = "workbench_term_link_tests.rs"]
+mod link;

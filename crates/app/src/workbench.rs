@@ -1461,6 +1461,7 @@ impl Workbench {
                 term_daemon: None,
                 term_socket: None,
                 term_restoring: false,
+                restore_turn: 0,
                 panel_restoring: false,
                 terminal_wanted: false,
                 pending_moved: None,
@@ -1483,6 +1484,7 @@ impl Workbench {
                 asks: Default::default(),
                 transfer: None,
                 view: Default::default(),
+                reconnects: 0,
                 #[cfg(test)]
                 resumed_reconnects: 0,
             },

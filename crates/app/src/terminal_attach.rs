@@ -42,6 +42,10 @@ pub(super) struct Source {
     seen: Arc<AtomicU64>,
     /// What the program had switched on when the connection was lost under it (`on_exit` switched it off).
     lost_modes: Option<TermMode>,
+    /// The shell ended by itself while no connection was there to say how.
+    ended_unseen: bool,
+    /// The connection came back while a new shell was being started: if that start was cut off, it is due again at once.
+    connected_again: bool,
 }
 
 /// How a connection's output follows what the view already shows.
@@ -53,6 +57,8 @@ enum Seam {
     TakenBack(u64),
     /// Another shell: the one before ended with the session on the server.
     NewShell,
+    /// Only the end of the shell is left.
+    Ended,
 }
 
 /// One pump's place in the order of a view's connections.
@@ -105,9 +111,30 @@ impl TerminalView {
         view
     }
 
-    /// Whether the shell went with the session on the server, not on its own. An agent is not started again as a shell.
+    /// Whether the shell did not end on its own, so it is replaced when the session on the server is gone. An agent is not
+    /// started again as a shell.
     pub(crate) fn lost_its_shell(&self) -> bool {
-        self.has_shell && !self.transient && self.agent.is_none() && self.error.is_none() && !self.starting && !matches!(self.exit, Some(Some(_)))
+        self.has_shell && !self.transient && self.agent.is_none() && !self.starting && !self.source.ended_unseen && !matches!(self.exit, Some(Some(_)))
+    }
+
+    /// Whether the shell may run on the server without the view being connected to it, or was to be started when the
+    /// connection went away: the next connection settles it.
+    pub(crate) fn waits_for_its_shell(&self) -> bool {
+        self.token.is_some() && self.pty.is_none() && !self.starting && self.exit.is_none() && self.error.is_none()
+    }
+
+    /// The connection is back: says so to a start that may have been cut off with the one before.
+    pub(crate) fn connection_is_back(&mut self) {
+        self.source.connected_again = self.starting;
+    }
+
+    /// The shell could not be reached on `host`, which proves nothing: keep the view for the next connection.
+    pub(crate) fn wait_for_its_shell(&mut self, host: Arc<dyn Host>, cx: &mut Context<Self>) {
+        self.host = host;
+        if self.exit == Some(None) && !self.source.ended_unseen {
+            self.exit = None;
+        }
+        cx.notify();
     }
 
     /// The session on the server ended and took the shell with it: the same view goes on with a new shell of the same kind on
@@ -117,8 +144,9 @@ impl TerminalView {
         let folders = [self.live_cwd(), self.cwd.clone(), fallback].into_iter().flatten().collect();
         self.host = host;
         self.pty = None;
-        self.token = None;
+        self.token = Some(crate::terminal_session::SavedPty::unstarted());
         self.exit = None;
+        self.error = None;
         self.source.lost_modes = None;
         self.source.seen = Arc::default();
         self.launch(folders, Vec::new(), keep, Seam::NewShell, cx);
@@ -130,7 +158,9 @@ impl TerminalView {
         let (shell, args) = self.launched.clone();
         let host = self.host.clone();
         self.starting = true;
+        self.source.connected_again = false;
         let turn = self.source.next(seam);
+        let again = folders.clone();
         // Only to end a shell that comes up after its view is gone; never keeps the connection open itself.
         let cleanup_host = Arc::downgrade(&host);
         let (cols, rows) = (self.size.cols as u16, self.size.rows as u16);
@@ -150,7 +180,19 @@ impl TerminalView {
                 Ok(p) => p,
                 Err(e) => {
                     this.update(cx, |t, cx| {
+                        if t.source.turn != turn.number {
+                            return;
+                        }
                         t.starting = false;
+                        let connection = matches!(e, host::HostError::Disconnected(_) | host::HostError::Uncertain(_));
+                        if connection && matches!(turn.seam, Seam::NewShell) {
+                            // Nothing is wrong with the shell: it is started on the next connection, without what was typed for this one.
+                            t.pending_input.clear();
+                            if t.source.connected_again {
+                                t.launch(again, Vec::new(), keep, Seam::NewShell, cx);
+                            }
+                            return cx.notify();
+                        }
                         t.error = Some(crate::i18n::tf("Could not start a shell: {}", &[&e]).into());
                         cx.notify();
                     })
@@ -160,12 +202,18 @@ impl TerminalView {
             };
             let id = pty.id;
             let ok = this.update(cx, |t, cx| {
-                if t.closed.get() {
-                    // Closed while the shell was starting: the late shell must not keep running.
-                    t.host.pty_kill(id);
+                if t.closed.get() || t.source.turn != turn.number {
+                    // Closed, or gone to a newer connection, while the shell was starting: the late shell must not keep running.
+                    if let Some(host) = cleanup_host.upgrade() {
+                        host.pty_kill(id);
+                    }
                     return false;
                 }
                 t.pty = Some(id);
+                if !keep {
+                    // It gets no token of its own (`fetch_token`).
+                    t.token = None;
+                }
                 t.starting = false;
                 // Report it if the view got its size in the meantime.
                 t.host.pty_resize(id, t.size.cols as u16, t.size.rows as u16);
@@ -201,7 +249,7 @@ impl TerminalView {
             before.await.ok();
         }
         this.update(cx, |t, _| match turn.seam {
-            Seam::Start => {}
+            Seam::Start | Seam::Ended => {}
             Seam::TakenBack(from) => t.note_gap(from),
             Seam::NewShell => t.note_new_shell(),
         })
@@ -281,6 +329,11 @@ impl TerminalView {
     fn source_ended(&mut self, turn: u64, code: Option<i32>, cx: &mut Context<Self>) {
         let parked = self.pty.is_none() && !self.starting;
         if turn == self.source.turn || (parked && code.is_some()) {
+            if turn == self.source.turn && self.source.ended_unseen {
+                self.leave_program();
+                let notice = crate::i18n::t("The shell ended while the connection was away: its exit code is not known, and output may be missing");
+                self.feed(format!("\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
+            }
             self.on_exit(code, cx);
         }
     }
@@ -289,7 +342,32 @@ impl TerminalView {
     /// view keeps what it shows, and what is still on its way on the old connection is shown.
     pub(crate) fn park(&mut self) {
         self.source.turn += 1;
-        self.pty = None;
+        if let Some(pty) = self.pty.take()
+            && self.token.as_ref().is_some_and(crate::terminal_session::SavedPty::is_unstarted)
+        {
+            // Too new to have a token: nothing could take this shell back, another takes its place.
+            self.host.pty_kill(pty);
+        }
+        self.starting = false;
+        self.pending_input.clear();
+    }
+
+    /// The shell ended by itself while the connection was away, in a session that is still there: show the rest of its output
+    /// and its end (`events`); without an exit among them, say that it is not known.
+    pub(crate) fn resume_ended(&mut self, host: Arc<dyn Host>, events: Vec<PtyEvent>, cx: &mut Context<Self>) {
+        self.host = host;
+        self.exit = None;
+        self.source.lost_modes = None;
+        self.source.ended_unseen = !events.iter().any(|e| matches!(e, PtyEvent::Exit(Some(_))));
+        let (last, rest) = std::sync::mpsc::channel();
+        for event in events {
+            // The receiver is right here.
+            let _ = last.send(event);
+        }
+        let turn = self.source.next(Seam::Ended);
+        let id = self.token.as_ref().map_or(0, |t| t.pty);
+        cx.spawn(async move |this, cx| Self::pump(this, host::Pty { id, events: rest }, turn, cx).await).detach();
+        cx.notify();
     }
 
     /// Go on with the shell taken back on `host`: the same screen, history and modes, then its output from where the last
@@ -342,12 +420,16 @@ impl TerminalView {
         }
     }
 
-    /// Leave what the ended program had set (a sequence it was cut in, the alternate screen, modes, a scroll region, colours)
-    /// and say that another shell follows.
-    fn note_new_shell(&mut self) {
+    /// Leave what the ended program had set: a sequence it was cut in, the alternate screen, modes, a scroll region, colours.
+    fn leave_program(&mut self) {
         // The command that ran did not finish: it ends without a result, and nobody is told that it is done.
         self.marks.started = None;
         self.feed(LEAVE_PROGRAM);
+    }
+
+    /// Say that another shell follows.
+    fn note_new_shell(&mut self) {
+        self.leave_program();
         let notice = crate::i18n::t("The session on the server had ended: this is a new shell");
         self.feed(format!("\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
     }

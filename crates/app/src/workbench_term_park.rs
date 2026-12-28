@@ -6,6 +6,7 @@
 
 use gpui::{App, Context, Entity, Window};
 
+use super::Fate;
 use crate::terminal::TerminalView;
 use crate::terminal_session::SavedPty;
 use crate::workbench::{Bottom, Workbench};
@@ -14,6 +15,8 @@ use crate::workbench::{Bottom, Workbench};
 pub(in crate::workbench) struct Parked {
     session: String,
     terms: Vec<Entity<TerminalView>>,
+    /// How often the window's connection had come back by itself when they left their places.
+    reconnects: u64,
     /// The panel showed its terminals, and which two were side by side.
     panel_open: bool,
     split: Option<(Entity<TerminalView>, Entity<TerminalView>)>,
@@ -30,8 +33,9 @@ pub(in crate::workbench) enum Places {
 
 impl Workbench {
     /// Take the views of the terminals that can be taken back out of their places. What stays (a shell that is only
-    /// starting, a task's output) is closed with the old connection.
+    /// starting, a task's output) is closed with the old connection. Views that still wait from an attach before go along.
     pub(in crate::workbench) fn park_terminals(&mut self, cx: &mut App) -> Parked {
+        let waiting = self.persist.parked.take();
         let mut terms = Vec::new();
         let kept = |t: &Entity<TerminalView>, cx: &App| t.read(cx).token().is_some();
         terms.extend(self.terminals.extract_if(.., |t| kept(t, cx)));
@@ -48,14 +52,24 @@ impl Workbench {
         for t in &terms {
             t.update(cx, |t, _| t.park());
         }
+        if let Some(waiting) = waiting.filter(|w| Some(&w.session) == self.remote.host.session().as_ref()) {
+            terms.extend(waiting.terms.iter().cloned());
+            return Parked { terms, reconnects: self.remote.reconnects, panel_placed: false, moved_placed: false, ..waiting };
+        }
         Parked {
             session: self.remote.host.session().unwrap_or_default(),
             terms,
+            reconnects: self.remote.reconnects,
             panel_open: self.chrome.panel_open && self.chrome.bottom == Bottom::Terminal,
             split: self.term_split.take(),
             panel_placed: false,
             moved_placed: false,
         }
+    }
+
+    /// The views wait for their shells to be taken back: what is saved names them all, the window does not have them yet.
+    pub(in crate::workbench) fn terminals_on_their_way(&self) -> bool {
+        self.persist.term_restoring && self.persist.parked.is_some()
     }
 
     /// The view that showed the terminal of `token` before the reload, if this window still is in that session.
@@ -67,30 +81,94 @@ impl Workbench {
         Some(parked.terms.swap_remove(at))
     }
 
-    /// The view of a saved terminal whose shell is gone, back where it was: one that had exited on its own stays as it ended,
-    /// any other goes on with a new shell. An agent's terminal is brought back as an agent (`resume_saved_agent`).
+    /// The view of a saved terminal that was not taken back, back where it was, and what became of its shell (`settle`). An
+    /// agent's terminal is brought back as an agent (`resume_saved_agent`).
     pub(in crate::workbench) fn unpark_without_shell(
         &mut self,
         token: Option<&SavedPty>,
+        fate: Fate,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
+        let asked_at = self.persist.parked.as_ref()?.reconnects;
         let term = self.unpark(token, cx)?;
         if term.read(cx).saved(0).is_some_and(|saved| saved.agent.is_some()) {
             return None;
         }
-        self.restart_lost_terminal(&term, cx);
         self.adopt_terminal(&term, window, cx);
+        self.settle(&term, fate, asked_at, cx);
         Some(term)
     }
 
-    /// The server lost the window's session: every terminal whose shell went with it, wherever it is, gets a new one.
-    pub(in crate::workbench) fn restart_lost_terminals(&mut self, cx: &mut Context<Self>) {
-        let grouped = std::iter::once(&self.tabs.current).chain(self.tabs.groups.values()).flat_map(|g| g.terminals.iter());
-        let terms: Vec<_> = self.terminals.iter().chain(grouped).chain(self.chrome.detached.iter().map(|d| &d.term)).cloned().collect();
-        for term in &terms {
-            self.restart_lost_terminal(term, cx);
+    /// What became of the shell of `term`, asked when this window's connection had come back `asked_at` times. A shell is
+    /// replaced only when it is proven gone with its session; one that ended by itself stays ended.
+    fn settle(&self, term: &Entity<TerminalView>, fate: Fate, asked_at: u64, cx: &mut Context<Self>) {
+        let unstarted = term.read(cx).token().is_some_and(SavedPty::is_unstarted);
+        let host = self.terminal_host().0;
+        match fate {
+            _ if !term.read(cx).lost_its_shell() => {}
+            Fate::Unknown => {
+                term.update(cx, |t, cx| t.wait_for_its_shell(host, cx));
+                // The connection dropped and came back meanwhile: nobody will say so again.
+                if self.remote.reconnects != asked_at {
+                    self.take_waiting_terminal(term, cx);
+                }
+            }
+            Fate::Ended(events) if !unstarted => term.update(cx, |t, cx| t.resume_ended(host, events, cx)),
+            Fate::Ended(_) | Fate::Gone => self.restart_lost_terminal(term, cx),
         }
+    }
+
+    /// Every terminal of this window that runs a shell or waits for one, wherever it is.
+    fn all_terminals(&self) -> Vec<Entity<TerminalView>> {
+        let grouped = std::iter::once(&self.tabs.current).chain(self.tabs.groups.values()).flat_map(|g| g.terminals.iter());
+        self.terminals.iter().chain(grouped).chain(self.chrome.detached.iter().map(|d| &d.term)).cloned().collect()
+    }
+
+    /// The connection came back by itself. With the session gone, every shell went with it and gets a successor (one that
+    /// could not be started is not tried again and again); else the terminals still waiting for their shells look for them.
+    pub(in crate::workbench) fn terminals_reconnected(&mut self, resumed: bool, cx: &mut Context<Self>) {
+        self.remote.reconnects += 1;
+        for term in self.all_terminals() {
+            if term.read(cx).launch_failed() {
+                continue;
+            }
+            term.update(cx, |t, _| t.connection_is_back());
+            if !resumed {
+                self.restart_lost_terminal(&term, cx);
+            } else if term.read(cx).waits_for_its_shell() {
+                self.take_waiting_terminal(&term, cx);
+            }
+        }
+    }
+
+    /// Look for the shell `term` waits for on this window's connection.
+    fn take_waiting_terminal(&self, term: &Entity<TerminalView>, cx: &mut Context<Self>) {
+        let Some(token) = term.read(cx).token().cloned() else { return };
+        if token.is_unstarted() {
+            return self.restart_lost_terminal(term, cx);
+        }
+        let (host, asked_at) = (self.terminal_host().0, self.remote.reconnects);
+        let (asked, wanted) = (host.clone(), token.clone());
+        let looking = cx.background_executor().spawn(async move { super::take_back(asked.as_ref(), &wanted) });
+        let term = term.downgrade();
+        cx.spawn(async move |this, cx| {
+            let found = looking.await;
+            this.update(cx, |this, cx| {
+                let Some(term) = term.upgrade() else { return };
+                // Reloaded or settled meanwhile: whoever did that looked again.
+                let waits = term.read(cx).waits_for_its_shell() && term.read(cx).token() == Some(&token);
+                if !waits || !std::sync::Arc::ptr_eq(&this.terminal_host().0, &host) {
+                    return;
+                }
+                match found {
+                    Ok(back) => term.update(cx, |t, cx| t.resume(host, back, cx)),
+                    Err(fate) => this.settle(&term, fate, asked_at, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn restart_lost_terminal(&self, term: &Entity<TerminalView>, cx: &mut Context<Self>) {

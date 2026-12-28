@@ -57,6 +57,18 @@ pub struct SavedPty {
     pub secret: String,
 }
 
+impl SavedPty {
+    /// Stands for a shell that is still to be started in a terminal that lost its own: terminals are numbered from 1 and no
+    /// daemon knows the secret, so it takes nothing back, but the window finds the terminal's view by it after a reload.
+    pub fn unstarted() -> Self {
+        Self { pty: 0, instance: String::new(), secret: host::random_token() }
+    }
+
+    pub fn is_unstarted(&self) -> bool {
+        self.pty == 0
+    }
+}
+
 impl SavedTerminal {
     /// A terminal as it is saved; `history` is its text, kept (cleaned) only when `history_lines` is above 0.
     pub fn of(

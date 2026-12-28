@@ -305,6 +305,8 @@ pub(super) struct PersistState {
     pub(super) term_socket: Option<super::term_daemon_glue::Sockets>,
     /// The window's session is being taken back; terminals outside the panel wait in `pending_moved` until it is.
     pub(super) term_restoring: bool,
+    /// Counts the restores of saved terminals: only the latest one places them.
+    pub(super) restore_turn: u64,
     /// The panel's terminals are being restored (any kind of restore, until it lands), and a new terminal was asked for
     /// meanwhile or before the restore started: it opens after them, so the restore is not dropped and the new shell
     /// runs where the window's do.
@@ -349,6 +351,8 @@ pub(super) struct RemoteState {
     pub(super) transfer: Option<Arc<super::transfer::TransferRun>>,
     /// The Remote Explorer view.
     pub(super) view: super::remote_glue::RemoteView,
+    /// How many times the present connection, or one before it, came back by itself.
+    pub(super) reconnects: u64,
     /// Tests: how many times a dropped connection came back with its terminals kept. The notice says so too, but it goes away.
     #[cfg(test)]
     pub(super) resumed_reconnects: u32,

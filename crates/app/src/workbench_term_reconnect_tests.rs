@@ -448,3 +448,32 @@ fn closing_the_last_window_ends_its_shells_on_the_server(cx: &mut gpui::TestAppC
     cx.cx.update(leave_servers);
     assert!(until_ended(&pid, std::time::Duration::from_secs(15)).is_some(), "the shell runs on");
 }
+
+/// A shell that ended by itself while nobody was connected stays ended after Reconnect, with its last output and its code.
+#[gpui::test]
+fn a_shell_that_exited_while_disconnected_stays_exited(cx: &mut gpui::TestAppContext) {
+    let Some(mut sshd) = crate::test_sshd::start("term-exit-away") else { return };
+    let _window = crate::ssh_error_tests::ShortReconnectWindow::new();
+    let home = crate::qa_workbench_tests::fresh("term-exit-away-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let term = kept_terminal(&wb, cx);
+    let pid = pid_of(&term, cx, &dir.join("pid"));
+    let release = dir.join("release");
+    run_line(&term, cx, "echo before-$((1+1))", "before-2");
+    term.update(cx, |t, _| t.send(&format!("while [ ! -e {} ]; do sleep 0.05; done; echo last-$((40+2)); exit 5\n", release.display())));
+    keep_through_a_drop(&wb, cx, 60);
+    sshd.stop_server();
+    wait_secs(cx, 60, "giving up", |cx| wb.read_with(cx, |wb, _| matches!(wb.remote.conn, Conn::Failed { .. })));
+    std::fs::write(&release, "").unwrap();
+    until_ended(&pid, std::time::Duration::from_secs(10)).expect("it exits");
+    sshd.restart_server();
+    for _ in 0..2 {
+        reload(&wb, cx);
+        wait_secs(cx, 30, "its exit", |cx| term.read_with(cx, |t, _| t.exit_code()) == Some(5));
+        assert_eq!(wb.read_with(cx, |wb, _| wb.terminals.clone()), std::slice::from_ref(&term));
+        let text = shown(&term, cx);
+        assert!(text.contains("before-2") && text.contains("last-42") && !text.contains(NEW_SHELL), "{text}");
+    }
+}

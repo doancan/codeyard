@@ -3684,6 +3684,7 @@ The session on the server had ended: this is a new shell
 The settings file is not {} any more (another profile?). Nothing was written.	
 The settings folder is gone. Nothing was changed.	
 The shared connection was stale. Try again.	
+The shell ended while the connection was away: its exit code is not known, and output may be missing	
 The shell has exited	
 The shell may run each line as soon as it arrives.	
 The signature{} does not match the commit	
@@ -4087,6 +4088,7 @@ WSL Targets
 WSL distribution	
 Wait for the file operation to finish, or cancel it from the status bar.	
 Waiting for enough samples to draw history…	
+Waiting for the connection to this terminal's shell.	
 Waiting for usage	
 Warning	
 Watch	
