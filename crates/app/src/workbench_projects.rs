@@ -6,11 +6,12 @@
 //! - Favorites: files/folders per project (sidebar section, ⇧⌘P list).
 
 use gpui::{AppContext as _, Context, Window};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{InputPurpose, Notice, NoticeSource, OverlayKind, Workbench};
 use crate::i18n::{t, tf};
 use crate::picker::{PickItem, Picker, Source as PickSource};
+use crate::settings::{Seg, insert_item, value_range};
 use crate::ui;
 use state::RecentWorkspace;
 
@@ -98,9 +99,38 @@ pub fn parse_projects(text: &str) -> Vec<Project> {
         .collect()
 }
 
-fn write_projects(projects: &[Project]) -> String {
-    let items: Vec<Value> = projects.iter().map(|p| json!({ "name": p.name, "path": p.path, "host": p.host, "tags": p.tags })).collect();
-    format!("{PROJECTS_HEADER}{}\n", serde_json::to_string_pretty(&Value::Array(items)).unwrap_or_else(|_| "[]".into()))
+/// The text of `projects.jsonc` with the folder `path` on `host` saved as `name`: in place when it is there already, else as
+/// the last item. Comments and what the app does not read stay. `Err`: `text` is not a list, so nothing may be written over it.
+fn with_project(text: &str, name: &str, path: &str, host: Option<&str>) -> Result<String, String> {
+    let read = |text: &str| match serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) {
+        Ok(Value::Array(items)) => Ok(items),
+        Ok(_) => Err(t("it is not a list").to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    let empty = theme::themes::strip_jsonc(text).trim().is_empty();
+    let items = if empty { Vec::new() } else { read(text)? };
+    let is_it = |p: &Value| p["path"].as_str() == Some(path) && p["host"].as_str() == host;
+    let quoted = Value::from(name).to_string();
+    let mut out = if text.trim().is_empty() { PROJECTS_HEADER.to_string() } else { text.to_string() };
+    if items.iter().any(is_it) {
+        // From the end, so the places before stay right.
+        for index in (0..items.len()).rev().filter(|i| is_it(&items[*i])) {
+            let item = [Seg::Index(index)];
+            if let Some(old) = value_range(&out, &[Seg::Index(index), Seg::Key("name")]) {
+                out.replace_range(old, &quoted);
+            } else if let Some(open) = value_range(&out, &item).map(|r| r.start + 1) {
+                out.insert_str(open, &format!(" \"name\": {quoted},"));
+            }
+        }
+    } else {
+        let host = Value::from(host);
+        out = insert_item(&out, &format!("{{ \"name\": {quoted}, \"path\": {}, \"host\": {host}, \"tags\": [] }}", Value::from(path)), false);
+    }
+    // A comment left open, for one, would swallow the new item.
+    if !read(&out)?.iter().any(|p| is_it(p) && p["name"].as_str() == Some(name)) {
+        return Err(t("its structure could not be read safely").into());
+    }
+    Ok(out)
 }
 
 /// Short relative time: "now", "5m", "3h", "4d", "2mo" (same format as Timeline and the graph).
@@ -355,10 +385,19 @@ impl Workbench {
             super::Conn::Connected { alias } if self.remote.host.is_remote() => Some(alias.clone()),
             _ => None,
         };
-        let mut projects = self.saved_projects();
-        projects.retain(|p| !(p.path == path && p.host == host));
-        projects.push(Project { name: name.clone(), path, host, tags: Vec::new() });
-        let result = std::fs::create_dir_all(file.parent().unwrap_or(&file)).and_then(|_| crate::fsutil::write_atomic(&file, write_projects(&projects)));
+        let current = match std::fs::read_to_string(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            read => read.map_err(|e| e.to_string()),
+        };
+        let text = match current.and_then(|text| with_project(&text, &name, &path, host.as_deref())) {
+            Ok(text) => text,
+            Err(e) => {
+                let message = tf("Project not saved: {0} could not be read ({1}). Correct the file and save the project again.", &[&file.display(), &e]);
+                self.notify(NoticeSource::App, Notice::Error(message.into()));
+                return cx.notify();
+            }
+        };
+        let result = std::fs::create_dir_all(file.parent().unwrap_or(&file)).and_then(|_| crate::fsutil::write_atomic(&file, text));
         self.notify(
             NoticeSource::App,
             match result {
@@ -373,7 +412,7 @@ impl Workbench {
         let Some(file) = self.projects_path() else { return };
         if !file.exists() {
             let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
-            let _ = crate::fsutil::write_atomic(&file, write_projects(&[]));
+            let _ = crate::fsutil::write_atomic(&file, format!("{PROJECTS_HEADER}[]\n"));
         }
         let host = self.remote.local_host.clone();
         self.open_file_on(host, file.to_string_lossy().into_owned(), window, cx);
@@ -579,13 +618,67 @@ mod tests {
     #[test]
     fn projects_file_round_trip() {
         let p = vec![
-            Project { name: "Kod".into(), path: "/a/kod".into(), host: None, tags: vec!["rust".into()] },
+            Project { name: "Kod".into(), path: "/a/kod".into(), host: None, tags: vec![] },
             Project { name: "Sunucu".into(), path: "/srv/app".into(), host: Some("node-dev".into()), tags: vec![] },
         ];
-        let text = write_projects(&p);
+        let text = p.iter().fold(String::new(), |text, p| with_project(&text, &p.name, &p.path, p.host.as_deref()).unwrap());
         assert!(text.starts_with("//"), "comment line");
         assert_eq!(parse_projects(&text), p);
         assert_eq!(parse_projects(r#"[{ "path": "/x/y" }]"#)[0].name, "y", "folder name when there is no name");
+        assert_eq!(with_project(r#"[{ "path": "/x/y" }]"#, "Ü \"q\"", "/x/y", None).unwrap(), r#"[{ "name": "Ü \"q\"", "path": "/x/y" }]"#);
+        assert!(with_project("/* open", "a", "/a", None).is_err(), "the item would be inside the comment");
+    }
+
+    /// Saves `/srv/new` as "New" over a `projects.jsonc` holding `before`; what the file then holds, and the notice.
+    fn save_over(cx: &mut gpui::TestAppContext, name: &str, before: &[u8]) -> (Vec<u8>, Notice) {
+        let config = crate::qa_workbench_tests::fresh(name);
+        let file = config.join(PROJECTS_FILE);
+        std::fs::write(&file, before).unwrap();
+        let (wb, cx) = crate::qa_workbench_tests::setup_with_config(cx, &config);
+        wb.update(cx, |wb, cx| wb.save_project("/srv/new".into(), "New".into(), cx));
+        (std::fs::read(&file).unwrap(), wb.read_with(cx, |wb, _| wb.notice()).expect("a notice"))
+    }
+
+    #[gpui::test]
+    fn saving_a_project_never_writes_over_a_file_it_cannot_read(cx: &mut gpui::TestAppContext) {
+        let broken: [&[u8]; 4] = [
+            b"[\n  { \"name\": \"Kod\", \"path\": \"/a/kod\" }\n  { \"path\": \"/b\" }\n]\n",
+            b"[ { \"path\": \"/a\" }, ",
+            b"{ \"projects\": [] }\n",
+            // Not UTF-8.
+            b"[ { \"path\": \"/a/\xe7ay\" } ]\n",
+        ];
+        for (n, before) in broken.iter().enumerate() {
+            let (after, notice) = save_over(cx, &format!("cfg-projects-broken-{n}"), before);
+            assert_eq!(String::from_utf8_lossy(&after), String::from_utf8_lossy(before), "case {n}: left as it was");
+            assert!(matches!(&notice, Notice::Error(m) if m.contains(PROJECTS_FILE)), "case {n}: the reason is shown");
+        }
+    }
+
+    #[gpui::test]
+    fn saving_a_project_keeps_comments_and_what_the_app_does_not_read(cx: &mut gpui::TestAppContext) {
+        let before = "// my projects ]\n[\n  // work\n  { \"name\": \"Kod\", \"path\": \"/a/kod\", \"color\": \"red\" }, // daily\n  { \"name\": \"Old\", \"path\": \"/srv/new\", \"tags\": [\"x\"] } // renamed\n  // the end\n]\n";
+        let (after, _) = save_over(cx, "cfg-projects-comments", before.as_bytes());
+        assert_eq!(String::from_utf8(after).unwrap(), before.replace("\"Old\"", "\"New\""), "a saved folder gets the new name in place");
+        let before = before.replace("/srv/new", "/srv/other");
+        let (after, _) = save_over(cx, "cfg-projects-comments-add", before.as_bytes());
+        let after = String::from_utf8(after).unwrap();
+        for kept in ["// my projects ]", "// work", "\"color\": \"red\" }, // daily", "// renamed", "// the end"] {
+            assert!(after.contains(kept), "{kept}: {after}");
+        }
+        let names: Vec<String> = parse_projects(&after).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Kod", "Old", "New"], "{after}");
+    }
+
+    #[gpui::test]
+    fn the_first_project_is_saved_into_a_missing_empty_or_comment_only_file(cx: &mut gpui::TestAppContext) {
+        for (n, before) in ["", "// only a note\n", "[]\n", PROJECTS_HEADER].iter().enumerate() {
+            let (after, notice) = save_over(cx, &format!("cfg-projects-first-{n}"), before.as_bytes());
+            let after = String::from_utf8(after).unwrap();
+            assert!(matches!(notice, Notice::Info(_)), "case {n}");
+            assert_eq!(parse_projects(&after).len(), 1, "case {n}: {after}");
+            assert!(before.lines().filter(|l| l.starts_with("//")).all(|l| after.contains(l)), "case {n}: {after}");
+        }
     }
 
     fn recent(host: Option<&str>, path: &str, ago_secs: i64) -> RecentWorkspace {

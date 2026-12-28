@@ -1330,6 +1330,8 @@ Ask before running tasks, tests or the debugger of an untrusted folder	Güvenilm
 Color theme of the whole window and the editor	Tüm pencerenin ve düzenleyicinin renk teması
 {} · Color theme (opens the theme picker)	{} · Renk teması (tema seçiciyi açar)
 Every setting, with comments	Her ayar, yorumlarıyla
+Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	Proje kaydedilmedi: {0} okunamadı ({1}). Dosyayı düzeltip projeyi yeniden kaydedin.
+it is not a list	bir liste değil
 Could not write {0}: {1}	{0} yazılamadı: {1}
 auto	otomatik
 

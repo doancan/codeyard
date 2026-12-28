@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quitting right after a file was reloaded from disk and edited again backs up the new text instead of taking an earlier backup for it.
 - With `window.restoreSession` off, unsaved changes that quitting kept (`files.hotExit`) come back when the folder is opened, and a
   start on the Welcome page names the folders that have some. Before, they were hidden and the next edit replaced them.
+- Saving a project no longer replaces a `projects.jsonc` that cannot be read (a typing mistake, no permission): the file stays as it
+  is and the reason is shown. Comments and entries written by hand are kept when a project is saved.
 
 ## [0.25.0] - 2026-12-28
 

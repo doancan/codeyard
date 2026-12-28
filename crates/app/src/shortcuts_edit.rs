@@ -5,7 +5,7 @@
 use gpui::Keystroke;
 use serde_json::Value;
 
-use crate::settings::{Seg, array_items, members, value_range};
+use crate::settings::{Seg, insert_item, members, value_range};
 
 /// One entry of the file, in the order of the file.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,10 +57,6 @@ pub fn read_entries(text: &str) -> Result<Vec<FileEntry>, String> {
 }
 
 /// The file's line ending, so a line added to a Windows file is a Windows line.
-fn line_ending(text: &str) -> &'static str {
-    if text.contains("\r\n") { "\r\n" } else { "\n" }
-}
-
 /// Adds `{ "key": …, "command": …, "when": … }` before the list's closing bracket. The line before gets a comma when it
 /// needs one. A missing or empty file becomes a list holding just the entry.
 pub fn add_entry(text: &str, keys: &str, command: Option<&str>, when: Option<&str>) -> String {
@@ -70,44 +66,13 @@ pub fn add_entry(text: &str, keys: &str, command: Option<&str>, when: Option<&st
 /// `add_entry`; with `first` the entry goes right after the opening bracket instead. An entry that turns keys off goes
 /// first, so it does not also turn off a key the user bound later.
 fn insert_entry(text: &str, keys: &str, command: Option<&str>, when: Option<&str>, first: bool) -> String {
-    let eol = line_ending(text);
     let json = |v: &str| serde_json::to_string(v).unwrap_or_default();
     let mut entry = format!("{{ \"key\": {}, \"command\": {}", json(keys), command.map_or("null".to_string(), json));
     if let Some(when) = when {
         entry += &format!(", \"when\": {}", json(when));
     }
     entry += " }";
-    let line = format!("  {entry},");
-    let Some(list) = value_range(text, &[]).filter(|r| text[r.clone()].starts_with('[')) else {
-        // Only comments so far: they stay above the new list.
-        let comments_only = theme::themes::strip_jsonc(text).trim().is_empty();
-        let keep = if comments_only { text } else { "" };
-        let sep = if keep.is_empty() || keep.ends_with('\n') { "" } else { eol };
-        return format!("{keep}{sep}[{eol}{line}{eol}]{eol}");
-    };
-    if first {
-        let open = list.start + 1;
-        return format!("{}{eol}{line}{}", &text[..open], &text[open..]);
-    }
-    let close = list.end - 1;
-    let line_start = text[..close].rfind('\n').map_or(0, |n| n + 1);
-    // `]` on its own line: the new line goes before that line; otherwise right before the bracket.
-    let at = if text[line_start..close].trim().is_empty() && line_start > list.start { line_start } else { close };
-    let build = |head: &str| {
-        let sep = if head.ends_with('\n') { "" } else { eol };
-        format!("{head}{sep}{line}{eol}{}", &text[at..])
-    };
-    let parses = |t: &str| serde_json::from_str::<Value>(&theme::themes::strip_jsonc(t)).is_ok();
-    let out = build(&text[..at]);
-    if parses(&out) {
-        return out;
-    }
-    // The last item has no comma: put one right after it (a comment or blank lines after it stay where they are).
-    let last_item = array_items(text, list).and_then(|items| items.last().map(|r| r.end));
-    match last_item.filter(|end| *end <= at) {
-        Some(end) => build(&format!("{},{}", &text[..end], &text[end..at])),
-        None => out,
-    }
+    insert_item(text, &entry, first)
 }
 
 /// Removes entry `index` (as `FileEntry::index` counts) with its own line and comma; `None` when there is no such item.

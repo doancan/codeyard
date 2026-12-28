@@ -2564,6 +2564,7 @@ Progress
 Project display name	
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
 Project name	
+Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	
 Project settings that start programs	
 Projects	
 Projects in this list, including custom groups: {}	
@@ -4339,6 +4340,7 @@ it appeared after the scan
 it changed after the scan	
 it could not be compared	
 it is a file on one side and a folder or link on the other	
+it is not a list	
 it is not a regular file or folder	
 it used {0} MB of memory, over the limit of {1} MB, and was stopped	
 its name differs from another entry only in letter case	

@@ -249,6 +249,49 @@ pub fn set_path_in(text: &str, path: &[&str], value: Option<&Value>) -> std::io:
     }
 }
 
+/// Whether the file uses Windows line endings.
+fn line_ending(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+/// Adds `item` (JSON on one line) on a line of its own before the closing bracket of the list the file is, or right after the
+/// opening one (`first`). The line before gets a comma when it needs one; comments and the other items stay. A file without a
+/// list becomes one holding just the item, below the comments if there is nothing else in it.
+pub fn insert_item(text: &str, item: &str, first: bool) -> String {
+    let eol = line_ending(text);
+    let line = format!("  {item},");
+    let Some(list) = value_range(text, &[]).filter(|r| text[r.clone()].starts_with('[')) else {
+        // Only comments so far: they stay above the new list.
+        let comments_only = theme::themes::strip_jsonc(text).trim().is_empty();
+        let keep = if comments_only { text } else { "" };
+        let sep = if keep.is_empty() || keep.ends_with('\n') { "" } else { eol };
+        return format!("{keep}{sep}[{eol}{line}{eol}]{eol}");
+    };
+    if first {
+        let open = list.start + 1;
+        return format!("{}{eol}{line}{}", &text[..open], &text[open..]);
+    }
+    let close = list.end - 1;
+    let line_start = text[..close].rfind('\n').map_or(0, |n| n + 1);
+    // `]` on its own line: the new line goes before that line; otherwise right before the bracket.
+    let at = if text[line_start..close].trim().is_empty() && line_start > list.start { line_start } else { close };
+    let build = |head: &str| {
+        let sep = if head.ends_with('\n') { "" } else { eol };
+        format!("{head}{sep}{line}{eol}{}", &text[at..])
+    };
+    let parses = |t: &str| serde_json::from_str::<Value>(&theme::themes::strip_jsonc(t)).is_ok();
+    let out = build(&text[..at]);
+    if parses(&out) {
+        return out;
+    }
+    // The last item has no comma: put one right after it (a comment or blank lines after it stay where they are).
+    let last_item = array_items(text, list).and_then(|items| items.last().map(|r| r.end));
+    match last_item.filter(|end| *end <= at) {
+        Some(end) => build(&format!("{},{}", &text[..end], &text[end..at])),
+        None => out,
+    }
+}
+
 /// The element ranges of the array at `range`; `None` if it is not an array.
 pub fn array_items(text: &str, range: std::ops::Range<usize>) -> Option<Vec<std::ops::Range<usize>>> {
     let bytes = text.as_bytes();
