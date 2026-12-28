@@ -155,8 +155,6 @@ fn take_back(host: &dyn Host, token: &SavedPty) -> Result<host::TakenBack, Fate>
     }
     host.pty_adopt(token.pty, token.instance.clone(), token.secret.clone()).map_err(|e| match e {
         host::HostError::Op(proto::Error::NotFound(_) | proto::Error::PermissionDenied(_)) => host.pty_remains(token.pty).map_or(Fate::Gone, Fate::Ended),
-        // A session this connection had to open has no terminal of before.
-        _ if !host.info().resumed => Fate::Gone,
         _ => Fate::Unknown,
     })
 }

@@ -43,7 +43,7 @@ pub(super) struct Source {
     /// What the program had switched on when the connection was lost under it (`on_exit` switched it off).
     lost_modes: Option<TermMode>,
     /// The shell ended by itself while no connection was there to say how.
-    ended_unseen: bool,
+    pub(super) ended_unseen: bool,
     /// The connection came back while a new shell was being started: if that start was cut off, it is due again at once.
     connected_again: bool,
     /// A view restored without its shell: when it is taken back, all of its output is from before.
@@ -451,13 +451,14 @@ impl TerminalView {
                     cx.background_executor().timer(std::time::Duration::from_secs(wait)).await;
                 }
                 let host = host.clone();
-                if let Ok((instance, secret)) = cx.background_executor().spawn(async move { host.pty_token(id) }).await {
+                let kept = async move { host.pty_token(id).ok().zip(host.pty_saved_id(id)) };
+                if let Some(((instance, secret), pty)) = cx.background_executor().spawn(kept).await {
                     this.update(cx, |t, cx| {
                         if t.source.turn != turn {
-                            // Another shell since: a new session gives the same number to another terminal.
+                            // Another shell since.
                             return;
                         }
-                        t.token = Some(crate::terminal_session::SavedPty { pty: id, instance, secret });
+                        t.token = Some(crate::terminal_session::SavedPty { pty, instance, secret });
                         cx.emit(TerminalEvent::Kept);
                     })
                     .ok();

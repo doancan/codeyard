@@ -231,6 +231,9 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
             let connected = connected.and_then(|c| {
                 let changed = ssh_identity.as_ref().is_some_and(|(hostname, home)| *hostname != c.info.hostname || *home != c.info.home);
                 if !changed {
+                    if !c.info.resumed {
+                        shared.lose_session();
+                    }
                     shared.set_writer(c.writer).map_err(|e| HostError::Disconnected(e.to_string()))?;
                 }
                 Ok((changed, c.info, c.reader, c.stderr))
@@ -246,17 +249,6 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                         return;
                     }
                     *shared.stderr.locked() = stderr;
-                    if !info.resumed {
-                        // The server lost the session: terminals are gone, and the new session numbers its own from 1 again.
-                        shared.arrived.locked().clear();
-                        shared.orphans.locked().clear();
-                        shared.kills.locked().clear();
-                        shared.ended_unseen.locked().clear();
-                        shared.session_lost.store(true, Ordering::Relaxed);
-                        for (_, tx) in shared.ptys.locked().drain() {
-                            let _ = tx.send(PtyEvent::Exit(None));
-                        }
-                    }
                     shared.end_procs();
                     *shared.broken.locked() = None;
                     // A session the server had to open anew does not know it yet.

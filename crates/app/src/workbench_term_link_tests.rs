@@ -477,3 +477,13 @@ fn a_drop_while_taking_back_after_a_start_waits_for_the_shell_too(cx: &mut gpui:
     shows(&fixture.term, cx, "Reconnected to terminal session");
     assert_eq!(fixture.started(), 1);
 }
+
+/// Its number may be another terminal's by now: an ended terminal has nothing to end.
+#[gpui::test]
+fn closing_an_ended_terminal_sends_no_kill(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-ended-close");
+    fixture.server.started.lock().unwrap()[0].send(host::PtyEvent::Exit(Some(5))).unwrap();
+    wait_ticking(cx, "its end", |cx| fixture.term.read_with(cx, |t, _| t.exit_code() == Some(5)));
+    fixture.close(&wb, cx);
+    assert_eq!(*fixture.server.running.lock().unwrap(), [FIRST_PTY], "the fake server drops a terminal only when it is killed");
+}

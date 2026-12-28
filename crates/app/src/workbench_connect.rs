@@ -345,9 +345,7 @@ impl Workbench {
         let replaced = std::mem::replace(&mut self.remote.host, host);
         if same_session {
             let unheard = replaced.retire();
-            if self.remote.host.info().resumed {
-                unheard.into_iter().for_each(|pty| self.remote.host.pty_kill(pty));
-            }
+            unheard.into_iter().for_each(|pty| self.remote.host.pty_kill_saved(pty));
         }
         self.remote.reconnect_hold = None;
         self.claim_attached_session();

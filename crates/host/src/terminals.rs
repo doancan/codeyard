@@ -57,8 +57,9 @@ impl Shared {
     /// The session was resumed: end again what was to end, and find out which terminals of this client (`ptys`: those opened
     /// from now on are not in question) ended unheard.
     pub(super) fn check_ends(&self) {
-        for pty in self.kills.locked().iter() {
-            let _ = self.post(0, &Request::PtyKill { pty: *pty });
+        let kills: Vec<u32> = self.kills.locked().iter().copied().collect();
+        for pty in kills {
+            let _ = self.post(0, &Request::PtyKill { pty });
         }
         let open: Vec<u32> = self.ptys.locked().keys().copied().collect();
         self.ask_for_ends(&Request::PtyList, EndCheck::Listed(open));
@@ -132,6 +133,10 @@ impl Shared {
 impl RemoteHost {
     /// Take terminal `pty` of this session back with its token (see `Host::pty_adopt`).
     pub(super) fn adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
+        if self.shared.session_lost.load(Ordering::Relaxed) {
+            return Err(ids::lost());
+        }
+        let pty = self.shared.ids.locked().ours(pty);
         let (tx, rx) = mpsc::channel();
         {
             // Registered before asking, so nothing that arrives meanwhile is lost; what came before goes first.

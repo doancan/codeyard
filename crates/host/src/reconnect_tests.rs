@@ -97,6 +97,16 @@ impl Network {
         }
     }
 
+    /// Away, and known to be, while `meanwhile` runs.
+    fn drop_while(&self, host: &RemoteHost, meanwhile: impl FnOnce()) {
+        self.down.store(true, Ordering::SeqCst);
+        self.cut();
+        wait_for("the drop", || host.shared.broken().is_some());
+        meanwhile();
+        std::thread::sleep(AWAY);
+        self.down.store(false, Ordering::SeqCst);
+    }
+
     /// Dead while `meanwhile` runs, then noticed: the connection ends and is made again.
     fn dead_during(&self, status: &mpsc::Receiver<ConnStatus>, meanwhile: impl FnOnce()) {
         self.dead.store(true, Ordering::SeqCst);
@@ -414,4 +424,114 @@ fn a_kill_the_server_did_not_get_is_sent_again() {
     host.pty_kill(open.id);
     assert_eq!(host.retire(), [open.id], "for the next connection to say");
     drop(hold);
+}
+
+/// A session that ended with its connection, and the next one, which the server numbers from 1 again.
+struct NewSession {
+    daemon: Daemon,
+    network: Arc<Network>,
+    host: RemoteHost,
+    status: mpsc::Receiver<ConnStatus>,
+    old: Opened,
+    new: Opened,
+}
+
+/// In this order, so both sessions number them alike.
+struct Opened {
+    process: Proc,
+    shells: Vec<Pty>,
+}
+
+impl Opened {
+    fn on(host: &RemoteHost) -> Self {
+        let process = host.proc_spawn("/bin/cat", Vec::new(), None).unwrap();
+        Opened { process, shells: (0..3).map(|_| host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap()).collect() }
+    }
+}
+
+impl NewSession {
+    fn start(name: &str) -> Self {
+        let daemon = Daemon::start(name);
+        let network = Arc::new(Network::default());
+        let host = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+        let status = host.status_events();
+        host.keep_through_drop(0);
+        let old = Opened::on(&host);
+        network.drop_while(&host, || {});
+        wait_for("a new session", || matches!(status.try_recv(), Ok(ConnStatus::Connected { resumed: false })));
+        // Later drops are survived.
+        host.keep_through_drop(600);
+        let new = Opened::on(&host);
+        NewSession { daemon, network, host, status, old, new }
+    }
+
+    /// Everything new runs, got nothing typed and has its size.
+    fn untouched(&self) {
+        self.host.stat("/").unwrap();
+        for pty in &self.new.shells {
+            self.host.pty_input(pty.id, b"echo $((40+2)) `stty size`; exit 0\n".to_vec());
+            let (text, code) = end_of(pty);
+            assert!(text.contains("42 24 80") && !text.contains("typed"), "{text}");
+            assert_eq!(code, Some(0));
+        }
+    }
+}
+
+/// A view that ended, or one nobody replaced, still has the id its terminal had in the session before. It names nothing now.
+#[test]
+fn an_id_of_a_lost_session_reaches_no_terminal_of_the_next() {
+    let after = NewSession::start("stale");
+    for old in &after.old.shells {
+        after.host.pty_input(old.id, b"echo typed\n".to_vec());
+        after.host.pty_resize(old.id, 33, 11);
+        after.host.pty_kill(old.id);
+        // By its saved number, as a view that waits for its shell does.
+        after.host.pty_kill_saved(old.id);
+        assert_eq!(after.host.pty_status(old.id), PtyStatus::default());
+        assert!(after.host.pty_token(old.id).is_err() && after.host.pty_saved_id(old.id).is_none());
+    }
+    after.untouched();
+}
+
+/// A process ends with its connection; what asks for its end later must not end one of the next session.
+#[test]
+fn an_id_of_a_lost_session_reaches_no_process_of_the_next() {
+    let after = NewSession::start("stale-proc");
+    after.host.proc_input(after.old.process.id, b"typed".to_vec());
+    after.host.proc_kill(after.old.process.id);
+    after.host.proc_input(after.new.process.id, b"mine".to_vec());
+    assert_eq!(after.new.process.events.recv_timeout(Duration::from_secs(10)), Ok(ProcEvent::Output(b"mine".to_vec())));
+}
+
+/// A stale view closed while the connection is away: the kill kept for the reconnect, or handed to the next connection.
+#[test]
+fn a_kill_kept_for_a_lost_session_is_forgotten() {
+    let after = NewSession::start("stale-kill");
+    let kill_the_old = || after.old.shells.iter().for_each(|pty| after.host.pty_kill(pty.id));
+    after.network.drop_while(&after.host, kill_the_old);
+    wait_for("the session again", || matches!(after.status.try_recv(), Ok(ConnStatus::Connected { resumed: true })));
+    after.untouched();
+    let _hold = after.host.hold_reconnect();
+    after.network.cut();
+    wait_for("the drop", || after.host.shared.broken().is_some());
+    kill_the_old();
+    assert!(after.host.retire().is_empty());
+}
+
+/// A terminal of the second session can be saved, and taken back by the next connection, though the client numbers it apart.
+#[test]
+fn a_terminal_of_the_next_session_is_saved_by_the_servers_number() {
+    let after = NewSession::start("saved");
+    let pty = &after.new.shells[0];
+    let (instance, secret) = after.host.pty_token(pty.id).unwrap();
+    let saved = after.host.pty_saved_id(pty.id).unwrap();
+    assert!(after.old.shells.iter().all(|old| old.id != pty.id));
+    let _hold = after.host.hold_reconnect();
+    let next = RemoteHost::connect(after.network.connector(&after.daemon.sock), "w".into(), "ssh://fixture").unwrap();
+    after.host.retire();
+    let back = next.pty_adopt(saved, instance, secret).unwrap().pty;
+    next.pty_input(back.id, b"echo back-$((1+1)); exit 3\n".to_vec());
+    let (text, code) = end_of(&back);
+    assert!(text.contains("back-2") && code == Some(3), "{text}");
+    next.end_session();
 }

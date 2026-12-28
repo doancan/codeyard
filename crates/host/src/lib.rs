@@ -10,6 +10,7 @@ mod exec_cancel;
 pub use clock::use_skipping_clock;
 pub mod forward;
 mod handshake;
+mod ids;
 mod outbox;
 mod programs;
 mod reconnect;
@@ -249,6 +250,11 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
+    /// The number to save with the token of `pty`: the server's own, which `pty_adopt` takes. `None`: its session is lost.
+    fn pty_saved_id(&self, pty: u32) -> Option<u32> {
+        Some(pty)
+    }
+
     /// Take terminal `pty` of this session back with its token: (output sequence number, bytes lost while away).
     fn pty_attach(&self, pty: u32, instance: String, secret: String) -> Result<(u64, u64)> {
         match self.call(Request::PtyAttach { pty, instance, secret })? {
@@ -311,7 +317,7 @@ pub trait Host: Send + Sync + 'static {
 
     /// A newer connection has this one's session: end this one for good, leaving the session alone. What the server had
     /// already sent on it still arrives; then its terminals' events end. Returns the terminals that were killed without a
-    /// sign of their end: the server may not have heard of it, so the newer connection kills them again.
+    /// sign of their end: the server may not have heard of it, so the newer connection kills them again (`pty_kill_saved`).
     fn retire(&self) -> Vec<u32> {
         Vec::new()
     }
@@ -335,6 +341,10 @@ pub trait Host: Send + Sync + 'static {
     fn pty_input(&self, pty: u32, data: Vec<u8>);
     fn pty_resize(&self, pty: u32, cols: u16, rows: u16);
     fn pty_kill(&self, pty: u32);
+    /// End a terminal of this session that was not taken back, by its saved number.
+    fn pty_kill_saved(&self, pty: u32) {
+        self.pty_kill(pty);
+    }
     /// Change the watched paths (resends the whole set).
     fn watch(&self, paths: Vec<String>);
     /// Change events; a new call replaces the previous one.
@@ -618,6 +628,7 @@ struct Shared {
     /// Per terminal: output received on this connection that no receipt has confirmed yet (`proto::PTY_RECEIPT`).
     unconfirmed: Mutex<HashMap<u32, usize>>,
     next_id: AtomicU32,
+    ids: Mutex<ids::Ids>,
     /// Pin the call timeout (seconds; 0 = default table). For tests and diagnostics.
     call_limit_millis: AtomicU64,
     /// How long the last `Ping` took to be answered, in microseconds (0: not measured yet).
@@ -715,7 +726,8 @@ impl Shared {
         true
     }
 
-    fn route(&self, frame: Frame<Response>) {
+    fn route(&self, mut frame: Frame<Response>) {
+        self.translate(&mut frame.body);
         if frame.id == 0 {
             match frame.body {
                 Response::PtyOutput { pty, data } => {
@@ -924,13 +936,13 @@ impl Shared {
 
     /// Write a frame and wait until it is out. Only for callers that need the outcome and are not the UI thread.
     fn send(&self, id: u32, req: &Request) -> std::result::Result<(), outbox::SendError> {
-        let bytes = Self::encode(id, req).map_err(outbox::SendError::NotSent)?;
-        self.writer().map_err(outbox::SendError::NotSent)?.send(bytes)
+        let (writer, bytes) = self.bound(id, req).map_err(outbox::SendError::NotSent)?;
+        writer.send(bytes)
     }
 
     /// Queue a frame and return; never waits for the socket.
     fn post(&self, id: u32, req: &Request) -> std::io::Result<()> {
-        self.writer()?.post(Self::encode(id, req)?)
+        self.bound(id, req).and_then(|(writer, bytes)| writer.post(bytes))
     }
 
     /// The peer stopped reading for good: give the connection up so reconnecting (or failing) takes over.
@@ -1194,6 +1206,7 @@ impl RemoteHost {
         }
         match self.shared.send(id, &req) {
             Ok(()) => Ok(()),
+            Err(outbox::SendError::NotSent(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(ids::lost()),
             Err(outbox::SendError::NotSent(e)) => Err(self.disconnected_by(Some(&e))),
             // The connection stopped writing: give it up (a reconnectable one comes back). The frame may still have gone out.
             Err(outbox::SendError::Stalled) => {
@@ -1263,6 +1276,9 @@ impl Host for RemoteHost {
     fn pty_remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
         self.remains(pty)
     }
+    fn pty_saved_id(&self, pty: u32) -> Option<u32> {
+        self.shared.ids.locked().servers(pty)
+    }
     fn session(&self) -> Option<String> {
         self.shared.session.locked().clone()
     }
@@ -1277,7 +1293,7 @@ impl Host for RemoteHost {
     }
     fn retire(&self) -> Vec<u32> {
         self.shared.retire();
-        self.shared.kills.locked().iter().copied().collect()
+        self.shared.unheard_kills()
     }
     fn keep_for(&self, secs: u64) {
         self.notify(Request::KeepFor { secs });
@@ -1364,8 +1380,10 @@ impl Host for RemoteHost {
     }
 
     fn pty_kill(&self, pty: u32) {
-        self.shared.kills.locked().insert(pty);
-        self.notify(Request::PtyKill { pty });
+        self.kill(pty);
+    }
+    fn pty_kill_saved(&self, pty: u32) {
+        self.kill_saved(pty);
     }
 
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc> {

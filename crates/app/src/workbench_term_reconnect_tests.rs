@@ -509,3 +509,34 @@ fn a_shell_that_exits_before_the_drop_is_noticed_is_shown_as_ended(cx: &mut gpui
     drop((ended, alive));
     quit_over_ssh(wb, cx);
 }
+
+/// A shell ended, then the session did, and the shells that replace the others get the numbers of before. Closing the ended
+/// terminal ends none of them.
+#[gpui::test]
+fn closing_an_ended_terminal_leaves_the_shells_of_the_next_session_alone(cx: &mut gpui::TestAppContext) {
+    let Some(sshd) = crate::test_sshd::start("term-stale") else { return };
+    let home = crate::qa_workbench_tests::fresh("term-stale-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let ended = kept_terminal(&wb, cx);
+    let others = [kept_terminal(&wb, cx), kept_terminal(&wb, cx), kept_terminal(&wb, cx)];
+    ended.update(cx, |t, _| t.send("exit 5\n"));
+    wait_secs(cx, 30, "its end", |cx| ended.read_with(cx, |t, _| t.exit_code() == Some(5)));
+    keep_nothing_through_a_drop(&wb, cx);
+    crate::ssh_error_tests::drop_the_bridge_and_wait_for_the_reconnect(&wb, cx, &sshd);
+    for term in &others {
+        wait_secs(cx, 30, "a new shell", |cx| shown(term, cx).contains(NEW_SHELL) && term.read_with(cx, |t, _| t.pty_handle().is_some()));
+    }
+    wb.update_in(cx, |wb, window, cx| {
+        let at = wb.terminals.iter().position(|t| *t == ended).unwrap();
+        wb.close_terminal(at, window, cx);
+        wb.remote.host.stat("/").unwrap();
+    });
+    for (n, term) in others.iter().enumerate() {
+        run_line(term, cx, &format!("echo alive-{n}-$((1+1))"), &format!("alive-{n}-2"));
+        assert!(!term.read_with(cx, |t, _| t.has_exited()));
+    }
+    drop((ended, others));
+    quit_over_ssh(wb, cx);
+}

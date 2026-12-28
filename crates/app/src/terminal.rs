@@ -552,6 +552,9 @@ impl TerminalView {
             }
             self.selecting = false;
             self.exit = Some(code);
+            if code.is_some() || self.source.ended_unseen {
+                self.pty = None;
+            }
             cx.emit(TerminalEvent::Exited);
             cx.notify();
         }
@@ -596,9 +599,10 @@ impl TerminalView {
             return;
         }
         // One that waits for its shell knows it by its token: the shell may run on, and nobody else would end it.
-        let waiting = || self.token.as_ref().filter(|t| self.waits_for_its_shell() && !t.is_unstarted()).map(|t| t.pty);
-        if let Some(id) = self.pty.or_else(waiting) {
-            self.host.pty_kill(id);
+        match (self.pty, &self.token) {
+            (Some(id), _) => self.host.pty_kill(id),
+            (None, Some(token)) if self.waits_for_its_shell() && !token.is_unstarted() => self.host.pty_kill_saved(token.pty),
+            _ => {}
         }
     }
 

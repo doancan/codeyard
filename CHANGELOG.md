@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.
+- SSH: closing an ended terminal no longer ends another one that was started after the session on the server had been lost.
 - SSH: when the session on the server has ended, the terminals keep their text and go on with a new shell in the same folder instead of staying dead.
 - Windows Server 2022, and probably Windows 10: in PowerShell, recent commands were saved with the prompt in front of them or as the
   prompt alone, and *Copy Last Command Output* could come back empty. Windows' older console host passed the command marks on ahead of
