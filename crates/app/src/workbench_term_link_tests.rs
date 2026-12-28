@@ -15,6 +15,8 @@ const NEW_SHELL: &str = "The session on the server had ended: this is a new shel
 struct Server {
     running: Mutex<Vec<u32>>,
     started: Mutex<Vec<Sender<host::PtyEvent>>>,
+    /// The session of the first shells is over.
+    lost: AtomicBool,
 }
 
 /// One connection to a [`Server`].
@@ -58,6 +60,7 @@ impl Link {
     fn comes_back(&self, resumed: bool) {
         if !resumed {
             self.server.running.lock().unwrap().clear();
+            self.server.lost.store(true, Ordering::SeqCst);
         }
         self.status.send(host::ConnStatus::Connected { resumed }).unwrap();
     }
@@ -134,6 +137,9 @@ impl Host for Link {
         let (tx, events) = channel();
         self.server.started.lock().unwrap()[(pty - FIRST_PTY) as usize] = tx;
         Ok(host::TakenBack { pty: host::Pty { id: pty, events }, dropped: 0, from: 0 })
+    }
+    fn pty_remains(&self, _: u32) -> Option<Vec<host::PtyEvent>> {
+        (!self.server.lost.load(Ordering::SeqCst)).then(Vec::new)
     }
     fn pty_input(&self, _: u32, _: Vec<u8>) {}
     fn pty_resize(&self, _: u32, _: u16, _: u16) {}
@@ -272,6 +278,22 @@ fn a_reload_finds_the_shell_a_dropped_reload_could_not_reach(cx: &mut gpui::Test
     attached(&wb, cx);
     fixture.in_place(&wb, cx);
     fixture.hears(cx, FIRST_PTY);
+    assert_eq!(fixture.started(), 1);
+}
+
+/// The shell ended by itself and the server no longer knows how: the view stays ended and says so, also after another reload.
+#[gpui::test]
+fn a_shell_that_ended_unseen_stays_ended_and_says_that_its_code_is_not_known(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-ended");
+    fixture.link.pty_kill(FIRST_PTY);
+    for _ in 0..2 {
+        attach(&wb, cx, &fixture.next_link(), &fixture.folder);
+        attached(&wb, cx);
+        fixture.in_place(&wb, cx);
+        shows(&fixture.term, cx, "its exit code is not known");
+        wait_ticking(cx, "its end", |cx| fixture.term.read_with(cx, |t, _| t.has_exited() && t.exit_code().is_none()));
+        assert_eq!(fixture.term.read_with(cx, |t, _| t.scrollback_text()).matches("its exit code is not known").count(), 1);
+    }
     assert_eq!(fixture.started(), 1);
 }
 
