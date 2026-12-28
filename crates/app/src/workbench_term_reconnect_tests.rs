@@ -212,3 +212,29 @@ fn a_lost_terminal_taken_back_has_its_programs_modes_again(cx: &mut gpui::TestAp
     assert_eq!(term.read_with(cx, |t, _| t.modes_for_test()), modes);
     assert!(!term.read_with(cx, |t, _| t.has_exited()));
 }
+
+/// Every SSH window tells its server how long the terminals wait for a dropped connection, also with `window.restoreSession`
+/// off and in a window without a terminal, and tells it again when the setting changes.
+#[gpui::test]
+fn the_server_is_told_how_long_terminals_wait_for_a_dropped_connection(cx: &mut gpui::TestAppContext) {
+    let config = crate::qa_workbench_tests::fresh("disconnected-timeout-config");
+    let write = |minutes: &str| {
+        std::fs::write(config.join("settings.jsonc"), format!(r#"{{ "window.restoreSession": false, "terminal.disconnectedSessionTimeout": {minutes} }}"#))
+            .unwrap()
+    };
+    let (wb, cx) = crate::qa_integration_tests::setup_with(cx, Settings { restore_session: false, ..Settings::default() });
+    let host = crate::container_monitor::tests::FixtureHost::with_session(&host::random_token());
+    let folder = ui::local_path(&crate::qa_workbench_tests::fresh("disconnected-timeout"));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.remote.pending_path = Some(folder);
+        wb.attach_host(host.clone(), "mess-d".into(), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*host.kept.lock().unwrap(), [3 * 60 * 60], "three hours unless the user says otherwise");
+    wb.update(cx, |wb, _| wb.cfg.dir = Some(config.clone()));
+    for (minutes, secs) in [("10", 600), ("0", 0)] {
+        write(minutes);
+        wb.update_in(cx, |wb, window, cx| wb.reload_config_for_test(window, cx));
+        assert_eq!(host.kept.lock().unwrap().last(), Some(&secs));
+    }
+}

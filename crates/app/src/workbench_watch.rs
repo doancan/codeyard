@@ -276,6 +276,8 @@ impl Workbench {
         crate::diagnostics::log::debug("settings", format_args!("settings applied"));
         cx.set_global(new.clone());
         cx.set_ui_scale(new.ui_scale);
+        // Always: another window may have read the change first, and this one's server has not been told.
+        self.keep_terminals_through_drops(cx);
         if !new.web_preview_enabled {
             self.stop_web_preview(cx);
         } else if self.web_preview_needs_restart(&new.web_preview) {

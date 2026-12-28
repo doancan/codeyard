@@ -348,6 +348,7 @@ impl Workbench {
         }
         self.remote.reconnect_hold = None;
         self.claim_attached_session();
+        self.keep_terminals_through_drops(cx);
         self.listen_fs(cx);
         self.listen_status(alias.clone(), cx);
         self.remote.conn = Conn::Connected { alias: alias.clone() };

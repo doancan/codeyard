@@ -480,7 +480,6 @@ impl Workbench {
         } else if self.remote.host.is_remote() && self.remote.host.session().is_some() {
             // An SSH folder: its connection resumed the saved session if it could; take its terminals back on it.
             let host = self.remote.host.clone();
-            host.keep_for(keep_secs);
             let ours = saved.session.is_some() && saved.session == host.session();
             let tokens = if ours { tokens } else { Vec::new() };
             Some(cx.background_executor().spawn(async move {
@@ -724,6 +723,14 @@ impl Workbench {
         }
         self.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("Saved terminal history cleared").into()));
         cx.notify();
+    }
+
+    /// Tell the window's server how long its terminals wait when the connection drops (`terminal.disconnectedSessionTimeout`).
+    /// Also without `window.restoreSession`: a dropped connection is not a restart.
+    pub(super) fn keep_terminals_through_drops(&self, cx: &App) {
+        if self.remote.host.is_remote() && self.remote.host.session().is_some() {
+            self.remote.host.keep_through_drop(cx.global::<Settings>().terminal_disconnected_session_timeout * 60);
+        }
     }
 
     /// The app is quitting: this window's terminals stay in their session for `terminal.persistentSessionTimeout`

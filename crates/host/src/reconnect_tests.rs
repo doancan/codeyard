@@ -38,6 +38,64 @@ impl Daemon {
     }
 }
 
+/// Long enough for the daemon to see the connection end.
+const AWAY: Duration = Duration::from_millis(300);
+
+/// A network that can go away: connections are cut, and attempts wait until it is back.
+#[derive(Default)]
+struct Network {
+    down: AtomicBool,
+    open: Mutex<Vec<UnixStream>>,
+}
+
+impl Network {
+    fn connector(self: &Arc<Self>, sock: &std::path::Path) -> Connector {
+        let (network, sock) = (self.clone(), sock.to_path_buf());
+        Arc::new(move || {
+            while network.down.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let stream = UnixStream::connect(&sock).map_err(|e| HostError::Disconnected(e.to_string()))?;
+            network.open.locked().push(stream.try_clone().unwrap());
+            Ok(Transport::pipes(Box::new(stream.try_clone().unwrap()), Box::new(stream)))
+        })
+    }
+
+    /// Away for `gone`; whether the session was still there afterwards.
+    fn drop_for(&self, gone: Duration, host: &RemoteHost, status: &mpsc::Receiver<ConnStatus>) -> bool {
+        // Answered: the server has read everything before it.
+        host.stat("/").unwrap();
+        self.down.store(true, Ordering::SeqCst);
+        for stream in self.open.locked().drain(..) {
+            stream.shutdown(std::net::Shutdown::Both).unwrap();
+        }
+        std::thread::sleep(gone);
+        self.down.store(false, Ordering::SeqCst);
+        loop {
+            match status.recv_timeout(Duration::from_secs(20)).expect("a connection") {
+                ConnStatus::Connected { resumed } => return resumed,
+                ConnStatus::Reconnecting { .. } => {}
+                ConnStatus::Lost(why) => panic!("gave up: {why}"),
+            }
+        }
+    }
+}
+
+/// How long a session waits for a dropped connection is the client's to say, also for the session the server opens anew after
+/// it ended the first one, and again when it changes. (What a longer time than the daemon's own does: agent/tests/reattach.rs.)
+#[test]
+fn a_session_waits_for_a_dropped_connection_as_long_as_the_client_said() {
+    let daemon = Daemon::start("keep");
+    let network = Arc::new(Network::default());
+    let host = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+    let status = host.status_events();
+    host.keep_through_drop(0);
+    assert!(!network.drop_for(AWAY, &host, &status), "the session ended with its connection");
+    assert!(!network.drop_for(AWAY, &host, &status), "and so did the next one, on a connection made by itself");
+    host.keep_through_drop(600);
+    assert!(network.drop_for(AWAY, &host, &status), "a longer time counts from then on");
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);

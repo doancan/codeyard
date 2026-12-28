@@ -277,6 +277,13 @@ pub trait Host: Send + Sync + 'static {
         let _ = secs;
     }
 
+    /// How long the daemon keeps the session when the connection drops without anyone leaving (seconds; 0: not at all), for
+    /// this connection and every one that replaces it by itself. Reconnecting is tried as long, and at least
+    /// `RECONNECT_WINDOW`.
+    fn keep_through_drop(&self, secs: u64) {
+        let _ = secs;
+    }
+
     /// Keep this connection from being established again by itself while a newer one to its session is being made; a live
     /// connection stays. `None` where nothing reconnects.
     fn hold_reconnect(&self) -> Option<ReconnectHold> {
@@ -1231,6 +1238,10 @@ impl Host for RemoteHost {
     }
     fn keep_for(&self, secs: u64) {
         self.notify(Request::KeepFor { secs });
+    }
+    fn keep_through_drop(&self, secs: u64) {
+        self.shared.reconnect.keep_through_drop(secs);
+        self.keep_for(secs);
     }
     fn label(&self) -> String {
         self.label.clone()

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::*;
 
-/// Reconnect attempts (the server-side session waits as long).
+/// Reconnecting is tried at least this long.
 pub const RECONNECT_WINDOW: Duration = Duration::from_secs(300);
 /// The longest wait between two attempts; the first is after a second and each next one twice as long.
 const LONGEST_DELAY: Duration = Duration::from_secs(15);
@@ -16,21 +16,29 @@ const LONGEST_DELAY: Duration = Duration::from_secs(15);
 /// says nothing.
 const RETIRE_LIMIT: Duration = Duration::from_secs(2);
 
-/// How long reconnecting is tried: 5 minutes by default; tests shorten it with `CODEYARD_RECONNECT_WINDOW_SECS`
-/// (otherwise "connection permanently lost" can't be exercised).
-fn reconnect_window() -> Duration {
-    std::env::var("CODEYARD_RECONNECT_WINDOW_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(RECONNECT_WINDOW, Duration::from_secs)
-}
-
 /// What the reader thread asks before it connects again.
 #[derive(Default)]
 pub(crate) struct Control {
     /// Newer connections being made for this session.
     holds: Mutex<usize>,
     changed: Condvar,
+    /// How long the server keeps the session after a drop ([`Host::keep_through_drop`]); `None`: its own default.
+    keep_secs: Mutex<Option<u64>>,
 }
 
 impl Control {
+    pub(crate) fn keep_through_drop(&self, secs: u64) {
+        *self.keep_secs.locked() = Some(secs);
+    }
+
+    /// How long reconnecting is tried: as long as the server keeps the session. Tests shorten it with
+    /// `CODEYARD_RECONNECT_WINDOW_SECS` (otherwise "connection permanently lost" can't be exercised).
+    fn window(&self) -> Duration {
+        let fixed = std::env::var("CODEYARD_RECONNECT_WINDOW_SECS").ok().and_then(|v| v.parse::<u64>().ok());
+        let kept = || self.keep_secs.locked().map_or(RECONNECT_WINDOW, Duration::from_secs).max(RECONNECT_WINDOW);
+        fixed.map_or_else(kept, Duration::from_secs)
+    }
+
     fn held(&self) -> bool {
         *self.holds.locked() > 0
     }
@@ -153,7 +161,7 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
         shared.waiters.locked().clear();
         shared.drop_unresponsive();
         let clock = clock::current();
-        let deadline = clock.now() + reconnect_window();
+        let deadline = clock.now() + shared.reconnect.window();
         let mut delay = Duration::from_secs(1);
         let mut attempt = 0;
         let mut error = why;
@@ -211,6 +219,11 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                     }
                     shared.end_procs();
                     *shared.broken.locked() = None;
+                    // A session the server had to open anew does not know it yet.
+                    let keep = *shared.reconnect.keep_secs.locked();
+                    if let Some(secs) = keep {
+                        let _ = shared.post(0, &Request::KeepFor { secs });
+                    }
                     if let Some(paths) = shared.last_watch.locked().clone() {
                         let _ = shared.post(0, &Request::Watch { paths });
                     }
