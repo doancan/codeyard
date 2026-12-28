@@ -250,6 +250,8 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                         // The server lost the session: terminals are gone, and the new session numbers its own from 1 again.
                         shared.arrived.locked().clear();
                         shared.orphans.locked().clear();
+                        shared.kills.locked().clear();
+                        shared.ended_unseen.locked().clear();
                         shared.session_lost.store(true, Ordering::Relaxed);
                         for (_, tx) in shared.ptys.locked().drain() {
                             let _ = tx.send(PtyEvent::Exit(None));
@@ -264,6 +266,9 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                     }
                     if let Some(paths) = shared.last_watch.locked().clone() {
                         let _ = shared.post(0, &Request::Watch { paths });
+                    }
+                    if info.resumed {
+                        shared.check_ends();
                     }
                     shared.emit(ConnStatus::Connected { resumed: info.resumed });
                     reader = shared.counted_reader(r);

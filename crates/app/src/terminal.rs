@@ -595,7 +595,9 @@ impl TerminalView {
         if self.closed.replace(true) {
             return;
         }
-        if let Some(id) = self.pty {
+        // One that waits for its shell knows it by its token: the shell may run on, and nobody else would end it.
+        let waiting = || self.token.as_ref().filter(|t| self.waits_for_its_shell() && !t.is_unstarted()).map(|t| t.pty);
+        if let Some(id) = self.pty.or_else(waiting) {
             self.host.pty_kill(id);
         }
     }

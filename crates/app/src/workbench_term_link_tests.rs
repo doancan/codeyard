@@ -24,6 +24,11 @@ struct Link {
     server: Arc<Server>,
     session: String,
     local: Arc<dyn Host>,
+    info: proto::HostInfo,
+    /// Killed while the connection was down.
+    unheard: Mutex<Vec<u32>>,
+    /// The server says that the first shell ended meanwhile.
+    ended_unseen: std::sync::atomic::AtomicBool,
     down: AtomicBool,
     /// The server starts no shell.
     refuses: AtomicBool,
@@ -40,6 +45,9 @@ impl Link {
             server: server.clone(),
             session: session.into(),
             local: Arc::new(host::local()),
+            info: proto::HostInfo { resumed: true, ..host::local().info().clone() },
+            unheard: Mutex::default(),
+            ended_unseen: Default::default(),
             down: AtomicBool::new(false),
             refuses: AtomicBool::new(false),
             blinks: AtomicBool::new(false),
@@ -62,6 +70,9 @@ impl Link {
             self.server.running.lock().unwrap().clear();
             self.server.lost.store(true, Ordering::SeqCst);
         }
+        for pty in std::mem::take(&mut *self.unheard.lock().unwrap()) {
+            self.pty_kill(pty);
+        }
         self.status.send(host::ConnStatus::Connected { resumed }).unwrap();
     }
 
@@ -72,7 +83,7 @@ impl Link {
 
 impl Host for Link {
     fn info(&self) -> &proto::HostInfo {
-        self.local.info()
+        &self.info
     }
     fn label(&self) -> String {
         "ssh://link".into()
@@ -83,10 +94,14 @@ impl Host for Link {
     fn session(&self) -> Option<String> {
         Some(self.session.clone())
     }
-    fn retire(&self) {
+    fn pty_ended_unseen(&self, pty: u32) -> bool {
+        pty == FIRST_PTY && self.ended_unseen.load(Ordering::SeqCst)
+    }
+    fn retire(&self) -> Vec<u32> {
         self.set_down(true);
         // Its terminals' events end with it.
         self.server.started.lock().unwrap().iter_mut().for_each(|events| *events = channel().0);
+        std::mem::take(&mut *self.unheard.lock().unwrap())
     }
     fn call(&self, req: proto::Request) -> host::Result<proto::Response> {
         match req {
@@ -144,6 +159,9 @@ impl Host for Link {
     fn pty_input(&self, _: u32, _: Vec<u8>) {}
     fn pty_resize(&self, _: u32, _: u16, _: u16) {}
     fn pty_kill(&self, pty: u32) {
+        if self.is_down() {
+            return self.unheard.lock().unwrap().push(pty);
+        }
         self.server.running.lock().unwrap().retain(|p| *p != pty);
     }
     fn watch(&self, _: Vec<String>) {}
@@ -382,4 +400,58 @@ fn a_shell_that_cannot_start_is_not_tried_in_a_loop(cx: &mut gpui::TestAppContex
     attached(&wb, cx);
     fixture.in_place(&wb, cx);
     fixture.has_one_new_shell(cx);
+}
+
+/// The shell ended while the network was dead and nobody had noticed: the terminal says so after the reconnect, and stays ended
+/// when the session ends too.
+#[gpui::test]
+fn a_shell_found_ended_after_a_reconnect_is_shown_as_ended(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-gone");
+    fixture.link.ended_unseen.store(true, Ordering::SeqCst);
+    fixture.server.started.lock().unwrap()[0].send(host::PtyEvent::Exit(None)).unwrap();
+    shows(&fixture.term, cx, "its exit code is not known");
+    assert!(fixture.term.read_with(cx, |t, _| t.has_exited() && t.exit_code().is_none()));
+    fixture.link.comes_back(false);
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(fixture.started(), 1, "not replaced");
+    fixture.in_place(&wb, cx);
+}
+
+impl Fixture {
+    fn close(&self, wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
+        wb.update_in(cx, |wb, window, cx| wb.close_terminal(0, window, cx));
+        assert!(wb.read_with(cx, |wb, _| wb.terminals.is_empty()));
+    }
+
+    fn shell_is_ended(&self, cx: &mut gpui::VisualTestContext) {
+        wait_ticking(cx, "the end of its shell", |_| self.server.running.lock().unwrap().is_empty());
+        assert_eq!(self.started(), 1);
+    }
+}
+
+/// Closed while it waits for its shell: the shell must not run on where nobody can reach it.
+#[gpui::test]
+fn closing_a_waiting_terminal_ends_its_shell_once_the_session_is_back(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-close");
+    let next = fixture.next_link();
+    next.set_down(true);
+    attach(&wb, cx, &next, &fixture.folder);
+    attached(&wb, cx);
+    fixture.waits(cx);
+    fixture.close(&wb, cx);
+    assert_eq!(*fixture.server.running.lock().unwrap(), [FIRST_PTY], "the connection is down");
+    next.set_down(false);
+    next.comes_back(true);
+    fixture.shell_is_ended(cx);
+}
+
+/// The same when a reload, not the reconnect, brings the session back.
+#[gpui::test]
+fn a_reload_ends_the_shells_of_terminals_closed_while_offline(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-close-reload");
+    fixture.link.set_down(true);
+    fixture.close(&wb, cx);
+    attach(&wb, cx, &fixture.next_link(), &fixture.folder);
+    fixture.shell_is_ended(cx);
 }

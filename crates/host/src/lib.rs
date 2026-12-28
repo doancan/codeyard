@@ -297,6 +297,12 @@ pub trait Host: Send + Sync + 'static {
         let _ = secs;
     }
 
+    /// This terminal's events ended without a code because its shell did while the connection was down: how is not known. (Else
+    /// the connection was lost, and the shell may run on.)
+    fn pty_ended_unseen(&self, _pty: u32) -> bool {
+        false
+    }
+
     /// Keep this connection from being established again by itself while a newer one to its session is being made; a live
     /// connection stays. `None` where nothing reconnects.
     fn hold_reconnect(&self) -> Option<ReconnectHold> {
@@ -304,8 +310,11 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// A newer connection has this one's session: end this one for good, leaving the session alone. What the server had
-    /// already sent on it still arrives; then its terminals' events end.
-    fn retire(&self) {}
+    /// already sent on it still arrives; then its terminals' events end. Returns the terminals that were killed without a
+    /// sign of their end: the server may not have heard of it, so the newer connection kills them again.
+    fn retire(&self) -> Vec<u32> {
+        Vec::new()
+    }
 
     /// The session's open terminals.
     fn pty_list(&self) -> Result<Vec<u32>> {
@@ -530,6 +539,8 @@ enum Waiter {
     /// later output frames can't be lost.
     PtySpawn(mpsc::Sender<Response>, mpsc::Sender<PtyEvent>),
     ProcSpawn(mpsc::Sender<Response>, ProcSink),
+    /// Which of the terminals open before a reconnect ended meanwhile (terminals.rs).
+    Ends(terminals::EndCheck),
 }
 
 /// Connection state (shown in the UI).
@@ -596,6 +607,10 @@ struct Shared {
     session: Mutex<Option<String>>,
     /// The daemon did not have that session (any more) when a connection asked for it: no terminal of before exists.
     session_lost: AtomicBool,
+    /// Terminals told to end that have not ended yet: told again after a reconnect.
+    kills: Mutex<std::collections::BTreeSet<u32>>,
+    /// Terminals of this client whose end only a reconnect found out (terminals.rs).
+    ended_unseen: Mutex<std::collections::BTreeSet<u32>>,
     /// Events of terminals this client has not taken back (yet): buffered, bounded, for `pty_adopt` (terminals.rs).
     orphans: Mutex<HashMap<u32, Vec<PtyEvent>>>,
     /// Per terminal: bytes of output received, and, once it is taken back, where they start in all it has written.
@@ -715,6 +730,7 @@ impl Shared {
                     self.confirm(pty, received);
                 }
                 Response::PtyExit { pty, code } => {
+                    self.kills.locked().remove(&pty);
                     self.unconfirmed.locked().remove(&pty);
                     self.arrived.locked().remove(&pty);
                     match self.ptys.locked().remove(&pty) {
@@ -777,6 +793,10 @@ impl Shared {
                     self.ptys.locked().insert(pty, events);
                 }
                 tx.send(frame.body).err().map(|error| error.0)
+            }
+            Some(Waiter::Ends(check)) => {
+                drop(waiters);
+                return self.settle_ends(check, frame.body);
             }
             Some(Waiter::ProcSpawn(tx, events)) => {
                 if let Response::ProcSpawned { proc } = frame.body {
@@ -1249,11 +1269,15 @@ impl Host for RemoteHost {
     fn keep_session(&self) {
         self.shared.keep_session.store(true, Ordering::Relaxed);
     }
+    fn pty_ended_unseen(&self, pty: u32) -> bool {
+        self.shared.ended_unseen.locked().contains(&pty)
+    }
     fn hold_reconnect(&self) -> Option<ReconnectHold> {
         Some(self.shared.hold())
     }
-    fn retire(&self) {
+    fn retire(&self) -> Vec<u32> {
         self.shared.retire();
+        self.shared.kills.locked().iter().copied().collect()
     }
     fn keep_for(&self, secs: u64) {
         self.notify(Request::KeepFor { secs });
@@ -1340,6 +1364,7 @@ impl Host for RemoteHost {
     }
 
     fn pty_kill(&self, pty: u32) {
+        self.shared.kills.locked().insert(pty);
         self.notify(Request::PtyKill { pty });
     }
 

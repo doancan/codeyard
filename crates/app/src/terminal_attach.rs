@@ -329,6 +329,7 @@ impl TerminalView {
     fn source_ended(&mut self, turn: u64, code: Option<i32>, cx: &mut Context<Self>) {
         let parked = self.pty.is_none() && !self.starting;
         if turn == self.source.turn || (parked && code.is_some()) {
+            self.source.ended_unseen |= code.is_none() && self.pty.is_some_and(|pty| self.host.pty_ended_unseen(pty));
             if turn == self.source.turn && self.source.ended_unseen {
                 self.leave_program();
                 let notice = crate::i18n::t("The shell ended while the connection was away: its exit code is not known, and output may be missing");

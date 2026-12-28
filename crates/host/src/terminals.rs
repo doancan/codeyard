@@ -13,6 +13,15 @@ const ORPHAN_TERMINALS: usize = 16;
 /// How long leaving a session waits for the daemon to have read it: a dead connection must not hold the window or the quit.
 pub(super) const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Finding the terminals whose end was sent into a connection that was already dead.
+pub(super) enum EndCheck {
+    /// Open before the reconnect; the daemon was asked what it still has.
+    Listed(Vec<u32>),
+    /// Not among those. The daemon takes an ended terminal off its list a moment before it says how it ended, so it was asked
+    /// something else: with that answer a late exit is here too.
+    Missing(Vec<u32>),
+}
+
 /// What arrived of one terminal's output on this host's connections.
 #[derive(Default)]
 pub(super) struct Arrived {
@@ -42,6 +51,49 @@ impl Shared {
         };
         for _ in 0..due {
             self.give_receipt(pty);
+        }
+    }
+
+    /// The session was resumed: end again what was to end, and find out which terminals of this client (`ptys`: those opened
+    /// from now on are not in question) ended unheard.
+    pub(super) fn check_ends(&self) {
+        for pty in self.kills.locked().iter() {
+            let _ = self.post(0, &Request::PtyKill { pty: *pty });
+        }
+        let open: Vec<u32> = self.ptys.locked().keys().copied().collect();
+        self.ask_for_ends(&Request::PtyList, EndCheck::Listed(open));
+    }
+
+    fn ask_for_ends(&self, request: &Request, check: EndCheck) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.waiters.locked().insert(id, Waiter::Ends(check));
+        // A connection that is gone again is checked at the next reconnect.
+        if self.post(id, request).is_err() {
+            self.waiters.locked().remove(&id);
+        }
+    }
+
+    pub(super) fn settle_ends(&self, check: EndCheck, answer: Response) {
+        match (check, answer) {
+            (EndCheck::Listed(open), Response::PtyList(running)) => {
+                self.kills.locked().retain(|pty| running.contains(pty));
+                let missing: Vec<u32> = open.into_iter().filter(|pty| !running.contains(pty)).collect();
+                if !missing.is_empty() {
+                    self.ask_for_ends(&Request::Ping, EndCheck::Missing(missing));
+                }
+            }
+            (EndCheck::Missing(missing), _) => {
+                for pty in missing {
+                    if let Some(tx) = self.ptys.locked().remove(&pty) {
+                        self.unconfirmed.locked().remove(&pty);
+                        self.arrived.locked().remove(&pty);
+                        self.ended_unseen.locked().insert(pty);
+                        let _ = tx.send(PtyEvent::Exit(None));
+                    }
+                }
+            }
+            // An agent that cannot say.
+            (EndCheck::Listed(_), _) => {}
         }
     }
 

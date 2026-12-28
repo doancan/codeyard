@@ -480,3 +480,32 @@ fn a_shell_that_exited_while_disconnected_stays_exited(cx: &mut gpui::TestAppCon
         assert!(text.contains("before-2") && text.contains("last-42") && !text.contains(NEW_SHELL), "{text}");
     }
 }
+
+/// The network is gone and the app has not noticed when a shell ends. After the reconnect the terminal does not look alive.
+#[gpui::test]
+fn a_shell_that_exits_before_the_drop_is_noticed_is_shown_as_ended(cx: &mut gpui::TestAppContext) {
+    let Some(sshd) = crate::test_sshd::start("term-exit-dead") else { return };
+    let home = crate::qa_workbench_tests::fresh("term-exit-dead-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let (ended, alive) = (kept_terminal(&wb, cx), kept_terminal(&wb, cx));
+    let pid = pid_of(&ended, cx, &dir.join("pid"));
+    let release = dir.join("release");
+    ended.update(cx, |t, _| t.send(&format!("while [ ! -e {} ]; do sleep 0.05; done; exit 5\n", release.display())));
+    keep_through_a_drop(&wb, cx, 60);
+    // The server's end of the connection carries nothing any more, and takes what it is given.
+    for bridge in crate::ssh_error_tests::bridge_pids(&sshd) {
+        assert!(std::process::Command::new("kill").args(["-STOP", &bridge]).status().unwrap().success());
+    }
+    std::fs::write(&release, "").unwrap();
+    until_ended(&pid, std::time::Duration::from_secs(10)).expect("it exits");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    crate::ssh_error_tests::kill_the_bridge_and_wait_for_the_reconnect(&wb, cx, &sshd, "-KILL");
+    wait_secs(cx, 30, "its end", |cx| ended.read_with(cx, |t, _| t.has_exited()));
+    let text = shown(&ended, cx);
+    assert!(text.contains("its exit code is not known") && !text.contains(NEW_SHELL), "{text}");
+    run_line(&alive, cx, "echo alive-$((1+1))", "alive-2");
+    drop((ended, alive));
+    quit_over_ssh(wb, cx);
+}

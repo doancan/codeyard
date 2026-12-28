@@ -45,7 +45,35 @@ const AWAY: Duration = Duration::from_millis(300);
 #[derive(Default)]
 struct Network {
     down: AtomicBool,
+    /// Connections stay open and carry nothing, as when the network is gone and nobody has noticed yet.
+    dead: Arc<AtomicBool>,
     open: Mutex<Vec<UnixStream>>,
+}
+
+/// One direction of a connection over a network that can be `dead`.
+struct Carried {
+    stream: UnixStream,
+    dead: Arc<AtomicBool>,
+}
+
+impl Read for Carried {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = self.stream.read(buf)?;
+            if n == 0 || !self.dead.load(Ordering::SeqCst) {
+                return Ok(n);
+            }
+        }
+    }
+}
+
+impl Write for Carried {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.dead.load(Ordering::SeqCst) { Ok(buf.len()) } else { self.stream.write(buf) }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 impl Network {
@@ -57,7 +85,8 @@ impl Network {
             }
             let stream = UnixStream::connect(&sock).map_err(|e| HostError::Disconnected(e.to_string()))?;
             network.open.locked().push(stream.try_clone().unwrap());
-            Ok(Transport::pipes(Box::new(stream.try_clone().unwrap()), Box::new(stream)))
+            let carried = |stream| Box::new(Carried { stream, dead: network.dead.clone() });
+            Ok(Transport::pipes(carried(stream.try_clone().unwrap()), carried(stream)))
         })
     }
 
@@ -66,6 +95,18 @@ impl Network {
         for stream in self.open.locked().drain(..) {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+    }
+
+    /// Dead while `meanwhile` runs, then noticed: the connection ends and is made again.
+    fn dead_during(&self, status: &mpsc::Receiver<ConnStatus>, meanwhile: impl FnOnce()) {
+        self.dead.store(true, Ordering::SeqCst);
+        meanwhile();
+        self.down.store(true, Ordering::SeqCst);
+        self.cut();
+        std::thread::sleep(AWAY);
+        self.dead.store(false, Ordering::SeqCst);
+        self.down.store(false, Ordering::SeqCst);
+        wait_for("the session again", || matches!(status.try_recv(), Ok(ConnStatus::Connected { resumed: true })));
     }
 
     /// Away for `gone`; whether the session was still there afterwards.
@@ -293,4 +334,83 @@ fn leaving_waits_until_the_daemon_knows_and_never_long() {
     let started = Instant::now();
     mute.leave(0);
     assert!(started.elapsed() < terminals::LEAVE_LIMIT * 2);
+}
+
+/// The end of `pty`'s events within ten seconds, and the text before it.
+fn end_of(pty: &Pty) -> (String, Option<i32>) {
+    let mut text = Vec::new();
+    loop {
+        match pty.events.recv_timeout(Duration::from_secs(10)).expect("the terminal's end") {
+            PtyEvent::Output(data) => text.extend(data),
+            PtyEvent::Exit(code) => return (String::from_utf8_lossy(&text).into_owned(), code),
+        }
+    }
+}
+
+/// The network is gone, nobody has noticed, and a shell ends: what the server said of it went nowhere. The reconnect finds out.
+/// One that ends once the server knows has its output and code, and the others go on.
+#[test]
+fn a_shell_that_ended_into_a_dead_connection_is_found_out() {
+    let daemon = Daemon::start("unheard");
+    let network = Arc::new(Network::default());
+    let host = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+    let status = host.status_events();
+    host.keep_through_drop(600);
+    let waiting = |name: &str, last: &str| {
+        let (pty, release) = (host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap(), daemon.dir.join(name));
+        host.pty_input(pty.id, format!("while [ ! -e {} ]; do sleep 0.05; done; {last}\n", release.display()).into_bytes());
+        (pty, release)
+    };
+    let ((unheard, first), (known, second), (alive, third)) =
+        (waiting("first", "exit 5"), waiting("second", "echo last-$((40+2)); exit 6"), waiting("third", "echo on-$((1+1))"));
+    host.stat("/").unwrap();
+    network.dead_during(&status, || {
+        std::fs::write(&first, "").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+    });
+    let opened = host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap();
+    assert_eq!(end_of(&unheard).1, None);
+    let unseen = |pty: &Pty| host.pty_ended_unseen(pty.id);
+    assert!(unseen(&unheard) && !unseen(&known) && !unseen(&alive) && !unseen(&opened));
+    host.stat("/").unwrap();
+    host.pty_input(opened.id, b"echo new-$((2+2)); exit 0\n".to_vec());
+    let (text, end) = end_of(&opened);
+    assert!(text.contains("new-4") && end == Some(0), "{end:?}");
+    network.down.store(true, Ordering::SeqCst);
+    network.cut();
+    std::thread::sleep(AWAY);
+    std::fs::write(&second, "").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    network.down.store(false, Ordering::SeqCst);
+    let (text, end) = end_of(&known);
+    assert!(text.contains("last-42") && end == Some(6), "{end:?}");
+    std::fs::write(&third, "").unwrap();
+    host.pty_input(alive.id, b"exit 7\n".to_vec());
+    let (text, end) = end_of(&alive);
+    assert!(text.contains("on-2") && end == Some(7), "{end:?}");
+    host.end_session();
+}
+
+/// A terminal closed while the server cannot be reached ends once it can be, over this connection or over the one that follows.
+#[test]
+fn a_kill_the_server_did_not_get_is_sent_again() {
+    let daemon = Daemon::start("kill");
+    let network = Arc::new(Network::default());
+    let host = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+    let status = host.status_events();
+    host.keep_through_drop(600);
+    let (closed, open) = (host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap(), host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap());
+    host.stat("/").unwrap();
+    network.dead_during(&status, || {
+        host.pty_kill(closed.id);
+        assert_eq!(host.shared.kills.locked().iter().copied().collect::<Vec<_>>(), [closed.id]);
+    });
+    wait_for("its end", || host.pty_list().is_ok_and(|running| running == [open.id]));
+    wait_for("nothing left to say", || host.shared.kills.locked().is_empty());
+    let hold = host.hold_reconnect();
+    network.cut();
+    wait_for("the drop", || host.shared.broken().is_some());
+    host.pty_kill(open.id);
+    assert_eq!(host.retire(), [open.id], "for the next connection to say");
+    drop(hold);
 }
