@@ -169,6 +169,17 @@ pub struct Pty {
     pub events: mpsc::Receiver<PtyEvent>,
 }
 
+/// A terminal taken back with its token ([`Host::pty_adopt`]).
+pub struct TakenBack {
+    /// It first gets what the terminal wrote since this connection opened.
+    pub pty: Pty,
+    /// Output cut from the server's buffer while no client was attached.
+    pub dropped: u64,
+    /// Where `pty`'s output starts in all the terminal has written: a client that already has some of it can tell what is
+    /// missing in between, whatever the reason.
+    pub from: u64,
+}
+
 /// Piped process (language server): events have the same shape as a terminal's.
 pub type ProcEvent = PtyEvent;
 
@@ -246,10 +257,9 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
-    /// Take terminal `pty` of this session back after a restart, with its token: a `Pty` that first gets what the
-    /// terminal wrote since this connection opened, and the bytes it lost before that. `Unsupported` where terminals
-    /// cannot be taken back.
-    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<(Pty, u64)> {
+    /// Take terminal `pty` of this session back after a restart or on a newer connection, with its token. `Unsupported`
+    /// where terminals cannot be taken back.
+    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
         let _ = (pty, instance, secret);
         Err(HostError::Op(proto::Error::Unsupported("taking terminals back".into())))
     }
@@ -566,6 +576,8 @@ struct Shared {
     session: Mutex<Option<String>>,
     /// Events of terminals this client has not taken back (yet): buffered, bounded, for `pty_adopt` (terminals.rs).
     orphans: Mutex<HashMap<u32, Vec<PtyEvent>>>,
+    /// Per terminal: bytes of output received, and, once it is taken back, where they start in all it has written.
+    arrived: Mutex<HashMap<u32, terminals::Arrived>>,
     /// Per terminal: output received on this connection that no receipt has confirmed yet (`proto::PTY_RECEIPT`).
     unconfirmed: Mutex<HashMap<u32, usize>>,
     next_id: AtomicU32,
@@ -671,6 +683,7 @@ impl Shared {
             match frame.body {
                 Response::PtyOutput { pty, data } => {
                     let received = data.len();
+                    self.arrived.locked().entry(pty).or_default().bytes += received as u64;
                     match self.ptys.locked().get(&pty) {
                         Some(tx) => {
                             let _ = tx.send(PtyEvent::Output(data));
@@ -681,6 +694,7 @@ impl Shared {
                 }
                 Response::PtyExit { pty, code } => {
                     self.unconfirmed.locked().remove(&pty);
+                    self.arrived.locked().remove(&pty);
                     match self.ptys.locked().remove(&pty) {
                         Some(tx) => {
                             let _ = tx.send(PtyEvent::Exit(code));
@@ -718,6 +732,9 @@ impl Shared {
                 _ => {}
             }
             return;
+        }
+        if let Response::PtyAttached { pty, sequence, .. } = &frame.body {
+            self.arrived.locked().entry(*pty).or_default().note_position(*sequence);
         }
         let mut waiters = self.waiters.locked();
         let abandoned = match waiters.remove(&frame.id) {
@@ -1197,7 +1214,7 @@ impl Host for RemoteHost {
     fn round_trip(&self) -> Option<std::time::Duration> {
         Some(self.shared.round_trip_micros.load(Ordering::Relaxed)).filter(|m| *m > 0).map(std::time::Duration::from_micros)
     }
-    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<(Pty, u64)> {
+    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
         self.adopt(pty, instance, secret)
     }
     fn session(&self) -> Option<String> {

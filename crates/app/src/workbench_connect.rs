@@ -327,13 +327,23 @@ impl Workbench {
             self.remote.docker.monitor.return_workspace =
                 Some(crate::container_monitor::ReturnWorkspace { host: self.remote.host.clone(), alias: source.clone(), root: self.root(cx) });
         }
-        self.close_all_terminals(cx);
+        // The same session on a newer connection (Reload Window): its terminals go on, so they are saved as they are and their
+        // views wait for them. Any other terminals end here and are not in what is saved.
+        let same_session = host.session().is_some() && host.session() == self.remote.host.session() && !Arc::ptr_eq(&host, &self.remote.host);
         // Save with the old host: persist_session ignores editors belonging to another host.
         self.flush_backups(cx);
-        self.persist_session(cx);
+        let parked = same_session.then(|| {
+            self.persist_session(cx);
+            self.park_terminals(cx)
+        });
+        self.close_all_terminals(cx);
+        if !same_session {
+            self.persist_session(cx);
+        }
+        self.persist.parked = parked;
         self.persist.workspace_id = None;
         let replaced = std::mem::replace(&mut self.remote.host, host);
-        if replaced.session().is_some() && replaced.session() == self.remote.host.session() && !Arc::ptr_eq(&replaced, &self.remote.host) {
+        if same_session {
             replaced.retire();
         }
         self.remote.reconnect_hold = None;
@@ -376,6 +386,10 @@ impl Workbench {
             self.replace_root(chosen.unwrap_or(info.home), cx);
             // It holds a folder: a new project window no longer goes back to its opener (`give_up_new_project`).
             self.chrome.rail.opened_by = None;
+        }
+        if self.persist.pending_restore.is_none() {
+            // Nothing takes them back.
+            self.persist.parked = None;
         }
         self.sync_extension_workspace(Some(window), cx);
         // If the folder could not be replaced (unsaved files), Search Editors of the old connection must say so.

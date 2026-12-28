@@ -313,6 +313,8 @@ pub(super) struct PersistState {
     pub(super) pending_moved: Option<super::term_tabs_glue::restore::SavedTerminals>,
     /// Terminals outside the panel taken back before their places were restored (by position), waiting for them.
     pub(super) moved_back: super::term_tabs_glue::restore::MovedBack,
+    /// The views of a reloading window's terminals, until their shells are taken back (workbench_term_park.rs).
+    pub(super) parked: Option<super::term_daemon_glue::park::Parked>,
     /// The app is quitting and this window's terminals are kept for the next start: nothing ends them on the way out.
     pub(super) keeping_terminals: bool,
     /// The SSH session id this window resumed, so no other window of the app takes it.

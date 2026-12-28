@@ -103,7 +103,7 @@ fn a_retired_connection_hands_over_all_it_received() {
     let new = RemoteHost::connect(daemon.connector(&made), "w".into(), "ssh://fixture").unwrap();
     old.retire();
     drop(hold);
-    let (back, _) = new.pty_adopt(pty.id, instance, secret).unwrap();
+    let TakenBack { pty: back, from, .. } = new.pty_adopt(pty.id, instance, secret).unwrap();
     let mut text = Vec::new();
     loop {
         match pty.events.recv_timeout(Duration::from_secs(10)).expect("the old events end") {
@@ -111,6 +111,7 @@ fn a_retired_connection_hands_over_all_it_received() {
             PtyEvent::Exit(code) => break assert_eq!(code, None),
         }
     }
+    assert_eq!(from, text.len() as u64, "the new events start where the old ones ended");
     while !String::from_utf8_lossy(&text).contains("all-2") {
         if let PtyEvent::Output(data) = back.events.recv_timeout(Duration::from_secs(10)).expect("the new events go on") {
             text.extend(data);

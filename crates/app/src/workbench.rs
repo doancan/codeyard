@@ -1464,6 +1464,7 @@ impl Workbench {
                 terminal_wanted: false,
                 pending_moved: None,
                 moved_back: Default::default(),
+                parked: None,
                 keeping_terminals: false,
                 remote_claim: None,
             },

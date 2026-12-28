@@ -48,11 +48,11 @@ pub(crate) struct SavedTerminal {
     agent: Option<crate::terminal_session::AgentRef>,
 }
 
-/// Terminals outside the panel the window's session gave back (by position, with their events and the output they lost), and
+/// Terminals outside the panel the window's session gave back (by position), and
 /// the positions of those whose processes are proven gone (`term_daemon_glue::Adopted`).
 #[derive(Default)]
 pub(crate) struct MovedBack {
-    pub(crate) back: Vec<(usize, host::Pty, u64)>,
+    pub(crate) back: Vec<(usize, host::TakenBack)>,
     pub(crate) gone: Vec<usize>,
 }
 
@@ -207,8 +207,8 @@ impl Workbench {
             }
         }
         for (ix, saved) in saved.terminals.into_iter().enumerate() {
-            if let Some(at) = back.iter().position(|(i, _, _)| *i == ix) {
-                let (_, pty, dropped) = back.swap_remove(at);
+            if let Some(at) = back.iter().position(|(i, _)| *i == ix) {
+                let (_, taken) = back.swap_remove(at);
                 let shown = crate::terminal_session::SavedTerminal {
                     cwd: saved.cwd.clone(),
                     color: saved.color.clone(),
@@ -218,7 +218,7 @@ impl Workbench {
                     agent: saved.agent.clone(),
                     ..Default::default()
                 };
-                let term = self.reattached_terminal(pty, &shown, dropped, window, cx);
+                let term = self.reattached_terminal(taken, &shown, window, cx);
                 self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
                 continue;
             }

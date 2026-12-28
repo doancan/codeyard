@@ -258,6 +258,8 @@ pub struct TerminalView {
     transient: bool,
     /// The token to take this terminal back after a restart (a terminal kept by the terminal daemon).
     token: Option<crate::terminal_session::SavedPty>,
+    /// Where its output comes from now (terminal_attach.rs).
+    source: attach::Source,
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
     events: Listener,
@@ -393,6 +395,7 @@ impl TerminalView {
             has_shell: false,
             transient: false,
             token: None,
+            source: Default::default(),
             term,
             parser: Processor::new(),
             events,
@@ -543,7 +546,10 @@ impl TerminalView {
         if self.exit.is_none() {
             // Nothing reads the mouse any more (the program is gone, or the SSH connection dropped under it): without this the
             // clicks go nowhere and the last output cannot be selected and copied.
-            self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>");
+            match code {
+                Some(_) => self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>"),
+                None => self.suspend_modes(),
+            }
             self.selecting = false;
             self.exit = Some(code);
             cx.emit(TerminalEvent::Exited);

@@ -1,6 +1,11 @@
 //! Starting a terminal's shell, or taking one back from the terminal daemon after a restart, and the loop that feeds the
 //! shell's output into the view.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use alacritty_terminal::vte::ansi::{Handler as _, NamedPrivateMode};
+use futures::channel::oneshot;
+
 use super::*;
 
 /// The most output one turn of the pump parses before the window gets to draw.
@@ -25,6 +30,51 @@ fn output_turn(first: PtyEvent, next: impl FnMut() -> Option<PtyEvent>) -> (Vec<
     (output, None)
 }
 
+/// Where a terminal's output comes from. Normally one shell on one connection for its whole life; when its window connects
+/// again (Reload Window), the same view goes on with the same shell on the new connection.
+#[derive(Default)]
+pub(super) struct Source {
+    /// Which connection the view listens to. The end of an earlier one says nothing about the shell.
+    turn: u64,
+    /// Ends when all output of the connection before has been shown.
+    shown: Option<oneshot::Receiver<()>>,
+    /// Bytes of the shell's output that arrived so far, over all its connections.
+    seen: Arc<AtomicU64>,
+    /// What the program had switched on when the connection was lost under it (`on_exit` switched it off).
+    lost_modes: Option<TermMode>,
+}
+
+/// One pump's place in the order of a view's connections.
+pub(super) struct Turn {
+    number: u64,
+    before: Option<oneshot::Receiver<()>>,
+    /// Where its output starts in all the shell has written, for a shell taken back.
+    from: Option<u64>,
+    seen: Arc<AtomicU64>,
+    _shown: oneshot::Sender<()>,
+}
+
+impl Source {
+    /// The next connection: its output is shown after everything the one before it brought.
+    fn next(&mut self, from: Option<u64>) -> Turn {
+        let (done, shown) = oneshot::channel();
+        self.turn += 1;
+        Turn { number: self.turn, before: self.shown.replace(shown), from, seen: self.seen.clone(), _shown: done }
+    }
+}
+
+/// The modes a program sets that decide what is sent to it.
+const INPUT_MODES: [(TermMode, NamedPrivateMode); 8] = [
+    (TermMode::MOUSE_REPORT_CLICK, NamedPrivateMode::ReportMouseClicks),
+    (TermMode::MOUSE_DRAG, NamedPrivateMode::ReportCellMouseMotion),
+    (TermMode::MOUSE_MOTION, NamedPrivateMode::ReportAllMouseMotion),
+    (TermMode::FOCUS_IN_OUT, NamedPrivateMode::ReportFocusInOut),
+    (TermMode::UTF8_MOUSE, NamedPrivateMode::Utf8Mouse),
+    (TermMode::SGR_MOUSE, NamedPrivateMode::SgrMouse),
+    (TermMode::BRACKETED_PASTE, NamedPrivateMode::BracketedPaste),
+    (TermMode::APP_CURSOR, NamedPrivateMode::CursorKeys),
+];
+
 impl TerminalView {
     /// A new shell on the terminal daemon (`host`), whose token is kept so a restart can take it back.
     pub fn kept(host: Arc<dyn Host>, cwd: Option<String>, launch: Launch, cx: &mut Context<Self>) -> Self {
@@ -38,6 +88,7 @@ impl TerminalView {
         view.launched = (shell.clone(), args.clone());
         view.has_shell = true;
         view.starting = true;
+        let turn = view.source.next(None);
         // Only to end a shell that comes up after its view is gone; never keeps the connection open itself.
         let cleanup_host = Arc::downgrade(&host);
         let (cols, rows) = (view.size.cols as u16, view.size.rows as u16);
@@ -93,22 +144,32 @@ impl TerminalView {
             if keep {
                 Self::fetch_token(this.clone(), id, cx);
             }
-            Self::pump(this, pty, cx).await;
+            Self::pump(this, pty, turn, cx).await;
         })
         .detach();
         view
     }
 
     /// Feed the terminal's events into the view until the shell exits or the view is gone.
-    pub(super) async fn pump(this: gpui::WeakEntity<Self>, pty: host::Pty, cx: &mut gpui::AsyncApp) {
+    async fn pump(this: gpui::WeakEntity<Self>, pty: host::Pty, mut turn: Turn, cx: &mut gpui::AsyncApp) {
+        if let Some(before) = turn.before.take() {
+            before.await.ok();
+        }
+        if let Some(from) = turn.from {
+            this.update(cx, |t, _| t.note_gap(from)).ok();
+        }
         // Output pump: wait, then parse whatever piled up in one go (no frame per chunk).
         use futures::StreamExt;
         // If the UI lags (e.g. `yes` output), pending output must not grow without bound: whatever exceeds 32 MB is dropped and a note
         // is left (the terminal's scrollback is only 2,000 lines anyway). The exit event is never dropped.
         let backlog = Arc::new(OutputBacklog::default());
         let gate = backlog.clone();
+        let seen = turn.seen.clone();
         let mut events = crate::ui::bridge_with(pty.events, move |ev| match ev {
-            PtyEvent::Output(d) => gate.admit(d.len()),
+            PtyEvent::Output(d) => {
+                seen.fetch_add(d.len() as u64, Ordering::Relaxed);
+                gate.admit(d.len())
+            }
             PtyEvent::Exit(_) => true,
         });
         // How long until a synchronized update that has not ended is applied anyway (`Terminal::release_expired_sync`).
@@ -132,7 +193,7 @@ impl TerminalView {
                 },
             };
             let Some(first) = first else { break };
-            let turn = std::time::Instant::now();
+            let started = std::time::Instant::now();
             // One turn takes what piled up, up to a byte budget: a flood is parsed in slices with the window drawn in between.
             let (output, exit) = output_turn(first, || events.try_recv().ok());
             let alive = this
@@ -143,7 +204,7 @@ impl TerminalView {
                         t.feed(&output);
                     }
                     if let Some(code) = exit {
-                        t.on_exit(code, cx);
+                        t.source_ended(turn.number, code, cx);
                     }
                     if backlog.take_dropped() {
                         t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
@@ -160,11 +221,77 @@ impl TerminalView {
             // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
             // busy program costs one frame per interval rather than one per chunk.
             // (Tests run on a clock that only moves when told to: a wait here would never end.)
-            if let Some(rest) = FRAME_INTERVAL.checked_sub(turn.elapsed()).filter(|_| !cfg!(test)) {
+            if let Some(rest) = FRAME_INTERVAL.checked_sub(started.elapsed()).filter(|_| !cfg!(test)) {
                 cx.background_executor().timer(rest).await;
             }
         }
-        this.update(cx, |t, cx| t.on_exit(None, cx)).ok();
+        this.update(cx, |t, cx| t.source_ended(turn.number, None, cx)).ok();
+    }
+
+    /// The events of connection `turn` ended. A shell that exited has exited; a connection that ended while the view waits for
+    /// (or has) a newer one means nothing.
+    fn source_ended(&mut self, turn: u64, code: Option<i32>, cx: &mut Context<Self>) {
+        let parked = self.pty.is_none() && !self.starting;
+        if turn == self.source.turn || (parked && code.is_some()) {
+            self.on_exit(code, cx);
+        }
+    }
+
+    /// The window lets go of this terminal's connection and will look for its shell on a newer one to the same session: the
+    /// view keeps what it shows, and what is still on its way on the old connection is shown.
+    pub(crate) fn park(&mut self) {
+        self.source.turn += 1;
+        self.pty = None;
+    }
+
+    /// Go on with the shell taken back on `host`: the same screen, history and modes, then its output from where the last
+    /// connection left off. What is missing in between is said.
+    pub(crate) fn resume(&mut self, host: Arc<dyn Host>, back: host::TakenBack, cx: &mut Context<Self>) {
+        let host::TakenBack { pty, from, .. } = back;
+        self.host = host;
+        self.pty = Some(pty.id);
+        self.exit = None;
+        self.restore_lost_modes();
+        self.host.pty_resize(pty.id, self.size.cols as u16, self.size.rows as u16);
+        let turn = self.source.next(Some(from));
+        cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
+        cx.notify();
+    }
+
+    /// The connection was lost under the program: nothing reads the mouse for now (`on_exit`). Not fed as output, which may
+    /// have stopped in the middle of a sequence that goes on once the shell is taken back.
+    pub(super) fn suspend_modes(&mut self) {
+        let modes = *self.term.mode();
+        self.source.lost_modes = Some(modes);
+        for (flag, mode) in INPUT_MODES {
+            if modes.contains(flag) {
+                self.term.unset_private_mode(mode.into());
+            }
+        }
+        self.term.unset_keypad_application_mode();
+    }
+
+    /// The program that lost its connection is back: what it had switched on is on again.
+    fn restore_lost_modes(&mut self) {
+        let Some(modes) = self.source.lost_modes.take() else { return };
+        for (flag, mode) in INPUT_MODES {
+            if modes.contains(flag) {
+                self.term.set_private_mode(mode.into());
+            }
+        }
+        if modes.contains(TermMode::APP_KEYPAD) {
+            self.term.set_keypad_application_mode();
+        }
+    }
+
+    /// The next output starts at `from` in all the shell has written: what never arrived before it is lost. The sequence it
+    /// may have been cut in is ended first (`CAN`), so the rest of it is not shown as text.
+    fn note_gap(&mut self, from: u64) {
+        let lost = from.saturating_sub(self.source.seen.fetch_max(from, Ordering::Relaxed));
+        if lost > 0 {
+            let notice = crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&lost]);
+            self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
+        }
     }
 
     /// Ask the daemon for the token of terminal `id` (off the UI thread) and keep it on the view.
@@ -195,7 +322,8 @@ impl TerminalView {
 
     /// A terminal taken back from the terminal daemon: `pty` already receives its events (output buffered while no
     /// window was attached comes first). A dimmed line says it was reconnected, and how much output was lost meanwhile.
-    pub fn reattached(host: Arc<dyn Host>, pty: host::Pty, saved: &crate::terminal_session::SavedTerminal, dropped: u64, cx: &mut Context<Self>) -> Self {
+    pub fn reattached(host: Arc<dyn Host>, back: host::TakenBack, saved: &crate::terminal_session::SavedTerminal, cx: &mut Context<Self>) -> Self {
+        let host::TakenBack { pty, dropped, from } = back;
         let mut view = Self::blank(host, saved.cwd.clone(), saved.color.clone(), cx);
         view.launched = (saved.shell.clone(), saved.args.clone());
         view.has_shell = true;
@@ -212,13 +340,33 @@ impl TerminalView {
         }
         view.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
         view.host.pty_resize(pty.id, view.size.cols as u16, view.size.rows as u16);
-        cx.spawn(async move |this, cx| Self::pump(this, pty, cx).await).detach();
+        view.source.seen.store(from, Ordering::Relaxed);
+        let turn = view.source.next(Some(from));
+        cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         view
     }
 
     /// The token to take this terminal back after a restart, when the terminal daemon keeps it.
     pub fn token(&self) -> Option<&crate::terminal_session::SavedPty> {
         self.token.as_ref()
+    }
+
+    /// Everything the terminal shows and remembers of its output: modes, cursor, title, command marks and every cell of the
+    /// history and the screen with its colours.
+    #[cfg(test)]
+    pub fn state_for_test(&self) -> String {
+        use alacritty_terminal::grid::Dimensions as _;
+        use alacritty_terminal::index::{Column, Line};
+        let grid = self.term.grid();
+        let mut out = format!("{:?} {:?} {}\n{:?} {}\n", self.term.mode(), grid.cursor.point, self.title, self.marks.list, self.marks.shift);
+        for line in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
+            let row = &grid[Line(line)];
+            let text: String = (0..grid.columns()).map(|c| row[Column(c)].c).collect();
+            let looks: Vec<String> =
+                (0..text.trim_end().chars().count()).map(|c| format!("{:?}/{:?}/{:?}", row[Column(c)].fg, row[Column(c)].bg, row[Column(c)].flags)).collect();
+            out.push_str(&format!("{} {looks:?}\n", text.trim_end()));
+        }
+        out
     }
 }
 

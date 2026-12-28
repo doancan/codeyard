@@ -123,8 +123,8 @@ pub(super) enum Slot {
     Moved(usize),
 }
 
-/// Terminals taken back: where each was, its events, and the bytes of output it lost meanwhile.
-pub(super) type Back = Vec<(Slot, host::Pty, u64)>;
+/// Terminals taken back, and where each was.
+pub(super) type Back = Vec<(Slot, host::TakenBack)>;
 
 /// What taking a window's terminals back gave: those taken back, and where the others were whose processes are proven gone
 /// (the daemon said the token is not one of its terminals, or no daemon that could hold the session has it). Any other saved
@@ -168,7 +168,7 @@ fn adopt_all(host: &dyn Host, tokens: &[(Slot, SavedPty)]) -> Adopted {
     let mut sure = true;
     for (slot, token) in tokens {
         match host.pty_adopt(token.pty, token.instance.clone(), token.secret.clone()) {
-            Ok((pty, dropped)) => back.push((*slot, pty, dropped)),
+            Ok(taken) => back.push((*slot, taken)),
             Err(host::HostError::Op(proto::Error::NotFound(_) | proto::Error::PermissionDenied(_))) => gone.push(*slot),
             // Another connection has it: it runs.
             Err(host::HostError::Op(proto::Error::AlreadyExists(_))) => {}
@@ -180,7 +180,7 @@ fn adopt_all(host: &dyn Host, tokens: &[(Slot, SavedPty)]) -> Adopted {
     }
     let newest = tokens.iter().map(|(_, t)| t.pty).max().unwrap_or(0);
     for id in host.pty_list().unwrap_or_default() {
-        if id <= newest && !back.iter().any(|(_, p, _)| p.id == id) {
+        if id <= newest && !back.iter().any(|(_, b)| b.pty.id == id) {
             host.pty_kill(id);
         }
     }
@@ -438,6 +438,7 @@ impl Workbench {
     /// new shells in their folders. Nothing saved is sent to any of them as input.
     pub(super) fn restore_terminals(&mut self, ws: i64, window: &mut Window, cx: &mut Context<Self>) {
         if !cx.global::<Settings>().restore_session || !self.terminals.is_empty() {
+            self.persist.parked = None;
             return;
         }
         let text = self.persist.state.as_ref().and_then(|s| s.get(&saved_terminals_key(ws))).filter(|t| !t.is_empty());
@@ -510,6 +511,7 @@ impl Workbench {
                 // Another folder or connection by now: these terminals belonged to the previous one.
                 if !Arc::ptr_eq(&asked.0, &this.remote.host) || asked.1 != this.persist.workspace_id || !this.terminals.is_empty() {
                     this.persist.pending_moved = None;
+                    this.persist.parked = None;
                     this.open_wanted_terminal(window, cx);
                     return;
                 }
@@ -523,9 +525,9 @@ impl Workbench {
                     }
                     (back, gone, in_use) = (taken.back, taken.gone, taken.in_use);
                 }
-                let moved_back: Vec<(usize, host::Pty, u64)> = back
-                    .extract_if(.., |(slot, _, _)| matches!(slot, Slot::Moved(_)))
-                    .filter_map(|(slot, pty, dropped)| if let Slot::Moved(ix) = slot { Some((ix, pty, dropped)) } else { None })
+                let moved_back: Vec<(usize, host::TakenBack)> = back
+                    .extract_if(.., |(slot, _)| matches!(slot, Slot::Moved(_)))
+                    .filter_map(|(slot, taken)| if let Slot::Moved(ix) = slot { Some((ix, taken)) } else { None })
                     .collect();
                 let reconnected = back.len() + moved_back.len();
                 if !saved.terminals.is_empty() {
@@ -539,6 +541,7 @@ impl Workbench {
                     Some(moved) => this.place_moved_terminals(moved, moved_back, window, cx),
                     None => this.persist.moved_back = moved_back,
                 }
+                this.parked_placed(park::Places::Panel);
                 if reconnected > 0 {
                     this.notify(NoticeSource::Terminal, Notice::Info(crate::i18n::t("Reconnected to terminal session").into()));
                 }
@@ -567,7 +570,8 @@ impl Workbench {
     }
 
     /// The terminals outside the panel are back (`report_panel_restored`).
-    pub(super) fn report_moved_restored(&self, cx: &mut App) {
+    pub(super) fn report_moved_restored(&mut self, cx: &mut App) {
+        self.parked_placed(park::Places::Moved);
         let path = self.workspace_key(cx).filter(|(host, _)| host.is_none()).map(|(_, path)| path);
         crate::update_restart::old_daemon::restored(path, crate::update_restart::old_daemon::Part::Moved, cx);
     }
@@ -592,9 +596,9 @@ impl Workbench {
         let panel_open = self.chrome.panel_open;
         let fallback = self.root(cx);
         for (ix, (t, here)) in saved.terminals.iter().zip(present).enumerate() {
-            if let Some(at) = back.iter().position(|(slot, _, _)| *slot == Slot::Panel(ix)) {
-                let (_, pty, dropped) = back.swap_remove(at);
-                let term = self.reattached_terminal(pty, t, dropped, window, cx);
+            if let Some(at) = back.iter().position(|(slot, _)| *slot == Slot::Panel(ix)) {
+                let (_, taken) = back.swap_remove(at);
+                let term = self.reattached_terminal(taken, t, window, cx);
                 self.terminals.push(term);
                 continue;
             }
@@ -609,17 +613,23 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A view for a terminal taken back from the window's session, listened to like any other.
+    /// A view for a terminal taken back from the window's session, listened to like any other: the one that showed it before
+    /// a reload, else a new one.
     pub(super) fn reattached_terminal(
         &mut self,
-        pty: host::Pty,
+        back: host::TakenBack,
         saved: &SavedTerminal,
-        dropped: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::terminal::TerminalView> {
         let (host, _) = self.terminal_host();
-        let term = cx.new(|cx| crate::terminal::TerminalView::reattached(host, pty, saved, dropped, cx));
+        let term = match self.unpark(saved.token.as_ref(), cx) {
+            Some(term) => {
+                term.update(cx, |t, cx| t.resume(host, back, cx));
+                term
+            }
+            None => cx.new(|cx| crate::terminal::TerminalView::reattached(host, back, saved, cx)),
+        };
         self.adopt_terminal(&term, window, cx);
         // An agent's terminal is the window's agent again, before anything saves the window's terminals without it.
         if let Some(agent) = &saved.agent {
@@ -748,6 +758,9 @@ impl Workbench {
         self.persist.term_socket = Some(Sockets { ours, legacy: Some(legacy) });
     }
 }
+
+#[path = "workbench_term_park.rs"]
+pub(super) mod park;
 
 #[cfg(all(test, unix))]
 #[path = "workbench_term_daemon_tests.rs"]

@@ -486,7 +486,7 @@ fn an_ssh_session_kept_for_a_restart_hands_its_shell_to_the_next_connection() {
     wait_for_bridge_gone(&sshd);
     std::fs::write(sshd.dir.join("release"), "go\n").unwrap();
     let second = host::ssh::connect_session(crate::test_sshd::ALIAS, &bundle, Some(session), |_| {}).unwrap();
-    let (back, _) = second.pty_adopt(id, token.0, token.1).unwrap();
+    let host::TakenBack { pty: back, .. } = second.pty_adopt(id, token.0, token.1).unwrap();
     read_until(&back, "printed-while-away");
     let pid = std::fs::read_to_string(&marker).unwrap().trim().to_string();
     second.pty_input(id, b"echo still-the-same-$$\n".to_vec());
@@ -534,7 +534,7 @@ impl Host for ScriptedDaemon {
     fn pty_spawn(&self, _: u16, _: u16, _: Option<String>, _: Option<String>) -> host::Result<host::Pty> {
         unimplemented!()
     }
-    fn pty_adopt(&self, _: u32, _: String, _: String) -> host::Result<(host::Pty, u64)> {
+    fn pty_adopt(&self, _: u32, _: String, _: String) -> host::Result<host::TakenBack> {
         Err((self.refuse_with)())
     }
     fn pty_input(&self, _: u32, _: Vec<u8>) {}
@@ -1248,3 +1248,6 @@ fn a_saved_session_on_the_unversioned_daemon_is_found_while_ours_runs(cx: &mut g
     assert_eq!(shell_pid(&wb, cx, &dir.join("pid-2")), first, "the same shell, from the unversioned daemon");
     assert!(!registry.any_attached(), "the empty session opened on ours is let go");
 }
+
+#[path = "workbench_term_reconnect_tests.rs"]
+mod reconnect;
