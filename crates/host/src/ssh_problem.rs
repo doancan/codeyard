@@ -59,25 +59,22 @@ impl Problem {
 }
 
 /// Whether trying to reconnect with this error should end: ssh said that the user has to do something first (a changed host key,
-/// a refused login). `asked`: the attempt put a question to the user; one that came to nothing (cancelled, or nobody there to
-/// answer) must not be asked again every few seconds. A network that is away needs neither.
+/// a refused login), or the attempt put a question to the user (`asked`) and came to nothing all the same (cancelled, or nobody
+/// there to answer): it must not be asked again every few seconds.
 pub(crate) fn needs_the_user(error: &HostError, asked: bool) -> bool {
-    if matches!(error, HostError::Op(proto::Error::VersionMismatch { .. })) {
-        return true;
-    }
-    match classify(&error.to_string()) {
-        Problem::HostKeyChanged
-        | Problem::HostKeyUnknown
-        | Problem::AuthRefused
-        | Problem::TooManyAuthFailures
-        | Problem::KeyPermissions
-        | Problem::KeyPassphrase
-        | Problem::NoCommonAlgorithm
-        | Problem::BadConfig => true,
-        // Before any question could be asked: another connection's was counted.
-        Problem::UnknownHost | Problem::Refused | Problem::TimedOut | Problem::Unreachable => false,
-        Problem::Dropped | Problem::Proxy | Problem::StaleControl | Problem::TooManySessions | Problem::Other => asked,
-    }
+    asked
+        || matches!(error, HostError::Op(proto::Error::VersionMismatch { .. }))
+        || matches!(
+            classify(&error.to_string()),
+            Problem::HostKeyChanged
+                | Problem::HostKeyUnknown
+                | Problem::AuthRefused
+                | Problem::TooManyAuthFailures
+                | Problem::KeyPermissions
+                | Problem::KeyPassphrase
+                | Problem::NoCommonAlgorithm
+                | Problem::BadConfig
+        )
 }
 
 /// Sorts ssh's error output. Specific causes are tested before general ones ("Permission denied" also ends a
@@ -231,7 +228,7 @@ mod tests {
         }
         for stderr in ["ssh: Could not resolve hostname db", "connect to host db port 22: Network is unreachable", "Connection timed out", "Connection refused"]
         {
-            assert!(!says(stderr, false) && !says(stderr, true), "{stderr}");
+            assert!(!says(stderr, false), "{stderr}");
         }
         // Nobody answered the password dialog: the attempt ran out of time.
         for stderr in ["the agent did not answer within 30 seconds", "Connection closed by 10.0.0.5 port 22"] {

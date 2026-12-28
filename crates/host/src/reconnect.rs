@@ -209,7 +209,7 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
             if shared.closing() || shared.reconnect.held() {
                 continue;
             }
-            let asked_before = askpass::asked();
+            let questions = askpass::Attempt::begin();
             let connected = shared.connect_again(connector, session.as_deref());
             if shared.closing() || shared.reconnect.held() {
                 // Nobody owns this connection any more, or a newer one is about to: don't leak ssh or, when the window
@@ -270,7 +270,7 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                 Err(e) => {
                     shared.drop_unresponsive();
                     error = e.to_string();
-                    let hopeless = ssh_problem::needs_the_user(&e, askpass::asked() != asked_before);
+                    let hopeless = ssh_problem::needs_the_user(&e, questions.asked());
                     if hopeless || !patience.goes_on(clock.now(), shared.reconnect.window()) {
                         shared.fail(format!("gave up reconnecting: {error}"));
                         shared.emit(ConnStatus::Lost(error));
