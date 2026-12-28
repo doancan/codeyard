@@ -307,6 +307,10 @@ pub(super) struct PersistState {
     pub(super) term_restoring: bool,
     /// Counts the restores of saved terminals: only the latest one places them.
     pub(super) restore_turn: u64,
+    /// `remote.reconnects` when the latest restore asked for the saved terminals.
+    pub(super) restore_asked_at: u64,
+    /// The latest restore asked for them on an SSH connection to the session they ran in.
+    pub(super) restore_same_session: bool,
     /// The panel's terminals are being restored (any kind of restore, until it lands), and a new terminal was asked for
     /// meanwhile or before the restore started: it opens after them, so the restore is not dropped and the new shell
     /// runs where the window's do.

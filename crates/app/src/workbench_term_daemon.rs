@@ -147,14 +147,16 @@ pub(super) enum Fate {
     Unknown,
 }
 
-/// Take one terminal back on `host`. It is given up only when the daemon says it is not ours (unknown, or another token). A
-/// failed connection proves nothing: the shell may still be ours.
+/// Take one terminal back on `host`. It is given up only when the daemon says it is not ours (unknown, or another token), or
+/// had to open the session anew. A failed connection proves nothing: the shell may still be ours.
 fn take_back(host: &dyn Host, token: &SavedPty) -> Result<host::TakenBack, Fate> {
     if token.is_unstarted() {
         return Err(Fate::Gone);
     }
     host.pty_adopt(token.pty, token.instance.clone(), token.secret.clone()).map_err(|e| match e {
         host::HostError::Op(proto::Error::NotFound(_) | proto::Error::PermissionDenied(_)) => host.pty_remains(token.pty).map_or(Fate::Gone, Fate::Ended),
+        // A session this connection had to open has no terminal of before.
+        _ if !host.info().resumed => Fate::Gone,
         _ => Fate::Unknown,
     })
 }
@@ -504,6 +506,8 @@ impl Workbench {
             .filter_map(|(ix, t)| Some((Slot::Panel(ix), t.token.clone()?)))
             .chain(moved.into_iter().map(|(ix, t)| (Slot::Moved(ix), t)))
             .collect();
+        self.persist.restore_asked_at = self.remote.reconnects;
+        self.persist.restore_same_session = self.remote.host.is_remote() && saved.session.is_some() && saved.session == self.remote.host.session();
         let taking = if let Some(socket) = self.terminal_daemon_for(cx) {
             // The local daemon: the saved session unless another window of this app already has it.
             self.persist.term_daemon = None;
@@ -519,8 +523,7 @@ impl Workbench {
         } else if self.remote.host.is_remote() && self.remote.host.session().is_some() {
             // An SSH folder: its connection resumed the saved session if it could; take its terminals back on it.
             let host = self.remote.host.clone();
-            let ours = saved.session.is_some() && saved.session == host.session();
-            let tokens = if ours { tokens } else { Vec::new() };
+            let tokens = if self.persist.restore_same_session { tokens } else { Vec::new() };
             Some(cx.background_executor().spawn(async move {
                 let Adopted { back, gone, ended } = adopt_all(host.as_ref(), &tokens);
                 Some(Taken { daemon: None, back, gone, ended, in_use: false, mismatched: None, resumed: false })
@@ -655,7 +658,7 @@ impl Workbench {
                 self.terminals.push(term);
                 continue;
             }
-            if let Some(term) = self.unpark_without_shell(t.token.as_ref(), fate_of(&Slot::Panel(ix), &gone, &mut ended), window, cx) {
+            if let Some(term) = self.view_without_shell(t, fate_of(&Slot::Panel(ix), &gone, &mut ended), window, cx) {
                 self.terminals.push(term);
                 continue;
             }

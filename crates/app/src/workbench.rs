@@ -1462,6 +1462,8 @@ impl Workbench {
                 term_socket: None,
                 term_restoring: false,
                 restore_turn: 0,
+                restore_asked_at: 0,
+                restore_same_session: false,
                 panel_restoring: false,
                 terminal_wanted: false,
                 pending_moved: None,

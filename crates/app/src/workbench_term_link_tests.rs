@@ -455,3 +455,25 @@ fn a_reload_ends_the_shells_of_terminals_closed_while_offline(cx: &mut gpui::Tes
     attach(&wb, cx, &fixture.next_link(), &fixture.folder);
     fixture.shell_is_ended(cx);
 }
+
+/// The app starts again and the connection drops while it takes the terminals back: there is no view from before, and the shell
+/// may still run. A new view waits for it in its place.
+#[gpui::test]
+fn a_drop_while_taking_back_after_a_start_waits_for_the_shell_too(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, mut fixture) = fixture(cx, "link-start");
+    let next = fixture.next_link();
+    next.set_down(true);
+    attach(&wb, cx, &next, &fixture.folder);
+    // As after a start of the app: only what is saved.
+    wb.update(cx, |wb, _| wb.persist.parked = None);
+    attached(&wb, cx);
+    let before = std::mem::replace(&mut fixture.term, wb.read_with(cx, |wb, _| wb.terminals[0].clone()));
+    assert_ne!(before, fixture.term);
+    fixture.waits(cx);
+    assert_eq!(fixture.started(), 1, "no second shell");
+    next.set_down(false);
+    next.comes_back(true);
+    fixture.hears(cx, FIRST_PTY);
+    shows(&fixture.term, cx, "Reconnected to terminal session");
+    assert_eq!(fixture.started(), 1);
+}

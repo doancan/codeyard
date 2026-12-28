@@ -211,22 +211,22 @@ impl Workbench {
             }
         }
         for (ix, saved) in saved.terminals.into_iter().enumerate() {
+            let shown = crate::terminal_session::SavedTerminal {
+                cwd: saved.cwd.clone(),
+                color: saved.color.clone(),
+                icon: saved.icon.clone(),
+                title: saved.title.clone(),
+                token: saved.token.clone(),
+                agent: saved.agent.clone(),
+                ..Default::default()
+            };
             if let Some(at) = back.iter().position(|(i, _)| *i == ix) {
                 let (_, taken) = back.swap_remove(at);
-                let shown = crate::terminal_session::SavedTerminal {
-                    cwd: saved.cwd.clone(),
-                    color: saved.color.clone(),
-                    icon: saved.icon.clone(),
-                    title: saved.title.clone(),
-                    token: saved.token.clone(),
-                    agent: saved.agent.clone(),
-                    ..Default::default()
-                };
                 let term = self.reattached_terminal(taken, &shown, window, cx);
                 self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
                 continue;
             }
-            if let Some(term) = self.unpark_without_shell(saved.token.as_ref(), super::term_daemon_glue::fate_of(&ix, &gone, &mut ended), window, cx) {
+            if let Some(term) = self.view_without_shell(&shown, super::term_daemon_glue::fate_of(&ix, &gone, &mut ended), window, cx) {
                 self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
                 continue;
             }

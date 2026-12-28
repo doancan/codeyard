@@ -4,19 +4,17 @@
 //! with its history, colours, modes and command marks. The views wait in memory only, and only for this window's own
 //! session: a view goes back to the shell whose token it holds and to no other.
 
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::Fate;
 use crate::terminal::TerminalView;
-use crate::terminal_session::SavedPty;
+use crate::terminal_session::{SavedPty, SavedTerminal};
 use crate::workbench::{Bottom, Workbench};
 
 /// The views of a reloading window's terminals.
 pub(in crate::workbench) struct Parked {
     session: String,
     terms: Vec<Entity<TerminalView>>,
-    /// How often the window's connection had come back by itself when they left their places.
-    reconnects: u64,
     /// The panel showed its terminals, and which two were side by side.
     panel_open: bool,
     split: Option<(Entity<TerminalView>, Entity<TerminalView>)>,
@@ -54,12 +52,11 @@ impl Workbench {
         }
         if let Some(waiting) = waiting.filter(|w| Some(&w.session) == self.remote.host.session().as_ref()) {
             terms.extend(waiting.terms.iter().cloned());
-            return Parked { terms, reconnects: self.remote.reconnects, panel_placed: false, moved_placed: false, ..waiting };
+            return Parked { terms, panel_placed: false, moved_placed: false, ..waiting };
         }
         Parked {
             session: self.remote.host.session().unwrap_or_default(),
             terms,
-            reconnects: self.remote.reconnects,
             panel_open: self.chrome.panel_open && self.chrome.bottom == Bottom::Terminal,
             split: self.term_split.take(),
             panel_placed: false,
@@ -81,22 +78,25 @@ impl Workbench {
         Some(parked.terms.swap_remove(at))
     }
 
-    /// The view of a saved terminal that was not taken back, back where it was, and what became of its shell (`settle`). An
-    /// agent's terminal is brought back as an agent (`resume_saved_agent`).
-    pub(in crate::workbench) fn unpark_without_shell(
+    /// The view of a saved terminal that was not taken back, and what became of its shell (`settle`): the view from before a
+    /// reload, or after a start of the app a new one if the shell may still run. `None` when a new shell is to take its place.
+    /// An agent's terminal is brought back as an agent (`resume_saved_agent`).
+    pub(in crate::workbench) fn view_without_shell(
         &mut self,
-        token: Option<&SavedPty>,
+        saved: &SavedTerminal,
         fate: Fate,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
-        let asked_at = self.persist.parked.as_ref()?.reconnects;
-        let term = self.unpark(token, cx)?;
-        if term.read(cx).saved(0).is_some_and(|saved| saved.agent.is_some()) {
+        let parked = self.unpark(saved.token.as_ref(), cx);
+        if saved.agent.is_some() || parked.as_ref().and_then(|t| t.read(cx).saved(0)).is_some_and(|saved| saved.agent.is_some()) {
             return None;
         }
+        let may_run = matches!(fate, Fate::Unknown) && self.persist.restore_same_session && saved.token.is_some();
+        let host = self.terminal_host().0;
+        let term = parked.or_else(|| may_run.then(|| cx.new(|cx| TerminalView::waiting(host, saved, cx))))?;
         self.adopt_terminal(&term, window, cx);
-        self.settle(&term, fate, asked_at, cx);
+        self.settle(&term, fate, self.persist.restore_asked_at, cx);
         Some(term)
     }
 

@@ -46,6 +46,8 @@ pub(super) struct Source {
     ended_unseen: bool,
     /// The connection came back while a new shell was being started: if that start was cut off, it is due again at once.
     connected_again: bool,
+    /// A view restored without its shell: when it is taken back, all of its output is from before.
+    fresh: bool,
 }
 
 /// How a connection's output follows what the view already shows.
@@ -148,6 +150,7 @@ impl TerminalView {
         self.exit = None;
         self.error = None;
         self.source.lost_modes = None;
+        self.source.fresh = false;
         self.source.seen = Arc::default();
         self.launch(folders, Vec::new(), keep, Seam::NewShell, cx);
         cx.notify();
@@ -374,8 +377,11 @@ impl TerminalView {
     /// Go on with the shell taken back on `host`: the same screen, history and modes, then its output from where the last
     /// connection left off. What is missing in between is said.
     pub(crate) fn resume(&mut self, host: Arc<dyn Host>, back: host::TakenBack, cx: &mut Context<Self>) {
-        let host::TakenBack { pty, from, .. } = back;
+        let host::TakenBack { pty, from, dropped } = back;
         self.host = host;
+        if std::mem::take(&mut self.source.fresh) {
+            self.note_reattached(from, dropped);
+        }
         self.pty = Some(pty.id);
         self.exit = None;
         self.restore_lost_modes();
@@ -469,26 +475,47 @@ impl TerminalView {
     /// window was attached comes first). A dimmed line says it was reconnected, and how much output was lost meanwhile.
     pub fn reattached(host: Arc<dyn Host>, back: host::TakenBack, saved: &crate::terminal_session::SavedTerminal, cx: &mut Context<Self>) -> Self {
         let host::TakenBack { pty, dropped, from } = back;
+        let mut view = Self::saved_view(host, saved, cx);
+        view.pty = Some(pty.id);
+        view.note_reattached(from, dropped);
+        view.host.pty_resize(pty.id, view.size.cols as u16, view.size.rows as u16);
+        let turn = view.source.next(Seam::TakenBack(from));
+        cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
+        view
+    }
+
+    /// A saved terminal whose shell could not be asked for: it shows its saved text and waits for the next connection.
+    pub(crate) fn waiting(host: Arc<dyn Host>, saved: &crate::terminal_session::SavedTerminal, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::saved_view(host, saved, cx);
+        view.source.fresh = true;
+        if let Some(history) = &saved.history {
+            view.append(format!("{history}\n").as_bytes(), cx);
+        }
+        view
+    }
+
+    /// The view of a saved terminal, not connected to its shell yet.
+    fn saved_view(host: Arc<dyn Host>, saved: &crate::terminal_session::SavedTerminal, cx: &mut Context<Self>) -> Self {
         let mut view = Self::blank(host, saved.cwd.clone(), saved.color.clone(), cx);
         view.launched = (saved.shell.clone(), saved.args.clone());
         view.has_shell = true;
-        view.pty = Some(pty.id);
         view.token = saved.token.clone();
         view.agent = saved.agent.clone();
         view.icon = saved.icon.clone().filter(|i| crate::terminal_profiles::ICONS.contains(&i.as_str()));
         if let Some(title) = &saved.title {
             view.set_fixed_title(title.clone());
         }
+        view
+    }
+
+    /// Say that the shell of an earlier window was taken back; its output so far, up to `from`, was that window's.
+    fn note_reattached(&mut self, from: u64, dropped: u64) {
         let mut notice = crate::i18n::t("Reconnected to terminal session").to_string();
         if dropped > 0 {
             notice.push_str(&format!(" ({})", crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&dropped])));
         }
-        view.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
-        view.host.pty_resize(pty.id, view.size.cols as u16, view.size.rows as u16);
-        view.source.seen.store(from, Ordering::Relaxed);
-        let turn = view.source.next(Seam::TakenBack(from));
-        cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
-        view
+        self.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+        self.source.seen.store(from, Ordering::Relaxed);
     }
 
     /// The token to take this terminal back after a restart, when the terminal daemon keeps it.
