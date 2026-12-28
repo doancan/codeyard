@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
+
+### Changed
+
+- SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
+- SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.
+
+### Fixed
+
+- SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
+- SSH: when the session on the server has ended, the terminals keep their text and go on with a new shell in the same folder instead of staying dead.
+
 ## [0.25.0] - 2026-12-28
 
 ### Added

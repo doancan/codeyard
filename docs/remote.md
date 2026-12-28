@@ -129,16 +129,30 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
 
 The agent can run as a daemon on the server (`--daemon SOCK`, socket mode 0600 in a 0700 directory). Each ssh
 connection then only runs a bridge (`--attach SOCK`). When ssh drops, the daemon keeps the session's ptys and
-watches for `GRACE` (5 minutes) and exits after `IDLE_EXIT` (10 minutes) with no sessions. The client reconnects with
-a 1 s → 15 s back-off, sends `Hello{session}` and gets `resumed: true`. Long-lived processes are tied to their
+watches and exits after `IDLE_EXIT` (10 minutes) with no sessions. How long it keeps them is the client's to say: every SSH
+window sends `KeepFor` with `terminal.disconnectedSessionTimeout` (3 hours by default, [0006](decisions/0006-dropped-ssh-sessions-wait-three-hours.md))
+when it connects, after every reconnect and when the setting changes, and with `terminal.persistentSessionTimeout` at quit. A
+client that sent none gets the daemon's own `GRACE` (5 minutes). The client reconnects for as long as the setting says, and at
+least 5 minutes, with a 1 s → 15 s back-off on a clock that counts the time the machine slept (`host/src/clock.rs`,
+`host/src/reconnect.rs`); after a wake it tries at once and for at least 2 minutes more. It stops at once when only the user can
+help (`ssh_problem::needs_the_user`: host key, login, configuration, or an attempt that asked a question and came to nothing).
+It sends `Hello{session}` and gets `resumed: true`. Long-lived processes are tied to their
 connection: they are killed when it drops and the client restarts them, because a lost message would corrupt the
-stream. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
+stream. With `resumed: false` the terminals' views stay and each starts a new shell. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
 A connection whose far end stops reading (a bridge stuck behind an ssh channel that went dead while a terminal kept
 printing) does not hold its session: on Unix, a daemon write that makes no progress for `WRITE_STALL` (15 s) ends that
 connection, the session buffers its terminal output for the next one (what had already gone into the dead connection is
 lost), and the client's reconnect (or the folder opened again, which resumes the same session) is answered. A session
 is detached, and later reaped or ended (`KeepFor 0`), only when its last connection ends, so the stalled connection ending
 after the new one took over leaves the session to the new one.
+
+Reload Window and Remote: Reconnect make a second connection to the window's own session. The replaced host is held while that is
+made and retired once it is there (`Host::hold_reconnect`, `Host::retire`); without that the two would take the session from each
+other for ever. The terminals' views are parked in memory (`workbench_term_park.rs`) and go on with the shell whose token they
+hold: what the old connection had already received is shown first, then the new one's output. The position in `PtyAttached` tells
+what neither brought; that is said in the terminal. During a reconnect of the same host there is no such answer, so output
+that was lost in the dead connection is not reported.
+
 `CODEYARD_RECONNECT_WINDOW_SECS`, `CODEYARD_DAEMON_GRACE` and `CODEYARD_DAEMON_IDLE` shorten the windows for tests.
 
 ## `~/.ssh/config` editing (`host::ssh_config`)
