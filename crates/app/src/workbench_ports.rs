@@ -853,6 +853,14 @@ fn bind_host(bind: LocalBind) -> &'static str {
     }
 }
 
+/// What a pick from the forwarded ports does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortPick {
+    OpenBrowser,
+    CopyAddress,
+    Stop,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -913,12 +921,4 @@ mod tests {
             assert!(parse_forward_input(bad).is_err(), "{bad:?}");
         }
     }
-}
-
-/// What a pick from the forwarded ports does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortPick {
-    OpenBrowser,
-    CopyAddress,
-    Stop,
 }

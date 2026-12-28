@@ -453,9 +453,12 @@ fn reconnects_and_terminal_continues() {
     let registry = Arc::new(agent::daemon::Registry::default());
     let switch: Arc<Mutex<Arc<std::sync::atomic::AtomicBool>>> = Arc::default();
     let attempts = Arc::new(AtomicU32::new(0));
-    let (reg, sw, att) = (registry.clone(), switch.clone(), attempts.clone());
+    // Held while the network is down: without it the reconnect can win the race against the call that must fail.
+    let network = Arc::new(Mutex::new(()));
+    let (reg, sw, att, net) = (registry.clone(), switch.clone(), attempts.clone(), network.clone());
     let connector: Connector = Arc::new(move || {
         att.fetch_add(1, Ordering::Relaxed);
+        drop(net.lock().unwrap());
         let (req_r, req_w) = std::io::pipe().unwrap();
         let (resp_r, resp_w) = std::io::pipe().unwrap();
         let dead = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -471,12 +474,14 @@ fn reconnects_and_terminal_continues() {
     let lsp = host.proc_spawn("cat", Vec::new(), None).unwrap();
 
     // Network drops; then a command that produces output (the write error triggers the drop).
+    let down = network.lock().unwrap();
     switch.lock().unwrap().store(true, Ordering::Relaxed);
     host.pty_input(pty.id, b"echo koptuktan-sonra\n".to_vec());
 
     let wait = std::time::Duration::from_secs(15);
     assert!(matches!(status.recv_timeout(wait).unwrap(), ConnStatus::Reconnecting { .. }));
     assert!(matches!(host.stat("/"), Err(HostError::Disconnected(_))), "call must not hang while disconnected");
+    drop(down);
     assert_eq!(status.recv_timeout(wait).unwrap(), ConnStatus::Connected { resumed: true });
     assert!(attempts.load(Ordering::Relaxed) >= 2);
 
