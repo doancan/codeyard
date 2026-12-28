@@ -363,6 +363,77 @@ fn a_restored_window_never_takes_the_tab_of_a_file_opened_from_the_command_line(
     });
 }
 
+/// A file open, and whether closing it (as the close dialog's Save does) went through.
+fn open_to_close(cx: &mut gpui::TestAppContext, name: &str) -> (Entity<Workbench>, Entity<EditorView>, std::path::PathBuf, std::rc::Rc<std::cell::Cell<bool>>) {
+    let dir = fresh(name);
+    let file = dir.join("notes.txt");
+    std::fs::write(&file, "text\n").unwrap();
+    let (wb, vcx) = setup(cx);
+    open(&wb, &dir, vcx);
+    open_in(&wb, &file, vcx);
+    let ed = wb.read_with(vcx, |wb, _| wb.active_editor().cloned()).expect("an editor");
+    (wb, ed, file, Default::default())
+}
+
+/// The autosave of an older text is still on its way (a slow host) when Save is chosen in the close dialog.
+#[gpui::test]
+fn saving_before_closing_writes_what_was_typed_during_an_older_save(cx: &mut gpui::TestAppContext) {
+    let (wb, ed, file, closed) = open_to_close(cx, "edwin-close-newer");
+    let seen = closed.clone();
+    let vcx = &mut VisualTestContext::from_window(cx.windows()[0], cx);
+    wb.update_in(vcx, |wb, window, cx| {
+        ed.update(cx, |e, cx| {
+            e.insert_at_for_test(0, "older ", cx);
+            e.autosave_now(cx);
+            assert!(e.is_saving());
+            e.insert_at_for_test(0, "newer ", cx);
+        });
+        wb.save_then_close(&ed, std::rc::Rc::new(move |_: &mut Workbench, _: &_, _: &mut _, _: &mut Context<Workbench>| seen.set(true)), window, cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "newer older text\n", "the newest text is on disk");
+    assert!(closed.get(), "and the file closes");
+}
+
+#[gpui::test]
+fn typing_on_while_the_close_dialog_saves_keeps_the_file_open(cx: &mut gpui::TestAppContext) {
+    let (wb, ed, file, closed) = open_to_close(cx, "edwin-close-late");
+    let seen = closed.clone();
+    let vcx = &mut VisualTestContext::from_window(cx.windows()[0], cx);
+    wb.update_in(vcx, |wb, window, cx| {
+        ed.update(cx, |e, cx| e.insert_at_for_test(0, "saved ", cx));
+        wb.save_then_close(&ed, std::rc::Rc::new(move |_: &mut Workbench, _: &_, _: &mut _, _: &mut Context<Workbench>| seen.set(true)), window, cx);
+        ed.update(cx, |e, cx| e.insert_at_for_test(0, "late ", cx));
+    });
+    vcx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "saved text\n");
+    assert!(!closed.get(), "the late text is not on disk, so the file stays");
+    assert!(ed.read_with(vcx, |e, _| e.is_dirty() && e.text() == "late saved text\n"));
+}
+
+/// Save in the close dialog that fails keeps the file; a save later on is an ordinary save.
+#[cfg(unix)]
+#[gpui::test]
+fn a_save_after_a_failed_save_and_close_does_not_close_the_file(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let (wb, ed, file, _) = open_to_close(cx, "edwin-close-failed");
+    let vcx = &mut VisualTestContext::from_window(cx.windows()[0], cx);
+    let folder_mode = |mode| std::fs::set_permissions(file.parent().unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
+    vcx.simulate_input("typed ");
+    folder_mode(0o500);
+    vcx.simulate_keystrokes("cmd-w");
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Save");
+    vcx.run_until_parked();
+    folder_mode(0o700);
+    assert!(ed.read_with(vcx, |e, _| e.is_dirty()), "the save failed");
+    assert_eq!(wb.read_with(vcx, |wb, _| wb.tabs.editors.len()), 1, "so the file stays open");
+    vcx.simulate_keystrokes("cmd-s");
+    vcx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "typed text\n");
+    assert_eq!(wb.read_with(vcx, |wb, _| wb.tabs.editors.len()), 1, "saving does not close it");
+}
+
 #[test]
 fn saved_editor_windows_are_versioned_and_bounded() {
     let ok = r#"{"version":1,"windows":[{"path":"src/a.rs","only_here":true,"view":[3,1,0],"at":[10,20,800,600]},{"path":"b.txt"}]}"#;

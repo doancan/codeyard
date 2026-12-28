@@ -71,6 +71,7 @@ impl EditorView {
         if (self.lsp.is_none() && ext_format.is_none()) || (kinds.is_empty() && !format_on_save) {
             return self.write_to_disk(force, cx);
         }
+        self.preparing_saves += 1;
         cx.spawn(async move |this, cx| {
             for kind in kinds {
                 let Ok(Some((client, params, version))) =
@@ -92,9 +93,36 @@ impl EditorView {
             if format_on_save {
                 super::save_format_glue::format_for_save(&this, mode, ext_format, cx).await;
             }
-            this.update(cx, |e, cx| e.write_to_disk(force, cx)).ok();
+            this.update(cx, |e, cx| {
+                e.preparing_saves -= 1;
+                e.write_to_disk(force, cx);
+                e.answer_save_waiters();
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// `save_now`; the answer comes once every save under way has ended, and says whether all of the text is on disk (not
+    /// when the save failed, found a conflict, or more was typed since).
+    pub fn save_and_wait(&mut self, cx: &mut Context<Self>) -> futures::channel::oneshot::Receiver<bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.save_waiters.push(tx);
+        self.save_now(cx);
+        // A save that was refused at once has no end to wait for.
+        self.answer_save_waiters();
+        rx
+    }
+
+    fn answer_save_waiters(&mut self) {
+        if self.saving || self.preparing_saves > 0 {
+            return;
+        }
+        let on_disk = !self.is_dirty();
+        for waiter in self.save_waiters.drain(..) {
+            // The one who asked may be gone.
+            let _ = waiter.send(on_disk);
+        }
     }
 
     /// `textDocument/codeAction` request (whole document) for a single action kind to run on save.
@@ -457,6 +485,7 @@ impl EditorView {
 
     pub(super) fn write_to_disk(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.saving {
+            self.save_again = true;
             return;
         }
         let s = cx.global::<Settings>();
@@ -521,6 +550,7 @@ impl EditorView {
             let (result, replaced) = task.await;
             this.update(cx, |this, cx| {
                 this.saving = false;
+                let save_again = std::mem::take(&mut this.save_again) && result.is_ok();
                 match result {
                     Ok(hash) => {
                         if let Some(text) = replaced {
@@ -542,6 +572,10 @@ impl EditorView {
                         cx.emit(EditorEvent::SaveFailed(e));
                     }
                 }
+                if save_again && this.is_dirty() {
+                    this.write_to_disk(false, cx);
+                }
+                this.answer_save_waiters();
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
             })

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - macOS and Linux: saving a file keeps its group. When the system refuses that, the save still works and nobody gets more access.
 - Restricted Mode: no Git command runs a program that an untrusted repository names. Before, only the status refresh was
   covered: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, and its submodules' filters ran too.
+- Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
+  file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
 
 ## [0.25.0] - 2026-12-28
 
