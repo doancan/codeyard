@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Find in Files and Replace in Files find text that spans lines: press ⇧↵ in the search field, paste several lines, or use `\n` in a
+  regular expression. A line break matches LF and CRLF files alike, a result shows it as "↵", and opening the result selects the whole
+  match. The replacement field takes several lines too. Queries without a line break still match line by line.
+
+### Changed
+
+- Extensions: `workspace.search` with a line break in the pattern reports matches that span lines; the range ends on the last one.
+
 ## [0.25.0] - 2026-12-28
 
 ### Added
