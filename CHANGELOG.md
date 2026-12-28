@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
 ### Added
 
 - Terminal completion hooks can notify you when an AI reply is ready while the CLI stays open. See the optional Codex, Claude Code and Gemini CLI examples in the user guide.
@@ -2819,6 +2821,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.25.0]: https://github.com/doancan/codeyard/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/doancan/codeyard/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/doancan/codeyard/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/doancan/codeyard/compare/v0.23.0...v0.23.1
