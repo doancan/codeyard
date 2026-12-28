@@ -629,11 +629,14 @@ jobs:
           $stage = Get-Item -LiteralPath "target/windows/$env:PACKAGE_NAME"
           $names = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe')
           $entries = @(Get-ChildItem -LiteralPath $stage.FullName -Force)
-          if (($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries.Count -ne 4 -or
+          if (($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries.Count -ne 6 -or
               @($entries.Where({ $_.Attributes -band [IO.FileAttributes]::ReparsePoint })).Count -ne 0 -or
               @($entries.Where({ $_.PSIsContainer -and $_.Name -ceq 'licenses' })).Count -ne 1) {
             throw 'Unexpected Windows staging contents.'
           }
+          # The console host is Microsoft's and keeps its signature: only its pinned content is accepted.
+          . ./scripts/windows-conpty.ps1
+          Assert-WindowsConPty $stage.FullName
           $files = foreach ($name in $names) {
             $entry = @($entries.Where({ -not $_.PSIsContainer -and $_.Name -ceq $name }))
             if ($entry.Count -ne 1) { throw "Missing signing input $name" }
