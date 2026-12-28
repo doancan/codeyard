@@ -1550,7 +1550,8 @@ Connection lost: {}	Bağlantı koptu: {}
 The folder could not be read on the server: {}	Klasör sunucuda okunamadı: {}
 The connection to {} dropped. Reconnecting…	{} sunucusuyla bağlantı koptu. Yeniden bağlanılıyor…
 Reconnected. Terminals kept running.	Yeniden bağlanıldı. Terminaller çalışmaya devam etti.
-Reconnected, but the server session had expired: terminals were closed.	Yeniden bağlanıldı ancak sunucu oturumunun süresi dolmuştu: terminaller kapatıldı.
+Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.	Yeniden bağlanıldı ancak sunucudaki oturum sonlanmıştı. Terminaller metinlerini koruyor ve yeni kabuklarla açıldı.
+The session on the server had ended: this is a new shell	Sunucudaki oturum sonlanmıştı: bu yeni bir kabuk
 Lost the connection to {}: {}. Your open files stay here and unsaved changes are kept, but they cannot be saved until you reconnect (File: Save a Copy to This Computer… keeps one locally).	{0} sunucusuyla bağlantı koptu: {1}. Açık dosyalarınız burada kalır ve kaydedilmemiş değişiklikler korunur, ancak yeniden bağlanana kadar kaydedilemez (Dosya: Bu Bilgisayara Kopya Kaydet… bir kopyayı yerelde saklar).
 Lost the connection to {}: {}. Your open files stay here.	{0} sunucusuyla bağlantı koptu: {1}. Açık dosyalarınız burada kalır.
 Trusted “{}”	“{}” güvenilir olarak işaretlendi

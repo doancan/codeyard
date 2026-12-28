@@ -2712,7 +2712,7 @@ Reconnect All on {}
 Reconnect to this container using Docker on your Mac.	
 Reconnect to {}	
 Reconnected to terminal session	
-Reconnected, but the server session had expired: terminals were closed.	
+Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.	
 Reconnected. Terminals kept running.	
 Reconnecting to {0} (attempt {1})	
 Reconnecting to {}… (attempt {})	
@@ -3680,6 +3680,7 @@ The server wants credentials that were not given: try again and enter them when 
 The server's edit is for version {0} of this file, the editor has version {1}.	
 The server's host key changed. If you did not reinstall it, do not connect; otherwise remove the old key with: ssh-keygen -R {}	
 The server's runnable cannot be run or debugged here.	
+The session on the server had ended: this is a new shell	
 The settings file is not {} any more (another profile?). Nothing was written.	
 The settings folder is gone. Nothing was changed.	
 The shared connection was stale. Try again.	

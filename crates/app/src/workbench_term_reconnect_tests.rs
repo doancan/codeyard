@@ -4,6 +4,7 @@
 use super::*;
 use crate::qa_integration_tests::wait_secs;
 use crate::terminal::{Launch, TerminalView};
+use crate::workbench::Conn;
 
 fn sh() -> Launch {
     Launch { shell: Some("/bin/sh".into()), ..Launch::default() }
@@ -237,4 +238,152 @@ fn the_server_is_told_how_long_terminals_wait_for_a_dropped_connection(cx: &mut 
         wb.update_in(cx, |wb, window, cx| wb.reload_config_for_test(window, cx));
         assert_eq!(host.kept.lock().unwrap().last(), Some(&secs));
     }
+}
+
+/// What the user had before the session ended on the server: a shell in a folder of its own, one that had exited by itself, a
+/// full-screen program, and a shell in the editor area.
+struct Lost {
+    shell: Entity<TerminalView>,
+    exited: Entity<TerminalView>,
+    full: Entity<TerminalView>,
+    editor: Entity<TerminalView>,
+    folder: String,
+    pid: String,
+}
+
+fn terminals_to_lose(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, dir: &std::path::Path) -> Lost {
+    let folder = dir.join("deeper");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.to_string_lossy().into_owned();
+    let editor = kept_terminal(wb, cx);
+    run_line(&editor, cx, "echo in-the-editor", "in-the-editor");
+    wb.update_in(cx, |wb, window, cx| wb.move_terminal_into_editor(window, cx));
+    let shell = kept_terminal(wb, cx);
+    let pid = pid_of(&shell, cx, &dir.join("pid-lost"));
+    run_line(&shell, cx, &format!("cd '{folder}'; printf '\\033]7;file://%s\\007\\033[31mmarker-%d\\033[0m\\n' \"$PWD\" $((40+2))"), "marker-42");
+    let exited = kept_terminal(wb, cx);
+    run_line(&exited, cx, "echo last-words", "last-words");
+    exited.update(cx, |t, _| t.send("exit 3\n"));
+    wait_secs(cx, 30, "its exit", |cx| exited.read_with(cx, |t, _| t.exit_code()) == Some(3));
+    let full = kept_terminal(wb, cx);
+    run_line(&full, cx, "echo below-the-program", "below-the-program");
+    full.update(cx, |t, _| t.send("printf '\\033[?1049h\\033[?1002h\\033[2J\\033[Hfull screen'; read _\n"));
+    wait_secs(cx, 30, "the full-screen program", |cx| full.read_with(cx, |t, _| t.screen_text().contains("full screen")));
+    Lost { shell, exited, full, editor, folder, pid }
+}
+
+const NEW_SHELL: &str = "The session on the server had ended: this is a new shell";
+
+/// The same views show their text, then one line, then a new shell in the last known folder. Nothing that ran runs again.
+fn assert_new_shells(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, dir: &std::path::Path, lost: &Lost) {
+    for term in [&lost.shell, &lost.full, &lost.editor] {
+        wait_secs(cx, 30, "a new shell", |cx| shown(term, cx).contains(NEW_SHELL) && term.read_with(cx, |t, _| t.token().is_some()));
+        assert_eq!(shown(term, cx).matches(NEW_SHELL).count(), 1);
+    }
+    assert!(shown(&lost.shell, cx).contains("marker-42") && shown(&lost.editor, cx).contains("in-the-editor"));
+    let full = lost.full.read_with(cx, |t, _| (t.scrollback_text(), t.modes_for_test()));
+    assert!(full.0.contains("below-the-program") && !full.1.contains("ALT_SCREEN") && !full.1.contains("MOUSE_DRAG"), "{full:?}");
+    assert_ne!(pid_of(&lost.shell, cx, &dir.join("pid-new")), lost.pid);
+    run_line(&lost.shell, cx, "pwd", &lost.folder);
+    assert_eq!(lost.exited.read_with(cx, |t, _| t.exit_code()), Some(3), "it had ended by itself");
+    assert!(shown(&lost.exited, cx).contains("last-words") && !shown(&lost.exited, cx).contains(NEW_SHELL));
+    wb.read_with(cx, |wb, _| {
+        assert_eq!(wb.terminals, [lost.shell.clone(), lost.exited.clone(), lost.full.clone()], "in their places");
+        assert_eq!(wb.editor_terminals_for_test(), std::slice::from_ref(&lost.editor));
+    });
+}
+
+/// The server ends terminals with the connection from now on.
+fn keep_nothing_through_a_drop(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
+    keep_through_a_drop(wb, cx, 0);
+}
+
+fn keep_through_a_drop(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, minutes: u64) {
+    wb.update(cx, |wb, cx| {
+        cx.global_mut::<Settings>().terminal_disconnected_session_timeout = minutes;
+        wb.keep_terminals_through_drops(cx);
+        wb.remote.host.stat("/").unwrap();
+    });
+}
+
+/// The connection comes back by itself and the session is gone.
+#[gpui::test]
+fn terminals_of_an_ended_session_go_on_with_new_shells(cx: &mut gpui::TestAppContext) {
+    let Some(sshd) = crate::test_sshd::start("term-ended") else { return };
+    let home = crate::qa_workbench_tests::fresh("term-ended-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let lost = terminals_to_lose(&wb, cx, &dir);
+    keep_nothing_through_a_drop(&wb, cx);
+    crate::ssh_error_tests::drop_the_bridge_and_wait_for_the_reconnect(&wb, cx, &sshd);
+    assert_new_shells(&wb, cx, &dir, &lost);
+}
+
+/// The same when reconnecting was given up and the user pressed Reconnect: the views come back from the reload.
+#[gpui::test]
+fn terminals_of_an_ended_session_go_on_after_reconnect_too(cx: &mut gpui::TestAppContext) {
+    let Some(mut sshd) = crate::test_sshd::start("term-ended-button") else { return };
+    let _window = crate::ssh_error_tests::ShortReconnectWindow::new();
+    let home = crate::qa_workbench_tests::fresh("term-ended-button-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let lost = terminals_to_lose(&wb, cx, &dir);
+    keep_nothing_through_a_drop(&wb, cx);
+    sshd.stop_server();
+    wait_secs(cx, 60, "giving up", |cx| wb.read_with(cx, |wb, _| matches!(wb.remote.conn, Conn::Failed { .. })));
+    sshd.restart_server();
+    reload(&wb, cx);
+    wait_secs(cx, 30, "every terminal in its place", |cx| wb.read_with(cx, |wb, _| (wb.editor_terminal_count(), wb.terminals.len())) == (1, 3));
+    assert_new_shells(&wb, cx, &dir, &lost);
+}
+
+/// The network is away for more than five minutes (of the reconnecting clock): the same shells go on in the same views, with what
+/// they printed meanwhile.
+#[gpui::test]
+fn terminals_survive_a_drop_longer_than_five_minutes(cx: &mut gpui::TestAppContext) {
+    /// After 1, 2, 4 and 8 seconds an attempt every 15: the 30th is after more than six minutes.
+    const LATE_ATTEMPT: u32 = 30;
+    let Some(mut sshd) = crate::test_sshd::start("term-long-drop") else { return };
+    let home = crate::qa_workbench_tests::fresh("term-long-drop-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let term = kept_terminal(&wb, cx);
+    let pid = pid_of(&term, cx, &dir.join("pid-1"));
+    run_line(&term, cx, "printf '\\033[32mmarker-%d\\033[0m\\n' $((40+2))", "marker-42");
+    let (release, printed) = (dir.join("release"), dir.join("printed"));
+    let line = format!("while [ ! -e {} ]; do sleep 0.05; done; echo while-away-$((6*7)); touch {}", release.display(), printed.display());
+    term.update(cx, |t, _| t.send(&format!("{line}\n")));
+    // Refused attempts take milliseconds here: a whole day of them outlasts a slow start of the server.
+    keep_through_a_drop(&wb, cx, crate::terminal_session::MAX_SESSION_MINUTES);
+    let status = wb.read_with(cx, |wb, _| wb.remote.host.status_events());
+    sshd.stop_server();
+    // Not through the window: it would never come to rest among so many attempts.
+    loop {
+        match status.recv_timeout(std::time::Duration::from_secs(60)).expect("attempts") {
+            host::ConnStatus::Reconnecting { attempt, .. } if attempt >= LATE_ATTEMPT => break,
+            host::ConnStatus::Reconnecting { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    std::fs::write(&release, "").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !printed.exists() {
+        assert!(std::time::Instant::now() < deadline, "the shell runs on while nobody is connected");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    sshd.restart_server();
+    wait_secs(cx, 90, "the connection", |cx| wb.read_with(cx, |wb, _| matches!(wb.remote.conn, Conn::Connected { .. })));
+    wait_secs(cx, 30, "what it printed", |cx| shown(&term, cx).contains("while-away-42"));
+    assert!(shown(&term, cx).contains("marker-42") && !shown(&term, cx).contains(NEW_SHELL));
+    assert_eq!(pid_of(&term, cx, &dir.join("pid-2")), pid, "the same shell");
+    // And a reload after it.
+    let before = settled(&term, cx);
+    reload(&wb, cx);
+    wait_secs(cx, 30, "the terminal", |cx| wb.read_with(cx, |wb, _| wb.terminals.len() == 1));
+    assert_eq!(wb.read_with(cx, |wb, _| wb.terminals[0].clone()), term, "the same view");
+    assert_eq!(settled(&term, cx), before);
+    assert_eq!(pid_of(&term, cx, &dir.join("pid-3")), pid);
 }

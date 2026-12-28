@@ -1404,7 +1404,7 @@ fn call_timeout(req: &Request, override_millis: u64) -> std::time::Duration {
 
 impl Drop for RemoteHost {
     fn drop(&mut self) {
-        // Closing on purpose: tell the agent so the daemon closes shells and processes now instead of holding the session "detached" for 5 minutes.
+        // Closing on purpose: tell the agent so the daemon closes shells and processes now instead of holding the session "detached" for hours.
         // (Best effort: ignored if the connection is already down.)
         self.shared.closing.store(true, Ordering::Relaxed); // first, so the reader doesn't try to reconnect when the agent closes
         // Waited for (briefly), because the child is killed right below and would take an unsent Bye with it.

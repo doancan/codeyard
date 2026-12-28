@@ -222,6 +222,10 @@ impl Workbench {
                 self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
                 continue;
             }
+            if let Some(term) = self.unpark_without_shell(saved.token.as_ref(), window, cx) {
+                self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
+                continue;
+            }
             // The folder it was in, if it is still there (on a remote host: if it is inside the open folder).
             let saved_cwd = saved.cwd.clone();
             let cwd = saved

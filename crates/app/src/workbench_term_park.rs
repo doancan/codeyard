@@ -4,7 +4,7 @@
 //! with its history, colours, modes and command marks. The views wait in memory only, and only for this window's own
 //! session: a view goes back to the shell whose token it holds and to no other.
 
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity, Window};
 
 use crate::terminal::TerminalView;
 use crate::terminal_session::SavedPty;
@@ -65,6 +65,40 @@ impl Workbench {
         let parked = self.persist.parked.as_mut().filter(|p| Some(&p.session) == session.as_ref())?;
         let at = parked.terms.iter().position(|t| t.read(cx).token() == Some(token))?;
         Some(parked.terms.swap_remove(at))
+    }
+
+    /// The view of a saved terminal whose shell is gone, back where it was: one that had exited on its own stays as it ended,
+    /// any other goes on with a new shell. An agent's terminal is brought back as an agent (`resume_saved_agent`).
+    pub(in crate::workbench) fn unpark_without_shell(
+        &mut self,
+        token: Option<&SavedPty>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
+        let term = self.unpark(token, cx)?;
+        if term.read(cx).saved(0).is_some_and(|saved| saved.agent.is_some()) {
+            return None;
+        }
+        self.restart_lost_terminal(&term, cx);
+        self.adopt_terminal(&term, window, cx);
+        Some(term)
+    }
+
+    /// The server lost the window's session: every terminal whose shell went with it, wherever it is, gets a new one.
+    pub(in crate::workbench) fn restart_lost_terminals(&mut self, cx: &mut Context<Self>) {
+        let grouped = std::iter::once(&self.tabs.current).chain(self.tabs.groups.values()).flat_map(|g| g.terminals.iter());
+        let terms: Vec<_> = self.terminals.iter().chain(grouped).chain(self.chrome.detached.iter().map(|d| &d.term)).cloned().collect();
+        for term in &terms {
+            self.restart_lost_terminal(term, cx);
+        }
+    }
+
+    fn restart_lost_terminal(&self, term: &Entity<TerminalView>, cx: &mut Context<Self>) {
+        // An agent this window runs is never started twice, nor replaced by a shell.
+        if self.agent_ref_for(term).is_none() && term.read(cx).lost_its_shell() {
+            let ((host, keep), fallback) = (self.terminal_host(), self.root(cx));
+            term.update(cx, |t, cx| t.restart(host, fallback, keep, cx));
+        }
     }
 
     /// The terminals of `places` are back. Once all are, views whose shells were not taken back are let go.

@@ -44,24 +44,38 @@ pub(super) struct Source {
     lost_modes: Option<TermMode>,
 }
 
+/// How a connection's output follows what the view already shows.
+#[derive(Clone, Copy)]
+enum Seam {
+    /// The first shell of a new view.
+    Start,
+    /// The shell taken back; its output starts here in all it has written.
+    TakenBack(u64),
+    /// Another shell: the one before ended with the session on the server.
+    NewShell,
+}
+
 /// One pump's place in the order of a view's connections.
 pub(super) struct Turn {
     number: u64,
     before: Option<oneshot::Receiver<()>>,
-    /// Where its output starts in all the shell has written, for a shell taken back.
-    from: Option<u64>,
+    seam: Seam,
     seen: Arc<AtomicU64>,
     _shown: oneshot::Sender<()>,
 }
 
 impl Source {
     /// The next connection: its output is shown after everything the one before it brought.
-    fn next(&mut self, from: Option<u64>) -> Turn {
+    fn next(&mut self, seam: Seam) -> Turn {
         let (done, shown) = oneshot::channel();
         self.turn += 1;
-        Turn { number: self.turn, before: self.shown.replace(shown), from, seen: self.seen.clone(), _shown: done }
+        Turn { number: self.turn, before: self.shown.replace(shown), seam, seen: self.seen.clone(), _shown: done }
     }
 }
+
+/// Ends an unfinished sequence, the running command's mark, a synchronized update, the alternate screen, mouse and paste modes and a scroll region (which
+/// moves the cursor: it is put back), and shows a plain cursor again.
+const LEAVE_PROGRAM: &[u8] = b"\x18\x1b]133;D\x07\x1b[?2026l\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b7\x1b[?6l\x1b[r\x1b8\x1b[?7h\x1b[?25h\x1b(B\x0f\x1b[0m";
 
 /// The modes a program sets that decide what is sent to it.
 const INPUT_MODES: [(TermMode, NamedPrivateMode); 8] = [
@@ -84,16 +98,48 @@ impl TerminalView {
     /// A new shell running `launch`; `keep`: it runs on the terminal daemon, so ask for its token once it is up.
     pub(super) fn start(host: Arc<dyn Host>, cwd: Option<String>, launch: Launch, keep: bool, cx: &mut Context<Self>) -> Self {
         let Launch { shell, args, env, color } = launch;
-        let mut view = Self::blank(host.clone(), cwd.clone(), color, cx);
-        view.launched = (shell.clone(), args.clone());
+        let mut view = Self::blank(host, cwd.clone(), color, cx);
+        view.launched = (shell, args);
         view.has_shell = true;
-        view.starting = true;
-        let turn = view.source.next(None);
+        view.launch(cwd.into_iter().collect(), env, keep, Seam::Start, cx);
+        view
+    }
+
+    /// Whether the shell went with the session on the server, not on its own. An agent is not started again as a shell.
+    pub(crate) fn lost_its_shell(&self) -> bool {
+        self.has_shell && !self.transient && self.agent.is_none() && self.error.is_none() && !self.starting && !matches!(self.exit, Some(Some(_)))
+    }
+
+    /// The session on the server ended and took the shell with it: the same view goes on with a new shell of the same kind on
+    /// `host`, in the folder the last one was in, else the one it started in, else `fallback`. What it shows stays; nothing
+    /// that ran before is run again.
+    pub(crate) fn restart(&mut self, host: Arc<dyn Host>, fallback: Option<String>, keep: bool, cx: &mut Context<Self>) {
+        let folders = [self.live_cwd(), self.cwd.clone(), fallback].into_iter().flatten().collect();
+        self.host = host;
+        self.pty = None;
+        self.token = None;
+        self.exit = None;
+        self.source.lost_modes = None;
+        self.source.seen = Arc::default();
+        self.launch(folders, Vec::new(), keep, Seam::NewShell, cx);
+        cx.notify();
+    }
+
+    /// Start `launched` in the first of `folders` that is there.
+    fn launch(&mut self, folders: Vec<String>, env: Vec<(String, String)>, keep: bool, seam: Seam, cx: &mut Context<Self>) {
+        let (shell, args) = self.launched.clone();
+        let host = self.host.clone();
+        self.starting = true;
+        let turn = self.source.next(seam);
         // Only to end a shell that comes up after its view is gone; never keeps the connection open itself.
         let cleanup_host = Arc::downgrade(&host);
-        let (cols, rows) = (view.size.cols as u16, view.size.rows as u16);
+        let (cols, rows) = (self.size.cols as u16, self.size.rows as u16);
         let integration = cx.global::<crate::settings::Settings>().terminal_shell_integration;
         let spawn = cx.background_executor().spawn(async move {
+            let cwd = match folders.as_slice() {
+                [] | [_] => folders.into_iter().next(),
+                _ => folders.into_iter().find(|folder| host.stat(folder).is_ok()),
+            };
             match (&args, env.is_empty(), integration) {
                 (None, true, false) => host.pty_spawn(cols, rows, cwd, shell),
                 _ => host.pty_spawn_ex(host::PtySpec { cols, rows, cwd, shell, args, env, integration }),
@@ -142,12 +188,11 @@ impl TerminalView {
                 }
             }
             if keep {
-                Self::fetch_token(this.clone(), id, cx);
+                Self::fetch_token(this.clone(), id, turn.number, cx);
             }
             Self::pump(this, pty, turn, cx).await;
         })
         .detach();
-        view
     }
 
     /// Feed the terminal's events into the view until the shell exits or the view is gone.
@@ -155,9 +200,12 @@ impl TerminalView {
         if let Some(before) = turn.before.take() {
             before.await.ok();
         }
-        if let Some(from) = turn.from {
-            this.update(cx, |t, _| t.note_gap(from)).ok();
-        }
+        this.update(cx, |t, _| match turn.seam {
+            Seam::Start => {}
+            Seam::TakenBack(from) => t.note_gap(from),
+            Seam::NewShell => t.note_new_shell(),
+        })
+        .ok();
         // Output pump: wait, then parse whatever piled up in one go (no frame per chunk).
         use futures::StreamExt;
         // If the UI lags (e.g. `yes` output), pending output must not grow without bound: whatever exceeds 32 MB is dropped and a note
@@ -253,7 +301,7 @@ impl TerminalView {
         self.exit = None;
         self.restore_lost_modes();
         self.host.pty_resize(pty.id, self.size.cols as u16, self.size.rows as u16);
-        let turn = self.source.next(Some(from));
+        let turn = self.source.next(Seam::TakenBack(from));
         cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         cx.notify();
     }
@@ -294,8 +342,18 @@ impl TerminalView {
         }
     }
 
+    /// Leave what the ended program had set (a sequence it was cut in, the alternate screen, modes, a scroll region, colours)
+    /// and say that another shell follows.
+    fn note_new_shell(&mut self) {
+        // The command that ran did not finish: it ends without a result, and nobody is told that it is done.
+        self.marks.started = None;
+        self.feed(LEAVE_PROGRAM);
+        let notice = crate::i18n::t("The session on the server had ended: this is a new shell");
+        self.feed(format!("\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
+    }
+
     /// Ask the daemon for the token of terminal `id` (off the UI thread) and keep it on the view.
-    fn fetch_token(this: gpui::WeakEntity<Self>, id: u32, cx: &mut gpui::AsyncApp) {
+    fn fetch_token(this: gpui::WeakEntity<Self>, id: u32, turn: u64, cx: &mut gpui::AsyncApp) {
         let Ok(host) = this.read_with(cx, |t, _| t.host.clone()) else { return };
         cx.spawn(async move |cx| {
             // Without its token a terminal cannot be taken back after a restart: a busy connection gets a few more tries.
@@ -306,13 +364,17 @@ impl TerminalView {
                 let host = host.clone();
                 if let Ok((instance, secret)) = cx.background_executor().spawn(async move { host.pty_token(id) }).await {
                     this.update(cx, |t, cx| {
+                        if t.source.turn != turn {
+                            // Another shell since: a new session gives the same number to another terminal.
+                            return;
+                        }
                         t.token = Some(crate::terminal_session::SavedPty { pty: id, instance, secret });
                         cx.emit(TerminalEvent::Kept);
                     })
                     .ok();
                     return;
                 }
-                if this.read_with(cx, |t, _| t.has_exited()).unwrap_or(true) {
+                if this.read_with(cx, |t, _| t.has_exited() || t.source.turn != turn).unwrap_or(true) {
                     return;
                 }
             }
@@ -341,7 +403,7 @@ impl TerminalView {
         view.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
         view.host.pty_resize(pty.id, view.size.cols as u16, view.size.rows as u16);
         view.source.seen.store(from, Ordering::Relaxed);
-        let turn = view.source.next(Some(from));
+        let turn = view.source.next(Seam::TakenBack(from));
         cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         view
     }

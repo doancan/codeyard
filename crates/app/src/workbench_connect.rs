@@ -453,10 +453,13 @@ impl Workbench {
                                 this.remote.conn = Conn::Connected { alias };
                                 this.ports_reconnected(cx);
                                 this.reattach_lsp(cx);
+                                if !resumed {
+                                    this.restart_lost_terminals(cx);
+                                }
                                 this.notify(NoticeSource::Remote, if resumed {
                                     Notice::Info(crate::i18n::t("Reconnected. Terminals kept running.").into())
                                 } else {
-                                    Notice::Error(crate::i18n::t("Reconnected, but the server session had expired: terminals were closed.").into())
+                                    Notice::Error(crate::i18n::t("Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.").into())
                                 });
                             }
                             host::ConnStatus::Lost(e) => {

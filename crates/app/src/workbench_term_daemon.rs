@@ -601,6 +601,10 @@ impl Workbench {
                 self.terminals.push(term);
                 continue;
             }
+            if let Some(term) = self.unpark_without_shell(t.token.as_ref(), window, cx) {
+                self.terminals.push(term);
+                continue;
+            }
             // A process not proven gone may still run where it could not be reached.
             let resumable = t.token.is_none() || gone.contains(&Slot::Panel(ix));
             self.revive_as_new_shell(t, here && resumable, here, fallback.clone(), window, cx);
