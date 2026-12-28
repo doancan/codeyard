@@ -87,6 +87,7 @@ mod macos {
             .allowlist_function("dispatch_get_global_queue")
             .allowlist_function("dispatch_async_f")
             .allowlist_function("dispatch_after_f")
+            .allowlist_function("dispatch_queue_create")
             .allowlist_function("dispatch_time")
             .allowlist_function("dispatch_source_merge_data")
             .allowlist_function("dispatch_source_create")

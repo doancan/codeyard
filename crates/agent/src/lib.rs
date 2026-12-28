@@ -19,6 +19,8 @@ mod shell_integration;
 pub mod watch;
 mod write_locks;
 
+#[cfg(all(test, unix))]
+mod terminal_hold_tests;
 #[cfg(test)]
 mod write_tests;
 
@@ -98,9 +100,8 @@ mod link;
 use link::Link;
 use link::{Out, send};
 
-/// How long input waits for a terminal whose program is not reading (its queue is full). The connection's other requests
-/// wait behind it, so it stays well under the client's heartbeat deadline.
-const PTY_INPUT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How often a shell that closed its terminal and still runs is looked at.
+const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// A session: running searches, open terminals, watching. Locally (stdio) it
 /// ends together with the connection; in daemon mode it lives on after the connection drops.
@@ -182,6 +183,8 @@ impl Session {
     /// Stop everything: cancel searches, close shells, end watching.
     pub fn shutdown(&self) {
         self.stopped.store(true, Ordering::Relaxed);
+        // First: a killed program can only end once its terminal's last output is read, and no receipt comes any more.
+        self.out.stop_waiting();
         for flag in self.cancels.locked().values() {
             flag.store(true, Ordering::Relaxed);
         }
@@ -201,6 +204,11 @@ impl Session {
                 // A newer connection took the session over: this one may no longer type into its terminals.
                 if self.out.generation() != generation {
                     break;
+                }
+                // A status nobody waits for: the client got this much of the terminal's output (`proto::PTY_RECEIPT`).
+                if let (0, Request::PtyStatus { pty }) = (id, &body) {
+                    self.out.receipt(generation, *pty);
+                    continue;
                 }
                 self.dispatch(id, body)?;
             }
@@ -254,11 +262,27 @@ impl Session {
                         match reader.read(&mut buf) {
                             Ok(0) | Err(_) => break, // shell exited (EIO) or closed
                             Ok(n) => {
+                                out.wait_for_receipts(pid);
                                 let _ = send(&out, 0, Response::PtyOutput { pty: pid, data: buf[..n].to_vec() });
                             }
                         }
                     }
-                    let code = ptys.locked().remove(&pid).and_then(|mut p| p.wait());
+                    // The shell may have closed its terminal and still run: it stays in the table, so it can be killed, and
+                    // the table is free in between for the other terminals.
+                    let code = loop {
+                        let mut table = ptys.locked();
+                        let Some(shell) = table.get_mut(&pid) else { break None };
+                        match shell.try_wait() {
+                            Ok(None) => {
+                                drop(table);
+                                std::thread::sleep(EXIT_POLL);
+                            }
+                            ended => {
+                                table.remove(&pid);
+                                break ended.ok().flatten();
+                            }
+                        }
+                    };
                     let _ = send(&out, 0, Response::PtyExit { pty: pid, code });
                 });
                 Ok(())
@@ -337,21 +361,14 @@ impl Session {
                 reply(Response::PtyStatus { busy: status.busy, name: status.name, cwd: status.cwd })
             }
             Request::PtyInput { pty: pid, data } => {
-                // Waited for here, in order, outside the table's lock: a program that is busy for a moment (a paste into
-                // `sleep 2; cat`) gets all of its input. One that stops reading for longer is told about what it missed.
                 let input = self.ptys.locked().get(&pid).map(pty::Pty::input);
-                if let Some(input) = input {
-                    let len = data.len();
-                    // Said once, when it starts: later input is refused at once (`WouldBlock`) until the program reads again.
-                    if let Err(e) = input.write_within(data, PTY_INPUT_WAIT)
-                        && e.kind() == io::ErrorKind::TimedOut
-                    {
-                        let note = format!(
-                            "\r\n[Codeyard: the terminal has not read its input for {} seconds; {len} bytes and what is typed until it reads again are not delivered]\r\n",
-                            PTY_INPUT_WAIT.as_secs()
-                        );
-                        send(&self.out, 0, Response::PtyOutput { pty: pid, data: note.into_bytes() })?;
-                    }
+                let len = data.len();
+                // Said once, when it starts: later input is refused silently until the program reads again.
+                if let Some(Err(pty::InputError::Full { first: true })) = input.map(|input| input.write(data)) {
+                    let note = format!(
+                        "\r\n[Codeyard: the program in this terminal is not reading its input; {len} bytes and what is typed until it reads again are not delivered]\r\n"
+                    );
+                    send(&self.out, 0, Response::PtyOutput { pty: pid, data: note.into_bytes() })?;
                 }
                 reply(Response::Done)
             }

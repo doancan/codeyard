@@ -1,6 +1,6 @@
 # cargo-audit (RustSec) policy. `scripts/audit.sh` runs `cargo audit --deny warnings` against Cargo.lock:
 # any vulnerability, yanked crate, or NEW unmaintained/unsound warning is red. Every ID below is an explicit,
-# reviewed exception (triage date 2026-10-25, cargo-audit 0.22.2). Zero of them are vulnerabilities.
+# reviewed exception (triage date 2026-10-25, cargo-audit 0.22.2). None is an open vulnerability.
 # All of these come in transitively through GPUI (pinned in vendor/gpui, see vendor/gpui/PATCHES.md), except
 # atomic-polyfill (postcard -> heapless 0.7, used by crates/proto). Re-triage on every GPUI upgrade.
 
@@ -18,12 +18,16 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant: Linux-only (zbus -> ashpd/oo7), not compiled on macOS/Windows
     "RUSTSEC-2026-0371", # zbus_names: same
     "RUSTSEC-2026-0372", # zvariant_derive: same
+    # fixed in the zbus 5.19.1 we lock (its changelog names this ID), but the advisory only lists 6.9.0 as patched. Linux only
+    # (ashpd/oo7 through GPUI, which need zbus 5), in no released binary. Triaged 2026-12-28; remove once the advisory lists 5.19.1.
+    "RUSTSEC-2026-0724", # zbus: unknown header field
     # unmaintained, via our own dependency
     "RUSTSEC-2023-0089", # atomic-polyfill: postcard 1.1 -> heapless 0.7; no-op on 64-bit targets we ship; revisit when postcard drops heapless 0.7
     # unsound in git2 0.20.4, pulled only by gpui_util for its test helper (gpui_util/src/test.rs: Repository::init).
     # Neither Remote::list() nor BlameHunk signatures are called anywhere in this workspace or in GPUI.
     "RUSTSEC-2026-0183", # git2: Remote::list()
     "RUSTSEC-2026-0184", # git2: Signature from buffer-created BlameHunk
+    "RUSTSEC-2026-0706", # git2: DiffBinaryFile::data(); same chain, no diff API is called; fixed in 0.22, gpui_util 0.2.2 needs 0.20; triaged 2026-12-28
     # unsound in heapless 0.7.17 (published 2026-11-18), pulled only by postcard 1.1.3 (crates/proto, ext-proto, ext-ui and the
     # cranelift/wasmtime serializer). Every advisory is about a heapless collection (Spsc, IndexMap, Deque, BinaryHeap, ...); this
     # workspace uses postcard through `to_stdvec` and `from_bytes` only (no heapless type is named in our code, `rg heapless crates`

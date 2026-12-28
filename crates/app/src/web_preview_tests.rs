@@ -203,7 +203,9 @@ fn web_preview_nested_asset_uses_one_agent_request() {
             if matches!(body, Request::Bye) {
                 break;
             }
-            if !matches!(body, Request::Hello { .. } | Request::Ping) {
+            // The connection's own upkeep: the handshake, the heartbeat and the receipts for terminal output (`proto::PTY_RECEIPT`).
+            let upkeep = matches!(body, Request::Hello { .. } | Request::Ping) || (id == 0 && matches!(body, Request::PtyStatus { .. }));
+            if !upkeep {
                 calls_tx.send(body.clone()).unwrap();
             }
             let response = agent::handle(body);

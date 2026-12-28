@@ -60,6 +60,8 @@ mod datalens_ui_tests;
 mod debug_config;
 mod diff;
 mod diff_stage;
+#[cfg(all(test, target_os = "macos"))]
+mod dispatcher_tests;
 mod display;
 mod docker;
 #[cfg(test)]

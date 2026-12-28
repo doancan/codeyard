@@ -233,7 +233,7 @@ mod tests {
             let asked = seen.windows(4).any(|w| w == b"\x1b[6n");
             if !typed && (asked || started.elapsed() > Duration::from_secs(5)) {
                 let answer = if asked { "\x1b[1;1R" } else { "" };
-                pty.input().write_within(format!("{answer}{line}\r\ncd\r\n").into_bytes(), Duration::from_secs(5)).unwrap();
+                pty.input().write(format!("{answer}{line}\r\ncd\r\n").into_bytes()).unwrap();
                 typed = true;
             }
         }

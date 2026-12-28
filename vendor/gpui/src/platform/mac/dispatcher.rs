@@ -26,6 +26,17 @@ pub(crate) fn dispatch_get_main_queue() -> dispatch_queue_t {
     addr_of!(_dispatch_main_q) as *const _ as dispatch_queue_t
 }
 
+/// The serial queue timers fire on. The global queue `dispatch` uses has at most 64 threads for work that blocks: with that
+/// many tasks waiting for a server that stopped answering, a timer on it fired only once one of them ended, and everything
+/// paced by timers (terminal output, also of local terminals) stood still. A queue of its own always gets a thread, and a
+/// timer's runnable only completes its task.
+fn timer_queue() -> dispatch_queue_t {
+    static QUEUE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *QUEUE.get_or_init(|| unsafe {
+        dispatch_queue_create(c"gpui.timers".as_ptr(), std::ptr::null_mut()) as usize
+    }) as dispatch_queue_t
+}
+
 pub(crate) struct MacDispatcher;
 
 impl PlatformDispatcher for MacDispatcher {
@@ -56,8 +67,7 @@ impl PlatformDispatcher for MacDispatcher {
 
     fn dispatch_after(&self, duration: Duration, runnable: Runnable) {
         unsafe {
-            let queue =
-                dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH.try_into().unwrap(), 0);
+            let queue = timer_queue();
             let when = dispatch_time(DISPATCH_TIME_NOW as u64, duration.as_nanos() as i64);
             dispatch_after_f(
                 when,
