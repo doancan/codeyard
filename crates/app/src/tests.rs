@@ -3246,8 +3246,9 @@ fn zsh_reports_commands_and_its_folder_with_shell_integration(cx: &mut TestAppCo
     wait_for(cx, "the second command", |cx| term.read_with(cx, |t, _| t.command_count_for_test()) >= 2 && t_out(&term, cx).is_some_and(|o| o.is_empty()));
 }
 
-/// Windows PowerShell with the integration, through a real ConPTY: commands and their exit codes (a program's own, 1 for
-/// a failed cmdlet) are marked, and it reports its folder in the workbench's form.
+/// Windows PowerShell with the integration, through a real ConPTY: commands, their text and their exit codes (a program's own,
+/// 1 for a failed cmdlet) are marked, and it reports its folder in the workbench's form. Needs a console host that keeps the
+/// marks in their place in the output: Windows 11 24H2's, or the one `scripts/check-windows.ps1` puts beside the tests.
 #[cfg(windows)]
 #[gpui::test]
 fn powershell_reports_commands_and_its_folder_with_shell_integration(cx: &mut TestAppContext) {
@@ -3268,7 +3269,9 @@ fn powershell_reports_commands_and_its_folder_with_shell_integration(cx: &mut Te
     // A line typed before PSReadLine has drawn the next prompt can lose characters in a ConPTY, so each command waits until the
     // last line of the screen is a prompt again.
     let at_prompt = |cx: &mut VisualTestContext| {
-        term.read_with(cx, |t, _| t.screen_text().lines().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| l.starts_with("PS ")))
+        term.read_with(cx, |t, _| {
+            t.screen_text().lines().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| l.starts_with("PS ") && l.trim_end().ends_with('>'))
+        })
     };
     // The first prompt says where the shell is. A console host that drops OSC sequences (an older Windows) cannot carry
     // the integration: tell it from a broken script by writing one by hand.
@@ -3301,6 +3304,8 @@ fn powershell_reports_commands_and_its_folder_with_shell_integration(cx: &mut Te
     cx.simulate_keystrokes("enter");
     wait_for(cx, "the first command", |cx| term.read_with(cx, |t, _| t.command_count_for_test() >= 1 && t.last_exit_for_test().is_some()));
     assert_eq!(term.read_with(cx, |t, _| t.last_exit_for_test()), Some(Some(3)));
+    let typed = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.last_command_for_test());
+    assert_eq!(typed(cx).as_deref(), Some("cmd /c exit 3"), "the command as typed, without the prompt");
     // Output, success and a new folder (with a space and a Turkish letter).
     wait_for(cx, "the prompt before the next command", |cx| at_prompt(cx));
     cx.simulate_input("cd 'alt klasör'; Write-Output marked-output");
@@ -3309,6 +3314,8 @@ fn powershell_reports_commands_and_its_folder_with_shell_integration(cx: &mut Te
         term.read_with(cx, |t, _| t.command_count_for_test()) >= 2 && t_out(&term, cx).is_some_and(|o| o.contains("marked-output"))
     });
     assert_eq!(term.read_with(cx, |t, _| t.last_exit_for_test()), Some(Some(0)));
+    assert_eq!(t_out(&term, cx).as_deref(), Some("marked-output"), "the output alone");
+    assert_eq!(typed(cx).as_deref(), Some("cd 'alt klasör'; Write-Output marked-output"));
     wait_for(cx, "the new folder", |cx| said(cx).as_deref() == Some(format!("{here}/alt klasör").as_str()));
     // A failed cmdlet has no exit code of its own: 1, not the 3 a program left behind.
     wait_for(cx, "the prompt before the next command", |cx| at_prompt(cx));

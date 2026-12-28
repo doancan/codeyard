@@ -132,7 +132,9 @@ such a list silently drops every new test (until 2026-10 it ran 322 of the app's
 
 - Code that exists only on Unix (a POSIX shell script as a fixture, Unix permissions, the SSH daemon's sockets) is
   tested under `#[cfg(unix)]`, next to the code it tests.
-- Terminal tests run in `/bin/sh` on Unix and in cmd on Windows, through a real ConPTY. What cmd cannot do itself
+- Terminal tests run in `/bin/sh` on Unix and in cmd on Windows, through a real ConPTY. `scripts/check-windows.ps1` puts the
+  console host a release ships beside the test binaries; plain `cargo test` uses the system's, and before Windows 11 24H2 the
+  PowerShell marks test fails there. What cmd cannot do itself
   (`stty size`, `printf '\033[?1000h'; cat -v`) is done by `qa_integration_tests::terminal_fixture`, which starts the
   test binary in the terminal as a console program reading VT input. ConPTY's console host asks the terminal for SGR
   mouse reports and focus events on its own, so a program that set mode 1000 gets `ESC [ < …` reports there.
