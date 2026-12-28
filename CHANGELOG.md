@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
 - Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.
 - A slow reload of a file that changed on disk no longer replaces text that was typed or saved while it was being read.
+- Quitting right after a file was reloaded from disk and edited again backs up the new text instead of taking an earlier backup for it.
 
 ## [0.25.0] - 2026-12-28
 

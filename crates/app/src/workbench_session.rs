@@ -214,9 +214,9 @@ impl Workbench {
             }
             let Some(rel) = self.rel(&e.path, cx) else { continue };
             if e.is_dirty() {
-                if self.persist.backed_up.get(&e.path) != Some(&e.version()) {
+                if self.persist.backed_up.get(&e.path) != Some(&e.revision()) {
                     let blob = dir.join(format!("{ws}-{:016x}.bak", proto::content_hash(rel.as_bytes())));
-                    writes.push(BackupWrite { path: e.path.clone(), rel, version: e.version(), bytes: e.content_bytes(), base_hash: e.disk_hash(), blob });
+                    writes.push(BackupWrite { path: e.path.clone(), rel, revision: e.revision(), bytes: e.content_bytes(), base_hash: e.disk_hash(), blob });
                 }
             } else if self.persist.backed_up.contains_key(&e.path) {
                 removals.push((e.path.clone(), rel));
@@ -241,7 +241,7 @@ impl Workbench {
             }
             let backup = state::Backup { rel_path: w.rel, blob_path: w.blob.to_string_lossy().into_owned(), base_hash: w.base_hash };
             if ok && s.save_backup(ws, &backup).is_ok() {
-                self.persist.backed_up.insert(w.path, w.version);
+                self.persist.backed_up.insert(w.path, w.revision);
             }
         }
         for (path, rel) in removals {
@@ -499,7 +499,7 @@ impl Workbench {
     pub(super) fn has_unbacked_dirty(&self, cx: &App) -> bool {
         self.all_editors().iter().any(|ed| {
             let e = ed.read(cx);
-            e.is_dirty() && self.persist.backed_up.get(&e.path) != Some(&e.version())
+            e.is_dirty() && self.persist.backed_up.get(&e.path) != Some(&e.revision())
         })
     }
 }
@@ -508,7 +508,7 @@ impl Workbench {
 struct BackupWrite {
     path: String,
     rel: String,
-    version: u64,
+    revision: (u64, u64),
     bytes: Vec<u8>,
     base_hash: u64,
     blob: std::path::PathBuf,
