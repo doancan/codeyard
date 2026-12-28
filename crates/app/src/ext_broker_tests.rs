@@ -243,6 +243,18 @@ fn find_files_and_search_report_only_readable_files() {
     assert_eq!(m.range.start, v::Position { line: 0, character: 12 });
 }
 
+#[test]
+fn a_search_match_that_spans_lines_ends_on_its_last_line() {
+    let r = root("find-lines");
+    std::fs::write(format!("{r}/src/b.rs"), "x\r\n  ğa\r\nşb c\r\n").unwrap();
+    let s = scope(&r, perms(&["src/**"], &[], &[]), true);
+    let q = v::SearchQuery { pattern: "ğa\nşb".into(), regex: false, case_sensitive: true, whole_word: false, include: vec![], max: 10 };
+    let (_, events) = call(&s, Start::Search { query: q });
+    let [StreamEvent::SearchMatch(m)] = &events[..] else { panic!("{events:?}") };
+    assert_eq!((m.range.start, m.range.end), (v::Position { line: 1, character: 2 }, v::Position { line: 2, character: 2 }));
+    assert_eq!(m.line, "ğa\nşb c");
+}
+
 #[cfg(unix)]
 #[test]
 fn programs_come_from_run_and_never_from_the_workspace() {
