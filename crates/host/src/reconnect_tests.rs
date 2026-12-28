@@ -61,14 +61,19 @@ impl Network {
         })
     }
 
+    /// Ends every open connection; one that is over already does not mind.
+    fn cut(&self) {
+        for stream in self.open.locked().drain(..) {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     /// Away for `gone`; whether the session was still there afterwards.
     fn drop_for(&self, gone: Duration, host: &RemoteHost, status: &mpsc::Receiver<ConnStatus>) -> bool {
         // Answered: the server has read everything before it.
         host.stat("/").unwrap();
         self.down.store(true, Ordering::SeqCst);
-        for stream in self.open.locked().drain(..) {
-            stream.shutdown(std::net::Shutdown::Both).unwrap();
-        }
+        self.cut();
         std::thread::sleep(gone);
         self.down.store(false, Ordering::SeqCst);
         loop {
@@ -157,6 +162,8 @@ fn a_retired_connection_hands_over_all_it_received() {
     let pty = old.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap();
     let (instance, secret) = old.pty_token(pty.id).unwrap();
     old.pty_input(pty.id, b"i=0; while [ $i -lt 20000 ]; do i=$((i+1)); echo n-$i; done; echo all-$((1+1))\n".to_vec());
+    // Answered: the shell has its line. Typing that is still on its way when a newer connection comes is dropped with the old one.
+    old.stat("/").unwrap();
     let hold = old.hold_reconnect();
     let new = RemoteHost::connect(daemon.connector(&made), "w".into(), "ssh://fixture").unwrap();
     old.retire();

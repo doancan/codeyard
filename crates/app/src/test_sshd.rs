@@ -143,8 +143,10 @@ impl Sshd {
     pub fn stop_server(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = Command::new("pkill").arg("-f").arg(format!("{}/remote/agent.*--attach", self.dir.display())).status();
+        // The master first: over one that still lives (its session outlasts the listener) a window whose bridge is gone would
+        // connect again at once.
         host::ssh::close_master(ALIAS);
+        let _ = Command::new("pkill").arg("-f").arg(format!("{}/remote/agent.*--attach", self.dir.display())).status();
     }
 
     /// Start the server again on the same port, after `stop_server`: a window that is reconnecting gets its connection back.
