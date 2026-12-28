@@ -1,7 +1,7 @@
 //! A connection that drops while the window takes its terminals back or gives them new shells: no shell is replaced without
 //! proof that it is gone, and no view is lost. On a server made of channels, so the connection drops exactly there.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use super::*;
@@ -29,6 +29,8 @@ struct Link {
     unheard: Mutex<Vec<u32>>,
     /// The server says that the first shell ended meanwhile.
     ended_unseen: std::sync::atomic::AtomicBool,
+    /// How many more times taking a shell back gets no answer, on a connection that is up.
+    silent: AtomicUsize,
     down: AtomicBool,
     /// The server starts no shell.
     refuses: AtomicBool,
@@ -48,6 +50,7 @@ impl Link {
             info: proto::HostInfo { resumed: true, ..host::local().info().clone() },
             unheard: Mutex::default(),
             ended_unseen: Default::default(),
+            silent: AtomicUsize::new(0),
             down: AtomicBool::new(false),
             refuses: AtomicBool::new(false),
             blinks: AtomicBool::new(false),
@@ -145,6 +148,10 @@ impl Host for Link {
     fn pty_adopt(&self, pty: u32, _: String, _: String) -> host::Result<host::TakenBack> {
         if self.is_down() {
             return Err(Self::dropped());
+        }
+        if self.silent.load(Ordering::SeqCst) > 0 {
+            self.silent.fetch_sub(1, Ordering::SeqCst);
+            return Err(host::HostError::Op(proto::Error::Other("the agent did not answer".into())));
         }
         if !self.server.running.lock().unwrap().contains(&pty) {
             return Err(host::HostError::Op(proto::Error::NotFound("terminal".into())));
@@ -476,6 +483,20 @@ fn a_drop_while_taking_back_after_a_start_waits_for_the_shell_too(cx: &mut gpui:
     fixture.hears(cx, FIRST_PTY);
     shows(&fixture.term, cx, "Reconnected to terminal session");
     assert_eq!(fixture.started(), 1);
+}
+
+/// The server is too busy to answer while the connection stays up: no reconnect will come to ask again.
+#[gpui::test]
+fn a_shell_whose_server_did_not_answer_is_asked_for_again(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-silent");
+    let next = fixture.next_link();
+    next.silent.store(3, Ordering::SeqCst);
+    attach(&wb, cx, &next, &fixture.folder);
+    attached(&wb, cx);
+    fixture.waits(cx);
+    fixture.hears(cx, FIRST_PTY);
+    assert_eq!(fixture.started(), 1);
+    fixture.in_place(&wb, cx);
 }
 
 /// Its number may be another terminal's by now: an ended terminal has nothing to end.

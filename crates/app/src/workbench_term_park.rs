@@ -4,12 +4,17 @@
 //! with its history, colours, modes and command marks. The views wait in memory only, and only for this window's own
 //! session: a view goes back to the shell whose token it holds and to no other.
 
+use std::time::Duration;
+
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::Fate;
 use crate::terminal::TerminalView;
 use crate::terminal_session::{SavedPty, SavedTerminal};
 use crate::workbench::{Bottom, Workbench};
+
+/// Taking a shell back got no answer though the connection is up: when it is asked for again.
+const ASK_AGAIN_AFTER_SECS: [u64; 5] = [2, 5, 15, 30, 60];
 
 /// The views of a reloading window's terminals.
 pub(in crate::workbench) struct Parked {
@@ -96,23 +101,23 @@ impl Workbench {
         let host = self.terminal_host().0;
         let term = parked.or_else(|| may_run.then(|| cx.new(|cx| TerminalView::waiting(host, saved, cx))))?;
         self.adopt_terminal(&term, window, cx);
-        self.settle(&term, fate, self.persist.restore_asked_at, cx);
+        self.settle(&term, fate, self.persist.restore_asked_at, 1, cx);
         Some(term)
     }
 
-    /// What became of the shell of `term`, asked when this window's connection had come back `asked_at` times. A shell is
+    /// What became of the shell of `term`, asked for the `asked`th time on a connection that had
+    /// come back `asked_at` times. A shell is
     /// replaced only when it is proven gone with its session; one that ended by itself stays ended.
-    fn settle(&self, term: &Entity<TerminalView>, fate: Fate, asked_at: u64, cx: &mut Context<Self>) {
+    fn settle(&self, term: &Entity<TerminalView>, fate: Fate, asked_at: u64, asked: usize, cx: &mut Context<Self>) {
         let unstarted = term.read(cx).token().is_some_and(SavedPty::is_unstarted);
         let host = self.terminal_host().0;
         match fate {
             _ if !term.read(cx).lost_its_shell() => {}
             Fate::Unknown => {
                 term.update(cx, |t, cx| t.wait_for_its_shell(host, cx));
-                // The connection dropped and came back meanwhile: nobody will say so again.
-                if self.remote.reconnects != asked_at {
-                    self.take_waiting_terminal(term, cx);
-                }
+                // The connection dropped and came back meanwhile: nobody will say so again. Or it is up and the server did not
+                // answer in time.
+                self.take_waiting_terminal(term, if self.remote.reconnects == asked_at { asked } else { 0 }, cx);
             }
             Fate::Ended(events) if !unstarted => term.update(cx, |t, cx| t.resume_ended(host, events, cx)),
             Fate::Ended(_) | Fate::Gone => self.restart_lost_terminal(term, cx),
@@ -137,23 +142,36 @@ impl Workbench {
             if !resumed {
                 self.restart_lost_terminal(&term, cx);
             } else if term.read(cx).waits_for_its_shell() {
-                self.take_waiting_terminal(&term, cx);
+                self.take_waiting_terminal(&term, 0, cx);
             }
         }
     }
 
-    /// Look for the shell `term` waits for on this window's connection.
-    fn take_waiting_terminal(&self, term: &Entity<TerminalView>, cx: &mut Context<Self>) {
+    /// Look for the shell `term` waits for on this window's connection, which was `asked` for it before without an answer. After
+    /// a few times (`ASK_AGAIN_AFTER_SECS`) only the next reconnect asks again.
+    fn take_waiting_terminal(&self, term: &Entity<TerminalView>, asked: usize, cx: &mut Context<Self>) {
         let Some(token) = term.read(cx).token().cloned() else { return };
         if token.is_unstarted() {
             return self.restart_lost_terminal(term, cx);
         }
+        let wait = match asked {
+            0 => None,
+            n if n > ASK_AGAIN_AFTER_SECS.len() => return,
+            n => Some(Duration::from_secs(ASK_AGAIN_AFTER_SECS[n - 1])),
+        };
         let (host, asked_at) = (self.terminal_host().0, self.remote.reconnects);
-        let (asked, wanted) = (host.clone(), token.clone());
-        let looking = cx.background_executor().spawn(async move { super::take_back(asked.as_ref(), &wanted) });
         let term = term.downgrade();
         cx.spawn(async move |this, cx| {
-            let found = looking.await;
+            if let Some(wait) = wait {
+                cx.background_executor().timer(wait).await;
+                // A reconnect asked meanwhile, or nothing waits any more.
+                let due = this.read_with(cx, |this, cx| this.remote.reconnects == asked_at && term.upgrade().is_some_and(|t| t.read(cx).waits_for_its_shell()));
+                if !due.unwrap_or(false) {
+                    return;
+                }
+            }
+            let (on, wanted) = (host.clone(), token.clone());
+            let found = cx.background_executor().spawn(async move { super::take_back(on.as_ref(), &wanted) }).await;
             this.update(cx, |this, cx| {
                 let Some(term) = term.upgrade() else { return };
                 // Reloaded or settled meanwhile: whoever did that looked again.
@@ -163,7 +181,7 @@ impl Workbench {
                 }
                 match found {
                     Ok(back) => term.update(cx, |t, cx| t.resume(host, back, cx)),
-                    Err(fate) => this.settle(&term, fate, asked_at, cx),
+                    Err(fate) => this.settle(&term, fate, asked_at, asked + 1, cx),
                 }
             })
             .ok();
