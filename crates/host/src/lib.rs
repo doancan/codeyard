@@ -291,6 +291,10 @@ pub trait Host: Send + Sync + 'static {
     fn status_events(&self) -> mpsc::Receiver<ConnStatus>;
     /// Start a long-running process (language server). `Exit(None)` arrives if the connection drops.
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc>;
+    /// LSP/DAP readers treat a disconnected output stream as a failed service.
+    fn service_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc> {
+        self.proc_spawn(program, args, cwd)
+    }
     /// No reply expected.
     fn proc_input(&self, proc: u32, data: Vec<u8>);
     fn proc_kill(&self, proc: u32);
@@ -451,6 +455,29 @@ fn unexpected(r: Response) -> HostError {
     }
 }
 
+/// The agent reads at most 64 KiB per frame. Bound both bytes and the number of
+/// allocations per service without blocking the connection reader. General tasks
+/// retain their existing receiver and exit semantics.
+const SERVICE_FRAMES: usize = 1024;
+enum ProcSink {
+    Regular(mpsc::Sender<ProcEvent>),
+    Service(mpsc::SyncSender<ProcEvent>),
+}
+
+impl ProcSink {
+    fn send(&self, event: ProcEvent) -> bool {
+        match self {
+            Self::Regular(tx) => tx.send(event).is_ok(),
+            Self::Service(tx) => {
+                if matches!(&event, ProcEvent::Output(bytes) if bytes.capacity() > 64 * 1024) {
+                    return false;
+                }
+                tx.try_send(event).is_ok()
+            }
+        }
+    }
+}
+
 /// The party waiting for a request's reply.
 enum Waiter {
     Once(mpsc::Sender<Response>),
@@ -459,7 +486,7 @@ enum Waiter {
     /// If the reply is `PtySpawned`, the event channel is registered on the reader thread, so
     /// later output frames can't be lost.
     PtySpawn(mpsc::Sender<Response>, mpsc::Sender<PtyEvent>),
-    ProcSpawn(mpsc::Sender<Response>, mpsc::Sender<ProcEvent>),
+    ProcSpawn(mpsc::Sender<Response>, ProcSink),
 }
 
 /// Connection state (shown in the UI).
@@ -515,7 +542,7 @@ fn reconnect_window() -> std::time::Duration {
 struct Shared {
     waiters: Mutex<HashMap<u32, Waiter>>,
     ptys: Mutex<HashMap<u32, mpsc::Sender<PtyEvent>>>,
-    procs: Mutex<HashMap<u32, mpsc::Sender<ProcEvent>>>,
+    procs: Mutex<HashMap<u32, ProcSink>>,
     fs: Mutex<Option<mpsc::Sender<FsChanges>>>,
     broken: Mutex<Option<String>>,
     writer: Mutex<Option<Arc<outbox::Writer>>>,
@@ -533,6 +560,8 @@ struct Shared {
     session: Mutex<Option<String>>,
     /// Events of terminals this client has not taken back (yet): buffered, bounded, for `pty_adopt` (terminals.rs).
     orphans: Mutex<HashMap<u32, Vec<PtyEvent>>>,
+    /// Per terminal: output received on this connection that no receipt has confirmed yet (`proto::PTY_RECEIPT`).
+    unconfirmed: Mutex<HashMap<u32, usize>>,
     next_id: AtomicU32,
     /// Pin the call timeout (seconds; 0 = default table). For tests and diagnostics.
     call_limit_millis: AtomicU64,
@@ -634,26 +663,45 @@ impl Shared {
     fn route(&self, frame: Frame<Response>) {
         if frame.id == 0 {
             match frame.body {
-                Response::PtyOutput { pty, data } => match self.ptys.locked().get(&pty) {
-                    Some(tx) => {
-                        let _ = tx.send(PtyEvent::Output(data));
+                Response::PtyOutput { pty, data } => {
+                    let received = data.len();
+                    match self.ptys.locked().get(&pty) {
+                        Some(tx) => {
+                            let _ = tx.send(PtyEvent::Output(data));
+                        }
+                        None => self.orphan(pty, PtyEvent::Output(data)),
                     }
-                    None => self.orphan(pty, PtyEvent::Output(data)),
-                },
-                Response::PtyExit { pty, code } => match self.ptys.locked().remove(&pty) {
-                    Some(tx) => {
-                        let _ = tx.send(PtyEvent::Exit(code));
+                    self.confirm(pty, received);
+                }
+                Response::PtyExit { pty, code } => {
+                    self.unconfirmed.locked().remove(&pty);
+                    match self.ptys.locked().remove(&pty) {
+                        Some(tx) => {
+                            let _ = tx.send(PtyEvent::Exit(code));
+                        }
+                        None => self.orphan(pty, PtyEvent::Exit(code)),
                     }
-                    None => self.orphan(pty, PtyEvent::Exit(code)),
-                },
+                }
                 Response::FsChanged(changes) => {
                     if let Some(tx) = self.fs.locked().as_ref() {
                         let _ = tx.send(changes);
                     }
                 }
                 Response::ProcOutput { proc, data } => {
-                    if let Some(tx) = self.procs.locked().get(&proc) {
-                        let _ = tx.send(ProcEvent::Output(data));
+                    let mut procs = self.procs.locked();
+                    if let Some(tx) = procs.get(&proc)
+                        && !tx.send(ProcEvent::Output(data))
+                        && matches!(tx, ProcSink::Service(_))
+                    {
+                        // A gap would corrupt the framed stream. Disconnect only this
+                        // service and stop it before accepting any more of its output.
+                        procs.remove(&proc);
+                        drop(procs);
+                        if let Err(error) = self.post(0, &Request::ProcKill { proc })
+                            && error.kind() == std::io::ErrorKind::WouldBlock
+                        {
+                            self.stalled();
+                        }
                     }
                 }
                 Response::ProcExit { proc, code } => {
@@ -753,6 +801,9 @@ impl Shared {
     fn set_writer(&self, w: BufWriter<Box<dyn Write + Send>>) -> std::io::Result<()> {
         let old = self.writer.locked().replace(Arc::new(outbox::Writer::start(w, self.sent.clone())?));
         old.inspect(|o| o.close());
+        // Receipts are counted per connection; the first one, for no terminal, says that this client gives them.
+        self.unconfirmed.locked().clear();
+        self.give_receipt(0);
         Ok(())
     }
 
@@ -1334,7 +1385,16 @@ impl Host for RemoteHost {
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc> {
         let (tx, rx) = mpsc::channel();
         let (ev_tx, ev_rx) = mpsc::channel();
-        match self.request_reply(Request::ProcSpawn { program: program.into(), args, cwd }, Waiter::ProcSpawn(tx, ev_tx), rx)? {
+        match self.request_reply(Request::ProcSpawn { program: program.into(), args, cwd }, Waiter::ProcSpawn(tx, ProcSink::Regular(ev_tx)), rx)? {
+            Response::ProcSpawned { proc } => Ok(Proc { id: proc, events: ev_rx }),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    fn service_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc> {
+        let (tx, rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::sync_channel(SERVICE_FRAMES);
+        match self.request_reply(Request::ProcSpawn { program: program.into(), args, cwd }, Waiter::ProcSpawn(tx, ProcSink::Service(ev_tx)), rx)? {
             Response::ProcSpawned { proc } => Ok(Proc { id: proc, events: ev_rx }),
             other => Err(unexpected(other)),
         }
@@ -1343,7 +1403,7 @@ impl Host for RemoteHost {
     fn task_spawn(&self, command: proto::TaskCommand, cwd: Option<String>, env: Vec<(String, Option<String>)>) -> Result<Proc> {
         let (tx, rx) = mpsc::channel();
         let (ev_tx, ev_rx) = mpsc::channel();
-        match self.request_reply(Request::TaskSpawn { command, cwd, env }, Waiter::ProcSpawn(tx, ev_tx), rx)? {
+        match self.request_reply(Request::TaskSpawn { command, cwd, env }, Waiter::ProcSpawn(tx, ProcSink::Regular(ev_tx)), rx)? {
             Response::ProcSpawned { proc } => Ok(Proc { id: proc, events: ev_rx }),
             other => Err(unexpected(other)),
         }

@@ -90,8 +90,16 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
 
 - **Concurrency.** Streaming work (search, `Exec`, large-file index, terminals, processes) runs on its own threads and file
   operations (`ReadDir`, `Read`, `Write`, `Delete`, `ListFiles`, …) on a pool of 4 workers, so a slow directory walk cannot
-  delay `Cancel`, `Watch` or keystrokes; answers carry their request id. Input to terminals and processes goes through a bounded
-  queue and a writer thread (a stopped language server with a full pipe returns `WouldBlock` instead of freezing the session).
+  delay `Cancel`, `Watch` or keystrokes; answers carry their request id. Input to a terminal is queued
+  without waiting and written by a thread of that terminal; past 16 MB unread it is refused and the terminal says so. Input to
+  a process goes through a bounded queue (a stopped language server with a full pipe returns `WouldBlock`). Neither holds the
+  session's other terminals.
+- **Terminal output is paced by receipts** ([decision 0004](decisions/0004-terminal-output-receipts.md)): the client confirms every
+  64 KB of a terminal's output, and the agent stops reading a terminal that is 256 KB ahead of its receipts. A terminal that
+  prints without end cannot fill the connection's buffers ahead of the other terminals' echo.
+  When no receipt comes for 15 s (a connection that went dead unnoticed), output goes on without them, so programs on the
+  server keep running.
+- **Deadlines.**
   The host side gives every call a deadline (2 min; 15 min for `Exec` and large-file scans) and reports a clear error.
 - **Heartbeat.** Every 15 s the host sends `Ping` (answered by the dispatch thread itself, independent of the worker pool and
   of running processes). Two misses in a row (20 s each) drop the ssh process, which starts the normal reconnect; ssh's own

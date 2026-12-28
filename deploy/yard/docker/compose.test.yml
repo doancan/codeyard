@@ -1,21 +1,28 @@
-# Added to compose.yml by test.sh: a stand-in R2 (MinIO), a stand-in alert channel (it keeps what is posted), and the one
+# Added to compose.yml by test.sh: a stand-in R2 (Moto), a stand-in alert channel (it keeps what is posted), and the one
 # host port the test needs to reach `yard` from the developer's machine. Never used on the server.
 services:
-  minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
-    command: ["server", "/data"]
+  s3:
+    image: motoserver/moto:5.1.12@sha256:e1cf8b624019e6eba25cb5b37efdf95a463fc24691978540a1c7008b7d02fda0
     environment:
-      MINIO_ROOT_USER: yardtest
-      MINIO_ROOT_PASSWORD: yardtest-secret
-    tmpfs: [/data]
+      S3_IGNORE_SUBDOMAIN_BUCKETNAME: "true"
 
   createbucket:
-    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
-    entrypoint:
-      - sh
+    image: python:3.13-alpine@sha256:7984cf56ceaddebe4fefeb75d64000b9f45d8b77b11a09b24524da6cdc3af0c8
+    command:
+      - python
       - -c
-      - until mc alias set m http://minio:9000 yardtest yardtest-secret; do sleep 1; done; mc mb --ignore-existing m/yard-test
-    depends_on: [minio]
+      - |
+        import time, urllib.request
+        request = urllib.request.Request("http://s3:5000/yard-test", method="PUT")
+        for attempt in range(30):
+            try:
+                with urllib.request.urlopen(request, timeout=2):
+                    break
+            except OSError:
+                if attempt == 29:
+                    raise
+                time.sleep(1)
+    depends_on: [s3]
     restart: "no"
 
   hook:

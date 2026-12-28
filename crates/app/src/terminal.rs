@@ -54,6 +54,8 @@ mod colors;
 mod find;
 #[path = "terminal_keys.rs"]
 mod keys;
+#[path = "terminal_links.rs"]
+mod links;
 #[path = "terminal_marks.rs"]
 mod marks;
 #[path = "terminal_modes.rs"]
@@ -94,6 +96,7 @@ pub enum TerminalEvent {
     TitleChanged,
     /// A command started or finished (shell integration): its terminal tab shows it.
     ActivityChanged,
+    AgentTurnComplete,
     /// The program rang the bell or sent a notification (OSC 9/777), with its message if it had one.
     Attention(Option<String>),
     /// A command that ran for 10 seconds or more ended: the line it was typed on and its exit code.
@@ -519,6 +522,13 @@ impl TerminalView {
             }
         }
         // Always said: the flag on the terminal and the project shows whatever `terminal.notifications` says about notices.
+        if std::mem::take(&mut self.marks.turn_complete)
+            && cx.global::<crate::settings::Settings>().terminal_notifications
+            && self.marks.unseen < Some(Finished::AgentTurn)
+        {
+            self.marks.unseen = Some(Finished::AgentTurn);
+            cx.emit(TerminalEvent::AgentTurnComplete);
+        }
         if let Some(message) = self.marks.attention.take() {
             cx.emit(TerminalEvent::Attention(message));
         }
@@ -781,35 +791,6 @@ impl TerminalView {
         let side = if x.fract() < 0.5 { Side::Left } else { Side::Right };
         let offset = self.term.grid().display_offset() as i32;
         (GridPoint::new(Line(row - offset), Column(col)), side)
-    }
-
-    /// The address of a link the program marked (OSC 8) under the position, whether or not it opens.
-    fn marked_link_uri(&self, pos: Point<Pixels>) -> Option<String> {
-        self.uri_at(self.grid_point(pos).0)
-    }
-
-    fn uri_at(&self, at: GridPoint) -> Option<String> {
-        let uri = self.term.grid()[at.line][at.column].hyperlink()?.uri().to_string();
-        Some(uri.chars().filter(|c| !c.is_control()).take(300).collect())
-    }
-
-    /// Link at the position: (screen row, columns, link). The row is read cell by cell.
-    fn link_under(&self, pos: Point<Pixels>) -> Option<(usize, std::ops::Range<usize>, crate::links::Link)> {
-        let (at, _) = self.grid_point(pos);
-        // `iter_from` skips the starting cell; read the row directly.
-        let row = &self.term.grid()[at.line];
-        let screen_row = (at.line.0 + self.term.grid().display_offset() as i32).max(0) as usize;
-        // A link the program marked (OSC 8): its target, over the cells that carry it. Only web addresses open.
-        if let Some(h) = row[at.column].hyperlink().filter(|h| h.uri().starts_with("https://") || h.uri().starts_with("http://")) {
-            let same = |c: usize| row[Column(c)].hyperlink().is_some_and(|x| x == h);
-            let start = (0..=at.column.0).rev().take_while(|&c| same(c)).last().unwrap_or(at.column.0);
-            let end = (at.column.0..self.size.cols).take_while(|&c| same(c)).last().unwrap_or(at.column.0) + 1;
-            return Some((screen_row, start..end, crate::links::Link::Url(h.uri().to_string())));
-        }
-        let cells: Vec<char> =
-            (0..self.size.cols).map(|c| &row[Column(c)]).map(|cell| if cell.flags.contains(Flags::WIDE_CHAR_SPACER) { '\0' } else { cell.c }).collect();
-        let (cols, link) = crate::links::link_at(&cells, at.column.0)?;
-        Some((screen_row, cols, link))
     }
 
     /// Drag: character, double click: word, triple click: line. Shift extends. ⌘-click: link.

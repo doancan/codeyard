@@ -81,7 +81,7 @@ fn spawn_replies_whose_receivers_disappeared_do_not_keep_event_registrations() {
     let (tx, rx) = mpsc::channel();
     let (events, _) = mpsc::channel();
     drop(rx);
-    host.shared.waiters.locked().insert(901, Waiter::ProcSpawn(tx, events));
+    host.shared.waiters.locked().insert(901, Waiter::ProcSpawn(tx, ProcSink::Regular(events)));
     host.shared.route(Frame { id: 901, body: Response::ProcSpawned { proc: 78 } });
     assert!(!host.shared.procs.locked().contains_key(&78));
 }
@@ -453,9 +453,12 @@ fn reconnects_and_terminal_continues() {
     let registry = Arc::new(agent::daemon::Registry::default());
     let switch: Arc<Mutex<Arc<std::sync::atomic::AtomicBool>>> = Arc::default();
     let attempts = Arc::new(AtomicU32::new(0));
-    let (reg, sw, att) = (registry.clone(), switch.clone(), attempts.clone());
+    // Held while the network is down: without it the reconnect can win the race against the call that must fail.
+    let network = Arc::new(Mutex::new(()));
+    let (reg, sw, att, net) = (registry.clone(), switch.clone(), attempts.clone(), network.clone());
     let connector: Connector = Arc::new(move || {
         att.fetch_add(1, Ordering::Relaxed);
+        drop(net.lock().unwrap());
         let (req_r, req_w) = std::io::pipe().unwrap();
         let (resp_r, resp_w) = std::io::pipe().unwrap();
         let dead = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -471,12 +474,14 @@ fn reconnects_and_terminal_continues() {
     let lsp = host.proc_spawn("cat", Vec::new(), None).unwrap();
 
     // Network drops; then a command that produces output (the write error triggers the drop).
+    let down = network.lock().unwrap();
     switch.lock().unwrap().store(true, Ordering::Relaxed);
     host.pty_input(pty.id, b"echo koptuktan-sonra\n".to_vec());
 
     let wait = std::time::Duration::from_secs(15);
     assert!(matches!(status.recv_timeout(wait).unwrap(), ConnStatus::Reconnecting { .. }));
     assert!(matches!(host.stat("/"), Err(HostError::Disconnected(_))), "call must not hang while disconnected");
+    drop(down);
     assert_eq!(status.recv_timeout(wait).unwrap(), ConnStatus::Connected { resumed: true });
     assert!(attempts.load(Ordering::Relaxed) >= 2);
 
@@ -1015,4 +1020,34 @@ fn the_bridge_marker_is_found_after_what_the_shell_printed() {
     let flood = vec![b'x'; SHELL_NOISE_LIMIT + proto::ATTACH_SYNC.len() + 10];
     let error = skip_to_attach_sync(&mut &flood[..]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn stalled_service_disconnects_without_losing_other_streams() {
+    let shared = Shared::default();
+    let (a, stalled) = mpsc::sync_channel(1);
+    let (b, live) = mpsc::sync_channel(1);
+    shared.procs.locked().insert(3, ProcSink::Service(a));
+    shared.procs.locked().insert(4, ProcSink::Service(b));
+    for proc in [3, 3, 4] {
+        shared.route(Frame { id: 0, body: Response::ProcOutput { proc, data: vec![1] } });
+    }
+    assert!(matches!(stalled.recv(), Ok(ProcEvent::Output(_))));
+    assert!(matches!(stalled.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    assert!(matches!(live.recv(), Ok(ProcEvent::Output(_))));
+    shared.route(Frame { id: 0, body: Response::ProcExit { proc: 4, code: Some(0) } });
+    assert!(matches!(live.recv(), Ok(ProcEvent::Exit(Some(0)))));
+    assert!(shared.procs.locked().is_empty());
+}
+
+#[test]
+fn a_service_rejects_oversized_frames_and_never_blocks_on_exit() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let sink = ProcSink::Service(tx);
+    assert!(!sink.send(ProcEvent::Output(vec![1; 65537])));
+    assert!(sink.send(ProcEvent::Output(vec![1; 65536])));
+    assert!(!sink.send(ProcEvent::Exit(Some(0))));
+    drop(sink);
+    assert!(matches!(rx.recv(), Ok(ProcEvent::Output(_))));
+    assert!(rx.recv().is_err());
 }

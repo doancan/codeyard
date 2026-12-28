@@ -922,8 +922,8 @@ Crates marked vendored live in `vendor/`.
 | yeslogic-fontconfig-sys | 6.0.1 | MIT |  |
 | yoke | 0.8.4 | Unicode-3.0 |  |
 | yoke-derive | 0.8.4 | Unicode-3.0 |  |
-| zbus | 5.19.0 | MIT |  |
-| zbus_macros | 5.19.0 | MIT |  |
+| zbus | 5.19.1 | MIT |  |
+| zbus_macros | 5.19.1 | MIT |  |
 | zbus_names | 4.3.5 | MIT |  |
 | zcheapstr | 1.1.0 | MIT |  |
 | zed-async-tar | 0.5.0-zed | MIT/Apache-2.0 |  |

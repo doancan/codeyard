@@ -409,7 +409,7 @@ impl Session {
             ssh_forward(forward, false).map_err(|e| crate::i18n::tf("Could not forward the debug port over SSH: {}", &[&e]))?;
         }
         let args = if transport == Transport::Stdio { args } else { substitute(&args, adapter_port) };
-        let proc = host.proc_spawn(command, args, cwd).map_err(|e| e.to_string())?;
+        let proc = host.service_spawn(command, args, cwd).map_err(|e| e.to_string())?;
         let id = proc.id;
         let slot: Arc<Mutex<Weak<Session>>> = Arc::default();
         let exited = Arc::new(AtomicBool::new(false));
@@ -443,9 +443,13 @@ impl Session {
                                         if let Some(s) = slot.lock_recover().upgrade() {
                                             s.on_exit(code);
                                         }
-                                        break;
+                                        return;
                                     }
                                 }
+                            }
+                            exited.store(true, Ordering::Relaxed);
+                            if let Some(s) = slot.lock_recover().upgrade() {
+                                s.connection_lost();
                             }
                         },
                         move || lost_slot.lock_recover().upgrade().iter().for_each(|s| s.connection_lost()),

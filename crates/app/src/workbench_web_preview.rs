@@ -46,16 +46,20 @@ impl Workbench {
     }
 
     pub(super) fn open_web_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cx.global::<Settings>().web_preview_enabled {
-            self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("Enable Web Preview in Settings > Modules to preview HTML files.").into()));
-            cx.notify();
-            return;
-        }
         let path = self
             .active_editor()
             .filter(|ed| ed.read(cx).uses_host(&self.remote.host))
             .map(|ed| ed.read(cx).path.clone())
             .filter(|p| crate::web_preview::is_html(p));
+        self.preview_html_path(path, false, window, cx);
+    }
+
+    pub(super) fn preview_html_path(&mut self, path: Option<String>, exact: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<Settings>().web_preview_enabled {
+            self.notify(NoticeSource::App, Notice::Info(crate::i18n::t("Enable Web Preview in Settings > Modules to preview HTML files.").into()));
+            cx.notify();
+            return;
+        }
         let base = path
             .as_ref()
             .and_then(|path| self.all_roots(cx).into_iter().filter(|r| path.starts_with(&format!("{}/", r.trim_end_matches('/')))).max_by_key(String::len))
@@ -69,7 +73,16 @@ impl Workbench {
             cx.notify();
             return;
         };
-        let relative = path.and_then(|p| p.strip_prefix(&format!("{}/", root.trim_end_matches('/'))).map(str::to_string)).unwrap_or_default();
+        let relative = path.and_then(|p| p.strip_prefix(&format!("{}/", root.trim_end_matches('/'))).map(str::to_string));
+        if exact && relative.is_none() {
+            self.notify(
+                NoticeSource::App,
+                Notice::Info(crate::i18n::t("This file is outside the Web Preview root. Check webPreview.root in Settings.").into()),
+            );
+            cx.notify();
+            return;
+        }
+        let relative = relative.unwrap_or_default();
         let host = self.remote.host.clone();
         let generation = self.chrome.web_preview.generation;
         self.require_trust_for(Some(root.clone()), window, cx, move |this, _, cx| {

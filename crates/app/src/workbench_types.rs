@@ -471,6 +471,7 @@ pub(super) enum InputPurpose {
 
 #[derive(Clone, Copy)]
 pub(super) enum MenuCmd {
+    TerminalLink(crate::links::LinkAction),
     /// The terminal strip's +N menu: bring this terminal to the front.
     SelectTerminal(gpui::EntityId),
     AgentProvider(super::claude_store::Provider),

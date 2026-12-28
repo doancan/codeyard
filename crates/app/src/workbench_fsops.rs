@@ -621,14 +621,27 @@ impl Workbench {
     /// Terminal ⌘-click: URL opens in this machine's browser; file location in the editor. A relative path
     /// is relative to the project root (the terminal opens there); files are looked up on the host (on the server over SSH).
     pub(crate) fn open_link(&mut self, link: crate::links::Link, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::links::Link;
+        self.open_link_as(link, crate::links::LinkAction::Open, window, cx);
+    }
+
+    pub(super) fn open_link_as(&mut self, link: crate::links::Link, action: crate::links::LinkAction, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::links::{Link, LinkAction};
+        let sandbox = matches!(link, Link::Sandbox { .. });
         match link {
             Link::Url(url) => {
                 cx.open_url(&url);
             }
-            Link::File { path, line, col } => {
-                let candidates: Vec<String> =
+            Link::File { path, line, col } | Link::Sandbox { path, line, col } => {
+                let mut candidates: Vec<String> =
                     if ui::is_absolute_path(&path) { vec![path.clone()] } else { self.root(cx).map(|r| ui::join(&r, &path)).into_iter().collect() };
+                // Prefer the mounted artifact. Codex may also have written the same relative path in the workspace.
+                if sandbox
+                    && let Some(relative) = path.strip_prefix("/mnt/data/")
+                    && !ui::is_absolute_path(relative)
+                    && let Some(root) = self.root(cx)
+                {
+                    candidates.push(ui::join(&root, relative));
+                }
                 let host = self.remote.host.clone();
                 let context = super::types::InputContext::Workspace { host: host.clone(), root: self.root(cx) };
                 let task =
@@ -640,12 +653,25 @@ impl Workbench {
                             return;
                         }
                         match found {
+                            Some(abs) if action == LinkAction::Preview => this.open_file_as(this.remote.host.clone(), abs, true, window, cx),
+                            Some(abs) if action == LinkAction::WebPreview && crate::web_preview::is_html(&abs) => {
+                                this.preview_html_path(Some(abs), true, window, cx)
+                            }
+                            Some(abs) if action == LinkAction::Changes => this.git_open_changes(abs, window, cx),
                             Some(abs) => {
                                 let (l, c) = (line.unwrap_or(1).saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
                                 this.open_location(abs, l, c, window, cx);
                             }
                             None => {
-                                this.notify(NoticeSource::Files, Notice::Info(crate::i18n::tf("No file “{}” in this project", &[&path]).into()));
+                                let message = if sandbox {
+                                    crate::i18n::tf(
+                                        "Sandbox file “{}” is unavailable. Ask the CLI to save it in the project and link to its local path.",
+                                        &[&path],
+                                    )
+                                } else {
+                                    crate::i18n::tf("No file “{}” in this project", &[&path])
+                                };
+                                this.notify(NoticeSource::Files, Notice::Info(message.into()));
                                 cx.notify();
                             }
                         }

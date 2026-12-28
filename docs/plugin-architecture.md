@@ -1,8 +1,8 @@
 # Codeyard extension platform
 
 **Status:** accepted 2026-10-28. Phases 0 to 3 of the [roadmap](#14-roadmap) shipped in 0.7.0, with Extension API 1.0
-and 1.1. Two parts are still pending: extension code on Windows (AppContainer waits for its hardware check; declarative
-extensions work there) and the public registry, which is not online yet (self-hosted registries and `.cyx` files work).
+and 1.1. The public Yard registry is live. Declarative extensions work on Windows.
+Installed extension code on Windows still awaits AppContainer verification on physical hardware.
 Work is tracked in the extension platform epic on the Codeyard project.
 
 The design is deliberately small enough for a small team to build and run in its first year. Anything that did not

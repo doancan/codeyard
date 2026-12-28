@@ -158,15 +158,7 @@ mod windows {
         let child = std::sync::Arc::new(std::sync::Mutex::new(child));
         drop(pair.slave);
         let master = std::sync::Arc::new(std::sync::Mutex::new(Some(pair.master)));
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(512);
-        std::thread::spawn(move || {
-            while let Ok(chunk) = rx.recv() {
-                if writer.write_all(&chunk).and_then(|_| writer.flush()).is_err() {
-                    break;
-                }
-            }
-        });
-        let input = Input::new(tx);
+        let input = Input::start(move |chunk| writer.write_all(chunk).and_then(|()| writer.flush()));
         let (monitor_child, monitor_master, monitor_input) = (child.clone(), master.clone(), input.clone());
         std::thread::spawn(move || {
             loop {
@@ -179,7 +171,7 @@ mod windows {
             // for the answer, which the terminal on the other end gives. A terminal closed before it answered (closed at
             // once, or never shown) left a host that never ended; on Windows 10 and Server 2022 it then spun at a full
             // core. The shell has ended here and the pseudo console closes next, so an answer it did not need is read by no one.
-            let _ = monitor_input.write_within(CURSOR_REPORT.to_vec(), std::time::Duration::from_millis(100));
+            let _ = monitor_input.write(CURSOR_REPORT.to_vec());
             // ConPTY keeps its output pipe open until the pseudo-console closes,
             // even after the shell exits. Close it while the output thread drains.
             let master = monitor_master.locked().take();
@@ -302,15 +294,7 @@ mod imp {
                 return Err(e);
             }
         };
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(512);
-        std::thread::spawn(move || {
-            while let Ok(chunk) = rx.recv() {
-                if writer.write_all(&chunk).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok((Pty { master, child, input: Input::new(tx) }, reader))
+        Ok((Pty { master, child, input: Input::start(move |chunk| writer.write_all(chunk)) }, reader))
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {
@@ -333,47 +317,62 @@ pub fn spawn(cols: u16, rows: u16, cwd: Option<&str>, shell: Option<&str>) -> io
     spawn_with(Spawn { cols, rows, cwd: cwd.map(str::to_string), shell: shell.map(str::to_string), ..Spawn::default() })
 }
 
-/// The terminal's input queue, to write to without holding the table of terminals.
+/// Input a terminal's program has not read yet, at most: typing, mouse reports and pastes far beyond what anyone sends to a
+/// busy program. A paste of any size still goes in whole as long as less than this waits before it.
+const INPUT_LIMIT: usize = 16 * 1024 * 1024;
+
+/// The terminal's input queue, to write to without holding the table of terminals. Writing never waits: the thread that
+/// queues input serves every terminal of the session.
 #[derive(Clone)]
 pub struct Input {
-    queue: std::sync::mpsc::SyncSender<Vec<u8>>,
-    /// A wait for room has timed out and the program has not read since: input is refused at once until it does.
-    stuck: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    queue: std::sync::mpsc::Sender<Vec<u8>>,
+    waiting: std::sync::Arc<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// Bytes queued and not yet taken by the terminal.
+    bytes: std::sync::atomic::AtomicUsize,
+    /// Input was refused and the program has not made room since.
+    refused: std::sync::atomic::AtomicBool,
+}
+
+/// Why input was not queued.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InputError {
+    /// The program is not reading and `INPUT_LIMIT` bytes wait for it. `first`: nothing was refused since it last made room.
+    Full { first: bool },
+    /// The terminal has ended.
+    Closed,
 }
 
 impl Input {
-    pub(crate) fn new(queue: std::sync::mpsc::SyncSender<Vec<u8>>) -> Self {
-        Input { queue, stuck: std::sync::Arc::default() }
+    /// A queue whose input a thread of its own hands to `write` in order, until `write` fails.
+    pub(crate) fn start(mut write: impl FnMut(&[u8]) -> io::Result<()> + Send + 'static) -> Self {
+        use std::sync::atomic::Ordering;
+        let (queue, chunks) = std::sync::mpsc::channel::<Vec<u8>>();
+        let waiting = std::sync::Arc::new(Waiting::default());
+        let taken = waiting.clone();
+        std::thread::spawn(move || {
+            while let Ok(chunk) = chunks.recv() {
+                if write(&chunk).is_err() {
+                    break;
+                }
+                taken.bytes.fetch_sub(chunk.len(), Ordering::Relaxed);
+            }
+        });
+        Input { queue, waiting }
     }
 
-    /// Queue `data`; while the queue (512 chunks) is full, wait up to `limit` for the program to read. `TimedOut` if it did
-    /// not; after that `WouldBlock` at once until the program reads again. Refused input is not queued.
-    pub fn write_within(&self, data: Vec<u8>, limit: std::time::Duration) -> io::Result<()> {
+    /// Queue `data` whole, or refuse it whole.
+    pub fn write(&self, data: Vec<u8>) -> Result<(), InputError> {
         use std::sync::atomic::Ordering;
-        use std::sync::mpsc::TrySendError;
-        let stuck = self.stuck.load(Ordering::Relaxed);
-        let deadline = std::time::Instant::now() + if stuck { std::time::Duration::ZERO } else { limit };
-        let mut pause = std::time::Duration::from_millis(1);
-        let mut data = data;
-        loop {
-            match self.queue.try_send(data) {
-                Ok(()) => {
-                    self.stuck.store(false, Ordering::Relaxed);
-                    return Ok(());
-                }
-                Err(TrySendError::Disconnected(_)) => return Err(io::ErrorKind::BrokenPipe.into()),
-                Err(TrySendError::Full(back)) => data = back,
-            }
-            if std::time::Instant::now() >= deadline {
-                if stuck {
-                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "the terminal is still not reading its input"));
-                }
-                self.stuck.store(true, Ordering::Relaxed);
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "the terminal is not reading its input"));
-            }
-            std::thread::sleep(pause);
-            pause = (pause * 2).min(std::time::Duration::from_millis(20));
+        if self.waiting.bytes.load(Ordering::Relaxed) >= INPUT_LIMIT {
+            return Err(InputError::Full { first: !self.waiting.refused.swap(true, Ordering::Relaxed) });
         }
+        self.waiting.refused.store(false, Ordering::Relaxed);
+        self.waiting.bytes.fetch_add(data.len(), Ordering::Relaxed);
+        self.queue.send(data).map_err(|_| InputError::Closed)
     }
 }
 
@@ -407,7 +406,23 @@ impl Pty {
         let _ = self.child.locked().kill();
     }
 
+    /// The exit code once the shell has ended, without waiting for it: a shell can close its terminal and go on running.
+    pub fn try_wait(&mut self) -> io::Result<Option<i32>> {
+        #[cfg(unix)]
+        {
+            let Some(status) = self.child.try_wait()? else { return Ok(None) };
+            // Reaped: the group id is free from here on, so the guard must not keep it.
+            crate::guard::forget(self.child.id());
+            Ok(Some(crate::proc::exit_code(status).unwrap_or(1)))
+        }
+        #[cfg(windows)]
+        {
+            Ok(self.child.locked().try_wait()?.map(|s| s.exit_code() as i32))
+        }
+    }
+
     /// Exit code (called after the read end closes).
+    #[cfg(test)]
     pub fn wait(&mut self) -> Option<i32> {
         #[cfg(unix)]
         {
@@ -486,29 +501,41 @@ mod input_tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn input_waits_for_room_and_gives_up_after_its_limit() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let input = Input::new(tx);
-        input.write_within(b"a".to_vec(), Duration::ZERO).unwrap();
-        let started = Instant::now();
-        let refused = input.write_within(b"b".to_vec(), Duration::from_millis(50)).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
-        assert!(started.elapsed() < Duration::from_secs(2), "bounded: {:?}", started.elapsed());
-        // Once it has given up, more input for a terminal that still does not read is refused at once: a burst of keys
-        // must not hold the session up for the limit each.
-        let started = Instant::now();
-        let refused = input.write_within(b"b2".to_vec(), Duration::from_secs(5)).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
-        assert!(started.elapsed() < Duration::from_millis(500), "refused at once: {:?}", started.elapsed());
-        // The program reads again: input is taken again, and waited for again when the queue fills.
-        assert_eq!(rx.recv().unwrap(), b"a".to_vec());
-        input.write_within(b"c".to_vec(), Duration::ZERO).unwrap();
-        let reader = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(30));
-            (rx.recv().unwrap(), rx.recv().unwrap())
+    fn input_is_refused_at_the_limit_and_taken_again_once_the_program_reads() {
+        let (written, seen) = std::sync::mpsc::channel();
+        let (read, turn) = std::sync::mpsc::channel::<()>();
+        let input = Input::start(move |chunk| {
+            turn.recv().map_err(io::Error::other)?;
+            written.send(chunk.len()).map_err(io::Error::other)
         });
-        input.write_within(b"d".to_vec(), Duration::from_secs(5)).unwrap();
-        assert_eq!(reader.join().unwrap(), (b"c".to_vec(), b"d".to_vec()), "refused input was not queued");
+        input.write(vec![0; INPUT_LIMIT - 1]).unwrap();
+        // Less than the limit waits, so a paste of any size goes in whole.
+        input.write(vec![1; INPUT_LIMIT]).unwrap();
+        assert_eq!(input.write(vec![2]), Err(InputError::Full { first: true }));
+        assert_eq!(input.write(vec![2]), Err(InputError::Full { first: false }), "told once");
+        let limit = Duration::from_secs(10);
+        for expected in [INPUT_LIMIT - 1, INPUT_LIMIT] {
+            read.send(()).unwrap();
+            assert_eq!(seen.recv_timeout(limit).unwrap(), expected);
+        }
+        // The count follows the write, on the queue's thread.
+        let deadline = Instant::now() + limit;
+        while input.write(vec![3; 7]).is_err() {
+            assert!(Instant::now() < deadline, "input must be taken again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        read.send(()).unwrap();
+        assert_eq!(seen.recv_timeout(limit).unwrap(), 7, "refused input was not queued");
+    }
+
+    #[test]
+    fn input_to_an_ended_terminal_is_told_apart() {
+        let input = Input::start(|_| Err(io::ErrorKind::BrokenPipe.into()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while input.write(vec![0]) != Err(InputError::Closed) {
+            assert!(Instant::now() < deadline, "the queue must close");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -550,7 +577,7 @@ mod tests {
         });
         let idle = wait_for(&p, "idle shell", |s| s.busy == Some(false));
         assert_eq!(idle.cwd.as_deref(), Some(dir.as_str()), "the shell's folder");
-        p.input().write_within(b"sleep 30\n".to_vec(), std::time::Duration::from_secs(5)).unwrap();
+        p.input().write(b"sleep 30\n".to_vec()).unwrap();
         let busy = wait_for(&p, "a program in the foreground", |s| s.busy == Some(true));
         assert_eq!(busy.name.as_deref(), Some("sleep"));
         p.kill();

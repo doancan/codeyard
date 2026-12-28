@@ -57,6 +57,8 @@ pub(super) struct Marks {
     pub activity_changed: bool,
     /// A program asked for the user (bell, OSC 9/777) since the app was last told: the message, if it sent one.
     pub attention: Option<Option<String>>,
+    /// A completed turn leaves the CLI running. Coalesce repeated signals in one read.
+    pub turn_complete: bool,
     /// A command that ran for `NOTIFY_RUN` or longer ended since the app was last told: the line it was typed on, its code.
     pub long_finish: Option<(String, Option<i32>)>,
     /// Typing at the current prompt (from OSC 133;B).
@@ -115,6 +117,7 @@ pub enum Activity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Finished {
     Succeeded,
+    AgentTurn,
     Failed,
     /// The bell, or a notification (OSC 9/777): Claude Code or Codex waiting for an answer.
     Attention,
@@ -146,6 +149,11 @@ impl TerminalView {
         match ev {
             OscEvent::Cwd(path) => self.note_cwd(path),
             OscEvent::Notify { title, body } => {
+                // Explicit signals only. A quiet TUI may still be running a tool.
+                if matches!((title.as_deref(), body.as_str()), (Some("Codeyard"), "agent-turn-complete") | (None | Some("Codex"), "Agent turn complete")) {
+                    self.marks.turn_complete = true;
+                    return;
+                }
                 let text = match title {
                     Some(title) if !body.is_empty() => format!("{title}: {body}"),
                     Some(title) => title,

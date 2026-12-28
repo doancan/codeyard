@@ -1,6 +1,39 @@
 use super::*;
 use gpui::TestAppContext;
 
+#[gpui::test]
+fn codex_sandbox_link_opens_the_workspace_copy(cx: &mut TestAppContext) {
+    let root = crate::qa_workbench_tests::fresh("codex-sandbox-link");
+    let file = root.join("hesap-hareketleri.html");
+    std::fs::write(&file, "<html></html>").unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let link = crate::links::parse("sandbox:/mnt/data/hesap-hareketleri.html").unwrap();
+    wb.update_in(cx, |wb, window, cx| {
+        wb.replace_root(crate::ui::local_path(&root), cx);
+        wb.open_link(link, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.active_path(cx)), Some(crate::ui::local_path(&file)));
+}
+
+#[gpui::test]
+fn codex_sandbox_link_decodes_names_and_explains_missing_files(cx: &mut TestAppContext) {
+    let root = crate::qa_workbench_tests::fresh("codex-special-path");
+    let file = root.join("ölçüm + #1.html");
+    std::fs::write(&file, "report").unwrap();
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.replace_root(crate::ui::local_path(&root), cx);
+        wb.open_link(crate::links::marked_link("sandbox:/mnt/data/%C3%B6l%C3%A7%C3%BCm%20+%20%231.html").unwrap(), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.active_path(cx)), Some(crate::ui::local_path(&file)));
+    wb.update_in(cx, |wb, window, cx| wb.open_link(crate::links::parse("sandbox:/mnt/data/missing-report.html").unwrap(), window, cx));
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.notice_text().is_some_and(|message| message.contains("missing-report.html") && message.contains("CLI"))));
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.active_path(cx)), Some(crate::ui::local_path(&file)));
+}
+
 #[cfg(windows)]
 #[gpui::test]
 fn windows_native_terminal_file_paths_preserve_the_requested_line_and_column(cx: &mut TestAppContext) {

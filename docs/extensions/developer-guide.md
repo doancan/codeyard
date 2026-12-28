@@ -613,7 +613,7 @@ While a debugger is attached, nothing times out. `storage` keeps data across ses
 
 ## Publish
 
-The public registry is not online yet. Until it is, publish to your own registry (`yard init` sets one up, see
+Alongside the public Yard registry, you can use your own registry (`yard init` sets one up, see
 [registry.md](../registry.md); point `cyx publish` at it with `--registry URL`, and users add it to
 `extensions.registries`), or share the `.cyx` from `cyx package`, which installs from a file. Everything below works
 the same against your own registry.

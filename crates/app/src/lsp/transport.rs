@@ -199,7 +199,7 @@ impl Client {
         events: mpsc::Sender<ServerEvent>,
         init_timeout: Duration,
     ) -> Result<Arc<Client>, String> {
-        let proc = host.proc_spawn(&config.command, config.args.clone(), Some(root.to_string())).map_err(|e| e.to_string())?;
+        let proc = host.service_spawn(&config.command, config.args.clone(), Some(root.to_string())).map_err(|e| e.to_string())?;
         let pending: Pending = Arc::default();
         let alive = Arc::new(AtomicBool::new(true));
         let settings: SharedSettings = Arc::new(Mutex::new(config.settings.clone()));
@@ -430,16 +430,17 @@ fn read_loop(
                     let _ = tx.send(Err(RpcError { code: None, message }));
                 }
                 let _ = events.send(ServerEvent::Exited(code));
-                break;
+                return;
             }
         }
     }
+    connection_lost(pending, alive, events);
 }
 
-/// The reader thread died by a panic: requests that wait are released with an error, the user is told once, and the server counts as
+/// The reader stopped unexpectedly: requests that wait are released with an error, the user is told once, and the server counts as
 /// gone (the workbench starts it again, within its restart limit).
 fn connection_lost(pending: &Pending, alive: &AtomicBool, events: &mpsc::Sender<ServerEvent>) {
-    crate::diagnostics::log::error("language", format_args!("the language server reader stopped after a panic"));
+    crate::diagnostics::log::error("language", format_args!("the language server output stream ended unexpectedly"));
     alive.store(false, Ordering::Relaxed);
     for (_, tx) in pending.lock_recover().drain() {
         let _ = tx.send(Err(RpcError { code: None, message: "connection lost".to_string() }));

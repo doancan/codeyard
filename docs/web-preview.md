@@ -4,6 +4,9 @@ Enable **Settings > Modules > Web Preview** (also shown under Commonly Used), or
 `"modules.webPreview.enabled": true` in your user settings. It is off by default;
 projects cannot enable it. Enabling the module does not start a server.
 
+Right-click an HTML link in the terminal and choose **Web Preview** to open that file in a trusted workspace.
+If the file is outside the preview root, Codeyard reports the mismatch. Check `webPreview.root` before retrying.
+
 ## Settings
 
 All preview options are available in **Settings > Modules** and in user `settings.jsonc`.

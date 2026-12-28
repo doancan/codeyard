@@ -395,6 +395,11 @@ impl Workbench {
         // If it isn't a folder, the new item goes into the same folder.
         let dir = if target.is_dir { target.path.clone() } else { parent_of(&target.path) };
         match cmd {
+            MenuCmd::TerminalLink(action) => {
+                if let Some(link) = crate::links::parse(&target.path) {
+                    self.open_link_as(link, action, window, cx);
+                }
+            }
             MenuCmd::NewFile => self.start_create(dir, false, window, cx),
             MenuCmd::NewFolder => self.start_create(dir, true, window, cx),
             MenuCmd::Rename => self.start_rename(target.path, window, cx),

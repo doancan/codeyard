@@ -3,9 +3,9 @@
 Extensions add themes, snippets, keymaps, languages and language servers without code, and commands, views and
 providers with code in TypeScript or Rust. You need only Codeyard for the first kind, and Node.js or Rust for the second.
 
-Two limits in this version: installed extensions with code do not run on Windows yet (`cyx dev` and `cyx test` do;
-extensions without code work everywhere), and the public registry is not online yet, so publish to your own registry
-or share `.cyx` files ([Publish](developer-guide.md#publish)).
+Installed extensions with code do not run on Windows yet. Both `cyx dev` and `cyx test` work there.
+Extensions without code work everywhere. You can distribute packages through Yard, your own registry
+or shared `.cyx` files ([Publish](developer-guide.md#publish)).
 
 ## Start here
 

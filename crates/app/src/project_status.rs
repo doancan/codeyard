@@ -70,6 +70,8 @@ impl TermSnapshot {
         let finished = match self.unseen {
             Some(Finished::Attention) => Status::Attention,
             Some(Finished::Failed) => Status::Failed,
+            // The CLI keeps running and can redraw after its final answer.
+            Some(Finished::AgentTurn) => return Status::Done,
             Some(Finished::Succeeded) => Status::Done,
             None => Status::Idle,
         };
@@ -144,6 +146,8 @@ mod tests {
     #[test]
     fn an_unseen_long_success_is_done() {
         assert_eq!(project_status(&[unseen(Finished::Succeeded)], None, false), (Status::Done, None));
+        let answered = TermSnapshot { unseen: Some(Finished::AgentTurn), ..agent(0) };
+        assert_eq!(project_status(&[answered], None, false).0, Status::Done);
         let again = TermSnapshot { unseen: Some(Finished::Succeeded), ..running() };
         assert_eq!(project_status(&[again], None, false).0, Status::Running, "a new command in the same terminal outranks it");
         let ended = TermSnapshot { exited: true, exit_code: Some(0), ..agent(0) };

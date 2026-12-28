@@ -16,6 +16,9 @@ pub(super) fn search_keywords(label: &str) -> &'static str {
         PULL_REQUESTS_COMMAND => "GitHub: Pull Requests… Merge Requests", // i18n-keep: search words, not shown
         MOVE_TERMINAL_LEFT_COMMAND => "Terminal: Move Terminal Up",       // i18n-keep: former name, not shown
         MOVE_TERMINAL_RIGHT_COMMAND => "Terminal: Move Terminal Down",    // i18n-keep: former name, not shown
+        "View: Source Control" => "git diff review changes undo discard değişiklikleri incele geri al", // i18n-keep: search words, not shown
+        "Web Preview: Open in Browser" => "html preview önizleme tarayıcı", // i18n-keep: search words, not shown
+        "Terminal: New Terminal with Profile…" => "cli codex claude gemini",
         _ => "",
     }
 }
@@ -755,6 +758,8 @@ impl Workbench {
                 let r = root.clone();
                 let extras = self.roots.extra_roots.clone();
                 // Files of extra folders are listed as `folder › path`.
+                let expected_host = host.clone();
+                let expected_extras = extras.clone();
                 let task = cx.background_executor().spawn(async move {
                     let mut list = host.list_files(&r, FILE_LIMIT)?;
                     for e in &extras {
@@ -770,21 +775,27 @@ impl Workbench {
                 let root = root.clone();
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
-                    this.update(cx, |this, cx| match result {
-                        Ok(list) => {
-                            let (ordered, recent) = this.mru_first(&root, &list.paths, cx);
-                            this.roots.file_index = Some(FileIndex { root, paths: list.paths, truncated: list.truncated });
-                            weak_picker
-                                .update(cx, |p, cx| {
-                                    p.set_recent(recent);
-                                    p.set_paths(0, ordered, list.truncated, cx)
-                                })
-                                .ok();
+                    this.update(cx, |this, cx| {
+                        if !Arc::ptr_eq(&expected_host, &this.remote.host) || this.root(cx).as_ref() != Some(&root) || this.roots.extra_roots != expected_extras
+                        {
+                            return;
                         }
-                        Err(e) => {
-                            this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Could not list files: {}", &[&e]).into()));
-                            weak_picker.update(cx, |p, cx| p.set_paths(0, Vec::new(), false, cx)).ok();
-                            cx.notify();
+                        match result {
+                            Ok(list) => {
+                                let (ordered, recent) = this.mru_first(&root, &list.paths, cx);
+                                this.roots.file_index = Some(FileIndex { root, paths: list.paths, truncated: list.truncated });
+                                weak_picker
+                                    .update(cx, |p, cx| {
+                                        p.set_recent(recent);
+                                        p.set_paths(0, ordered, list.truncated, cx)
+                                    })
+                                    .ok();
+                            }
+                            Err(e) => {
+                                this.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Could not list files: {}", &[&e]).into()));
+                                weak_picker.update(cx, |p, cx| p.set_paths(0, Vec::new(), false, cx)).ok();
+                                cx.notify();
+                            }
                         }
                     })
                     .ok();
@@ -797,9 +808,7 @@ impl Workbench {
 
     /// Recently opened files first, then the rest in folder order.
     pub(super) fn mru_first(&self, root: &str, paths: &[String], cx: &App) -> (Vec<String>, usize) {
-        let excludes = cx.global::<Settings>().files_exclude.clone();
-        let paths: Vec<String> = paths.iter().filter(|p| !crate::globs::is_excluded(&excludes, p)).cloned().collect();
-        let paths = &paths;
+        let excludes = &cx.global::<Settings>().files_exclude;
         let prefix = format!("{}/", root.trim_end_matches('/'));
         let recent: Vec<String> = self
             .nav
@@ -815,11 +824,24 @@ impl Workbench {
                     .find_map(|e| p.strip_prefix(&format!("{}/", e.trim_end_matches('/'))).map(|rel| format!("{}{ROOT_SEP}{rel}", ui::file_name(e)))),
             })
             .collect();
-        let present: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
-        let mut out: Vec<String> = recent.iter().filter(|r| present.contains(r.as_str())).cloned().collect();
-        let recent_count = out.len();
-        let seen: std::collections::HashSet<String> = out.iter().cloned().collect();
-        out.extend(paths.iter().filter(|p| !seen.contains(*p)).cloned());
+        // Index just the small recent list. Clone each visible path once.
+        let mut wanted: std::collections::HashMap<&str, usize> = recent.iter().enumerate().rev().map(|(i, p)| (p.as_str(), i)).collect();
+        let mut front = Vec::with_capacity(wanted.len());
+        let mut out = Vec::with_capacity(paths.len());
+        for path in paths {
+            if crate::globs::is_excluded(excludes, path) {
+                continue;
+            }
+            if let Some(rank) = wanted.remove(path.as_str()) {
+                front.push((rank, path));
+            } else {
+                out.push(path.clone());
+            }
+        }
+        front.sort_unstable_by_key(|(rank, _)| *rank);
+        let recent_count = front.len();
+        out.extend(front.into_iter().map(|(_, path)| path.clone()));
+        out.rotate_right(recent_count);
         (out, recent_count)
     }
 

@@ -187,3 +187,78 @@ fn check_terminal_target(cx: &mut TestAppContext, color: bool) {
         assert_eq!(wb.read_with(cx, |wb, _| wb.active_terminal), usize::from(change == 0), "confirming a property must not change focus");
     }
 }
+
+#[gpui::test]
+fn terminal_link_menu_uses_the_captured_target_and_workspace(cx: &mut TestAppContext) {
+    let root = crate::qa_workbench_tests::fresh("term-link-menu");
+    let other = crate::qa_workbench_tests::fresh("term-link-other");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let raw = "sandbox:/mnt/data/menu%20report.html";
+    for folder in [&root, &other] {
+        std::fs::write(folder.join("menu report.html"), "fixture").unwrap();
+    }
+    crate::qa_workbench_tests::open(&wb, &root, cx);
+    let pos = gpui::point(px(8.), px(8.));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_terminal_menu(pos, Some(raw.into()), window, cx);
+        let labels = wb.menu_labels(cx).unwrap();
+        for label in ["Open File", "Preview", "Web Preview", "Copy Link", "Paste"] {
+            assert!(labels.iter().any(|l| l == label), "{labels:?}");
+        }
+        wb.select_menu_for_test("Copy Link", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(raw));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_terminal_menu(pos, Some(raw.into()), window, cx);
+        wb.replace_root(crate::ui::local_path(&other), cx);
+        wb.select_menu_for_test("Preview", cx);
+    });
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, cx| wb.active_path(cx).is_none()));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_terminal_menu(pos, Some(raw.into()), window, cx);
+        wb.select_menu_for_test("Preview", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.active_path(cx)), Some(crate::ui::local_path(&other.join("menu report.html"))));
+    assert!(wb.read_with(cx, |wb, cx| wb.active_editor().unwrap().read(cx).preview));
+}
+
+#[gpui::test]
+fn terminal_link_web_preview_opens_the_requested_html(cx: &mut TestAppContext) {
+    let root = crate::qa_workbench_tests::fresh("term-link-html");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    std::fs::write(root.join("report.html"), "fixture").unwrap();
+    crate::qa_workbench_tests::open(&wb, &root, cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().web_preview_enabled = true);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.open_terminal_menu(gpui::point(px(8.), px(8.)), Some("sandbox:/mnt/data/report.html".into()), window, cx);
+        wb.select_menu_for_test("Web Preview", cx);
+    });
+    crate::qa_integration_tests::wait_secs(cx, 10, "HTML preview", |cx| wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.is_some()));
+    let url = wb.read_with(cx, |wb, _| wb.chrome.web_preview.server.as_ref().unwrap().url("report.html"));
+    assert_eq!(cx.opened_url().as_deref(), Some(url.as_str()));
+    wb.update(cx, |wb, cx| wb.stop_web_preview(cx));
+}
+
+#[gpui::test]
+fn terminal_link_outside_preview_root_never_opens_an_unrelated_index(cx: &mut TestAppContext) {
+    let root = crate::qa_workbench_tests::fresh("term-preview-outside");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    std::fs::create_dir(root.join("public")).unwrap();
+    std::fs::write(root.join("elsewhere.html"), "fixture").unwrap();
+    crate::qa_workbench_tests::open(&wb, &root, cx);
+    cx.update(|_, cx| {
+        let settings = cx.global_mut::<Settings>();
+        settings.web_preview_enabled = true;
+        settings.web_preview.root = "public".into();
+    });
+    wb.update_in(cx, |wb, window, cx| {
+        let link = crate::links::parse("elsewhere.html").unwrap();
+        wb.open_link_as(link, crate::links::LinkAction::WebPreview, window, cx);
+    });
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |wb, _| wb.notice_text().is_some_and(|s| s.contains("webPreview.root"))));
+    assert!(cx.opened_url().is_none());
+}
