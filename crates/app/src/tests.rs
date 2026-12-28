@@ -2848,9 +2848,8 @@ fn terminals_ask_before_killing_a_program_split_where_the_shell_is_and_follow_pr
     assert_eq!(term.read_with(cx, |t, _| t.color.clone()).as_deref(), Some("info"));
 
     // The shell moves; the split follows it.
-    cx.simulate_input(&format!("cd {elsewhere}\n"));
-    cx.run_until_parked();
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    cx.simulate_input(&format!("cd {elsewhere} && echo mo\"\"ved\n"));
+    wait_for(cx, "the shell moved", |cx| screen(cx, &term).lines().any(|l| l == "moved"));
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Terminal: Split", window, cx));
     wait_for(cx, "the split", |cx| wb.read_with(cx, |wb, _| wb.terminal_count()) == 2);
     let second = wb.read_with(cx, |wb, _| wb.active_terminal()).unwrap();
@@ -2861,9 +2860,9 @@ fn terminals_ask_before_killing_a_program_split_where_the_shell_is_and_follow_pr
     wait_for(cx, "closed without asking", |cx| wb.read_with(cx, |wb, _| wb.terminal_count()) == 1);
     assert!(!cx.has_pending_prompt());
     wb.update_in(cx, |wb, window, cx| wb.focus_terminal(window, cx));
-    cx.simulate_input("sleep 30\n");
-    cx.run_until_parked();
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The program itself says it runs: until the shell has started it, the terminal is idle and closes without a question.
+    cx.simulate_input("sh -c 'echo run\"\"ning; exec sleep 30'\n");
+    wait_for(cx, "the program runs", |cx| screen(cx, &term).lines().any(|l| l == "running"));
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Terminal: Close", window, cx));
     wait_for(cx, "the question", |cx| cx.has_pending_prompt());
     crate::question::cancel_keeps_focus(&wb, cx, "Cancel");
