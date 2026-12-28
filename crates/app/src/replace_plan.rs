@@ -3,14 +3,18 @@
 //! was read at: the disk hash or the buffer version. Which changes to apply is a separate `Selection`, so the plan itself
 //! never changes after the preview. Nothing is written while a plan exists; `replace_apply` does that, per file.
 //!
-//! Matching follows the search exactly: the same compiled pattern, line by line (a line ends at `\n`; a `\r` before it is
-//! not part of the line), and empty (zero-width) matches are never replacements, as they are never search results. A
-//! change only touches the bytes of its match, so line endings, mixed endings and a byte-order mark survive untouched;
+//! Matching is the search's own (`agent::search::Matcher`): line by line (a line ends at `\n`; a `\r` before it is not part of
+//! the line), or across lines for a query that holds a line break, which then stands for LF and CRLF alike. Empty
+//! (zero-width) matches are never replacements, as they are never search results. A change only touches the bytes of its
+//! match, so line endings, mixed endings and a byte-order mark survive untouched;
 //! line breaks inside a replacement take the file's first line ending. Files in another encoding are decoded with the
 //! editor's rules and must round-trip exactly, otherwise they are rejected rather than rewritten.
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use agent::search::{Budget, Match, Matcher};
 
 use crate::encoding::Encoding;
 
@@ -24,26 +28,57 @@ pub const LIMITS: Limits = Limits { files: 1_000, changes: 20_000, bytes: 64 * 1
 
 /// Bytes of context kept on each side of a change in a diff row.
 pub const DIFF_WINDOW: usize = 400;
+/// Bytes of a change's own text shown in a diff row.
+const DIFF_TEXT: usize = 2 * DIFF_WINDOW;
+
+/// The part of a change's old or new text a diff row shows.
+fn shown(text: &str) -> &str {
+    &text[..text.floor_char_boundary(DIFF_TEXT)]
+}
 
 /// The compiled search and what to replace each match with.
 pub struct Pattern {
-    re: regex::bytes::Regex,
+    matcher: Matcher,
     /// In regex mode: the template in the regex crate's syntax (`$1` → `${1}`); in plain mode the text as typed.
     template: String,
     regex: bool,
     preserve_case: bool,
+    /// Set to stop a plan that is being built with this pattern (see `stopper`).
+    stop: Arc<AtomicBool>,
+}
+
+/// Stops the plan being built, at the latest when it is dropped (its Search Editor closed).
+pub struct Stopper(Arc<AtomicBool>);
+
+impl Stopper {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Stopper {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl Pattern {
     pub fn new(query: &proto::SearchQuery, replacement: &str, preserve_case: bool) -> Result<Self, String> {
-        let re = agent::search::compile(query).map_err(|e| e.to_string())?;
+        let matcher = Matcher::new(query).map_err(|e| e.to_string())?;
         let template = if query.regex { crate::find::regex_template(replacement) } else { replacement.to_string() };
-        Ok(Pattern { re, template, regex: query.regex, preserve_case })
+        Ok(Pattern { matcher, template, regex: query.regex, preserve_case, stop: Arc::default() })
     }
 
-    /// The replacement for one match (`caps` from this pattern's regex on `line`).
-    fn expand(&self, caps: &regex::bytes::Captures<'_>, old: &str) -> String {
-        let new = if self.regex {
+    /// Stops `Plan::build` with this pattern: between files, and between matches that span lines.
+    pub fn stopper(&self) -> Stopper {
+        Stopper(self.stop.clone())
+    }
+
+    /// The replacement for one match, whose text in the file is `old`.
+    fn expand(&self, found: &Match<'_>, old: &str) -> String {
+        let new = if self.regex
+            && let Some(caps) = self.matcher.captures(found)
+        {
             let mut out = Vec::new();
             caps.expand(self.template.as_bytes(), &mut out);
             String::from_utf8_lossy(&out).into_owned()
@@ -104,6 +139,8 @@ pub enum Problem {
     Unreadable(String),
     /// No match in the file's current text.
     NoChanges,
+    /// Matching a pattern that spans lines took too long: some of the changes would be missing.
+    TooSlow,
     /// Refused for a reason only its maker knows (a refactoring edit that is stale, overlaps or points outside the folder);
     /// the text is already translated.
     Refused(String),
@@ -117,6 +154,7 @@ impl Problem {
             Problem::Unencodable { ch, encoding } => crate::i18n::tf("“{0}” cannot be written in {1}: not changed.", &[ch, encoding]),
             Problem::Unreadable(e) => crate::i18n::tf("Could not read: {}", &[e]),
             Problem::NoChanges => crate::i18n::t("No matches in this file any more.").into(),
+            Problem::TooSlow => crate::i18n::t("Searching this file takes too long with this pattern: not changed.").into(),
             Problem::Refused(why) => why.clone(),
         }
     }
@@ -148,6 +186,8 @@ pub struct Plan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanError {
     TooLarge,
+    /// Stopped by the user.
+    Stopped,
 }
 
 impl FilePlan {
@@ -178,8 +218,13 @@ impl FilePlan {
                 }
             },
         };
-        let changes = find_changes(&text, pattern, eol, limit);
-        let problem = unencodable(&changes, encoding);
+        let (changes, problem) = match find_changes(&text, pattern, eol, limit, &Budget::new(Some(&pattern.stop))) {
+            Some(changes) => {
+                let problem = unencodable(&changes, encoding);
+                (changes, problem)
+            }
+            None => (Vec::new(), Some(Problem::TooSlow)),
+        };
         // Nothing can ever be written for a file without changes: its text and bytes are not kept.
         let (text, original) = if changes.is_empty() { (String::new(), Arc::new(Vec::new())) } else { (text, original) };
         FilePlan { path, version, encoding, bom, text, original, changes, problem }
@@ -318,7 +363,8 @@ impl FilePlan {
     /// The line a change is on, before and after the selected changes on that line: (old line, new line, the change's
     /// byte range in the old line, its range in the new line). Exactly the bytes that will be written, minus line breaks.
     /// A long line is cut to about `DIFF_WINDOW` bytes on each side of the change (marked with "…"), so the work per
-    /// shown row stays bounded however long the line is; changes cut by the window edge show unchanged.
+    /// shown row stays bounded however long the line is; changes cut by the window edge show unchanged. A change that spans
+    /// lines shows all of them, and one longer than `DIFF_TEXT` bytes is cut too.
     pub fn line_diff(&self, change: usize, selected: &[bool]) -> (String, String, Range<usize>, Range<usize>) {
         let Some(c) = self.changes.get(change) else { return Default::default() };
         let text = &self.text;
@@ -328,7 +374,9 @@ impl FilePlan {
             None => (back, back > 0),
         };
         let fwd = text.ceil_char_boundary((c.end + DIFF_WINDOW).min(text.len()));
+        let old_shown = shown(&c.old).len();
         let (end, cut_back) = match text[c.end..fwd].find('\n') {
+            _ if old_shown < c.old.len() => (c.start + old_shown, true),
             Some(i) if i > 0 && text[..c.end + i].ends_with('\r') => (c.end + i - 1, false),
             Some(i) => (c.end + i, false),
             None => (fwd, fwd < text.len()),
@@ -342,15 +390,18 @@ impl FilePlan {
         let (lo, hi) = (self.changes.partition_point(|o| o.start < start), self.changes.partition_point(|o| o.start < end));
         for (i, o) in self.changes.iter().enumerate().take(hi.max(lo)).skip(lo) {
             let s = selected.get(i).copied().unwrap_or(false);
-            if o.end > end {
-                continue;
-            }
             if i == change {
                 new.push_str(&text[done..o.start]);
                 let at = new.len();
-                new.push_str(if s { &o.new } else { &o.old });
+                let whole = if s { &o.new } else { &o.old };
+                new.push_str(shown(whole));
                 range_new = at..new.len();
-                done = o.end;
+                if s && range_new.len() < whole.len() {
+                    new.push('…');
+                }
+                done = o.end.min(end);
+            } else if o.end > end {
+                continue;
             } else if s {
                 new.push_str(&text[done..o.start]);
                 new.push_str(&o.new);
@@ -359,7 +410,7 @@ impl FilePlan {
         }
         new.push_str(&text[done..end]);
         new.push_str(suf);
-        (old, new, c.start - start + pre.len()..c.end - start + pre.len(), range_new)
+        (old, new, c.start - start + pre.len()..c.end.min(end) - start + pre.len(), range_new)
     }
 }
 
@@ -395,6 +446,10 @@ impl Plan {
                 Ok(s) => FilePlan::build(path, s, pattern, fallback, limits.changes - changes + 1),
                 Err(e) => FilePlan::unreadable(path, e),
             };
+            // Also for a file cut short by the stop: its problem would blame the pattern.
+            if pattern.stop.load(Ordering::Relaxed) {
+                return Err(PlanError::Stopped);
+            }
             changes += file.changes.len();
             if changes > limits.changes {
                 return Err(PlanError::TooLarge);
@@ -468,31 +523,18 @@ impl Selection {
     }
 }
 
-/// Every non-empty match of `pattern` in `text`, line by line, with its replacement.
-fn find_changes(text: &str, pattern: &Pattern, eol: &str, limit: usize) -> Vec<Change> {
-    let mut out = Vec::new();
-    let mut offset = 0;
-    for (ix, raw) in text.split('\n').enumerate() {
-        if out.len() >= limit {
-            break;
-        }
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        for caps in pattern.re.captures_iter(line.as_bytes()) {
-            if out.len() >= limit {
-                break;
-            }
-            let Some(m) = caps.get(0) else { continue };
-            // Zero-width matches are not search results; a byte pattern (`(?-u)`) may also end inside a character.
-            if m.is_empty() || !line.is_char_boundary(m.start()) || !line.is_char_boundary(m.end()) {
-                continue;
-            }
-            let old = &line[m.start()..m.end()];
-            let new = unify_breaks(&pattern.expand(&caps, old), eol);
-            out.push(Change { line: ix as u32 + 1, start: offset + m.start(), end: offset + m.end(), old: old.to_string(), new });
-        }
-        offset += raw.len() + 1;
-    }
-    out
+/// Every match of `pattern` in `text` (at most `limit`), with its replacement. `None` when the file was given up on.
+fn find_changes(text: &str, pattern: &Pattern, eol: &str, limit: usize, budget: &Budget<'_>) -> Option<Vec<Change>> {
+    let read = pattern.matcher.text(text.as_bytes());
+    // A byte pattern (`(?-u)`) may end inside a character: such a match cannot be replaced.
+    let changes = pattern.matcher.matches(&read, budget).filter_map(|m| {
+        let (start, end) = (m.file.start, m.file.end);
+        let old = text.get(m.file.clone())?;
+        let new = unify_breaks(&pattern.expand(&m, old), eol);
+        Some(Change { line: m.line, start, end, old: old.to_string(), new })
+    });
+    let changes = changes.take(limit).collect();
+    (!budget.is_spent()).then_some(changes)
 }
 
 /// Line breaks inside a replacement become the file's line ending.

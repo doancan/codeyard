@@ -1405,13 +1405,7 @@ impl EditorView {
         let ix = line.saturating_sub(1).min(self.buffer.len_lines().saturating_sub(1));
         let start = self.buffer.line_to_char(ix) + column.min(self.buffer.line_len_chars(ix));
         let end = (start + len).min(self.buffer.line_to_char(ix) + self.buffer.line_len_chars(ix));
-        self.buffer.set_selection(start..end, false);
-        self.unfold_at_cursors();
-        let row = self.row_of_char(start);
-        self.scroll.scroll_to_item_strict(row, ScrollStrategy::Center);
-        window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
-        cx.notify();
+        self.show_selected(start..end, window, cx);
     }
 
     pub fn selected_text(&self) -> Option<String> {

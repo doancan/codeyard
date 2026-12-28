@@ -140,6 +140,12 @@ pub fn input_box(id: impl Into<gpui::ElementId>, p: &Palette, bg: u32, focused: 
         .when(!focused, move |d| d.hover(move |s| s.border_color(c(hover_border))))
 }
 
+/// An `input_box` whose field shows several lines: as high as they need.
+pub fn grow_with_lines(input: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    use gpui::Styled as _;
+    input.h_auto().min_h(px(INPUT_H))
+}
+
 /// Magnifier at the start of the input box.
 pub fn search_icon(p: &Palette) -> gpui::Svg {
     icon("search", 14., p.text_muted)

@@ -302,7 +302,7 @@ fn incomplete_and_foreign_results_stop_unsafe_work(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(report(&ed, cx).iter().any(|l| l.contains("Open this search's folder")));
     let before = wb.read_with(cx, |wb, cx| wb.active_path(cx));
-    emit(&ed, SearchEditorEvent::Open { path: crate::ui::local_path(&dir.join("f0.txt")), line: 1, column: 0, len: 3 }, cx);
+    emit(&ed, SearchEditorEvent::Open { path: crate::ui::local_path(&dir.join("f0.txt")), line: 1, column: 0, len: 3.into() }, cx);
     cx.run_until_parked();
     assert_eq!(wb.read_with(cx, |wb, cx| wb.active_path(cx)), before, "a match from another folder is not opened here");
 }

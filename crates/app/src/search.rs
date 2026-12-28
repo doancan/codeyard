@@ -20,6 +20,8 @@ gpui::actions!(search, [StructuralSearch, StructuralReplace]);
 
 #[path = "search_access.rs"]
 mod access;
+#[path = "search_lines.rs"]
+pub(crate) mod lines;
 #[path = "search_scope.rs"]
 pub(crate) mod scope;
 #[path = "search_scope_view.rs"]
@@ -33,8 +35,8 @@ pub(crate) use structural_mode::describe as describe_pattern_error;
 const DEBOUNCE: Duration = Duration::from_millis(250);
 
 pub enum SearchEvent {
-    /// Go to a match: absolute path, 1-based line, 0-based column, length (characters).
-    Open { path: String, line: u32, column: u32, len: u32 },
+    /// Go to a match: absolute path, 1-based line, 0-based column, what to select.
+    Open { path: String, line: u32, column: u32, len: lines::Extent },
     /// "Open Search Editor": keep this query in an editor tab of its own.
     OpenInEditor(crate::search_doc::SearchSpec),
     /// Replace: review the changes in a Search Editor before anything is written. `only`: just this file (absolute path).
@@ -115,10 +117,10 @@ impl Focusable for SearchPanel {
 
 impl SearchPanel {
     pub fn new(host: Arc<dyn Host>, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| TextField::new(crate::i18n::tr("Search"), cx));
+        let query = cx.new(|cx| TextField::new(crate::i18n::tr("Search"), cx).query_input());
         let include = cx.new(|cx| TextField::new(crate::i18n::tr("Files to include (e.g. *.rs, src/**)"), cx));
         let exclude = cx.new(|cx| TextField::new(crate::i18n::tr("Files to exclude"), cx));
-        let replace = cx.new(|cx| TextField::new(crate::i18n::tr("Replace"), cx));
+        let replace = cx.new(|cx| TextField::new(crate::i18n::tr("Replace"), cx).query_input());
         let mut subs = Vec::new();
         for field in [&query, &include, &exclude] {
             subs.push(cx.subscribe(field, |this, _, ev: &FieldEvent, cx| match ev {
@@ -637,7 +639,8 @@ impl SearchPanel {
         let Some(f) = self.results.get(fi).filter(|_| self.root.is_some()) else { return };
         let m = &f.matches[mi];
         let len = m.ranges.first().and_then(|r| char_range(&m.preview, *r)).map_or(0, |r| m.preview[r].chars().count() as u32);
-        cx.emit(SearchEvent::Open { path: self.abs(&f.path), line: m.line, column: m.column, len });
+        let query = if self.st.on { None } else { self.query(cx) };
+        cx.emit(SearchEvent::Open { path: self.abs(&f.path), line: m.line, column: m.column, len: lines::Extent::of(query, len) });
     }
 
     fn toggle(&self, id: &'static str, label: &'static str, on: bool, tip: &'static str, cx: &mut Context<Self>, set: fn(&mut Self)) -> impl IntoElement {
@@ -683,6 +686,7 @@ impl Render for SearchPanel {
             self.exclude.focus_handle(cx).is_focused(window),
         );
         let field_box = |id: &'static str, focused: bool, child: gpui::AnyElement| crate::ui::input_box(id, &p, p.bg, focused).relative().child(child);
+        let (q_lines, r_lines) = (self.active_query().read(cx).has_lines(), self.replace.read(cx).has_lines());
         let field = |which: AccessField| self.probe(AccessFrame::Field(which));
 
         div()
@@ -698,69 +702,79 @@ impl Render for SearchPanel {
             .flex_col()
             .gap(px(theme::SPACE[3]))
             .px(px(theme::SPACE[5]))
-            .child(field_box(
-                "search-query-box",
-                q_focus,
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(theme::SPACE[2]))
-                    .child(crate::ui::search_icon(&p))
-                    .child(div().flex_1().min_w_0().relative().child(self.active_query().clone()).child(field(AccessField::Query)))
-                    // Clear button while there's text (doesn't touch results; only empties the field).
-                    .when(!self.active_query().read(cx).text().is_empty(), |d| {
-                        d.child(
-                            div()
-                                .id("s-clear-field")
-                                .relative()
-                                .child(crate::a11y_controls::button_on(
-                                    cx,
-                                    crate::i18n::t("Search"),
-                                    "s-clear-field".into(),
-                                    crate::i18n::t("Clear the search field"),
-                                    |this, _, cx| {
+            .child(
+                field_box(
+                    "search-query-box",
+                    q_focus,
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(theme::SPACE[2]))
+                        .child(crate::ui::search_icon(&p))
+                        .child(div().flex_1().min_w_0().relative().child(self.active_query().clone()).child(field(AccessField::Query)))
+                        // Clear button while there's text (doesn't touch results; only empties the field).
+                        .when(!self.active_query().read(cx).text().is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .id("s-clear-field")
+                                    .relative()
+                                    .child(crate::a11y_controls::button_on(
+                                        cx,
+                                        crate::i18n::t("Search"),
+                                        "s-clear-field".into(),
+                                        crate::i18n::t("Clear the search field"),
+                                        |this, _, cx| {
+                                            this.clear_query(cx);
+                                            this.start(cx);
+                                        },
+                                    ))
+                                    .flex_none()
+                                    .size(px(18.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(c(p.surface_hover)))
+                                    .child(icon("x", 12., p.text_muted))
+                                    .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(crate::i18n::t("Clear the search field").into())).into())
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                         this.clear_query(cx);
                                         this.start(cx);
-                                    },
-                                ))
-                                .flex_none()
-                                .size(px(18.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .hover(|d| d.bg(c(p.surface_hover)))
-                                .child(icon("x", 12., p.text_muted))
-                                .tooltip(|_, cx| cx.new(|_| crate::workbench::Tooltip(crate::i18n::t("Clear the search field").into())).into())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.clear_query(cx);
-                                    this.start(cx);
-                                })),
-                        )
-                    })
-                    // --- structural ---
-                    .when(self.st.on, |d| d.child(self.language_chip(cx)))
-                    .when(!self.st.on, |d| {
-                        d.child(self.toggle("s-case", "Aa", self.case_sensitive, crate::i18n::t("Match case"), cx, |s| s.case_sensitive = !s.case_sensitive))
+                                    })),
+                            )
+                        })
+                        // --- structural ---
+                        .when(self.st.on, |d| d.child(self.language_chip(cx)))
+                        .when(!self.st.on, |d| {
+                            d.child(
+                                self.toggle("s-case", "Aa", self.case_sensitive, crate::i18n::t("Match case"), cx, |s| s.case_sensitive = !s.case_sensitive),
+                            )
                             .child(self.toggle("s-word", "ab", self.whole_word, crate::i18n::t("Whole word"), cx, |s| s.whole_word = !s.whole_word))
                             .child(self.toggle("s-regex", ".*", self.regex, crate::i18n::t("Regular expression"), cx, |s| s.regex = !s.regex))
-                            .child(self.toggle("s-preserve", "AB", self.preserve_case, crate::i18n::t("Preserve case when replacing"), cx, |s| {
-                                s.preserve_case = !s.preserve_case
-                            }))
-                    })
-                    .child(self.toggle(
-                        "s-structural",
-                        "$X",
-                        self.st.on,
-                        crate::i18n::t("Structural search: the pattern is code; $X matches one node, $$$X several"),
-                        cx,
-                        |s| s.st.on = !s.st.on,
-                    ))
-                    .into_any_element(),
-            ))
+                            .child(self.toggle(
+                                "s-preserve",
+                                "AB",
+                                self.preserve_case,
+                                crate::i18n::t("Preserve case when replacing"),
+                                cx,
+                                |s| s.preserve_case = !s.preserve_case,
+                            ))
+                        })
+                        .child(self.toggle(
+                            "s-structural",
+                            "$X",
+                            self.st.on,
+                            crate::i18n::t("Structural search: the pattern is code; $X matches one node, $$$X several"),
+                            cx,
+                            |s| s.st.on = !s.st.on,
+                        ))
+                        .into_any_element(),
+                )
+                .when(q_lines, ui::grow_with_lines),
+            )
             .when_some(self.st.error.clone().filter(|_| self.st.on), |d, e| {
                 d.child(
                     div().id("s-pattern-error").relative().text_size(px(text::XS.0)).text_color(c(p.danger)).child(e).child(self.probe(AccessFrame::Status)),
@@ -771,7 +785,12 @@ impl Render for SearchPanel {
                     .flex()
                     .gap(px(theme::SPACE[2]))
                     .items_center()
-                    .child(field_box("search-replace-box", r_focus, self.replace.clone().into_any_element()).child(field(AccessField::Replace)).flex_1())
+                    .child(
+                        field_box("search-replace-box", r_focus, self.replace.clone().into_any_element())
+                            .child(field(AccessField::Replace))
+                            .flex_1()
+                            .when(r_lines, ui::grow_with_lines),
+                    )
                     .child({
                         let ready = matches!(self.status, Status::Done { matches, .. } if matches > 0);
                         div()
@@ -1113,7 +1132,7 @@ fn char_range(preview: &str, (start, end): (u32, u32)) -> Option<std::ops::Range
     (start < end).then_some(start..end)
 }
 
-/// Start the preview about 12 characters before the first match (if remote); highlight
+/// The preview on one row, from about 12 characters before the first match (if remote); highlight
 /// ranges (bytes) shift too.
 pub(crate) fn trim_preview(preview: &str, ranges: &[(u32, u32)]) -> (String, Vec<std::ops::Range<usize>>) {
     const KEEP_BEFORE: usize = 12;
@@ -1121,14 +1140,14 @@ pub(crate) fn trim_preview(preview: &str, ranges: &[(u32, u32)]) -> (String, Vec
     let ranges: Vec<_> = ranges.iter().filter_map(|&r| char_range(preview, r)).collect();
     let first = ranges.first().map_or(0, |r| r.start);
     if first <= MAX_LEAD {
-        return (preview.to_string(), ranges);
+        return lines::visible_breaks(preview, &ranges);
     }
     // On a character boundary, KEEP_BEFORE characters before the match.
     let start = preview[..first].char_indices().rev().nth(KEEP_BEFORE - 1).map_or(0, |(i, _)| i);
     let text = format!("…{}", &preview[start..]);
     let shift = |at: usize| at + "…".len() - start;
-    let ranges = ranges.into_iter().filter(|r| r.start >= start).map(|r| shift(r.start)..shift(r.end)).collect();
-    (text, ranges)
+    let ranges = ranges.into_iter().filter(|r| r.start >= start).map(|r| shift(r.start)..shift(r.end)).collect::<Vec<_>>();
+    lines::visible_breaks(&text, &ranges)
 }
 
 #[cfg(test)]
@@ -1201,6 +1220,14 @@ mod preview_tests {
         assert_eq!(&text[ranges[0].clone()], "omega");
         let (same, r) = super::trim_preview("a omega", &[(2, 7)]);
         assert_eq!((same.as_str(), r), ("a omega", vec![2..7]));
+    }
+
+    #[test]
+    fn a_match_over_lines_reads_on_one_row() {
+        let (text, r) = super::trim_preview("foo\n  bar", &[(0, 9)]);
+        assert_eq!((text.as_str(), r), ("foo↵  bar", vec![0..11]));
+        let (text, r) = super::trim_preview(&format!("{}a\nb", "x".repeat(60)), &[(60, 63)]);
+        assert_eq!(&text[r[0].clone()], "a↵b");
     }
 
     #[test]

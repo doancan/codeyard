@@ -1369,7 +1369,7 @@ Find All References
 Find in Files	
 Find in Folder…	
 Find in Terminal	
-Find in file (searched on the host)	
+Find in file, line by line (searched on the host)	
 Find in files	
 Find in selection (⌥⌘L)	
 Find the program using the port	
@@ -2524,6 +2524,7 @@ Preview Replace
 Preview URL copied.	
 Preview of {}	
 Preview port (0: choose a free port automatically)	
+Preview stopped.	
 Preview {}	
 Previous Match	
 Previous Problem	
@@ -3096,6 +3097,7 @@ Search: Structural Replace…
 Search: Structural Search…	
 Search: Undo Last Replace	
 Search: {}	
+Searching this file takes too long with this pattern: not changed.	
 Searching…	
 Secondary Side Bar	
 Secondary side bar: {}	
@@ -4593,6 +4595,7 @@ yanked: {}
 your words	
 {0} (+{1} more)	
 {0} (from {1})	
+{0} (incomplete: this pattern takes too long in some files)	
 {0} (line {1}, column {2})	
 {0} (saved) ↔ {1} (editor)	
 {0} (stopped at {1})	
@@ -4693,6 +4696,7 @@ your words
 {0}. Choose another symbol at this level.	
 {0}. The search stopped at the result limit, so the results are incomplete.	
 {0}. The search was cancelled, so the results are incomplete.	
+{0}. This pattern takes too long in some files, so the results are incomplete.	
 {0}/{1} passed	
 {0}: a TOML array holds one kind of value, but this one has {1} and {2}	
 {0}: each entry needs {1} and {2}	
