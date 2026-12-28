@@ -254,6 +254,11 @@ impl EditorView {
         self.buffer.version()
     }
 
+    /// Epoch and version: which text this is, also after the document was read again (versions then count from the start).
+    pub fn revision(&self) -> (u64, u64) {
+        (self.epoch, self.buffer.version())
+    }
+
     /// The document's exact state: buffer epoch, undo version and a hash of its text.
     pub fn doc_identity(&self) -> super::DocIdentity {
         super::DocIdentity { epoch: self.epoch, version: self.buffer.version(), hash: proto::content_hash(self.buffer_text().as_bytes()) }
@@ -385,6 +390,7 @@ impl EditorView {
             return; // our own save
         }
         self.deleted_on_disk = false;
+        let known = self.disk_hash;
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -394,6 +400,10 @@ impl EditorView {
             this.update(cx, |this, cx| {
                 if loaded.hash == this.disk_hash || this.saving {
                     return; // same content (our own save, or only the timestamp changed)
+                }
+                // Saved or loaded since: what was read may be older than that.
+                if this.disk_hash != known {
+                    return this.on_disk_change(kind, cx);
                 }
                 if this.is_dirty() {
                     this.flag_conflict(); // let the user decide
@@ -643,7 +653,9 @@ impl EditorView {
         self.write_to_disk(force, cx);
     }
 
+    /// Text typed after this was asked for is kept: then nothing is loaded.
     fn reload_as(&mut self, forced: Option<Encoding>, cx: &mut Context<Self>) {
+        let asked_for = self.revision();
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -652,6 +664,11 @@ impl EditorView {
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
+                    // Saved or loaded meanwhile: what was read may be older than that.
+                    Ok(_) if this.revision() != asked_for && !this.is_dirty() => return this.reload_as(forced, cx),
+                    Ok(_) if this.revision() != asked_for => {
+                        this.error = Some(crate::i18n::t("Save or revert your changes first: reopening reads the file again").into());
+                    }
                     Ok(Loaded { mut buffer, hash, syntax, encoding, rules }) => {
                         if syntax.is_some() {
                             buffer.track_edits();
