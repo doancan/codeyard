@@ -93,6 +93,22 @@ impl Workbench {
         self.persist.state.as_ref().map(|s| s.entries_with_prefix(RECORD_PREFIX)).unwrap_or_default()
     }
 
+    /// Every git command asks which folders are trusted (`git::exec`), also for folders that are not open: this is the answer.
+    pub(super) fn tell_git_trust(&self, cx: &App) {
+        let host = self.remote.host.as_ref();
+        let here = self.trust_key("");
+        // A server whose alias is not known has no records: the ones without an alias are this computer's.
+        let known = !host.is_remote() || here != format!("{RECORD_PREFIX}:");
+        let stored = self.trust_records().into_iter().map(|(key, _)| key);
+        let records = stored
+            .chain(self.cfg.trusted.iter().cloned())
+            .filter(|_| known)
+            .filter_map(|key| key.strip_prefix(&here).map(|folder| folder.strip_suffix(TREE_CACHE).unwrap_or(folder).to_string()))
+            .collect();
+        let open: Vec<(String, bool)> = self.all_roots(cx).into_iter().map(|root| (root.clone(), self.is_trusted_root(&root, cx))).collect();
+        crate::git::set_workspace_trust(host, !cx.global::<Settings>().workspace_trust, records, &open);
+    }
+
     /// The folder whose record makes `root` trusted: `root` itself, or a parent trusted with its subfolders.
     pub(super) fn trust_source(&self, root: &str) -> Option<String> {
         let own = self.trust_key(root);
@@ -136,10 +152,7 @@ impl Workbench {
         // The extension SCM claims are keyed on the number of session records, which a record from an earlier session or a
         // folder already cached does not change.
         self.cfg.exts.scm.invalidate();
-        // Git commands ask by folder; the next status would tell them too, but only seconds later.
-        for root in self.all_roots(cx) {
-            crate::git::trust_changed(self.remote.host.as_ref(), &root, self.is_trusted_root(&root, cx));
-        }
+        self.tell_git_trust(cx);
         self.reload_config(window, cx);
         self.restart_lsp(cx);
         // Trusted some other way than the card's buttons (the palette, Manage Workspace Trust): the question is answered.
@@ -170,6 +183,7 @@ impl Workbench {
             }
         }
         let folder = split_record(&key).map_or(key.as_str(), |(_, f)| f).to_string();
+        crate::git::trust_withdrawn(&folder);
         self.trust_applied(crate::i18n::tf("No longer trusting “{}”", &[&ui::file_name(&folder)]), window, cx);
     }
 

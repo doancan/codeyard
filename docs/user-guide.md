@@ -923,9 +923,20 @@ you confirm; the old file is kept beside it as `settings.backup-<time>.jsonc`.
 programs. Until you trust a folder, its project settings cannot set `terminal.shell`, `lsp.servers` or schema
 associations (the status bar says which keys were ignored), **language servers do not start** (a notice says so once;
 they can run the project's build scripts), `$schema` addresses are only downloaded from SchemaStore, and running a task,
-a test or the debugger first asks "Do you trust the authors of this folder?". A repository whose own Git settings name a
-program (a filter, diff or merge driver, an ssh or credential command, a hooks folder) gets **no Git at all** until it is
-trusted: `git status` alone would run its filters. A notice names the settings. Folders you had already opened before this
+a test or the debugger first asks "Do you trust the authors of this folder?". A repository whose own Git settings (or its
+`.lfsconfig`) name a program (a filter, diff or merge driver, an ssh or credential command, a hooks folder) or include another
+settings file gets **no Git at all** until it is trusted: `git status` alone would run its filters. A notice names the settings.
+Commands that change files (stage, commit, stash, switch, merge, …) also stop when a repository inside the folder, such as a
+submodule, names a program. In every other untrusted repository Git works, with these limits:
+
+- **Hooks are skipped without a message**: the ones in the repository, the ones in your own global `core.hooksPath`, and the
+  `pre-push` hook of Git LFS. So a commit is not checked by a pre-commit hook, and a push does not upload LFS files. Only hooks
+  your own settings name as commands (`hook.<name>.command`) still run.
+- Fetch, pull and push reach `https`, `http`, `ssh` and `git` addresses only. A path or `file://` address is refused, since a push
+  to it would run the hooks of the repository there.
+- The changes inside a submodule are not shown, only that it is at another commit.
+
+Folders you had already opened before this
 rule existed are trusted once. Trusting is remembered per folder (per host over SSH) and starts the language servers at once;
 `Workspace: Trust This Folder` does it without a question. A folder trusted through its parent can only be removed
 through the parent's record in the list. With a workspace file open, trust covers the workspace as a

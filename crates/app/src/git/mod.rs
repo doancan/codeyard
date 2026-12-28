@@ -16,6 +16,7 @@ mod lines;
 mod log;
 mod patch;
 mod permalink;
+mod programs;
 mod pull;
 mod refs;
 mod rerere;
@@ -32,7 +33,9 @@ pub use branch::*;
 pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
-pub use gate::trust_changed;
+#[cfg(test)]
+pub(crate) use gate::AS_IN_THE_APP;
+pub use gate::{set_workspace_trust, trust_withdrawn};
 pub use ignore::*;
 pub use lines::*;
 pub use log::*;
@@ -57,7 +60,12 @@ pub use worktree::{Worktree, worktree_entries};
 /// `Err` is a command that could not be started, or is not run there.
 pub(crate) fn exec(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
     let restricted = if gate::is_trusted(host, cwd) { None } else { Some(gate::restrict(host, cwd, args)?) };
-    let args = restricted.as_deref().unwrap_or(args);
+    let restricted: Option<Vec<&str>> = restricted.as_ref().map(|args| args.iter().map(String::as_str).collect());
+    run_logged(host, cwd, restricted.as_deref().unwrap_or(args), stdin)
+}
+
+/// `exec` without the gate, for the gate's own question about a folder.
+fn run_logged(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
     let (started, clock) = (std::time::SystemTime::now(), std::time::Instant::now());
     let out = host.exec("git", args, Some(cwd), stdin).map_err(|e| e.to_string());
     let kept = out.as_ref().map(|o| (o.code, o.stderr.as_slice())).map_err(Clone::clone);

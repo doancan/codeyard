@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Undoing everything in a file with a very long undo history no longer marks it as saved while its text differs from the disk.
 - macOS and Linux: saving a file keeps its group. When the system refuses that, the save still works and nobody gets more access.
-- Restricted Mode: no Git command runs a program that an untrusted repository names. Before, only the status refresh was
-  covered: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, and its submodules' filters ran too.
+- Restricted Mode: the Git commands Codeyard runs start no program that an untrusted repository brings or names. Before, only the
+  status refresh was covered, and not for every filter: blame, diff, staging, commits, stashes and checkouts ran its
+  `core.fsmonitor` and its hooks, its submodules' filters ran too, and a push to a path ran the hooks there.
+- Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a
+  `file://` address are refused. Trust the folder to use them.
 - Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
   file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
 - Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.

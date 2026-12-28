@@ -7,6 +7,7 @@ use super::*;
 impl Workbench {
     /// Refresh git status after `delay` ms (back-to-back events coalesce into one run).
     pub fn refresh_git(&mut self, delay: u64, cx: &mut Context<Self>) {
+        self.tell_git_trust(cx);
         if let Some(root) = self.vcs.scm_root.clone().or_else(|| self.root(cx)) {
             self.refresh_git_at(&root, delay, cx);
             // Tree marks of inactive roots stay current too (Source Control only shows the active root).

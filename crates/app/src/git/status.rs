@@ -200,24 +200,6 @@ fn parse_branch(head: &str, st: &mut Status) {
     }
 }
 
-/// Repository settings that make git run a program: filter drivers (`git status` runs a clean filter on stale files),
-/// diff and merge drivers, hooks set as settings, and the programs fetch, push, commit, rebase and the cleanup after them
-/// start. Matched against the lowercased names `git config` prints (`core.fsmonitor` is handled separately: it is overridden,
-/// since `true` is the built-in daemon).
-const PROGRAM_KEYS: &str = r"^(filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|askpass|gitproxy|editor|pager|hookspath|alternaterefscommand)|sequence\.editor|credential\..*helper|gpg\.(.+\.)?program|gpg\.ssh\.defaultkeycommand|trailer\..+\.(command|cmd)|hook\..+\.command|gc\.recentobjectshook|remote\..+\.(uploadpack|receivepack)|uploadpack\.packobjectshook|extensions\.worktreeconfig)$";
-
-/// The repository's own settings (its `.git/config` and what that includes) that name a program. Reading them runs
-/// nothing. An error means they could not be read, which callers treat like a match.
-pub fn program_settings(host: &dyn Host, dir: &str) -> Result<Vec<String>, String> {
-    let out = git(host, dir, &["config", "--local", "--includes", "--name-only", "--get-regexp", PROGRAM_KEYS])?;
-    match out.code {
-        Some(0) => Ok(out.stdout_str().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()),
-        // Nothing matched.
-        Some(1) => Ok(Vec::new()),
-        _ => Err(failure_text(&out)),
-    }
-}
-
 /// Status if the folder is inside a git repository; `None` otherwise.
 /// `trusted == false`: the folder's author is not trusted, and from here on no git command in it runs a program the repository
 /// names (`gate`): its `core.fsmonitor`, which `git status` runs on open and every 4 seconds, and its hooks are turned off. A
@@ -239,7 +221,7 @@ pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<St
     let dir = dir.trim_end_matches('/');
     let root =
         if prefix.is_empty() { dir.to_string() } else { dir.strip_suffix(&format!("/{prefix}")).map(str::to_string).unwrap_or_else(|| toplevel.clone()) };
-    super::gate::set_tops(host, dir, [&root, &toplevel]);
+    super::gate::set_repository(host, dir, [&root, &toplevel], git_dir.as_deref());
     // --no-optional-locks: status must not rewrite the index; otherwise the watched
     // .git/index changes and triggers a new refresh (loop).
     let out = git_ok(host, &root, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"])?;
@@ -697,7 +679,7 @@ mod tests {
         run(&["config", "--unset", "filter.x.clean"]).unwrap();
         run(&["config", "core.fsmonitor", "true"]).unwrap();
         assert!(status_for(&host, &d, false).unwrap().is_some());
-        assert!(program_settings(&host, &d).unwrap().is_empty());
+        assert!(super::super::programs::settings(&host, &d).unwrap().programs.is_empty());
     }
 
     /// A repository can name a program in `core.fsmonitor` that `git status` runs; in an untrusted folder it must not run.
