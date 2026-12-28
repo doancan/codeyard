@@ -12,6 +12,7 @@ mod diff;
 mod explain;
 mod gate;
 mod ignore;
+mod layout;
 mod lines;
 mod log;
 mod patch;

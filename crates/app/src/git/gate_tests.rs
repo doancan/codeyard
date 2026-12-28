@@ -378,7 +378,8 @@ fn programs_for_git_lfs_pause_git_in_an_untrusted_folder() {
         assert!(status_for(&host, &root, false).expect_err(name).contains(name));
         run(&["config", "--unset", name]).unwrap();
         run(&["config", "--file", ".lfsconfig", name, "true"]).unwrap();
-        assert!(status_for(&host, &root, false).expect_err(name).contains(&format!(".lfsconfig: {name}")));
+        let paused = status_for(&host, &root, false).expect_err(name);
+        assert!(paused.contains(".lfsconfig") && paused.contains(name), "{paused}");
         std::fs::remove_file(dir.join(".lfsconfig")).unwrap();
     }
     run(&["config", "--file", ".lfsconfig", "lfs.url", "https://example.invalid/lfs"]).unwrap();
@@ -486,5 +487,243 @@ fn no_program_setting_reaches_any_command() {
             assert!(!program.ran(), "{name}: {command}");
         }
         std::fs::write(dir.join(".git/config"), config).unwrap();
+    }
+}
+
+/// A setting can put a line of its own into the list of a rebase, or name a merge program that is a file of the repository.
+#[test]
+fn settings_that_lead_to_a_program_by_a_detour_do_not_run_it() {
+    let Some((dir, run)) = repo("gate-detour") else { return };
+    let program = Program::new(&dir, "detour");
+    std::fs::create_dir_all(dir.join("git-merge-x")).unwrap();
+    std::fs::copy(&program.path, dir.join("git-merge-x/run")).unwrap();
+    run(&["add", "-A"]).unwrap();
+    run(&["commit", "-q", "-m", "a merge program"]).unwrap();
+    let main = run(&["symbolic-ref", "--short", "HEAD"]).unwrap().trim().to_string();
+    run(&["checkout", "-q", "-b", "other"]).unwrap();
+    run(&["commit", "-q", "--allow-empty", "-m", "theirs"]).unwrap();
+    std::fs::write(dir.join("o.txt"), "o\n").unwrap();
+    run(&["add", "-A"]).unwrap();
+    run(&["commit", "-q", "-m", "theirs too"]).unwrap();
+    run(&["checkout", "-q", &main]).unwrap();
+    std::fs::write(dir.join("m.txt"), "m\n").unwrap();
+    run(&["add", "-A"]).unwrap();
+    run(&["commit", "-q", "-m", "ours"]).unwrap();
+    let start = run(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    set_workspace_trust(&host, false, Vec::new(), &[(root.clone(), false)]);
+    let line = format!("%s%nexec {} </dev/null", program.path);
+    let merge_options = format!("branch.{main}.mergeOptions");
+    let cases: [(&str, &str, &[&str]); 5] = [
+        ("rebase.instructionFormat", &line, &["rebase", "other"]),
+        ("pull.twohead", "x/run", &["cherry-pick", "other"]),
+        ("pull.twohead", "x/run", &["merge", "--no-edit", "other"]),
+        ("pull.octopus", "x/run", &["merge", "--no-edit", "other", "other~1"]),
+        (&merge_options, "-s x/run", &["merge", "--no-edit", "other"]),
+    ];
+    let mut ran = Vec::new();
+    for (name, value, command) in cases {
+        run(&["config", name, value]).unwrap();
+        let refused = git_ok(&host, &root, command);
+        if program.ran() || !refused.is_err_and(|e| e.contains(&name.to_lowercase()) || e.contains(name)) {
+            ran.push((name, command[0]));
+        }
+        for operation in ["rebase", "cherry-pick", "merge"] {
+            run(&[operation, "--abort"]);
+        }
+        run(&["reset", "-q", "--hard", &start]).unwrap();
+        run(&["config", "--unset", name]).unwrap();
+    }
+    assert_eq!(ran, []);
+}
+
+/// A folder that can be entered but not listed: git finds the submodule in it by its name.
+#[test]
+fn a_folder_that_cannot_be_listed_hides_no_submodule() {
+    use std::os::unix::fs::PermissionsExt;
+    for hidden in ["dark", ""] {
+        let name = format!("gate-hidden-{hidden}");
+        let Some((dir, run)) = repo(&name) else { return };
+        let program = Program::new(&dir, "sub-filter");
+        put_inside(&dir, "dark/sub", &program);
+        run(&["add", "-A"]).unwrap();
+        run(&["commit", "-q", "-m", "with a submodule"]).unwrap();
+        make_stale(&dir.join("dark/sub/s.txt"));
+        std::fs::set_permissions(dir.join(hidden), std::fs::Permissions::from_mode(0o311)).unwrap();
+        // Running as root lists everything: the test would prove nothing.
+        let proves = std::fs::read_dir(dir.join(hidden)).is_err();
+        let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+        set_workspace_trust(&host, false, Vec::new(), &[(root.clone(), false)]);
+        let answers = [&["switch", "-c", "new"][..], &["add", "-u"], &["reset", "--hard"]].map(|args| git_ok(&host, &root, args));
+        let ran = program.ran();
+        std::fs::set_permissions(dir.join(hidden), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!proves || !ran && answers.iter().all(Result::is_err), "{hidden:?}: ran {ran}, {answers:?}");
+    }
+}
+
+/// Git takes its settings from a file that the merge changes: what was judged before is not what is in force after it.
+#[test]
+fn control_files_among_the_files_of_the_repository_pause_git() {
+    let (Some((moved, _)), Some((linked, link))) = (repo("gate-moved"), repo("gate-linked")) else { return };
+    let host = host::local();
+    let at = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    // `.git` is a file that leads to a folder whose settings are in a commit.
+    std::fs::rename(moved.join(".git"), moved.join("gd")).unwrap();
+    std::fs::write(moved.join(".git"), "gitdir: gd\n").unwrap();
+    prepare(&moved, &["add", "-f", "gd/config"]);
+    prepare(&moved, &["commit", "-q", "-m", "settings"]);
+    let harmless = std::fs::read(moved.join("gd/config")).unwrap();
+    prepare(&moved, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(moved.join("gd/config"), [&harmless[..], b"[gc]\n\trecentObjectsHook = evil\n"].concat()).unwrap();
+    prepare(&moved, &["commit", "-q", "-a", "-m", "other settings"]);
+    prepare(&moved, &["checkout", "-q", "--detach", "HEAD~1"]);
+    set_workspace_trust(&host, false, Vec::new(), &[(at(&moved), false), (at(&linked), false)]);
+    let merged = git_ok(&host, &at(&moved), &["merge", "--no-edit", "other"]);
+    assert!(merged.as_ref().is_err_and(|e| e.contains("/gd")), "{merged:?}");
+    assert_eq!(std::fs::read(moved.join("gd/config")).unwrap(), harmless);
+    assert!(status_for(&host, &at(&moved), false).is_err_and(|e| e.contains("/gd")));
+
+    // The same with a link: to a file that is there, and to one a branch brings.
+    let config = linked.join(".git/config");
+    std::fs::copy(&config, linked.join("settings")).unwrap();
+    std::fs::remove_file(&config).unwrap();
+    std::os::unix::fs::symlink("../settings", &config).unwrap();
+    assert!(status_for(&host, &at(&linked), false).is_err_and(|e| e.contains("settings")));
+    std::fs::remove_file(&config).unwrap();
+    std::fs::copy(linked.join("settings"), &config).unwrap();
+    std::os::unix::fs::symlink("../later", linked.join(".git/config.worktree")).unwrap();
+    assert!(status_for(&host, &at(&linked), false).is_err());
+    std::fs::remove_file(linked.join(".git/config.worktree")).unwrap();
+    // Hooks do not run, so it does not matter where they are.
+    std::fs::remove_dir_all(linked.join(".git/hooks")).unwrap();
+    std::fs::create_dir_all(linked.join("hooks")).unwrap();
+    std::os::unix::fs::symlink("../hooks", linked.join(".git/hooks")).unwrap();
+    assert!(status_for(&host, &at(&linked), false).unwrap().is_some());
+
+    // The repository says that its files are elsewhere.
+    link(&["config", "core.worktree", &at(&moved)]).unwrap();
+    assert!(git_ok(&host, &at(&linked), &["status"]).is_err_and(|e| e.contains("core.worktree")));
+}
+
+/// An operation that goes on reads its files again after each step.
+#[test]
+fn the_state_of_an_operation_is_not_among_the_files() {
+    let Some((dir, _)) = repo("gate-operation-link") else { return };
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    std::fs::create_dir_all(dir.join(".git/rebase-merge")).unwrap();
+    std::fs::write(dir.join("todo"), "noop\n").unwrap();
+    std::os::unix::fs::symlink("../../todo", dir.join(".git/rebase-merge/git-rebase-todo")).unwrap();
+    set_workspace_trust(&host, false, Vec::new(), &[(root.clone(), false)]);
+    let refused = git_ok(&host, &root, &["rebase", "--continue"]);
+    assert!(refused.as_ref().is_err_and(|e| e.contains("/todo")), "{refused:?}");
+}
+
+/// Says what is true, names the setting and the way out.
+#[test]
+fn the_message_names_the_reason_and_how_to_trust_the_folder() {
+    let Some((dir, run)) = repo("gate-message") else { return };
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    let says = |setting: &str, parts: &[&str]| {
+        run(&["config", setting, "x"]).unwrap();
+        let message = status_for(&host, &root, false).expect_err(setting);
+        run(&["config", "--unset", setting]).unwrap();
+        for part in parts.iter().chain(&["Workspace: Trust This Folder", "Restricted Mode"]) {
+            assert!(message.contains(part), "{setting}: {message}");
+        }
+    };
+    says("core.somethingNew", &["not all known to be harmless", "core.somethingnew"]);
+    says("include.path", &["include another file", "include.path"]);
+    std::fs::write(dir.join(".git/config"), "[broken\n").unwrap();
+    let message = git_ok(&host, &root, &["log"]).unwrap_err();
+    assert!(message.contains("could not be read") && message.contains("Workspace: Trust This Folder"), "{message}");
+}
+
+/// Restricted Mode is for the first look at a project: the repositories people have work in it.
+#[test]
+fn ordinary_untrusted_repositories_work() {
+    let Some((source, _)) = repo("gate-source") else { return };
+    let Some((library, _)) = repo("gate-library") else { return };
+    let host = host::local();
+    let at = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    let allow = "protocol.file.allow=always";
+    prepare(&source, &["-c", allow, "submodule", "--quiet", "add", &at(&library), "lib"]);
+    prepare(&source, &["commit", "-q", "-m", "with a submodule"]);
+    let beside = |name: &str| {
+        let dir = source.with_extension(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    };
+    let (plain, full, linked, endings) = (beside("plain"), beside("full"), beside("linked"), beside("endings"));
+    prepare(&source, &["-c", allow, "clone", "-q", &at(&source), &at(&plain)]);
+    prepare(&source, &["-c", allow, "clone", "-q", "--recurse-submodules", &at(&source), &at(&full)]);
+    prepare(&source, &["-c", allow, "clone", "-q", "--config", "core.autocrlf=true", "--config", "core.eol=crlf", &at(&source), &at(&endings)]);
+    prepare(&plain, &["remote", "rename", "origin", "upstream"]);
+    prepare(&plain, &["worktree", "add", "-q", "-b", "linked", &at(&linked)]);
+    prepare(&linked, &["-c", allow, "submodule", "--quiet", "update", "--init"]);
+    // Husky and most other tools for hooks set this.
+    prepare(&endings, &["config", "core.hooksPath", ".husky"]);
+    for (dir, remote) in
+        [(&plain, "upstream"), (&full, "origin"), (&linked, "upstream"), (&endings, "origin"), (&full.join("lib"), "origin"), (&linked.join("lib"), "origin")]
+    {
+        let root = at(dir);
+        prepare(dir, &["remote", "set-url", remote, "https://example.invalid/x.git"]);
+        std::fs::write(dir.join("f.txt"), "changed\n").unwrap();
+        let ok = |what: &str, result: Result<(), String>| assert_eq!(result, Ok(()), "{root}: {what}");
+        assert!(status_for(&host, &root, false).unwrap().is_some_and(|s| !s.changes.is_empty()), "{root}");
+        assert!(changes_patch(&host, &root).unwrap().contains("changed"), "{root}");
+        ok("blame", blame_line(&host, &root, "f.txt", 0, None).map(drop));
+        ok("stage", stage(&host, &root, &["f.txt".into()]).map(drop));
+        ok("unstage", unstage(&host, &root, &["f.txt".into()]).map(drop));
+        ok("commit", commit(&host, &root, "changed", CommitOptions { all: true, ..Default::default() }).map(drop));
+        // A linked worktree shares its branches.
+        let topic = format!("topic-{}", dir.extension().unwrap_or_default().display());
+        ok("branch", create_branch_from(&host, &root, &topic, "HEAD~1").map(drop));
+        ok("merge", git_ok(&host, &root, &["merge", "--no-edit", &topic]).map(drop));
+        let fetched = git_ok(&host, &root, &["fetch", remote]).unwrap_err();
+        assert!(fetched.contains("example.invalid") && !fetched.contains("paused"), "{root}: {fetched}");
+    }
+}
+
+/// Staging looks into the submodules of the index only: neither the number of files nor ignored folders matter.
+#[test]
+fn staging_does_not_look_through_the_folder() {
+    let Some((dir, _)) = repo("gate-stage-index") else { return };
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    // A repository in an ignored folder, with a program: switching could make it a submodule, staging cannot.
+    std::fs::write(dir.join(".gitignore"), "vendor\n").unwrap();
+    let program = Program::new(&dir, "vendor-filter");
+    put_inside(&dir, "vendor/x", &program);
+    std::fs::write(dir.join("f.txt"), "changed\n").unwrap();
+    assert!(status_for(&host, &root, false).unwrap().is_some());
+    assert_eq!(stage(&host, &root, &["f.txt".into()]).map(drop), Ok(()));
+    assert_eq!(unstage(&host, &root, &["f.txt".into()]).map(drop), Ok(()));
+    let refused = git_ok(&host, &root, &["switch", "-c", "new"]).unwrap_err();
+    assert!(refused.contains("vendor/x: ") && refused.contains("filter.x.clean"), "{refused}");
+    assert!(!program.ran());
+}
+
+/// How long staging one file takes in a large repository. Run it by name: `cargo test --release -- --ignored stage_of_a_large`.
+#[test]
+#[ignore = "measures time on 100,000 files"]
+fn stage_of_a_large_untrusted_repository() {
+    let Some((dir, run)) = repo("gate-large") else { return };
+    for folder in 0..1000 {
+        let folder = dir.join(format!("d{folder}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for file in 0..100 {
+            std::fs::write(folder.join(format!("{file}.txt")), "x\n").unwrap();
+        }
+    }
+    run(&["add", "-A"]).unwrap();
+    run(&["commit", "-q", "-m", "large"]).unwrap();
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    for trusted in [false, true, false, true] {
+        status_for(&host, &root, trusted).unwrap();
+        for n in 0..3 {
+            std::fs::write(dir.join("f.txt"), format!("{trusted} {n}\n")).unwrap();
+            let start = std::time::Instant::now();
+            stage(&host, &root, &["f.txt".into()]).unwrap();
+            println!("trusted {trusted}: {} ms", start.elapsed().as_millis());
+        }
     }
 }

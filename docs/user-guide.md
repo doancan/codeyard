@@ -923,17 +923,24 @@ you confirm; the old file is kept beside it as `settings.backup-<time>.jsonc`.
 programs. Until you trust a folder, its project settings cannot set `terminal.shell`, `lsp.servers` or schema
 associations (the status bar says which keys were ignored), **language servers do not start** (a notice says so once;
 they can run the project's build scripts), `$schema` addresses are only downloaded from SchemaStore, and running a task,
-a test or the debugger first asks "Do you trust the authors of this folder?". A repository whose own Git settings (or its
-`.lfsconfig`) name a program (a filter, diff or merge driver, an ssh or credential command, a hooks folder) or include another
-settings file gets **no Git at all** until it is trusted: `git status` alone would run its filters. A notice names the settings.
-Commands that change files (stage, commit, stash, switch, merge, …) also stop when a repository inside the folder, such as a
-submodule, names a program. In every other untrusted repository Git works, with these limits:
+a test or the debugger first asks "Do you trust the authors of this folder?". In a repository
+Git accepts only settings that are known to be harmless, such as remotes, branches, line endings and your name. With any other
+one in its own settings or its `.lfsconfig` (a filter, a diff or merge program, an ssh or credential command, another settings
+file, or a setting Codeyard does not know) it gets **no Git at all** until it is trusted: `git status` alone would run its
+filters. A message names the setting and how to trust the folder. The same happens when the folder's Git data is among the files
+Git itself changes. Commands that change files (stash, switch, merge, pull, …) also stop when a repository inside the folder, such
+as a submodule, has such a setting, when a folder in it cannot be listed, or when there are more than 300,000 files to look
+through, ignored ones included; staging and committing only look at the submodules. In every other untrusted repository Git works,
+with these limits:
 
 - **Hooks are skipped without a message**: the ones in the repository, the ones in your own global `core.hooksPath`, and the
   `pre-push` hook of Git LFS. So a commit is not checked by a pre-commit hook, and a push does not upload LFS files. Only hooks
   your own settings name as commands (`hook.<name>.command`) still run.
 - Fetch, pull and push reach `https`, `http`, `ssh` and `git` addresses only. A path or `file://` address is refused, since a push
-  to it would run the hooks of the repository there.
+  to it would run the hooks of the repository there. An `ssh` address that leads back to your own computer is not recognized: if
+  your keys open it, a push there does run the hooks of the repository it names. Look at the address before you push from a
+  folder you do not trust.
+- Git does not clean up by itself (`gc.auto`); it does so again once the folder is trusted.
 - The changes inside a submodule are not shown, only that it is at another commit.
 
 Folders you had already opened before this

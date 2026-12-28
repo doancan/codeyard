@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use host::{HashEvent, Host, HostError};
+use host::{Host, HostError};
 
-use super::programs;
+use super::{layout, programs};
+use crate::i18n::tf;
 
 /// A folder open in a window, or a repository found below one.
 struct Folder {
@@ -148,22 +149,11 @@ thread_local! {
     pub(crate) static AS_IN_THE_APP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Settings of the repository that are overridden because they are common and git works without them: the file system
-/// monitor (a program, or `true` for git's own), the hooks, and going on into submodules, which have settings of their own.
-/// The transports are added to these (`programs::Settings::transports`).
-#[rustfmt::skip]
-const OVERRIDES: [&str; 14] = [
-    "-c", "core.fsmonitor=false",
-    "-c", "core.hooksPath=/dev/null",
-    "-c", "submodule.recurse=false",
-    "-c", "fetch.recurseSubmodules=false",
-    "-c", "push.recurseSubmodules=no",
-    "-c", "diff.submodule=short",
-    "-c", "status.submoduleSummary=false",
-];
-
 /// Commands that run none of the programs a repository can name.
-const HARMLESS: [&str; 4] = ["config", "rev-parse", "show-ref", "init"];
+const HARMLESS: [&str; 2] = ["config", "init"];
+
+/// What `rev-parse` says without reading an object. A partial clone fetches one that is missing, with the programs of its remote.
+const LOCATIONS: [&str; 6] = ["--show-toplevel", "--show-prefix", "--absolute-git-dir", "--git-common-dir", "--git-path", "--is-shallow-repository"];
 
 /// Commands that leave submodules alone, some with an option of their own for it. All others can look at the files of a
 /// submodule, also one that only the branch they switch to has.
@@ -198,121 +188,204 @@ const PARTS_LEAVE_SUBMODULES_ALONE: [(&str, &str); 4] = [("stash", "list"), ("st
 /// Commands that go on with an operation the repository can bring half done.
 const GO_ON: [&str; 3] = ["rebase", "cherry-pick", "revert"];
 
-/// `args` for a folder that is not trusted, or why git is not run there: its repository, or one inside it, names a program in
-/// some other way (`programs`), so it gets no git until it is trusted.
+/// Whether the command changes the index but no file: it looks only into the submodules the index has. All others can bring in
+/// a submodule while they run.
+fn leaves_the_files(command: &str, options: &[&str]) -> bool {
+    match command {
+        "add" | "commit" | "rm" => true,
+        "reset" => options.iter().take_while(|o| **o != "--").all(|o| !o.starts_with('-') || matches!(*o, "-q" | "--soft" | "--mixed")),
+        _ => false,
+    }
+}
+
+/// `args` for a folder that is not trusted, or why git is not run there: the settings of its repository, or of one inside it,
+/// are not known to be harmless (`programs`), or its control files can change while git runs (`layout`).
 pub(super) fn restrict(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<Vec<String>, String> {
     let at = command_index(args);
     let command = at.map_or("", |i| args[i]);
-    let mut restricted: Vec<String> = OVERRIDES.map(String::from).to_vec();
-    let mut option = None;
-    if !HARMLESS.contains(&command) {
-        let (mut found, transports) = programs_of(host, cwd);
-        if GO_ON.contains(&command) && !args.contains(&"--abort") {
-            found.extend(programs_of_operation(host, cwd));
-        }
-        let part = at.and_then(|i| args.get(i + 1)).copied().unwrap_or_default();
-        match LEAVE_SUBMODULES_ALONE.iter().find(|(name, _)| *name == command) {
-            Some((_, with)) => option = *with,
-            None if PARTS_LEAVE_SUBMODULES_ALONE.contains(&(command, part)) => {}
-            None => found.extend(programs_of_repositories_inside(host, cwd)),
-        }
-        if !found.is_empty() {
-            let shown: Vec<&str> = found.iter().map(String::as_str).take(3).collect();
-            return Err(crate::i18n::tf(
-                "Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.",
-                &[&shown.join(", ")],
-            ));
-        }
-        restricted.extend(transports.into_iter().flat_map(|value| ["-c".to_string(), value]));
-    }
     let after = at.map_or(args.len(), |i| i + 1);
-    restricted.extend(args[..after].iter().map(|a| a.to_string()));
-    restricted.extend(option.map(String::from));
-    restricted.extend(args[after..].iter().map(|a| a.to_string()));
-    Ok(restricted)
-}
-
-/// The programs the settings of the repository at `dir` name, `.lfsconfig` included (Git LFS reads it), and the values that
-/// restrict its transports. What cannot be read is in the list too.
-fn programs_of(host: &dyn Host, dir: &str) -> (Vec<String>, Vec<String>) {
-    const LFS: &str = ".lfsconfig";
-    let programs::Settings { programs: mut found, transports } =
-        programs::settings(host, dir).unwrap_or_else(|e| programs::Settings { programs: vec![e], transports: Vec::new() });
-    match host.lstat(&format!("{}/{LFS}", folder(dir))) {
-        Err(HostError::Op(proto::Error::NotFound(_))) => {}
-        Err(e) => found.push(e.to_string()),
-        Ok(_) => match programs::programs_in_file(host, dir, LFS) {
-            Ok(names) => found.extend(names.iter().map(|name| format!("{LFS}: {name}"))),
-            Err(e) => found.push(format!("{LFS}: {e}")),
-        },
+    let (options, part) = (&args[after..], args.get(after).copied().unwrap_or_default());
+    if HARMLESS.contains(&command) || command == "rev-parse" && LOCATIONS.contains(&part) {
+        return Ok(with_overrides(args, &[]));
     }
-    (found, transports)
-}
-
-/// The same for the repositories inside the one at `cwd`: its submodules and theirs. They are looked for on the disk, not in
-/// the index: a branch, a stash or a commit that is applied can make any of them a submodule.
-fn programs_of_repositories_inside(host: &dyn Host, cwd: &str) -> Vec<String> {
-    /// Far above what a repository with its dependencies has; more is not waited for.
-    const MAX_FILES: u32 = 300_000;
-    const MAX_REPOSITORIES: usize = 64;
-    let top = match super::git_ok(host, cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(top) => folder(top.trim_end_matches(['\n', '\r'])).to_string(),
-        Err(e) => return vec![e],
-    };
-    let too_many = || vec![crate::i18n::t("too many files to look for other repositories").to_string()];
-    let inside = match repositories_inside(host, &top, MAX_FILES) {
-        Ok(Some(inside)) if inside.len() <= MAX_REPOSITORIES => inside,
-        Ok(_) => return too_many(),
-        Err(e) => return vec![e],
-    };
-    let named = |dir: &String| programs_of(host, &format!("{top}/{dir}")).0.into_iter().map(|name| format!("{dir}: {name}")).collect::<Vec<_>>();
-    inside.iter().flat_map(named).collect()
-}
-
-/// The folders below `top` that hold a `.git`, relative to it; `None` when there are more than `max` files to look through.
-fn repositories_inside(host: &dyn Host, top: &str, max: u32) -> Result<Option<Vec<String>>, String> {
-    let files = host.hash_tree(top, vec!["**/.git/**".into()], false, max, None).map_err(|e| e.to_string())?;
-    let mut found = Vec::new();
-    loop {
-        match files.next() {
-            Some(HashEvent::Records(records)) => {
-                found.extend(records.iter().filter_map(|r| r.path.rsplit_once('/')).filter(|(_, name)| is_git_name(name)).map(|(dir, _)| dir.to_string()))
+    let going_on = GO_ON.contains(&command) && !args.contains(&"--abort");
+    let Judged { mut reasons, transports, top } = judge(host, cwd, None, going_on);
+    let mut option = None;
+    match LEAVE_SUBMODULES_ALONE.iter().find(|(name, _)| *name == command) {
+        Some((_, with)) => option = *with,
+        None if PARTS_LEAVE_SUBMODULES_ALONE.contains(&(command, part)) => {}
+        None => {
+            // A repository that is refused already is not looked through.
+            if let Some(top) = top.filter(|_| reasons.is_empty()) {
+                let inside = if leaves_the_files(command, options) { reasons_in_submodules(host, &top, &transports) } else { reasons_inside(host, &top) };
+                reasons = inside.unwrap_or_else(|e| vec![e]);
             }
-            Some(HashEvent::Done { truncated: false, cancelled: false, .. }) => return Ok(Some(found)),
-            Some(HashEvent::Done { .. }) => return Ok(None),
-            Some(HashEvent::Failed(e)) => return Err(e.to_string()),
-            None => return Err(crate::i18n::t("the connection to the host was lost").to_string()),
         }
     }
+    if !reasons.is_empty() {
+        const SHOWN: usize = 3;
+        reasons.truncate(SHOWN);
+        return Err(tf(
+            "Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.",
+            &[&reasons.join("; ")],
+        ));
+    }
+    let args: Vec<&str> = args[..after].iter().copied().chain(option).chain(options.iter().copied()).collect();
+    Ok(with_overrides(&args, &transports))
 }
 
-/// Whether some file system opens an entry of this name as `.git`: in any case, and HFS+ skips characters that show nothing.
-fn is_git_name(name: &str) -> bool {
-    name.chars().filter(char::is_ascii).collect::<String>().eq_ignore_ascii_case(".git")
+/// `args` after the settings every command gets.
+fn with_overrides(args: &[&str], transports: &[String]) -> Vec<String> {
+    let values = programs::OVERRIDES.iter().map(|value| value.to_string()).chain(transports.iter().cloned());
+    values.flat_map(|value| ["-c".to_string(), value]).chain(args.iter().map(|a| a.to_string())).collect()
 }
 
-/// Programs in the operation the repository is in the middle of: `exec` lines of a rebase, and a merge strategy, which is the
-/// name of a program that can lead back into the repository. A file that cannot be read counts as one.
-fn programs_of_operation(host: &dyn Host, cwd: &str) -> Vec<String> {
-    let git_dir = match super::git_ok(host, cwd, &["rev-parse", "--absolute-git-dir"]) {
-        Ok(dir) => dir.trim_end_matches(['\n', '\r']).to_string(),
-        Err(e) => return vec![e],
+/// What is known about a repository without running anything it names.
+struct Judged {
+    /// Why git does not run there; empty when nothing speaks against it.
+    reasons: Vec<String>,
+    /// The values that restrict its transports.
+    transports: Vec<String>,
+    /// The top of its work tree.
+    top: Option<String>,
+}
+
+/// Judges the settings of the repository around `dir`, `.lfsconfig` included (Git LFS reads it), and where its control files
+/// are. `outer` is the work tree it is inside of. What cannot be read is a reason too.
+fn judge(host: &dyn Host, dir: &str, outer: Option<&str>, going_on: bool) -> Judged {
+    const LFS: &str = ".lfsconfig";
+    let mut judged = Judged { reasons: Vec::new(), transports: Vec::new(), top: None };
+    let worktree = match programs::settings(host, dir) {
+        Ok(settings) => {
+            (judged.reasons, judged.transports) = (settings.reasons, settings.transports);
+            settings.worktree
+        }
+        Err(e) => {
+            judged.reasons.push(e);
+            return judged;
+        }
     };
-    let runs = |line: &str| matches!(line.split_whitespace().next(), Some("exec" | "x"));
+    let place = match layout::place(host, dir) {
+        Ok(Some(place)) => place,
+        Ok(None) => return judged,
+        Err(e) => {
+            judged.reasons.push(e);
+            return judged;
+        }
+    };
+    if going_on {
+        judged.reasons.extend(reasons_in_operation(host, &place.git_dir));
+    }
+    // Without a work tree git writes no file.
+    if let Some(top) = &place.top {
+        judged.reasons.extend(layout::reasons(host, dir, &place, outer.unwrap_or(top), worktree.as_deref(), going_on));
+        match host.lstat(&format!("{top}/{LFS}")) {
+            Err(HostError::Op(proto::Error::NotFound(_))) => {}
+            Err(e) => judged.reasons.push(e.to_string()),
+            Ok(_) => judged.reasons.extend(programs::reasons_in_lfs_file(host, top, LFS)),
+        }
+    }
+    judged.top = place.top;
+    judged
+}
+
+/// Far above what a repository has inside; more is not waited for.
+const MAX_REPOSITORIES: usize = 64;
+
+fn too_many_repositories() -> String {
+    tf("it has more than {} other repositories inside", &[&MAX_REPOSITORIES])
+}
+
+/// The reasons of the repository in `dir` of the work tree `top`, and the values for its transports.
+fn judge_inside(host: &dyn Host, top: &str, dir: &str) -> Judged {
+    let mut judged = judge(host, &format!("{top}/{dir}"), Some(top), false);
+    judged.reasons = judged.reasons.iter().map(|reason| format!("{dir}: {reason}")).collect();
+    judged
+}
+
+/// The reasons of all repositories below `top`, submodules or not.
+fn reasons_inside(host: &dyn Host, top: &str) -> Result<Vec<String>, String> {
+    let inside = layout::repositories_inside(host, top)?;
+    if inside.len() > MAX_REPOSITORIES {
+        return Err(too_many_repositories());
+    }
+    Ok(inside.iter().flat_map(|dir| judge_inside(host, top, dir).reasons).collect())
+}
+
+/// The reasons of the submodules in the index of the repository at `top`, and of theirs.
+fn reasons_in_submodules(host: &dyn Host, top: &str, transports: &[String]) -> Result<Vec<String>, String> {
+    let submodules_of = |dir: &str, transports: &[String]| {
+        let args = with_overrides(&["ls-files", "-s", "-z"], transports);
+        let out = super::run_logged(host, dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
+        if out.ok() { layout::submodules(&out.stdout) } else { Err(super::failure_text(&out)) }
+    };
+    let (mut reasons, mut seen) = (Vec::new(), 0);
+    let mut left = submodules_of(top, transports)?;
+    while let Some(dir) = left.pop() {
+        let at = format!("{top}/{dir}");
+        if !layout::is_checked_out(host, &at)? {
+            continue;
+        }
+        seen += 1;
+        if seen > MAX_REPOSITORIES {
+            return Err(too_many_repositories());
+        }
+        let judged = judge_inside(host, top, &dir);
+        if judged.reasons.is_empty() {
+            left.extend(submodules_of(&at, &judged.transports)?.iter().map(|inner| format!("{dir}/{inner}")));
+        }
+        reasons.extend(judged.reasons);
+    }
+    Ok(reasons)
+}
+
+/// Reasons in the operation the repository is in the middle of: a rebase can run commands, and a merge strategy is the name of
+/// a program that can lead back into the repository. A file that cannot be read counts as one.
+fn reasons_in_operation(host: &dyn Host, git_dir: &str) -> Vec<String> {
+    const STEPS: [&str; 24] = [
+        "pick",
+        "p",
+        "reword",
+        "r",
+        "edit",
+        "e",
+        "squash",
+        "s",
+        "fixup",
+        "f",
+        "drop",
+        "d",
+        "break",
+        "b",
+        "label",
+        "l",
+        "reset",
+        "t",
+        "merge",
+        "m",
+        "update-ref",
+        "u",
+        "noop",
+        "revert",
+    ];
+    // Other lines are comments, whatever character the user has for them.
+    let unknown_step = |line: &str| line.split_whitespace().next().is_some_and(|step| step.starts_with(char::is_alphanumeric) && !STEPS.contains(&step));
     let other_strategy = |text: &str| !matches!(text.trim(), "" | "ort" | "recursive");
-    let states: [(&str, &dyn Fn(&str) -> bool); 4] = [
-        ("rebase-merge/git-rebase-todo", &|text| text.lines().any(runs)),
+    let states: [(&str, &dyn Fn(&str) -> bool); 5] = [
+        ("rebase-merge/git-rebase-todo", &|text| text.lines().any(unknown_step)),
         ("rebase-merge/strategy", &other_strategy),
         ("rebase-apply/strategy", &other_strategy),
+        ("sequencer/todo", &|text| text.lines().any(unknown_step)),
         // A settings file; git writes the strategy only when one was asked for.
         ("sequencer/opts", &|text| text.to_lowercase().contains("strategy")),
     ];
-    let names_one = |(file, names): &(&str, &dyn Fn(&str) -> bool)| match host.read(&format!("{git_dir}/{file}")) {
-        Ok((text, _)) => names(&String::from_utf8_lossy(&text)),
+    let runs_one = |(file, runs): &(&str, &dyn Fn(&str) -> bool)| match host.read(&format!("{git_dir}/{file}")) {
+        Ok((text, _)) => runs(&String::from_utf8_lossy(&text)),
         Err(HostError::Op(proto::Error::NotFound(_))) => false,
         Err(_) => true,
     };
-    states.iter().filter(|state| names_one(state)).map(|(file, _)| file.to_string()).collect()
+    let reason = |file: &str| tf("the operation in progress can run a command or a merge program of its own: {}", &[&file]);
+    states.iter().filter(|state| runs_one(state)).map(|(file, _)| reason(file)).collect()
 }
 
 /// Where the command is in `args`, after git's own options.

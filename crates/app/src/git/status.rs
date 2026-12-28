@@ -679,7 +679,7 @@ mod tests {
         run(&["config", "--unset", "filter.x.clean"]).unwrap();
         run(&["config", "core.fsmonitor", "true"]).unwrap();
         assert!(status_for(&host, &d, false).unwrap().is_some());
-        assert!(super::super::programs::settings(&host, &d).unwrap().programs.is_empty());
+        assert!(super::super::programs::settings(&host, &d).unwrap().reasons.is_empty());
     }
 
     /// A repository can name a program in `core.fsmonitor` that `git status` runs; in an untrusted folder it must not run.

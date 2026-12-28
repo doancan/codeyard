@@ -1331,9 +1331,24 @@ Color theme of the whole window and the editor	Tüm pencerenin ve düzenleyicini
 {} · Color theme (opens the theme picker)	{} · Renk teması (tema seçiciyi açar)
 Every setting, with comments	Her ayar, yorumlarıyla
 Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	Proje kaydedilmedi: {0} okunamadı ({1}). Dosyayı düzeltip projeyi yeniden kaydedin.
-its Git settings could not be read	Git ayarları okunamadı
 the connection to the host was lost	sunucuyla bağlantı koptu
-too many files to look for other repositories	başka depoları aramak için çok fazla dosya var
+Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	Git bu klasörde duraklatıldı: {}. Git'i burada kullanmak için klasöre güvenin: durum çubuğundaki Kısıtlı Mod'a tıklayın veya “Çalışma Alanı: Bu Klasöre Güven” komutunu çalıştırın.
+its Git settings are not all known to be harmless: {}	Git ayarlarının hepsinin zararsız olduğu bilinmiyor: {}
+its Git settings include another file, which can change while Git runs: {}	Git ayarları, Git çalışırken değişebilecek başka bir dosyayı içeriyor: {}
+its Git settings could not be read: {}	Git ayarları okunamadı: {}
+its Git settings name another folder for its files: {}	Git ayarları, dosyaları için başka bir klasör gösteriyor: {}
+its {0} has settings that are not known to be harmless: {1}	{0} dosyasında zararsız olduğu bilinmeyen ayarlar var: {1}
+its {0} could not be read: {1}	{0} dosyası okunamadı: {1}
+its Git folder is among its own files, which Git changes while it runs: {}	Git klasörü, Git'in çalışırken değiştirdiği kendi dosyalarının arasında: {}
+the path of its Git folder has a line break	Git klasörünün yolunda satır sonu var
+the list is too long	liste çok uzun
+the list is not complete	liste eksik
+{0} could not be read: {1}	{0} okunamadı: {1}
+its name is not UTF-8	adı UTF-8 değil
+its list of files is too long to look for submodules	dosya listesi alt modül aramak için çok uzun
+it has more than {} files, ignored ones included, to look through for other repositories	başka depolar için bakılacak, yok sayılanlar dahil {} dosyadan fazlası var
+it has more than {} other repositories inside	içinde {} depodan fazlası var
+the operation in progress can run a command or a merge program of its own: {}	süren işlem kendi komutunu veya birleştirme programını çalıştırabilir: {}
 it is not a list	bir liste değil
 Could not write {0}: {1}	{0} yazılamadı: {1}
 auto	otomatik
@@ -2623,7 +2638,6 @@ Tests: {0} passed, {1} failed	Testler: {0} geçti, {1} başarısız
 {0}/{1} passed	{0}/{1} geçti
 {} failed	{} başarısız
 {} skipped	{} atlandı
-Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	Git bu klasörde duraklatıldı: deposunun ayarları program çalıştırıyor ({}). Git'i burada kullanmak için klasöre güvenin.
 {} is a symbolic link; write the path it points to, so the upload can be confirmed	{} bir sembolik bağlantı; yüklemenin onaylanabilmesi için gösterdiği yolu yazın
 This image is {0} × {1} pixels, too large to preview.	Bu görüntü {0} × {1} piksel; önizlemek için çok büyük.
 Modules	Modüller

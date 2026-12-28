@@ -1429,7 +1429,7 @@ Git could not sign in to {}. Set up credentials (credential helper, SSH key or `
 Git does not trust this folder because another user owns it. If you trust it, run: git config --global --add safe.directory {}	
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
 Git identity is not set on this host: commits will be refused. Set user.name and user.email (git config --global …).	
-Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	
+Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	
 Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	
 Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	
 Git: Abort Cherry-pick or Revert	
@@ -4339,14 +4339,24 @@ invalid “{}”
 it appeared after the scan	
 it changed after the scan	
 it could not be compared	
+it has more than {} files, ignored ones included, to look through for other repositories	
+it has more than {} other repositories inside	
 it is a file on one side and a folder or link on the other	
 it is not a list	
 it is not a regular file or folder	
 it used {0} MB of memory, over the limit of {1} MB, and was stopped	
-its Git settings could not be read	
+its Git folder is among its own files, which Git changes while it runs: {}	
+its Git settings are not all known to be harmless: {}	
+its Git settings could not be read: {}	
+its Git settings include another file, which can change while Git runs: {}	
+its Git settings name another folder for its files: {}	
+its list of files is too long to look for submodules	
 its name differs from another entry only in letter case	
+its name is not UTF-8	
 its pattern must capture at least file, line (or location) and message	
 its structure could not be read safely	
+its {0} could not be read: {1}	
+its {0} has settings that are not known to be harmless: {1}	
 join needs a string separator, got {}	
 just now	
 keymap preset “{0}” is not installed (installed: {1})	
@@ -4524,7 +4534,11 @@ the keychain did not answer
 the keychain refused the account: {}	
 the launch file is not an object	
 the launch file is not valid JSON: {}	
+the list is not complete	
+the list is too long	
+the operation in progress can run a command or a merge program of its own: {}	
 the path is now a folder, not a file	
+the path of its Git folder has a line break	
 the pattern cannot be evaluated	
 the regular expression is invalid ({})	
 the repository may be private: sign in with `gh auth login` or set GITHUB_TOKEN	
@@ -4553,7 +4567,6 @@ this project
 this value cannot be watched	
 this version was revoked	
 too many copies	
-too many files to look for other repositories	
 too many or too large patterns	
 tracked files have changes	
 turned off after three crashes	
@@ -4626,6 +4639,7 @@ your words
 {0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.	
 {0} could not be read ({1})	
 {0} could not be read as a task list, so it was left unchanged.	
+{0} could not be read: {1}	
 {0} could not draw this view: {1}	
 {0} could not start: {1}	
 {0} errors, {1} warnings	
