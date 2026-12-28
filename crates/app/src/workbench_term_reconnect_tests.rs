@@ -386,4 +386,65 @@ fn terminals_survive_a_drop_longer_than_five_minutes(cx: &mut gpui::TestAppConte
     assert_eq!(wb.read_with(cx, |wb, _| wb.terminals[0].clone()), term, "the same view");
     assert_eq!(settled(&term, cx), before);
     assert_eq!(pid_of(&term, cx, &dir.join("pid-3")), pid);
+    // The window goes before the server: it would keep the test waiting with a day of attempts.
+    drop(term);
+    quit_over_ssh(wb, cx);
+}
+
+fn until_ended(pid: &str, limit: std::time::Duration) -> Option<std::time::Duration> {
+    let started = std::time::Instant::now();
+    while alive(pid) {
+        if started.elapsed() > limit {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Some(started.elapsed())
+}
+
+/// Quits with one shell running over SSH and `terminal.persistentSessionTimeout` at `minutes`; its pid.
+fn quit_with_a_shell(cx: &mut gpui::TestAppContext, name: &str, minutes: u64) -> Option<(crate::test_sshd::Sshd, String)> {
+    let sshd = crate::test_sshd::start(name)?;
+    let home = crate::qa_workbench_tests::fresh(&format!("{name}-home"));
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let term = kept_terminal(&wb, cx);
+    let pid = pid_of(&term, cx, &dir.join("pid"));
+    drop(term);
+    cx.update(|_, cx| cx.global_mut::<Settings>().terminal_persistent_session_timeout = minutes);
+    quit_over_ssh(wb, cx);
+    Some((sshd, pid))
+}
+
+/// `terminal.persistentSessionTimeout` 0: the shells on the server end with the app, not hours later as after a dropped
+/// connection.
+#[gpui::test]
+fn quitting_ends_the_shells_on_the_server_when_they_are_not_to_be_kept(cx: &mut gpui::TestAppContext) {
+    let Some((_sshd, pid)) = quit_with_a_shell(cx, "term-quit-0", 0) else { return };
+    assert!(until_ended(&pid, std::time::Duration::from_secs(15)).is_some(), "the shell runs on");
+}
+
+/// One minute: they wait that long for the next start, and no longer.
+#[gpui::test]
+fn quitting_keeps_the_shells_on_the_server_for_the_time_set(cx: &mut gpui::TestAppContext) {
+    let Some((_sshd, pid)) = quit_with_a_shell(cx, "term-quit-1", 1) else { return };
+    let ended = until_ended(&pid, std::time::Duration::from_secs(100)).expect("ends after its minute");
+    assert!(ended > std::time::Duration::from_secs(45), "{ended:?}");
+}
+
+/// Closing the last window ends the app: its shells end too, though the ssh connection is closed right after the window.
+#[gpui::test]
+fn closing_the_last_window_ends_its_shells_on_the_server(cx: &mut gpui::TestAppContext) {
+    let Some(sshd) = crate::test_sshd::start("term-close-last") else { return };
+    let home = crate::qa_workbench_tests::fresh("term-close-last-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let term = kept_terminal(&wb, cx);
+    let pid = pid_of(&term, cx, &dir.join("pid"));
+    drop(term);
+    close(wb, cx);
+    cx.cx.update(leave_servers);
+    assert!(until_ended(&pid, std::time::Duration::from_secs(15)).is_some(), "the shell runs on");
 }

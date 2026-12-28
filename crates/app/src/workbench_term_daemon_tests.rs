@@ -115,9 +115,10 @@ fn close(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The app quits (what `on_app_quit` does to every window, then the windows go): the session stays for the next start.
+/// The app quits (what `on_app_quit` does to every window, then the windows go): the session stays for the next start. The ssh
+/// connections of tests that run at the same time are left alone; `quit_over_ssh` closes them too.
 fn quit(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
-    wb.update(cx, |wb, cx| wb.keep_terminals_for_restart(cx));
+    cx.cx.update(tell_servers);
     close(wb, cx);
 }
 
@@ -289,10 +290,19 @@ fn pid_of(term: &Entity<crate::terminal::TerminalView>, cx: &mut gpui::VisualTes
 
 /// Every window of the app goes, as at quit (the main one marked to keep its terminals first).
 fn quit_all(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
-    wb.update(cx, |wb, cx| {
-        wb.persist_session(cx);
-        wb.keep_terminals_for_restart(cx);
-    });
+    wb.update(cx, |wb, cx| wb.persist_session(cx));
+    cx.cx.update(tell_servers);
+    close_every_window(wb, cx);
+}
+
+/// The whole of a quit with SSH folders open, as `main` does it. Only for tests that hold the test sshd.
+fn quit_over_ssh(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
+    wb.update(cx, |wb, cx| wb.persist_session(cx));
+    cx.cx.update(leave_servers);
+    close_every_window(wb, cx);
+}
+
+fn close_every_window(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
     drop(wb);
     cx.update(|window, _| window.remove_window());
     // The terminal windows go too, as every window does when the app quits.
@@ -403,7 +413,7 @@ fn an_ssh_folders_terminal_is_taken_back_after_a_restart(cx: &mut gpui::TestAppC
         });
         // Nothing of the window may outlive it here: its connection must go as a quitting app's does.
         drop(term);
-        quit_all(wb, vcx);
+        quit_over_ssh(wb, vcx);
         wait_for_bridge_gone(&sshd);
         std::fs::write(&release, "go\n").unwrap();
         wait_for_file(&printed);
@@ -441,7 +451,7 @@ fn an_ssh_workspaces_terminal_is_taken_back_after_a_restart(cx: &mut gpui::TestA
         let term = wb.read_with(vcx, |wb, _| wb.terminals[0].clone());
         let pid = pid_of(&term, vcx, &dir.join("pid-1"));
         drop(term);
-        quit_all(wb, vcx);
+        quit_over_ssh(wb, vcx);
         wait_for_bridge_gone(&sshd);
         pid
     };

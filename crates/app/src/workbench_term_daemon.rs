@@ -740,18 +740,20 @@ impl Workbench {
     /// The app is quitting: this window's terminals stay in their session for `terminal.persistentSessionTimeout`
     /// minutes, for the next start (with 0, they end with the app as when the window is closed); at least an hour when it
     /// quits for an update (`update_restart::UPDATE_KEEP`).
-    pub fn keep_terminals_for_restart(&mut self, cx: &App) {
-        let secs = crate::update_restart::terminal_keep_secs(cx.global::<Settings>().terminal_persistent_session_timeout, cx);
-        if secs == 0 || !cx.global::<Settings>().restore_session {
-            return;
-        }
-        if let Some(d) = self.persist.term_daemon.as_mut() {
+    ///
+    /// Returns the connection to an SSH folder's server, if it has one, with the seconds that server still has to be told
+    /// (`Host::leave`, which waits).
+    fn keep_terminals_for_restart(&mut self, cx: &App) -> Option<(Arc<dyn Host>, u64)> {
+        let settings = cx.global::<Settings>();
+        let secs = if settings.restore_session { crate::update_restart::terminal_keep_secs(settings.terminal_persistent_session_timeout, cx) } else { 0 };
+        let keep = secs > 0;
+        if let Some(d) = self.persist.term_daemon.as_mut().filter(|_| keep) {
             d.host.keep_for(secs);
             d.keep = true;
             self.persist.keeping_terminals = true;
         }
-        if self.remote.host.is_remote() && self.remote.host.session().is_some() {
-            self.remote.host.keep_for(secs);
+        let remote = self.remote.host.is_remote() && self.remote.host.session().is_some();
+        if remote && keep {
             self.remote.host.keep_session();
             self.persist.keeping_terminals = true;
         }
@@ -776,3 +778,25 @@ pub(super) mod park;
 #[cfg(all(test, unix))]
 #[path = "workbench_term_daemon_tests.rs"]
 mod tests;
+        remote.then(|| (self.remote.host.clone(), secs))
+/// The app is quitting, by itself or for an update: every window's terminals stay for the next start, or end
+/// (`keep_terminals_for_restart`), and then every ssh connection is closed. In this order: a server that has not been told
+/// takes the closed connection for a dropped one and lets the shells run on for `terminal.disconnectedSessionTimeout`.
+pub fn leave_servers(cx: &mut App) {
+    tell_servers(cx);
+    host::ssh::close_all_masters();
+}
+
+/// All servers are told at once, so a dead connection holds the quit for one `Host::leave` at most.
+fn tell_servers(cx: &mut App) {
+    let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect();
+    // A window that is already gone has left its server.
+    let leaving = windows.into_iter().filter_map(|w| w.update(cx, |wb, _, cx| wb.keep_terminals_for_restart(cx)).ok().flatten());
+    let leaving: Vec<_> = leaving.collect();
+    std::thread::scope(|scope| {
+        for (host, secs) in &leaving {
+            scope.spawn(|| host.leave(*secs));
+        }
+    });
+}
+

@@ -286,6 +286,7 @@ mod task_run_glue;
 pub mod tasks;
 #[path = "workbench_term_daemon.rs"]
 mod term_daemon_glue;
+pub use term_daemon_glue::leave_servers;
 #[path = "workbench_term_tabs.rs"]
 mod term_tabs_glue;
 #[path = "workbench_view_windows.rs"]
