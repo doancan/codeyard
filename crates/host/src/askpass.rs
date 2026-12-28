@@ -89,6 +89,25 @@ impl Drop for Quiet {
     }
 }
 
+/// Questions put to the user so far.
+static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many questions (passwords, host keys) the user was asked so far: something that repeats by itself can tell that it
+/// asked one.
+pub(crate) fn asked() -> usize {
+    ASKED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Put `request` to the user, unless a background operation is running.
+#[cfg(unix)]
+fn put(request: AskRequest, handler: &(dyn Fn(AskRequest) -> Option<String> + Send + Sync)) -> Option<String> {
+    if is_quiet() {
+        return None;
+    }
+    ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    handler(request)
+}
+
 #[cfg(unix)]
 fn is_quiet() -> bool {
     QUIET.load(std::sync::atomic::Ordering::SeqCst) > 0
@@ -220,7 +239,7 @@ fn answer(mut stream: UnixStream, handler: &(dyn Fn(AskRequest) -> Option<String
     let text = String::from_utf8_lossy(&buf);
     let (head, prompt) = text.split_once('\n').unwrap_or(("ask", &text));
     let request = AskRequest { kind: classify(head == "confirm", prompt), prompt: prompt.trim_end().to_string() };
-    let reply = match if is_quiet() { None } else { handler(request) } {
+    let reply = match put(request, handler) {
         Some(answer) => format!("ok\n{answer}"),
         None => "cancel\n".to_string(),
     };

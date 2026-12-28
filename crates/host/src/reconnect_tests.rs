@@ -180,3 +180,45 @@ fn a_retired_connection_hands_over_all_it_received() {
     assert_eq!(numbers, (1..=20000).collect::<Vec<_>>(), "nothing lost, repeated or out of order at the seam");
     new.end_session();
 }
+
+/// A connection to a real daemon that drops at once; every attempt after it fails with `why`. How often it was tried until it
+/// was given up, and what the user is told.
+fn attempts_until_given_up(name: &str, why: &str, window: u64) -> (usize, String) {
+    use_skipping_clock();
+    let daemon = Daemon::start(name);
+    let network = Arc::new(Network::default());
+    let made = Arc::new(AtomicUsize::new(0));
+    let (connect, count, why) = (network.connector(&daemon.sock), made.clone(), why.to_string());
+    let connector: Connector = Arc::new(move || match count.fetch_add(1, Ordering::SeqCst) {
+        0 => connect(),
+        _ => Err(HostError::Disconnected(why.clone())),
+    });
+    let host = RemoteHost::connect(connector, "w".into(), "ssh://fixture").unwrap();
+    let status = host.status_events();
+    host.keep_through_drop(window);
+    host.stat("/").unwrap();
+    network.open.locked()[0].shutdown(std::net::Shutdown::Both).unwrap();
+    loop {
+        if let ConnStatus::Lost(told) = status.recv_timeout(Duration::from_secs(30)).expect("an end") {
+            return (made.load(Ordering::SeqCst) - 1, told);
+        }
+    }
+}
+
+/// The network may be away for as long as the server keeps the terminals: it is tried all that time, not for five minutes.
+#[test]
+fn a_dropped_connection_is_tried_as_long_as_the_server_waits() {
+    let (attempts, _) = attempts_until_given_up("patient", "connect to host db port 22: Network is unreachable", 3 * 3600);
+    // Five minutes are 22 attempts, three hours about 720; tests that run beside this one move the same clock forward.
+    assert!(attempts > 100, "{attempts} attempts");
+}
+
+/// Nothing changes by trying again when the login is refused or the host key changed: no password question every few seconds.
+#[test]
+fn a_failure_only_the_user_can_fix_ends_reconnecting_at_once() {
+    for (name, why) in [("refused", "ayse@db: Permission denied (password)."), ("changed", "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @")] {
+        let (attempts, told) = attempts_until_given_up(name, why, 3 * 3600);
+        assert_eq!(attempts, 1, "{why}");
+        assert!(told.contains(why), "{told}");
+    }
+}
