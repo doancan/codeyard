@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.
 - A slow reload of a file that changed on disk no longer replaces text that was typed or saved while it was being read.
 - Quitting right after a file was reloaded from disk and edited again backs up the new text instead of taking an earlier backup for it.
+- With `window.restoreSession` off, unsaved changes that quitting kept (`files.hotExit`) come back when the folder is opened, and a
+  start on the Welcome page names the folders that have some. Before, they were hidden and the next edit replaced them.
 
 ## [0.25.0] - 2026-12-28
 

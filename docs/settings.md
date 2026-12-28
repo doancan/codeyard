@@ -292,7 +292,7 @@ status bar reports it.
 
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `window.restoreSession` | `true` / `false` | `true` | Bring a folder's tabs and unsaved changes back when you open it |
+| `window.restoreSession` | `true` / `false` | `true` | Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit) |
 | `window.startup` | `welcome`, `continue`, `blank` | `welcome` | What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window) |
 | `window.stopRuntimeOnQuit` | `true` / `false` | `false` | Stop Codeyard Runtime and its containers when quitting on Linux |
 

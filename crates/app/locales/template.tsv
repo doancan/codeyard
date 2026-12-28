@@ -258,7 +258,7 @@ Breakpoints are active.
 Breakpoints are deactivated: the program runs past them.	
 Breaks when the value is written; for this debug session only.	
 Brightness	
-Bring a folder's tabs and unsaved changes back when you open it	
+Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	
 Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	
 Build and Open	
 Build failed: {}	
@@ -3921,6 +3921,7 @@ Unknown outcome, check before retrying: {0} ({1})
 Unknown theme '{0}'. Available: {1}	
 Unpin	
 Unpin session	
+Unsaved changes are kept for {}. They come back when you open the folder.	
 Unsaved changes stay open in their tabs; saving recreates the file.	
 Unstage	
 Unstage All Changes	
@@ -4171,6 +4172,7 @@ Your open files and unsaved changes come back after the restart.
 Your open files come back after the restart.	
 Your public key (~/.ssh/id_ed25519.pub; created if you have none) is added to the server's authorized_keys, so later connections need no password. You may be asked for the server's password once.	
 Your uncommitted changes would be overwritten by the switch. They go into a stash first; Git: Pop Latest Stash brings them back.	
+Your unsaved changes come back after the restart.	
 Zoom	
 Zoom In	
 Zoom Out	

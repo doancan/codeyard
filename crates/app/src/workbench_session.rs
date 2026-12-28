@@ -279,9 +279,11 @@ impl Workbench {
     /// Coalesce an explicit open with its saved document read, including any unsaved backup.
     /// Returns whether the open will be completed by the restore task.
     pub(super) fn restore_tabs_for_open(&mut self, ws: i64, request: Option<(String, bool)>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (Some(_), Some(root)) = (&self.persist.state, self.root(cx)) else { return false };
-        if !cx.global::<Settings>().restore_session {
+        if self.persist.state.is_none() || self.root(cx).is_none() {
             return false;
+        }
+        if !cx.global::<Settings>().restore_session {
+            return self.restore_files(ws, SavedFiles::default(), request, window, cx);
         }
         self.restore_search_editors(ws, window, cx);
         self.restore_terminals(ws, window, cx);
@@ -294,13 +296,31 @@ impl Workbench {
         // Files in windows of their own: loaded with the tabs, then shown in their windows again.
         let windows = self.saved_editor_windows(ws);
         let Some(s) = &self.persist.state else { return false };
-        let mut tabs = s.tabs(ws).unwrap_or_default();
+        let tabs = s.tabs(ws).unwrap_or_default();
         let stored_layout = s.tab_layout(ws);
         let saved = stored_layout.as_deref().and_then(SavedEditorSession::parse);
         let layout_unreadable = stored_layout.is_some() && saved.is_none();
         if let Some(text) = stored_layout.as_deref().filter(|_| layout_unreadable) {
             fallback::keep_copy(s, ws, text);
         }
+        if layout_unreadable && fallback::first_announcement(ws) {
+            // Deferred: the saved state is still borrowed here.
+            cx.defer_in(window, |this, _, cx| {
+                this.notify(
+                    NoticeSource::App,
+                    Notice::Warning(crate::i18n::t("The saved editor layout could not be read: the files are shown in one group.").into()),
+                );
+                cx.notify();
+            });
+        }
+        self.restore_files(ws, SavedFiles { tabs, layout: saved, windows, moved }, request, window, cx)
+    }
+
+    /// Open the files of `files` and those with unsaved text in a backup, which come back whatever is restored of the session
+    /// (`files.hotExit` keeps them, and the next backup would replace what was not brought back).
+    fn restore_files(&mut self, ws: i64, files: SavedFiles, request: Option<(String, bool)>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let SavedFiles { mut tabs, layout: saved, windows, moved } = files;
+        let (Some(s), Some(root)) = (&self.persist.state, self.root(cx)) else { return false };
         let focus_left = s.get(&format!("focus_left:{ws}")).is_none_or(|v| v != "0");
 
         let backups = if cx.global::<Settings>().hot_exit { s.backups(ws).unwrap_or_default() } else { Vec::new() };
@@ -317,16 +337,6 @@ impl Workbench {
                 tabs.push(state::Tab { rel_path: rel.to_string(), active: false, pinned: false, group: 0 });
                 for_windows.push(rel.to_string());
             }
-        }
-        if layout_unreadable && fallback::first_announcement(ws) {
-            // Deferred: the saved state is still borrowed here.
-            cx.defer_in(window, |this, _, cx| {
-                this.notify(
-                    NoticeSource::App,
-                    Notice::Warning(crate::i18n::t("The saved editor layout could not be read: the files are shown in one group.").into()),
-                );
-                cx.notify();
-            });
         }
         if tabs.is_empty() {
             if saved.is_some() && self.tabs.opening.is_none() {
@@ -454,10 +464,35 @@ impl Workbench {
         }
         // Else the welcome screen; only `window.startup = "continue"` opens the last folder (including SSH).
         if !continues {
-            return;
+            return self.say_where_unsaved_edits_are(cx);
         }
         let Some(last) = self.persist.recent.first().cloned() else { return };
         self.reopen(last.host, last.path, window, cx);
+    }
+
+    /// No folder opens by itself at this start: name the ones with unsaved text in backups, which comes back only with them.
+    fn say_where_unsaved_edits_are(&mut self, cx: &mut Context<Self>) {
+        const NAMED: usize = 3;
+        if !cx.global::<Settings>().hot_exit {
+            return;
+        }
+        let kept = self.persist.state.as_ref().and_then(|s| s.workspaces_with_backups().ok()).unwrap_or_default();
+        let places: Vec<String> = kept
+            .into_iter()
+            // A folder that was deleted cannot be opened; one on a server is not asked for here.
+            .filter(|(host, path)| host.is_some() || std::path::Path::new(path).exists())
+            .map(|(host, path)| host.map_or_else(|| tilde(&path), |host| format!("{host}:{path}")))
+            .collect();
+        if places.is_empty() {
+            return;
+        }
+        let more = if places.len() > NAMED { ", …" } else { "" };
+        let named = places.iter().take(NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
+        self.notify(
+            NoticeSource::App,
+            Notice::Info(crate::i18n::tf("Unsaved changes are kept for {}. They come back when you open the folder.", &[&format!("{named}{more}")]).into()),
+        );
+        cx.notify();
     }
 
     /// Opens a folder from an earlier session (this computer, or an SSH host: it connects, which may ask for a password).
@@ -502,6 +537,15 @@ impl Workbench {
             e.is_dirty() && self.persist.backed_up.get(&e.path) != Some(&e.revision())
         })
     }
+}
+
+/// What a folder's session brings back; empty without `window.restoreSession`.
+#[derive(Default)]
+struct SavedFiles {
+    tabs: Vec<state::Tab>,
+    layout: Option<SavedEditorSession>,
+    windows: Option<editor_windows_glue::SavedEditorWindows>,
+    moved: Option<term_tabs_glue::restore::SavedTerminals>,
 }
 
 /// A single backup to be written.

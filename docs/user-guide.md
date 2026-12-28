@@ -649,8 +649,9 @@ you close it (it fails, as with any editor that is not closed, if Codeyard quits
 starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
 a file whose name starts with `-` goes after `--`. An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
-`"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
-you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
+`"window.restoreSession"` is separate: it brings a folder's tabs back whenever
+you open that folder. Changes you had not saved come back with the folder whatever it says (`files.hotExit`); when nothing is
+reopened at the start, a notice names the folders that have some. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
 Open Folder in New Window…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
 File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder in New Window…)
 opens at the size of the window in front, a little down and right of it, with a projects list of its own; a project opened from
@@ -1158,7 +1159,7 @@ version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the
 was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what
 `window.startup` says, because a restart is not a launch. Windows that showed the
 start page stay away. What a window shows again is the same as after any quit: its tabs, cursors and layout when `window.restoreSession`
-is on, and the edits you had not saved when `files.hotExit` is on as well (with hot exit off you are asked before a restart that would
+is on, and the edits you had not saved when `files.hotExit` is on (with hot exit off you are asked before a restart that would
 lose edits). The dialog lists only what will happen with your settings. A window on an SSH host reconnects like *continue* does, which
 can ask for a password again; terminals and agents are taken back, still running (the terminal daemon keeps them for at least an hour
 after an update's restart; see *Terminals after a restart*), and a folder that has been deleted is reported

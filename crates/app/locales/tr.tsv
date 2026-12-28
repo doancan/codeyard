@@ -1302,7 +1302,7 @@ Stop a search after this many matches	Bir aramayı bu kadar eşleşmeden sonra d
 Font size of the terminal	Terminalin yazı tipi boyutu
 Shell for new terminals (empty: login shell)	Yeni terminaller için kabuk (boş: oturum açma kabuğu)
 What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)	Başlangıçta ne açılır: welcome (başlangıç sayfası), continue (kaldığınız yer, SSH sunucuları dahil) ya da blank (boş pencere)
-Bring a folder's tabs and unsaved changes back when you open it	Bir klasörü açtığınızda sekmelerini ve kaydedilmemiş değişikliklerini geri getir
+Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	Bir klasörü açtığınızda sekmelerini geri getir (kaydedilmemiş değişiklikler her durumda geri gelir: files.hotExit)
 Forward ports opened on SSH hosts	SSH sunucularında açılan bağlantı noktalarını yönlendir
 Start language servers	Dil sunucularını başlat
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	.http isteklerinin nereden gönderileceği: çalışma alanı sunucusu (SSH ile bağlıyken sunucu) ya da bu bilgisayar
@@ -2000,6 +2000,8 @@ Update installed	Güncelleme kuruldu
 Update installed. Restart Codeyard to finish.	Güncelleme kuruldu. Bitirmek için Codeyard'ı yeniden başlatın.
 Restart Codeyard to finish.	Bitirmek için Codeyard'ı yeniden başlatın.
 Your open files and unsaved changes come back after the restart.	Açık dosyalarınız ve kaydedilmemiş değişiklikleriniz yeniden başlatmadan sonra geri gelir.
+Your unsaved changes come back after the restart.	Kaydedilmemiş değişiklikleriniz yeniden başlatmadan sonra geri gelir.
+Unsaved changes are kept for {}. They come back when you open the folder.	Kaydedilmemiş değişiklikler saklanıyor: {}. Klasörü açtığınızda geri gelirler.
 Your open files come back after the restart.	Açık dosyalarınız yeniden başlatmadan sonra geri gelir.
 Codeyard will reopen your windows.	Codeyard pencerelerinizi yeniden açacak.
 Windows on a server reconnect, which can ask for a password.	Sunucudaki pencereler yeniden bağlanır; bu sırada parola istenebilir.
