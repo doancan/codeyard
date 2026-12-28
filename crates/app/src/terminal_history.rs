@@ -252,7 +252,14 @@ mod tests {
                     chars.next();
                     while chars.next().is_some_and(|c| !c.is_ascii_alphabetic()) {}
                 }
-                '\x1b' if chars.peek() == Some(&']') => while chars.next().is_some_and(|c| c != '\x07') {},
+                // A title ends with BEL from the system's console host, with ESC \ from the bundled one.
+                '\x1b' if chars.peek() == Some(&']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' || (c == '\x1b' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
                 '\r' | '\n' => out.push('\n'),
                 c if c.is_control() => {}
                 c => out.push(c),
