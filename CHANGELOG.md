@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Undoing everything in a file with a very long undo history no longer marks it as saved while its text differs from the disk.
 - macOS and Linux: saving a file keeps its group. When the system refuses that, the save still works and nobody gets more access.
+- Restricted Mode: no Git command runs a program that an untrusted repository names. Before, only the status refresh was
+  covered: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, and its submodules' filters ran too.
 
 ## [0.25.0] - 2026-12-28
 

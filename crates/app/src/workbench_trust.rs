@@ -136,6 +136,10 @@ impl Workbench {
         // The extension SCM claims are keyed on the number of session records, which a record from an earlier session or a
         // folder already cached does not change.
         self.cfg.exts.scm.invalidate();
+        // Git commands ask by folder; the next status would tell them too, but only seconds later.
+        for root in self.all_roots(cx) {
+            crate::git::trust_changed(self.remote.host.as_ref(), &root, self.is_trusted_root(&root, cx));
+        }
         self.reload_config(window, cx);
         self.restart_lsp(cx);
         // Trusted some other way than the card's buttons (the palette, Manage Workspace Trust): the question is answered.

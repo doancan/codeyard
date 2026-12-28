@@ -49,7 +49,7 @@ matter most are:
   stays in Restricted Mode (shown in the status bar) until it is trusted; Workspace: Manage Workspace Trust… lists and
   removes what was trusted.
 - Until a folder is trusted: project settings cannot change `terminal.shell`, `lsp.servers` or schema associations, language
-  servers do not start, schema downloads are limited to SchemaStore and `git status` runs with `core.fsmonitor` off
+  servers do not start, schema downloads are limited to SchemaStore and Git runs no program the repository names (`core.fsmonitor`, hooks, filters)
   (details: [architecture](docs/architecture.md#workspace-trust-in-one-place)).
 - Extensions: code extensions are WebAssembly components run by `codeyard-exthost`, one process per active extension, never
   in the app. Before it loads any code the process locks itself down with the OS sandbox: on macOS a deny-default Seatbelt

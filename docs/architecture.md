@@ -385,7 +385,7 @@ An untrusted folder (anything not opened before the trust gate existed and not t
 | project `terminal.allowClipboardWrite`, `terminal.sanitizePaste`, `terminal.warnMultilinePaste`, `ports.localBind` | ignored | ignored too (user settings only) |
 | language servers | **not started**; one notice per folder says how to turn them on; trusting starts them at once | start on opening a file |
 | `$schema` URLs and schema `$ref`s | downloaded only from SchemaStore (cached copies still work); a network-share path (`//host/share`, `file://host/…`) is never opened, since Windows would log in to that host | any `http(s)` address |
-| `git status` (every 4 s) | `core.fsmonitor` turned off; a repository whose own config names a program (`filter.*.clean/smudge/process`, diff and merge drivers, `core.sshCommand`, `core.hooksPath`, credential helpers, …: `git::program_settings`, which runs nothing) gets no git at all, and the notice names the keys | as in a terminal |
+| every Git command (`git::exec`, `git/gate.rs`) | `core.fsmonitor`, hooks (`.git/hooks` too), `ext::` remotes and going on into submodules turned off; a repository whose own config names a program (`filter.*.clean/smudge/process`, diff and merge drivers, `core.sshCommand`, `core.hooksPath`, credential helpers, …: `git::program_settings`, which runs nothing) or that is in a rebase with `exec` lines gets no git at all, and the notice names the keys. A folder counts as untrusted until its first status said otherwise | as in a terminal |
 | `git show` / `blame` | `--no-textconv` always (raw bytes are also what hunk staging needs) | same |
 
 `security.workspaceTrust.enabled` (user settings only) turns the whole gate off. Folders recorded in the recent list when the

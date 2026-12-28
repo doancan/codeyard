@@ -201,9 +201,10 @@ fn parse_branch(head: &str, st: &mut Status) {
 }
 
 /// Repository settings that make git run a program: filter drivers (`git status` runs a clean filter on stale files),
-/// diff and merge drivers, and the programs fetch, push, commit and rebase start. Matched against the lowercased names
-/// `git config` prints (`core.fsmonitor` is handled separately: it is overridden, since `true` is the built-in daemon).
-const PROGRAM_KEYS: &str = r"^(filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|askpass|gitproxy|editor|pager|hookspath)|sequence\.editor|credential\..*helper|gpg\.(.+\.)?program|uploadpack\.packobjectshook|extensions\.worktreeconfig)$";
+/// diff and merge drivers, hooks set as settings, and the programs fetch, push, commit, rebase and the cleanup after them
+/// start. Matched against the lowercased names `git config` prints (`core.fsmonitor` is handled separately: it is overridden,
+/// since `true` is the built-in daemon).
+const PROGRAM_KEYS: &str = r"^(filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|askpass|gitproxy|editor|pager|hookspath|alternaterefscommand)|sequence\.editor|credential\..*helper|gpg\.(.+\.)?program|gpg\.ssh\.defaultkeycommand|trailer\..+\.(command|cmd)|hook\..+\.command|gc\.recentobjectshook|remote\..+\.(uploadpack|receivepack)|uploadpack\.packobjectshook|extensions\.worktreeconfig)$";
 
 /// The repository's own settings (its `.git/config` and what that includes) that name a program. Reading them runs
 /// nothing. An error means they could not be read, which callers treat like a match.
@@ -218,24 +219,15 @@ pub fn program_settings(host: &dyn Host, dir: &str) -> Result<Vec<String>, Strin
 }
 
 /// Status if the folder is inside a git repository; `None` otherwise.
-/// `trusted == false`: the folder's author is not trusted. A repository's `core.fsmonitor` can run a command every time `git status`
-/// runs (on open and every 4 seconds), so it is disabled in untrusted folders (the built-in watcher is unaffected). A repository
-/// whose settings name any other program (a filter driver runs on `status` itself) gets no git at all until it is trusted: the
-/// error says why, and without a status the editors show no blame or change marks either.
+/// `trusted == false`: the folder's author is not trusted, and from here on no git command in it runs a program the repository
+/// names (`gate`): its `core.fsmonitor`, which `git status` runs on open and every 4 seconds, and its hooks are turned off. A
+/// repository whose settings name any other program (a filter driver runs on `status` itself) gets no git at all until it is
+/// trusted: the error says why, and without a status the editors show no blame or change marks either.
 pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<Status>, String> {
+    super::gate::set_trusted(host, dir, trusted);
     let top = git(host, dir, &["rev-parse", "--show-toplevel", "--show-prefix", "--absolute-git-dir"])?;
     if !top.ok() {
         return Ok(None); // not a repository
-    }
-    if !trusted {
-        let found = program_settings(host, dir).unwrap_or_else(|e| vec![e]);
-        if !found.is_empty() {
-            let shown: Vec<&str> = found.iter().map(String::as_str).take(3).collect();
-            return Err(crate::i18n::tf(
-                "Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.",
-                &[&shown.join(", ")],
-            ));
-        }
     }
     // The root is derived from the opened path: --show-toplevel resolves symlinks
     // (/tmp → /private/tmp), which would not match the paths in the tree.
@@ -245,15 +237,12 @@ pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<St
     let prefix = lines.next().unwrap_or_default().trim().trim_end_matches('/');
     let git_dir = lines.next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
     let dir = dir.trim_end_matches('/');
-    let root = if prefix.is_empty() { dir.to_string() } else { dir.strip_suffix(&format!("/{prefix}")).map(str::to_string).unwrap_or(toplevel) };
+    let root =
+        if prefix.is_empty() { dir.to_string() } else { dir.strip_suffix(&format!("/{prefix}")).map(str::to_string).unwrap_or_else(|| toplevel.clone()) };
+    super::gate::set_tops(host, dir, [&root, &toplevel]);
     // --no-optional-locks: status must not rewrite the index; otherwise the watched
     // .git/index changes and triggers a new refresh (loop).
-    let mut args = vec!["--no-optional-locks"];
-    if !trusted {
-        args.extend(["-c", "core.fsmonitor=false"]);
-    }
-    args.extend(["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"]);
-    let out = git_ok(host, &root, &args)?;
+    let out = git_ok(host, &root, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"])?;
     let mut st = parse_status(&root, out.as_bytes());
     st.op = git_dir.as_deref().map_or_else(Default::default, |dir| crate::repos::OpState::read(host, dir));
     st.git_dir = git_dir;

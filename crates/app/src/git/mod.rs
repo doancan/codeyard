@@ -10,6 +10,7 @@ mod branch;
 mod coauthor;
 mod diff;
 mod explain;
+mod gate;
 mod ignore;
 mod lines;
 mod log;
@@ -31,6 +32,7 @@ pub use branch::*;
 pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
+pub use gate::trust_changed;
 pub use ignore::*;
 pub use lines::*;
 pub use log::*;
@@ -51,8 +53,11 @@ pub use worktree::{Worktree, worktree_entries};
 
 /// Every git command of the app runs here: on `host` (this computer or an SSH host, through its agent) in `cwd`, with
 /// `stdin` for the command to read. Each one is kept in the git command log (`git_log`) for the Output panel's Git
-/// channel. Exit codes are the caller's to read; `Err` is a command that could not be started.
+/// channel. In a folder that is not trusted no program of the repository runs (`gate`). Exit codes are the caller's to read;
+/// `Err` is a command that could not be started, or is not run there.
 pub(crate) fn exec(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
+    let restricted = if gate::is_trusted(host, cwd) { None } else { Some(gate::restrict(host, cwd, args)?) };
+    let args = restricted.as_deref().unwrap_or(args);
     let (started, clock) = (std::time::SystemTime::now(), std::time::Instant::now());
     let out = host.exec("git", args, Some(cwd), stdin).map_err(|e| e.to_string());
     let kept = out.as_ref().map(|o| (o.code, o.stderr.as_slice())).map_err(Clone::clone);
@@ -128,6 +133,10 @@ fn repo(name: &str) -> Option<(std::path::PathBuf, impl Fn(&[&str]) -> Option<St
     run(&["commit", "-q", "-m", "base"])?;
     Some((dir, run))
 }
+
+#[cfg(test)]
+#[path = "gate_tests.rs"]
+mod gate_tests;
 
 #[cfg(test)]
 #[path = "states_tests.rs"]

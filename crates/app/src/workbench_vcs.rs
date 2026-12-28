@@ -75,7 +75,9 @@ impl Workbench {
             return;
         }
         let (host, dir) = (self.remote.host.clone(), dir.to_string());
-        let trusted = self.is_trusted_root(&dir, cx);
+        // A repository found below a workspace folder and picked in Source Control is trusted with that folder, as in `refresh_repo`.
+        let found_in = self.vcs.repos.inventory.by_worktree(&dir).map(|repo| repo.id.root.clone());
+        let trusted = self.is_trusted_root(found_in.as_deref().unwrap_or(&dir), cx);
         #[cfg(test)]
         let hangs = self.git_status_hangs;
         // A task in its waiting phase is replaced by the newer one (cancelled); a running `git status` isn't.
