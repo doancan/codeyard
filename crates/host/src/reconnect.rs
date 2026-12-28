@@ -49,7 +49,7 @@ impl Control {
     }
 
     /// Wait until `done` says so (asked again at every change) or `limit` has passed.
-    fn wait(&self, limit: Option<Duration>, mut done: impl FnMut(usize) -> bool) {
+    pub(crate) fn wait(&self, limit: Option<Duration>, mut done: impl FnMut(usize) -> bool) {
         let holds = self.holds.locked();
         let waiting = |holds: &mut usize| !done(*holds);
         match limit {
@@ -249,6 +249,8 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                     if !info.resumed {
                         // The server lost the session: terminals are gone, and the new session numbers its own from 1 again.
                         shared.arrived.locked().clear();
+                        shared.orphans.locked().clear();
+                        shared.session_lost.store(true, Ordering::Relaxed);
                         for (_, tx) in shared.ptys.locked().drain() {
                             let _ = tx.send(PtyEvent::Exit(None));
                         }

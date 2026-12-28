@@ -229,3 +229,68 @@ fn a_failure_only_the_user_can_fix_ends_reconnecting_at_once() {
         assert!(told.contains(why), "{told}");
     }
 }
+
+/// A shell that ended while nobody was connected: its last output and its code are there for the connection that asks for it.
+#[test]
+fn the_end_of_a_shell_nobody_saw_is_handed_over() {
+    let daemon = Daemon::start("ended");
+    let network = Arc::new(Network::default());
+    let old = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+    let pty = old.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap();
+    let (instance, secret) = old.pty_token(pty.id).unwrap();
+    let release = daemon.dir.join("release");
+    old.pty_input(pty.id, format!("while [ ! -e {} ]; do sleep 0.05; done; echo last-$((40+2)); exit 5\n", release.display()).into_bytes());
+    old.stat("/").unwrap();
+    old.keep_session();
+    drop(old);
+    network.cut();
+    std::thread::sleep(AWAY);
+    std::fs::write(&release, "").unwrap();
+    // A moment for the shell to end: nothing tells anyone.
+    std::thread::sleep(Duration::from_secs(1));
+    let new = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+    assert!(matches!(new.pty_adopt(pty.id, instance, secret), Err(HostError::Op(proto::Error::NotFound(_)))));
+    let events = new.pty_remains(pty.id).expect("the session is there");
+    let text: Vec<u8> = events.iter().filter_map(|e| if let PtyEvent::Output(d) = e { Some(d.clone()) } else { None }).flatten().collect();
+    assert!(String::from_utf8_lossy(&text).contains("last-42"));
+    assert!(matches!(events.last(), Some(PtyEvent::Exit(Some(5)))));
+    // Another session knows nothing of it.
+    let elsewhere = RemoteHost::connect(network.connector(&daemon.sock), "fresh".into(), "ssh://fixture").unwrap();
+    assert!(elsewhere.pty_remains(pty.id).is_none());
+}
+
+/// Quitting: once `leave` returns the daemon has read how long the session waits, so the connection may be ended at once.
+#[test]
+fn leaving_waits_until_the_daemon_knows_and_never_long() {
+    let daemon = Daemon::start("leave");
+    let network = Arc::new(Network::default());
+    let resumed = |secs| {
+        let host = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+        host.keep_through_drop(600);
+        host.leave(secs);
+        host.keep_session();
+        network.cut();
+        std::thread::sleep(AWAY);
+        let again = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
+        let resumed = again.info().resumed;
+        again.end_session();
+        resumed
+    };
+    assert!(!resumed(0), "ended with the connection");
+    assert!(resumed(60), "kept");
+    // A server that answers nothing.
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || {
+        let mut frames = BufReader::new(theirs.try_clone().unwrap());
+        let _ = proto::read_frame::<Request>(&mut frames);
+        let info = HostInfo { version: proto::VERSION, os: "linux".into(), arch: "x86_64".into(), home: "/".into(), hostname: "h".into(), resumed: true };
+        proto::write_frame(&mut theirs, &Frame { id: 1, body: Response::Hello(info) }).unwrap();
+        while let Ok(Some(_)) = proto::read_frame::<Request>(&mut frames) {}
+    });
+    let transport = Mutex::new(Some(Transport::pipes(Box::new(ours.try_clone().unwrap()), Box::new(ours))));
+    let connector: Connector = Arc::new(move || transport.locked().take().ok_or_else(|| HostError::Disconnected("once".into())));
+    let mute = RemoteHost::connect(connector, "w".into(), "ssh://fixture").unwrap();
+    let started = Instant::now();
+    mute.leave(0);
+    assert!(started.elapsed() < terminals::LEAVE_LIMIT * 2);
+}

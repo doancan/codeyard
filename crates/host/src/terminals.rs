@@ -10,6 +10,9 @@ use super::*;
 const ORPHAN_BYTES: usize = 256 * 1024;
 const ORPHAN_TERMINALS: usize = 16;
 
+/// How long leaving a session waits for the daemon to have read it: a dead connection must not hold the window or the quit.
+pub(super) const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// What arrived of one terminal's output on this host's connections.
 #[derive(Default)]
 pub(super) struct Arrived {
@@ -97,9 +100,36 @@ impl RemoteHost {
             }
             Err(e) => {
                 self.shared.ptys.locked().remove(&pty);
+                // For the next one who asks: another try, or `remains` when the terminal ended. Not in a session that numbers anew.
+                if !self.shared.session_lost.load(Ordering::Relaxed) {
+                    self.shared.orphans.locked().insert(pty, rx.try_iter().collect());
+                }
                 Err(e)
             }
         }
+    }
+
+    /// See `Host::pty_remains`.
+    pub(super) fn remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
+        let arrived = self.shared.orphans.locked().remove(&pty).unwrap_or_default();
+        (!self.shared.session_lost.load(Ordering::Relaxed)).then_some(arrived)
+    }
+
+    /// See `Host::leave`.
+    pub(super) fn leave_session(&self, secs: u64) {
+        let deadline = std::time::Instant::now() + LEAVE_LIMIT;
+        if self.shared.broken().is_none() {
+            let (tx, answered) = mpsc::channel();
+            let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+            self.shared.waiters.locked().insert(id, Waiter::Once(tx));
+            // The daemon answers in order: once it has answered the second it has read the first.
+            if self.shared.post(0, &Request::KeepFor { secs }).is_ok() && self.shared.post(id, &Request::Ping).is_ok() {
+                let _ = answered.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+            }
+            self.shared.waiters.locked().remove(&id);
+        }
+        self.shared.closing.store(true, Ordering::Relaxed);
+        self.shared.reconnect.notify();
     }
 
     /// End the session now (`Bye`): the daemon closes its terminals at once instead of keeping them for a restart.

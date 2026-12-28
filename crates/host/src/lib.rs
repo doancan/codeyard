@@ -264,6 +264,13 @@ pub trait Host: Send + Sync + 'static {
         Err(HostError::Op(proto::Error::Unsupported("taking terminals back".into())))
     }
 
+    /// After `pty_adopt` said that a terminal is not there: `None` when the session it lived in is gone too, else what arrived
+    /// of its end (its last output, and its exit code unless that was lost with an earlier connection).
+    fn pty_remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
+        let _ = pty;
+        None
+    }
+
     /// The daemon session this connection uses (`None`: none, e.g. the in-process agent).
     fn session(&self) -> Option<String> {
         None
@@ -281,6 +288,12 @@ pub trait Host: Send + Sync + 'static {
     /// this connection and every one that replaces it by itself. Reconnecting is tried as long, and at least
     /// `RECONNECT_WINDOW`.
     fn keep_through_drop(&self, secs: u64) {
+        let _ = secs;
+    }
+
+    /// The app quits: tell the daemon to keep the session `secs` longer and wait, for a moment at most, until it has read that.
+    /// Whoever carries the connection may be ended right after. Nothing connects again by itself from then on.
+    fn leave(&self, secs: u64) {
         let _ = secs;
     }
 
@@ -581,6 +594,8 @@ struct Shared {
     closer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The daemon session this connection opened or resumed.
     session: Mutex<Option<String>>,
+    /// The daemon did not have that session (any more) when a connection asked for it: no terminal of before exists.
+    session_lost: AtomicBool,
     /// Events of terminals this client has not taken back (yet): buffered, bounded, for `pty_adopt` (terminals.rs).
     orphans: Mutex<HashMap<u32, Vec<PtyEvent>>>,
     /// Per terminal: bytes of output received, and, once it is taken back, where they start in all it has written.
@@ -1085,6 +1100,7 @@ impl RemoteHost {
         let ssh_identity = (reconnects && label.starts_with("ssh://")).then(|| (info.hostname.clone(), info.home.clone()));
         let shared = Arc::new(Shared { next_id: AtomicU32::new(2), ..Default::default() });
         shared.session.locked().clone_from(&session);
+        shared.session_lost.store(!info.resumed, Ordering::Relaxed);
         shared.set_writer(writer).map_err(|e| HostError::Disconnected(e.to_string()))?;
         *shared.child.locked() = child;
         *shared.stderr.locked() = stderr;
@@ -1224,6 +1240,9 @@ impl Host for RemoteHost {
     fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
         self.adopt(pty, instance, secret)
     }
+    fn pty_remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
+        self.remains(pty)
+    }
     fn session(&self) -> Option<String> {
         self.shared.session.locked().clone()
     }
@@ -1238,6 +1257,9 @@ impl Host for RemoteHost {
     }
     fn keep_for(&self, secs: u64) {
         self.notify(Request::KeepFor { secs });
+    }
+    fn leave(&self, secs: u64) {
+        self.leave_session(secs);
     }
     fn keep_through_drop(&self, secs: u64) {
         self.shared.reconnect.keep_through_drop(secs);
@@ -1412,7 +1434,10 @@ impl Drop for RemoteHost {
             && let Ok(w) = self.shared.writer()
             && let Ok(bytes) = Shared::encode(0, &Request::Bye)
         {
-            let _ = w.send_within(bytes, std::time::Duration::from_secs(1));
+            // The daemon ends the connection once it has read it. Written is not read: the ssh connection below may be closed next.
+            if w.send_within(bytes, terminals::LEAVE_LIMIT).is_ok() {
+                self.shared.reconnect.wait(Some(terminals::LEAVE_LIMIT), |_| self.shared.broken().is_some());
+            }
         }
         self.shared.end_connection();
         if let Some(mut child) = self.shared.child.locked().take() {
