@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Run the installer smoke check on a disposable GitHub Actions runner.' }
 . (Join-Path $PSScriptRoot 'windows-release-predecessor.ps1')
 . (Join-Path $PSScriptRoot 'windows-package-version.ps1')
+. (Join-Path $PSScriptRoot 'windows-conpty.ps1')
 $verifySignatures = $PSBoundParameters.ContainsKey('ExpectedPublisher')
 if ($verifySignatures -and [string]::IsNullOrWhiteSpace($ExpectedPublisher)) {
   throw 'Specify the expected Windows signing publisher.'
@@ -79,6 +80,10 @@ function Get-SignedPayloadHashes([string]$Directory, [switch]$Installed) {
     if ($expected.ContainsKey($item.FullName)) {
       Assert-WindowsAuthenticode -Path $item.FullName -ExpectedPublisher $ExpectedPublisher
       $hashes[$expected[$item.FullName]] = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+      continue
+    }
+    if ($ConPtyFiles.Contains($item.Name) -and $item.DirectoryName -ieq $root.FullName) {
+      # Microsoft's files, under its own signature: Test-Package checks them against their pinned SHA-256.
       continue
     }
     if ($Installed -and $item.FullName -ieq $uninstaller) {
@@ -197,7 +202,7 @@ function Uninstall-Codeyard([string]$Directory) {
     if (-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
       throw 'Unexpected Windows installation directory after uninstall.'
     }
-    $remaining = @(Get-ChildItem -LiteralPath $Directory -Force | Where-Object { $_.Name -in $payloadNames })
+    $remaining = @(Get-ChildItem -LiteralPath $Directory -Force | Where-Object { $_.Name -in $payloadNames -or $ConPtyFiles.Contains($_.Name) })
     if ($remaining.Count -ne 0) {
       throw "Codeyard uninstall left product payloads: $($remaining.Name -join ', ')."
     }
@@ -209,6 +214,7 @@ function Test-Package([string]$Directory) {
   if ($extensionHost.PSIsContainer -or $extensionHost.Length -eq 0) {
     throw "The Codeyard extension host is missing or invalid in $Directory"
   }
+  Assert-WindowsConPty $Directory
 }
 
 $previous = Join-Path $env:RUNNER_TEMP ("pinned-previous-" + [Guid]::NewGuid().ToString('N') + '.exe')

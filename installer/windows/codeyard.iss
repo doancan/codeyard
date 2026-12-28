@@ -46,6 +46,8 @@ Name: "contextmenu"; Description: "Add ""Open with Codeyard"" to the Explorer co
 Source: "{#StagedPackageDir}\Codeyard.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagedPackageDir}\cyx.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagedPackageDir}\codeyard-exthost.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\conpty.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagedPackageDir}\OpenConsole.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\crates\app\assets\windows\codeyard.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE-MIT"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\LICENSE-APACHE"; DestDir: "{app}\licenses"; Flags: ignoreversion
@@ -60,6 +62,8 @@ Source: "..\..\vendor\xattr\LICENSE-APACHE"; DestDir: "{app}\licenses"; DestName
 Source: "..\..\crates\spell\dicts\en\license"; DestDir: "{app}\licenses"; DestName: "spell-dict-en-license"; Flags: ignoreversion
 Source: "..\..\crates\syntax\LICENSES\*"; DestDir: "{app}\licenses\syntax-LICENSES"; Flags: ignoreversion
 Source: "..\..\crates\app\assets\file-icons\LICENSES\*"; DestDir: "{app}\licenses\file-icons-LICENSES"; Flags: ignoreversion
+Source: "..\..\installer\windows\conpty\LICENSE"; DestDir: "{app}\licenses"; DestName: "conpty-LICENSE"; Flags: ignoreversion
+Source: "..\..\installer\windows\conpty\NOTICE.md"; DestDir: "{app}\licenses"; DestName: "conpty-NOTICE.md"; Flags: ignoreversion
 
 ; Releases up to the Database Manager's removal installed a database companion: an in-place upgrade removes it.
 [InstallDelete]

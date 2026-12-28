@@ -4,6 +4,7 @@ param([ValidateSet('Debug', 'Release')][string]$Profile = 'Debug')
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows.' }
 . "$PSScriptRoot/agent-bundle.ps1"
+. "$PSScriptRoot/windows-conpty.ps1"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 $previousAgentsDir = $env:AGENTS_DIR
 try {
@@ -24,6 +25,7 @@ try {
     $metadata = & $cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
     $binary = Join-Path $metadata.target_directory ($Profile.ToLowerInvariant() + '/codeyard.exe')
+    Install-WindowsConPty (Split-Path $binary -Parent)
     & "$PSScriptRoot/test-standalone-agents.ps1" -Executable $binary
     Write-Output $binary
 } finally {

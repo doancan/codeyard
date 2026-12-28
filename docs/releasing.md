@@ -192,6 +192,10 @@ fails when a file is missing or the Windows script or installer lacks one. After
 
 ## Windows installer
 
+The package holds Microsoft's console host, `conpty.dll` and `OpenConsole.exe` ([decision 0005](decisions/0005-bundled-console-host.md)).
+`scripts/windows-conpty.ps1` downloads the pinned NuGet package and is the only place with its version and SHA-256 digests; the
+bundle test checks both files in the ZIP and in the installation. Look for a newer stable version before a release.
+
 `installer/windows/codeyard.iss` (Inno Setup) installs per user without admin rights, optionally adds PATH, a desktop
 shortcut and "Open with Codeyard". `scripts/bundle-windows.ps1` builds the setup executable when Inno Setup is
 installed. The standalone EXE check and ZIP/setup generation have been run natively on Windows; interactive installation
@@ -214,7 +218,7 @@ checksum file, so updates keep working. Delete the variable (or set `true`) once
 Tag publication otherwise requires verified Authenticode signatures. The privileged `windows_sign` job signs
 `Codeyard.exe`, `cyx.exe` and `codeyard-exthost.exe` with SHA-256 and RFC 3161 timestamps. It packages those same files and
 then signs Setup. A separate Windows job verifies the expected publisher and timestamps, checks that the ZIP and each installer
-run contain identical signed payload bytes and no other executable, and hashes both packages for publication.
+run contain identical signed payload bytes and no other executable than the pinned console host (Microsoft's, under its own signature), and hashes both packages for publication.
 The upgrade fixture checks the signed predecessor Setup's Authenticode publisher before launch.
 The two official historical installers (0.13.1 and 0.13.2) can be used for bootstrap only with their built-in version
 and SHA-256 pins. Inno generates `unins000.exe` during installation. The verification job checks its captured hash before

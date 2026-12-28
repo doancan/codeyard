@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-package-version.ps1')
+. (Join-Path $PSScriptRoot 'windows-conpty.ps1')
 if ($StageOnly -and $PackageStaged) { throw 'Choose either -StageOnly or -PackageStaged.' }
 if ($PSBoundParameters.ContainsKey('Version') -and (-not $PackageStaged -or -not $Version)) {
     throw 'Use -Version with -PackageStaged for an existing package.'
@@ -36,6 +37,8 @@ $licenses = [ordered]@{
   'crates\spell\dicts\en\license' = 'spell-dict-en-license'
   'crates\syntax\LICENSES' = 'syntax-LICENSES'
   'crates\app\assets\file-icons\LICENSES' = 'file-icons-LICENSES'
+  'installer\windows\conpty\LICENSE' = 'conpty-LICENSE'
+  'installer\windows\conpty\NOTICE.md' = 'conpty-NOTICE.md'
 }
 if (-not $Version) {
     $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
@@ -91,14 +94,16 @@ if (-not $PackageStaged) {
         $binary = Join-Path $target "release\$($executable.ToLowerInvariant())"
         Copy-Item -LiteralPath $binary -Destination (Join-Path $packageDir $executable)
     }
+    Install-WindowsConPty $packageDir
     foreach ($src in $licenses.Keys) { Copy-Item -Recurse -LiteralPath $src -Destination (Join-Path $stageLicenses $licenses[$src]) }
 }
 
 Assert-StageTree $packageDir
 $stage = @(Get-ChildItem -LiteralPath $packageDir -Force)
-if (Compare-Object ($executables + 'licenses') @($stage.Name) -CaseSensitive) {
-    throw "The stage must contain exactly the three package executables and a licenses directory: $packageDir"
+if (Compare-Object ($executables + @($ConPtyFiles.Keys) + 'licenses') @($stage.Name) -CaseSensitive) {
+    throw "The stage must contain exactly the three package executables, the console host and a licenses directory: $packageDir"
 }
+Assert-WindowsConPty $packageDir
 Assert-PackagePath (Join-Path $packageDir 'licenses') $true
 foreach ($executable in $executables) {
     $item = Get-Item -LiteralPath (Join-Path $packageDir $executable)

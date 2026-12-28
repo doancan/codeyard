@@ -22,6 +22,8 @@ FILES=(
   "crates/spell/dicts/en/license spell-dict-en-license"
   "crates/syntax/LICENSES syntax-LICENSES"
   "crates/app/assets/file-icons/LICENSES file-icons-LICENSES"
+  "installer/windows/conpty/LICENSE conpty-LICENSE"
+  "installer/windows/conpty/NOTICE.md conpty-NOTICE.md"
 )
 
 missing=0

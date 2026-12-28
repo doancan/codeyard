@@ -2732,9 +2732,9 @@ Only the last 8 KB of the failed command's output is looked at. `"terminal.quick
 
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
-(Windows PowerShell 5.1 and PowerShell 7) is marked where Windows' console host passes the marks on to the terminal, as
-current Windows 11 does; with an older console host PowerShell runs as before, unmarked. cmd has no way to mark its
-commands.
+(Windows PowerShell 5.1 and PowerShell 7) is marked; cmd has no way to mark its commands. The marks need the console host
+Codeyard ships (`conpty.dll` and `OpenConsole.exe`): keep both beside `Codeyard.exe`, or commands can be marked in
+the wrong place on Windows versions before 11 24H2.
 
 **Profiles.** *Terminal: New Terminal with Profile…* lists your profiles and the shells installed on the machine, and
 *Terminal: Select Default Profile…* picks the one new terminals use. Profiles are defined in `terminal.profiles.macos`,

@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start on the Welcome page names the folders that have some. Before, they were hidden and the next edit replaced them.
 - Saving a project no longer replaces a `projects.jsonc` that cannot be read (a typing mistake, no permission): the file stays as it
   is and the reason is shown. Comments and entries written by hand are kept when a project is saved.
+- Windows Server 2022, and probably Windows 10: in PowerShell, recent commands were saved with the prompt in front of them or as the
+  prompt alone, and *Copy Last Command Output* could come back empty. Windows' older console host passed the command marks on ahead of
+  the text they belong to; Codeyard now ships Microsoft's current one (`conpty.dll` and `OpenConsole.exe`, about 1.2 MB).
 
 ## [0.25.0] - 2026-12-28
 
