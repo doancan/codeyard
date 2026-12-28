@@ -24,10 +24,11 @@ Invoke-Cargo -CargoArgs @('clippy', '--locked', '--workspace', '--lib', '--bins'
 # with the reason (docs/testing.md, "Windows"). Every test binary runs even after one fails, so one run shows every failure.
 # `release-test` is `release` without LTO and with many codegen units: the same optimised code without debug assertions,
 # built in a fraction of the time (thin LTO over four codegen units made the test build alone take 47 minutes in CI).
-# The terminals of the tests run in the console host a release ships: beside the test binaries and the programs they start.
-$targetDir = (& cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).target_directory
-if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
-foreach ($directory in @('release-test', 'release-test/deps')) { Install-WindowsConPty (Join-Path $targetDir $directory) }
+# The terminals of the tests run in the console host a release ships. Cargo gives every test binary a folder of its own, so
+# conpty.dll is found through PATH here instead of beside the executable.
+$conpty = Join-Path (Get-Location).Path 'target/conpty/bin'
+Install-WindowsConPty $conpty
+$env:PATH = "$conpty;$env:PATH"
 Invoke-Cargo -CargoArgs @('test', '--profile', 'release-test', '--locked', '--workspace', '--no-fail-fast', '--', '--test-threads=1', '--nocapture')
 if (-not $SkipStandalone) {
     Invoke-Cargo -CargoArgs @('build', '--release', '--locked', '-p', 'app')

@@ -3248,7 +3248,7 @@ fn zsh_reports_commands_and_its_folder_with_shell_integration(cx: &mut TestAppCo
 
 /// Windows PowerShell with the integration, through a real ConPTY: commands, their text and their exit codes (a program's own,
 /// 1 for a failed cmdlet) are marked, and it reports its folder in the workbench's form. Needs a console host that keeps the
-/// marks in their place in the output: Windows 11 24H2's, or the one `scripts/check-windows.ps1` puts beside the tests.
+/// marks in their place in the output: Windows 11 24H2's, or the one `scripts/check-windows.ps1` puts on `PATH`.
 #[cfg(windows)]
 #[gpui::test]
 fn powershell_reports_commands_and_its_folder_with_shell_integration(cx: &mut TestAppContext) {
