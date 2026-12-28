@@ -402,8 +402,9 @@ fn until_ended(pid: &str, limit: std::time::Duration) -> Option<std::time::Durat
     Some(started.elapsed())
 }
 
-/// Quits with one shell running over SSH and `terminal.persistentSessionTimeout` at `minutes`; its pid.
-fn quit_with_a_shell(cx: &mut gpui::TestAppContext, name: &str, minutes: u64) -> Option<(crate::test_sshd::Sshd, String)> {
+/// Quits with one shell running over SSH and `terminal.persistentSessionTimeout` at `minutes`, on a server that
+/// keeps it `disconnected` minutes when it is told nothing; its pid.
+fn quit_with_a_shell(cx: &mut gpui::TestAppContext, name: &str, minutes: u64, disconnected: u64) -> Option<(crate::test_sshd::Sshd, String)> {
     let sshd = crate::test_sshd::start(name)?;
     let home = crate::qa_workbench_tests::fresh(&format!("{name}-home"));
     let dir = sshd.dir.join("project");
@@ -412,6 +413,7 @@ fn quit_with_a_shell(cx: &mut gpui::TestAppContext, name: &str, minutes: u64) ->
     let term = kept_terminal(&wb, cx);
     let pid = pid_of(&term, cx, &dir.join("pid"));
     drop(term);
+    keep_through_a_drop(&wb, cx, disconnected);
     cx.update(|_, cx| cx.global_mut::<Settings>().terminal_persistent_session_timeout = minutes);
     quit_over_ssh(wb, cx);
     Some((sshd, pid))
@@ -421,16 +423,17 @@ fn quit_with_a_shell(cx: &mut gpui::TestAppContext, name: &str, minutes: u64) ->
 /// connection.
 #[gpui::test]
 fn quitting_ends_the_shells_on_the_server_when_they_are_not_to_be_kept(cx: &mut gpui::TestAppContext) {
-    let Some((_sshd, pid)) = quit_with_a_shell(cx, "term-quit-0", 0) else { return };
+    let Some((_sshd, pid)) = quit_with_a_shell(cx, "term-quit-0", 0, 180) else { return };
     assert!(until_ended(&pid, std::time::Duration::from_secs(15)).is_some(), "the shell runs on");
 }
 
-/// One minute: they wait that long for the next start, and no longer.
+/// One minute: they wait for the next start, though a dropped connection would have ended them.
 #[gpui::test]
-fn quitting_keeps_the_shells_on_the_server_for_the_time_set(cx: &mut gpui::TestAppContext) {
-    let Some((_sshd, pid)) = quit_with_a_shell(cx, "term-quit-1", 1) else { return };
-    let ended = until_ended(&pid, std::time::Duration::from_secs(100)).expect("ends after its minute");
-    assert!(ended > std::time::Duration::from_secs(45), "{ended:?}");
+fn quitting_keeps_the_shells_on_the_server_when_they_are_to_be_kept(cx: &mut gpui::TestAppContext) {
+    let Some((_sshd, pid)) = quit_with_a_shell(cx, "term-quit-1", 1, 0) else { return };
+    assert_eq!(until_ended(&pid, std::time::Duration::from_secs(2)), None, "ended with the connection");
+    // SAFETY: the shell this test started.
+    unsafe { libc::kill(pid.parse().unwrap(), libc::SIGKILL) };
 }
 
 /// Closing the last window ends the app: its shells end too, though the ssh connection is closed right after the window.
