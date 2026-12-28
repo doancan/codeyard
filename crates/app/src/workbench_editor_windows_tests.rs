@@ -434,6 +434,35 @@ fn a_save_after_a_failed_save_and_close_does_not_close_the_file(cx: &mut gpui::T
     assert_eq!(wb.read_with(vcx, |wb, _| wb.tabs.editors.len()), 1, "saving does not close it");
 }
 
+/// The watcher has every open file, not only the tabs of the group in use.
+#[gpui::test]
+fn files_in_other_groups_and_in_windows_of_their_own_are_watched(cx: &mut gpui::TestAppContext) {
+    let dir = fresh("edwin-watched");
+    let files = ["front.txt", "beside.txt", "window.txt"].map(|n| dir.join(n));
+    for f in &files {
+        std::fs::write(f, "x\n").unwrap();
+    }
+    let (wb, vcx) = setup(cx);
+    open(&wb, &dir, vcx);
+    open_in(&wb, &files[2], vcx);
+    wb.update_in(vcx, |wb, window, cx| wb.editor_into_new_window(false, window, cx));
+    vcx.run_until_parked();
+    open_in(&wb, &files[0], vcx);
+    let first = wb.read_with(vcx, |wb, _| wb.tabs.current_key());
+    wb.update_in(vcx, |wb, window, cx| wb.run_command_for_test("View: Split Editor", window, cx));
+    vcx.run_until_parked();
+    open_in(&wb, &files[1], vcx);
+    wb.update_in(vcx, |wb, window, cx| wb.focus_group_key(first, window, cx));
+    vcx.run_until_parked();
+    wb.update(vcx, |wb, cx| wb.sync_watches(cx));
+    wb.read_with(vcx, |wb, cx| {
+        assert!(!wb.tabs.editors.iter().any(|e| e.read(cx).path.ends_with("beside.txt")), "only in the other group");
+        for f in &files {
+            assert!(wb.watched.contains(&ui::local_path(f)), "{} is watched: {:?}", f.display(), wb.watched);
+        }
+    });
+}
+
 #[test]
 fn saved_editor_windows_are_versioned_and_bounded() {
     let ok = r#"{"version":1,"windows":[{"path":"src/a.rs","only_here":true,"view":[3,1,0],"at":[10,20,800,600]},{"path":"b.txt"}]}"#;

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   covered: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, and its submodules' filters ran too.
 - Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
   file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
+- Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.
 
 ## [0.25.0] - 2026-12-28
 
