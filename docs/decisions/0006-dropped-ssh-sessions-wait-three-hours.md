@@ -18,12 +18,16 @@ that lost its power.
   end the terminals with the connection. VS Code waits 3 hours by default too.
 - The client sends it with the existing `KeepFor` whenever it has an SSH session, and tries to reconnect as long.
 - Quitting keeps `terminal.persistentSessionTimeout`; closing the window ends the session at once. The daemon's own `GRACE`
-  stays 5 minutes for clients that send nothing.
+  stays 5 minutes for clients that send nothing. Both have to reach the server: the quit waits up to a second for its answer
+  before it closes the ssh connections.
 
 ## Consequences
 
-- After a crash of the app or the computer, or a window closed while the connection was down, what ran in the terminals keeps
-  running on the server for up to 3 hours. Starting the app again takes it back; who does not want this sets a shorter time.
+- After a crash of the app or the computer, what ran in the terminals keeps running on the server for up to 3 hours. The same
+  goes for quitting the app or closing the window while the connection is down: the server cannot be told, whatever
+  `terminal.persistentSessionTimeout` says. Starting the app again takes the terminals back after a crash or a quit; who does
+  not want this sets a shorter time.
+- Reload Window and Remote: Reconnect take terminals back only with `window.restoreSession` on. With it off the terminals close.
 - No protocol change: agents that know `KeepFor` need no update.
 
 ## Alternatives

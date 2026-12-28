@@ -3093,16 +3093,19 @@ default, at most 1440), and the app tries to reconnect as long (status bar shows
 slept: terminals and language servers continue where they were. The server cannot tell a lost network from a crash of this
 computer, so what you ran goes on that long after a crash too; set a shorter time if it should not. With 0 the terminals end
 when the connection drops; the app still tries to reconnect for 5 minutes. Quitting Codeyard is different: the terminals
-then wait for `terminal.persistentSessionTimeout`. If the session on the server ended meanwhile (the time ran out, the
+then wait for `terminal.persistentSessionTimeout`, and closing the window ends them at once. That needs the connection: when
+you quit or close the window while it is down, the server cannot be told and the terminals run on for up to
+`terminal.disconnectedSessionTimeout`. If the session on the server ended meanwhile (the time ran out, the
 server restarted), each terminal keeps its text and goes on with a new shell in the folder it was in, after a line that says
-so; nothing that ran before is started again, and a terminal whose shell you had ended stays as it is.
+so; nothing that ran before is started again. A terminal whose shell ended by itself stays ended, also when that happened while
+the connection was down: you see its last output and its exit code, or a line that says the code is not known.
 Reconnecting ends early when only you can help: a changed host key, a refused login, or a password question nobody answered.
 If it cannot reconnect, a message gives the reason and a **Reconnect** button; your open files and unsaved changes
 stay in their tabs (saving waits for the connection; *File: Save a Copy to This Computer…* keeps a local copy).
 **Remote: Reconnect** (also *Developer: Reload Window*) connects to the window's server again and puts everything back
 where it was: the folder and its tabs (files with unsaved changes come back from their hot-exit backups, so reconnecting
 does not ask you to save first), the terminals that kept running on the server with everything they showed, and the port forwards on the same local
-ports. It also works while the connection is up but stuck. Connection errors say what to do about them (changed host key,
+ports. Terminals (and tabs) come back only with `window.restoreSession` on, the default; with it off, reloading closes the terminals. It also works while the connection is up but stuck. Connection errors say what to do about them (changed host key,
 refused key, unknown host, timeout, a broken jump host, …), and a stale shared connection is restarted on its own.
 A file that is deleted or changed on the server while you edit it shows a banner instead of being overwritten.
 

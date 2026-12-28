@@ -131,14 +131,15 @@ The agent can run as a daemon on the server (`--daemon SOCK`, socket mode 0600 i
 connection then only runs a bridge (`--attach SOCK`). When ssh drops, the daemon keeps the session's ptys and
 watches and exits after `IDLE_EXIT` (10 minutes) with no sessions. How long it keeps them is the client's to say: every SSH
 window sends `KeepFor` with `terminal.disconnectedSessionTimeout` (3 hours by default, [0006](decisions/0006-dropped-ssh-sessions-wait-three-hours.md))
-when it connects, after every reconnect and when the setting changes, and with `terminal.persistentSessionTimeout` at quit. A
+when it connects, after every reconnect and when the setting changes, and with `terminal.persistentSessionTimeout` at quit, before the ssh connections are
+closed (`workbench::leave_servers`; it waits at most a second for the answer, and an app that is offline cannot tell it). A
 client that sent none gets the daemon's own `GRACE` (5 minutes). The client reconnects for as long as the setting says, and at
 least 5 minutes, with a 1 s → 15 s back-off on a clock that counts the time the machine slept (`host/src/clock.rs`,
 `host/src/reconnect.rs`); after a wake it tries at once and for at least 2 minutes more. It stops at once when only the user can
 help (`ssh_problem::needs_the_user`: host key, login, configuration, or an attempt that asked a question and came to nothing).
 It sends `Hello{session}` and gets `resumed: true`. Long-lived processes are tied to their
 connection: they are killed when it drops and the client restarts them, because a lost message would corrupt the
-stream. With `resumed: false` the terminals' views stay and each starts a new shell. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
+stream. With `resumed: false` the terminals' views stay and each starts a new shell. A shell is replaced only then: one that ended by itself in a session that is still there stays ended (`Host::pty_remains`), and one the connection could not ask about is looked for again on the next. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
 A connection whose far end stops reading (a bridge stuck behind an ssh channel that went dead while a terminal kept
 printing) does not hold its session: on Unix, a daemon write that makes no progress for `WRITE_STALL` (15 s) ends that
 connection, the session buffers its terminal output for the next one (what had already gone into the dead connection is
