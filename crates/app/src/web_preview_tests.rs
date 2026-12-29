@@ -49,8 +49,9 @@ fn web_preview_fixed_port_reports_conflicts_and_can_restart() {
     let occupied = occupied_fixed_port();
     let port = occupied.local_addr().unwrap().port();
     let start = || Server::start(Arc::new(host::local()), crate::ui::local_path(&root), Config { port, ..Config::default() });
-    // A process another test starts holds a copy of every open socket until its program runs, so a port can stay taken for a
-    // moment after its listener is closed.
+    // A process another test starts holds a copy of every open socket until its program runs, so the system can keep a port
+    // taken for a moment after its listener is closed. The preview itself holds it no longer: `stop` returns once the thread
+    // that owns the listener has ended.
     let start_when_free = || {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
