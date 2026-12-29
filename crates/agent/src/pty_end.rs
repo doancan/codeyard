@@ -3,7 +3,8 @@
 //! outlive the terminal (`nohup … &`, `disown`) does, as in every terminal; the program in front does not.
 //!
 //! The wait is a thread's: closing a terminal never waits for its shell. The process guard keeps the shell's group until it
-//! is reaped, so when this process ends in between the guard finishes the job.
+//! is reaped, and that of the program in front until it has ended, so when this process ends in between the guard finishes
+//! the job.
 
 use std::io;
 use std::os::fd::AsRawFd;
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::Locked;
-use crate::guard::{PTY_GRACE, alive, forget, hang_up, signal};
+use crate::guard::{PTY_GRACE, alive, forget, front_changed, hang_up, in_session, signal};
 
 /// How often a shell that is ending is looked at.
 const POLL: Duration = Duration::from_millis(10);
@@ -52,6 +53,7 @@ impl Shell {
         // SAFETY: `master` is this terminal's open master; tcgetpgrp only reads its foreground process group.
         let front = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
         let front = Some(front).filter(|front| *front != self.pid && in_session(*front, self.pid));
+        front.into_iter().for_each(|front| front_changed(self.pid, front));
         if matches!(reap(&mut child), Ok(None)) {
             hang_up(self.pid);
         }
@@ -76,11 +78,13 @@ pub fn wait_for_endings() {
 }
 
 /// Wait for the shell and for the group in front; what is left at `deadline` is ended by force.
-fn finish(child: &Mutex<Child>, shell: libc::pid_t, front: Option<libc::pid_t>, deadline: Instant) {
-    let front_left = || front.is_some_and(|front| alive(front) && in_session(front, shell));
+fn finish(child: &Mutex<Child>, shell: libc::pid_t, mut front: Option<libc::pid_t>, deadline: Instant) {
     loop {
+        if front.take_if(|front| !(alive(*front) && in_session(*front, shell))).is_some() {
+            front_changed(shell, shell);
+        }
         let shell_left = matches!(reap(&mut child.locked()), Ok(None));
-        if !shell_left && !front_left() {
+        if !shell_left && front.is_none() {
             return;
         }
         if Instant::now() >= deadline {
@@ -88,8 +92,9 @@ fn finish(child: &Mutex<Child>, shell: libc::pid_t, front: Option<libc::pid_t>, 
         }
         std::thread::sleep(POLL);
     }
-    if let Some(front) = front.filter(|_| front_left()) {
+    if let Some(front) = front.filter(|front| in_session(*front, shell)) {
         signal(front, libc::SIGKILL);
+        front_changed(shell, shell);
     }
     let mut child = child.locked();
     if matches!(reap(&mut child), Ok(None)) {
@@ -104,10 +109,4 @@ fn reap(child: &mut Child) -> io::Result<Option<i32>> {
     let Some(status) = child.try_wait()? else { return Ok(None) };
     forget(child.id());
     Ok(Some(crate::proc::exit_code(status).unwrap_or(1)))
-}
-
-/// Whether process group `group` belongs to the terminal session of `shell` (an id can be used again once its group ended).
-fn in_session(group: libc::pid_t, shell: libc::pid_t) -> bool {
-    // SAFETY: getsid only reads the session id of a process.
-    group > 1 && unsafe { libc::getsid(group) } == shell
 }

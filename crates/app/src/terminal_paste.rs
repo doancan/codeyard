@@ -44,7 +44,7 @@ impl Sanitize {
 /// `terminal.warnMultilinePaste`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WarnMultiline {
-    /// Ask when the shell would run each line as it arrives (no bracketed paste).
+    /// Ask when the shell would run each line as it arrives (no bracketed paste), also for a single one with its line break.
     #[default]
     Unbracketed,
     Always,
@@ -148,14 +148,15 @@ pub fn prepare(text: &str, bracketed: bool, policy: Sanitize) -> Prepared {
     Prepared { data: data.into_bytes(), lines, stripped, truncated }
 }
 
-/// Should the user confirm before this paste is sent?
+/// Should the user confirm before this paste is sent? Without bracketed paste a line break runs what is before it, so one
+/// line that ends with a break asks as well.
 pub fn needs_confirm(p: &Prepared, bracketed: bool, warn: WarnMultiline) -> bool {
-    p.lines > 1
-        && match warn {
-            WarnMultiline::Always => true,
-            WarnMultiline::Unbracketed => !bracketed,
-            WarnMultiline::Never => false,
-        }
+    let runs_at_once = !bracketed && p.lines > 0 && p.data.contains(&b'\r');
+    match warn {
+        WarnMultiline::Always => p.lines > 1 || runs_at_once,
+        WarnMultiline::Unbracketed => runs_at_once,
+        WarnMultiline::Never => false,
+    }
 }
 
 #[cfg(test)]
@@ -226,7 +227,15 @@ mod tests {
     fn multi_line_pastes_ask_first_by_the_setting() {
         let one = prepare("make test\n", false, Sanitize::Auto);
         let two = prepare("cd /\nrm -rf x\n", false, Sanitize::Auto);
-        assert!(!needs_confirm(&one, false, WarnMultiline::Unbracketed), "a single command does not ask");
+        let typed = prepare("make test", false, Sanitize::Auto);
+        assert!(!needs_confirm(&typed, false, WarnMultiline::Always), "waits for Enter as typed text does");
+        assert!(needs_confirm(&one, false, WarnMultiline::Unbracketed), "its line break runs it");
+        assert!(needs_confirm(&one, false, WarnMultiline::Always));
+        assert!(!needs_confirm(&one, false, WarnMultiline::Never));
+        for warn in [WarnMultiline::Unbracketed, WarnMultiline::Always] {
+            assert!(!needs_confirm(&one, true, warn), "one line in brackets waits for Enter");
+            assert!(!needs_confirm(&prepare("\n", false, Sanitize::Auto), false, warn), "a line break alone is Enter");
+        }
         assert!(needs_confirm(&two, false, WarnMultiline::Unbracketed));
         assert!(!needs_confirm(&two, true, WarnMultiline::Unbracketed), "a bracketed paste waits for Enter anyway");
         assert!(needs_confirm(&two, true, WarnMultiline::Always));

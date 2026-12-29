@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Terminal: the kitty keyboard protocol. Shift+Enter makes a new line in Claude Code and Codex, and programs that ask for it (Neovim, fish) can tell Ctrl+I from Tab and Escape from the start of a sequence.
 - Terminal: programs that ask are told when the terminal gets or loses the focus, Codeyard's name and version, the size of the text area and of a cell in pixels, and whether the theme is light or dark, also when that changes.
-- Terminal tabs show what a coding agent says about its own work: working, waiting for you, done or failed, also over SSH. Claude Code does so by itself; a notice says it when you look elsewhere (`terminal.notifications`).
+- Terminal tabs, in the panel and in the editor area, show what a coding agent says about its own work: working, waiting for you, done or failed, also over SSH. Claude Code does so by itself; a notice says it when you look elsewhere (`terminal.notifications`). A project stays marked until its agent has your answer, not only until you looked.
 - `terminal.commandsToSkipShell`: commands that keep their shortcut while a terminal has the focus (see *Changed*).
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: searching a long history no longer holds up the window, and while the panel's edge is dragged a long history takes only some of the widths on the way.
 - Terminal tabs are named after the coding agent in them, the program's title, a command that runs for more than a second or the folder, instead of "terminal". A name you or a profile gave stays.
 - Closing a terminal, its window or Codeyard asks first while a coding agent works in it: `terminal.confirmOnClose` has the new value `agent`, now the default. A value you set stays; `never` asks nothing.
+- Pasting one line with its line break asks first in a shell without bracketed paste, such as the bash of macOS, where the break runs it at once (`terminal.warnMultilinePaste`).
 - While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it instead of to a Codeyard shortcut: F10 in htop, Ctrl+B in tmux, Ctrl+W and Ctrl+P in the shell on Windows and Linux. ⌘K clears the terminal at once on macOS. List a command in `terminal.commandsToSkipShell` to keep its shortcut there.
 - SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
 - SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.
@@ -37,9 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: Ctrl+6 (Ctrl+^), Ctrl+3 to Ctrl+8, Ctrl+?, Ctrl+Alt+letter, Alt+Escape, Alt+Enter, F13 to F20 and F1 to F4 with Shift, Ctrl or Alt reach the program.
 - Windows: characters typed with AltGr (`@`, `{`, `[`, `\`, `€` on a Turkish Q keyboard) reach the terminal instead of the letter on the key.
 - Terminal: a title or another sequence that never ends no longer takes memory without limit.
+- Terminal: notices, agent messages and titles from a program can no longer hide or reorder what you read (bidirectional and zero-width characters are removed; emoji and right-to-left text stay as they are).
+- Terminal tabs: a long name ends in an ellipsis, and the tooltip has all of it with what the terminal is doing. The dot and the bell no longer move the tabs.
 - The Claude Code hook in the user guide's example works with current versions, whose hooks have no terminal of their own.
 - Text pasted into a terminal can no longer run commands through a hidden Ctrl+C or another control character. They are now removed for shells with bracketed paste too, where zsh ran the lines behind a Ctrl+C at once (`terminal.sanitizePaste`: `off` keeps them).
-- Closing a terminal hangs it up, as closing a terminal window does, instead of killing its shell: the shell saves its history and ends its background jobs. What is still there after two seconds is ended by force, without anyone waiting for it. This holds on SSH hosts and for closing a window too; on Windows the console is closed first.
+- Closing a terminal hangs it up, as closing a terminal window does, instead of killing its shell: the shell saves its history and ends its background jobs. What is still there after two seconds is ended by force, without anyone waiting for it. This holds on SSH hosts and for closing a window too; on Windows the console is closed first. The program in front ends too when Codeyard quits or crashes meanwhile.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.

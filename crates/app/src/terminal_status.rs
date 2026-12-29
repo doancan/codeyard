@@ -2,7 +2,7 @@
 //! done. Pure: reads the reports and keeps the newest of each part of a program, within fixed limits, since any program can
 //! send them. Nothing here is guessed from what the screen shows.
 
-use crate::texttools::base64_decode;
+use crate::texttools::{base64_decode, strip_unsafe};
 
 /// Parts of a program (subagents, tasks) remembered for one terminal; the oldest goes first.
 const MAX_RECORDS: usize = 256;
@@ -110,7 +110,7 @@ fn decode_message(encoded: &str) -> Option<String> {
         return None;
     }
     let text = base64_decode(encoded)?;
-    (text.len() <= MAX_MESSAGE && !text.chars().any(char::is_control)).then(|| text.chars().take(MESSAGE_SHOWN).collect())
+    (text.len() <= MAX_MESSAGE && !text.chars().any(char::is_control)).then(|| strip_unsafe(&text).chars().take(MESSAGE_SHOWN).collect())
 }
 
 /// The state of a terminal's program, from the reports of its parts.
@@ -205,6 +205,8 @@ mod tests {
         assert_eq!(message("Değişiklik hazır").as_deref(), Some("Değişiklik hazır"));
         assert_eq!(message(""), None);
         assert_eq!(message("a\x1b[31m").as_deref(), Some("dropped"));
+        assert_eq!(message("Sil\u{202e}txt.exe\u{200b}?").as_deref(), Some("Siltxt.exe?"), "nothing reorders or hides in it");
+        assert_eq!(message("\u{200b}\u{2066}"), None, "nothing to read");
         assert_eq!(message(&"ş".repeat(1000)).map(|m| m.chars().count()), Some(MESSAGE_SHOWN));
         assert_eq!(message(&"x".repeat(3000)).as_deref(), Some("dropped"));
         assert_eq!(StatusReport::parse("state=done:msg=/w"), None, "not UTF-8");

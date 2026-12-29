@@ -4,7 +4,8 @@
 use super::*;
 use crate::terminal_status::{AgentState, Need, SUPPORTED, StatusReport};
 
-/// A program can change its state as often as it likes, but causes a notice at most this often.
+/// A program can change its state as often as it likes, but causes a notice at most this often. The last
+/// state is always told: one that comes sooner waits.
 const NOTICE_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl TerminalView {
@@ -66,30 +67,58 @@ impl TerminalView {
         if over {
             self.marks.unseen = None;
         }
+        // What was still to be said is said of this state, or no longer true.
+        let untold = self.notice_waiting.take().is_some();
         // Reported before a reconnect: known then.
         if self.replaying {
             return;
         }
-        let may_tell = self.status_told.is_none_or(|told| told.elapsed() >= NOTICE_EVERY);
-        match now {
-            Some(AgentState::Waiting(need)) => {
-                // Its bell or notification may have come first.
-                let told = self.marks.unseen.replace(Finished::Attention) == Some(Finished::Attention);
-                if may_tell && !told {
-                    self.marks.attention = Some(Some(message.unwrap_or_else(|| need_text(need).into())));
-                }
-            }
-            Some(AgentState::Done) if may_tell => self.marks.turn_complete = true,
-            Some(AgentState::Failed) => {
-                self.marks.unseen = self.marks.unseen.max(Some(Finished::Failed));
-                if may_tell {
-                    self.marks.attention = Some(Some(message.unwrap_or_else(|| crate::i18n::t("Failed").into())));
-                }
-            }
+        let known = self.marks.unseen;
+        let (flag, text) = match now {
+            Some(AgentState::Waiting(need)) => (Finished::Attention, need_text(need)),
+            Some(AgentState::Done) => (Finished::AgentTurn, ""),
+            Some(AgentState::Failed) => (Finished::Failed, crate::i18n::t("Failed")),
             _ => return,
+        };
+        self.marks.unseen = known.max(Some(flag));
+        // Its bell, notification or hook may have come first and said it; a failure before this one is another.
+        let said = known == Some(flag) || known == Some(Finished::Attention);
+        if !said || untold || flag == Finished::Failed {
+            self.notice_waiting = Some(message.unwrap_or_else(|| text.into()));
         }
-        if may_tell {
-            self.status_told = Some(std::time::Instant::now());
+    }
+
+    /// Says what the program's state asks for: at once, or when `NOTICE_EVERY` has passed since the last notice.
+    pub(super) fn tell_state(&mut self, cx: &mut Context<Self>) {
+        if self.notice_waiting.is_none() {
+            return;
+        }
+        let since = self.status_told.map_or(NOTICE_EVERY, |told| told.elapsed());
+        if since >= NOTICE_EVERY {
+            return self.tell_now(cx);
+        }
+        if std::mem::replace(&mut self.notice_timer, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_EVERY - since).await;
+            this.update(cx, |t, cx| {
+                t.notice_timer = false;
+                t.tell_now(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Nothing when the terminal was looked at meanwhile.
+    fn tell_now(&mut self, cx: &mut Context<Self>) {
+        let Some(message) = self.notice_waiting.take().filter(|_| self.marks.unseen.is_some()) else { return };
+        self.status_told = Some(std::time::Instant::now());
+        if self.agent_state() != Some(AgentState::Done) {
+            cx.emit(TerminalEvent::Attention(Some(message)));
+        } else if cx.global::<crate::settings::Settings>().terminal_notifications {
+            cx.emit(TerminalEvent::AgentTurnComplete);
         }
     }
 }

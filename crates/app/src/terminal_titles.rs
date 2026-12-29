@@ -26,7 +26,7 @@ impl TerminalView {
     pub(super) fn on_program_title(&mut self, title: Option<String>) {
         let running = matches!(self.activity(), Activity::Running(_));
         let slot = if running { &mut self.program_titles.command } else { &mut self.program_titles.shell };
-        *slot = title.map(|title| title[..title.floor_char_boundary(MAX_TITLE)].to_string().into());
+        *slot = title.map(|title| crate::texttools::strip_unsafe(&title[..title.floor_char_boundary(MAX_TITLE)]).into());
     }
 
     /// Titles wait in the event queue until the output is reported: those from before a command starts or ends are taken now,

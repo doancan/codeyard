@@ -53,6 +53,7 @@ fn a_programs_title_goes_with_the_program(cx: &mut TestAppContext) {
     assert_eq!(after(&term, cx, "\x1b]0;notlar.txt - VIM\x07"), "notlar.txt - VIM");
     // The title, the end and the prompt in one read.
     assert_eq!(after(&term, cx, &format!("\x1b]0;yeni.txt - VIM\x07{END}\x1b]133;A\x07$ ")), "ali@box: ~");
+    assert_eq!(after(&term, cx, "\x1b]0;a\u{202e}b\u{200b} İş 👩‍💻\x07"), "ab İş 👩‍💻", "nothing hides or reorders in it");
     let long = "ş".repeat(5000);
     assert!(after(&term, cx, &format!("\x1b]0;{long}\x07")).len() <= MAX_TITLE);
 }

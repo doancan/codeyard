@@ -250,7 +250,7 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.rightClick": "menu",
   // Pasting: "auto" and "always" remove control characters (a pasted Ctrl+C would run the line behind it), "off" keeps
   // them; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
-  // ("unbracketed": when the shell would run each line at once, "always" or "never").
+  // ("unbracketed": when the shell would run each line at once, then also for one line with its line break; "always" or "never").
   // Closing a terminal, its window or Codeyard asks first while a coding agent runs in it ("agent"). For a single terminal,
   // "running" also asks when any program other than the shell is in the foreground, and "always" every time; "never" asks nothing.
   // "terminal.confirmOnClose": "agent",

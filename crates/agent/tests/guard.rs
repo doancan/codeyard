@@ -58,6 +58,30 @@ fn guard_owner_helper() {
         integration: false,
     };
     let (_pty, _pty_out) = agent::pty::spawn_with(spawn).unwrap();
+    // Shells with job control: the program in front is a group of its own. One terminal is being closed when the owner ends.
+    let in_front = |name: &str| {
+        let home = dir.to_string_lossy().into_owned();
+        let spawn = agent::pty::Spawn {
+            cols: 80,
+            rows: 24,
+            cwd: Some(home.clone()),
+            shell: Some("/bin/bash".into()),
+            args: Some(vec!["--norc".into(), "-i".into()]),
+            env: vec![("HOME".into(), home), ("HISTFILE".into(), "/dev/null".into())],
+            integration: false,
+        };
+        let (pty, mut out) = agent::pty::spawn_with(spawn).unwrap();
+        std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+        let line = format!("/bin/sh -c 'trap \"\" HUP; echo $$ > {name}; while :; do sleep 1; done'\r");
+        pty.input().write(line.into_bytes()).unwrap();
+        read_pid(&dir.join(name), Instant::now() + Duration::from_secs(20));
+        pty
+    };
+    let _open = in_front("front-open");
+    let mut closing = in_front("front-closing");
+    // The programs print nothing: they are noticed a moment after the echo of their command.
+    std::thread::sleep(Duration::from_secs(1));
+    closing.kill();
     std::fs::write(dir.join("ready"), "").unwrap();
     std::thread::sleep(Duration::from_secs(300));
 }
@@ -86,11 +110,15 @@ fn a_killed_owner_leaves_no_task_or_terminal_behind() {
     }
     let task_child = read_pid(&dir.join("task-grandchild"), deadline);
     let pty_child = read_pid(&dir.join("pty-child"), deadline);
+    let (front_open, front_closing) = (read_pid(&dir.join("front-open"), deadline), read_pid(&dir.join("front-closing"), deadline));
+    assert!(alive(front_open) && alive(front_closing), "the programs in front run while their owner lives");
     assert!(alive(task_child) && alive(pty_child), "the descendants run while their owner lives");
 
     owner.kill().unwrap(); // SIGKILL: no destructor, no exit handler runs in the owner.
     owner.wait().unwrap();
     wait_gone(task_child, Duration::from_secs(5), "the task's grandchild");
     wait_gone(pty_child, agent::guard::PTY_GRACE + Duration::from_secs(5), "the terminal's child");
+    wait_gone(front_closing, agent::guard::PTY_GRACE + Duration::from_secs(5), "the program in front of the closing terminal");
+    wait_gone(front_open, agent::guard::PTY_GRACE + Duration::from_secs(5), "the program in front");
     let _ = std::fs::remove_dir_all(&dir);
 }

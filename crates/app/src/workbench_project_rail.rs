@@ -217,11 +217,11 @@ struct Layout {
     panel_dock: super::docks_glue::PanelDock,
 }
 
-/// What each project was at the last look, to say only what changed (kept once for the app, not per window), and per group
+/// What each project was at the last look and whether it had a call not looked at yet, to say only what changed (kept once for the app, not per window), and per group
 /// how many of its projects wait for the person out of sight (the title bar's bell: a click walks within the group, so it
 /// counts the group; the Dock's count is every window's).
 #[derive(Default)]
-struct Seen(std::collections::HashMap<gpui::WindowId, Status>, std::collections::HashMap<u64, usize>, usize);
+struct Seen(std::collections::HashMap<gpui::WindowId, (Status, bool)>, std::collections::HashMap<u64, usize>, usize);
 impl gpui::Global for Seen {}
 
 /// A look at every project is due once the current update is over (`review_soon`).
@@ -376,6 +376,8 @@ pub(super) struct Project {
     round_trip: Option<Duration>,
     pub(super) status: Status,
     agent_answer: bool,
+    /// A terminal calls for the person and was not looked at yet.
+    calls: bool,
     /// What the program that calls for the person said (OSC 9/777), while that call is not seen yet: never the terminal's text.
     osc_message: Option<String>,
     /// The project's own say over its banners (*Notify When Waiting*); Off: it says nothing out of sight, its colour still shows.
@@ -740,6 +742,7 @@ impl Workbench {
             changes: self.vcs.status.as_ref().map_or(0, |s| s.changes.len()),
             status,
             agent_answer: terms.iter().any(|term| !term.exited && term.unseen == Some(crate::terminal::Finished::AgentTurn)),
+            calls: terms.iter().any(|term| term.unseen == Some(crate::terminal::Finished::Attention)),
             osc_message,
             twin: None,
             // The connection's alias in every state of the link (`folder_alias` has none while a link is first made), so the
@@ -1357,10 +1360,13 @@ impl Workbench {
         let mut said = Vec::new();
         let mut bounce = false;
         for project in projects {
-            let prev = seen.0.insert(project.id, project.status);
+            // A new call is news also while an agent that was looked at still waits for its answer.
+            let prev =
+                seen.0.insert(project.id, (project.status, project.calls)).map(|(status, called)| if project.calls && !called { Status::Idle } else { status });
             let ctx = project.notify_ctx(mode, sound, me, active);
-            // With `terminal.notifications` off a call for the person flags the project and says nothing.
-            let fx = if project.status == Status::Attention && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
+            // With `terminal.notifications` off a call for the person or an agent's answer flags the project and says nothing.
+            let told_by_terminal = project.status == Status::Attention || (project.status == Status::Done && project.agent_answer);
+            let fx = if told_by_terminal && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
             bounce |= fx.bounce;
             if fx != Effects::default() {
                 // What the program said belongs to its call for the person, not to a failure or a lost link after it.

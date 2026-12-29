@@ -6,6 +6,8 @@ use crate::picker::{Pick, PickerEvent};
 use crate::workbench::rail_notify::Mute;
 use gpui::{TestAppContext, VisualTestContext};
 
+#[path = "workbench_project_rail_agent_tests.rs"]
+mod agent;
 #[path = "workbench_project_rail_input_tests.rs"]
 mod input;
 
@@ -169,6 +171,7 @@ fn project(id: u64, host: Option<&str>, status: Status) -> Project {
         round_trip: None,
         status,
         agent_answer: false,
+        calls: false,
         osc_message: None,
         mute: Mute::Default,
         twin: None,
