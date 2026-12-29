@@ -295,6 +295,8 @@ pub fn log(host: &dyn Host, root: &str, limit: usize, scope: Scope) -> Result<Ve
         // "index on …" parent; the Stashes section lists them), notes, replaced and rewritten-away refs to the history.
         args.splice(1..1, ["--branches", "--tags", "--remotes", "HEAD"]);
     }
+    // A file can be called HEAD, and git then asks which is meant.
+    args.push("--");
     let out = crate::git::exec(host, root, &args, None)?;
     if !out.ok() {
         // No commits at all: not an error, an empty graph.

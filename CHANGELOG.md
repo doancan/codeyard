@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Git: a branch and a tag of the same name are no longer mixed up. Delete Branch counted the tag's commits, called the branch
   fully merged and deleted the only name of commits nobody else had; merge, rebase, pull from, compare, detached checkout and
   a new branch from another one took the tag, and pull and force push could use the wrong name of the branch or refuse.
+- Git: the Graph, Undo Last Commit, Reset, copying the changes as a patch and rewriting commits work in a repository with a file
+  or folder called `HEAD` (or `head`, where the disk does not tell them apart).
 - *Git: Commit (Amend)* asks before it changes a commit that is already on a remote, like the Amend button, and Delete Branch
   deletes nothing when the number of commits that would be lost cannot be counted or has changed since you were asked.
 - Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a

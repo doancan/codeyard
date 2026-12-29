@@ -183,6 +183,8 @@ fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: 
         args.extend(extra.iter().map(|s| s.to_string()));
         args.push("HEAD".into());
         args.extend(exclude.clone());
+        // A file can be called HEAD, and git then asks which is meant.
+        args.push("--".into());
         args
     };
     let run_git = |args: Vec<String>| git_ok(host, root, &args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -241,11 +243,18 @@ fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: 
             (here, here, Box::new(move |_| vec![Step::Squash(vec![hash.clone()], message.clone())]))
         }
         Rewrite::Autosquash => {
-            let subjects: Vec<(String, String)> =
-                run_git(vec!["log".into(), "--first-parent".into(), "--format=%H%x1f%s".into(), "-n".into(), chain.len().to_string(), "HEAD".into()])?
-                    .lines()
-                    .filter_map(|l| l.split_once('\x1f').map(|(h, s)| (h.to_string(), s.to_string())))
-                    .collect();
+            let subjects: Vec<(String, String)> = run_git(vec![
+                "log".into(),
+                "--first-parent".into(),
+                "--format=%H%x1f%s".into(),
+                "-n".into(),
+                chain.len().to_string(),
+                "HEAD".into(),
+                "--".into(),
+            ])?
+            .lines()
+            .filter_map(|l| l.split_once('\x1f').map(|(h, s)| (h.to_string(), s.to_string())))
+            .collect();
             // Oldest first, as the rebase replays them.
             let oldest_first: Vec<(String, String)> =
                 chain.iter().rev().map(|(h, _)| (h.clone(), subjects.iter().find(|(x, _)| x == h).map(|(_, s)| s.clone()).unwrap_or_default())).collect();

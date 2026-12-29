@@ -194,3 +194,23 @@ fn a_name_that_starts_with_a_dash_goes_to_no_command() {
         assert!(result.as_ref().is_err_and(|why| why.contains("not a usable")), "{n}: {result:?}");
     }
 }
+
+/// `HEAD` can be a file too, and on many disks a folder called `head` is one: git refuses to guess which is meant.
+#[test]
+fn a_file_called_head_is_not_the_commit() {
+    let Some((dir, run)) = repo("same-name-head") else { return };
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    for (text, message) in [("first\n", "add"), ("a file\n", "fixup! add")] {
+        std::fs::write(dir.join("HEAD"), text).unwrap();
+        run(&["add", "-A"]).unwrap();
+        run(&["commit", "-q", "-m", message]).unwrap();
+    }
+    std::fs::write(dir.join("HEAD"), "changed\n").unwrap();
+    let commits = crate::graph::log(&host, &root, 5, crate::graph::Scope::All);
+    let leaving = undoing(&host, &root);
+    let patch = changes_patch(&host, &root);
+    let tip = run(&["rev-parse", "HEAD", "--"]).unwrap().lines().next().unwrap().to_string();
+    let folded = rewrite(&host, &root, &tip, &Rewrite::Autosquash);
+    let results = (commits.map(|commits| commits.len()), leaving.map(|leaving| leaving.count), patch.map(|patch| patch.contains("+changed")), folded.map(drop));
+    assert_eq!(results, (Ok(3), Ok(1), Ok(true), Ok(())));
+}

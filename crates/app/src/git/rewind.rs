@@ -77,6 +77,8 @@ fn count(host: &dyn Host, root: &str, range: &[&str]) -> Result<Leaving, String>
         let mut args = vec!["rev-list", "--count"];
         args.extend_from_slice(range);
         args.extend_from_slice(extra);
+        // A file can be called HEAD, and git then asks which is meant.
+        args.push("--");
         git_ok(host, root, &args)?.trim().parse::<usize>().map_err(|e| e.to_string())
     };
     let count = n(&[])?;
