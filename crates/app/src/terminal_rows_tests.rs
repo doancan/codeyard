@@ -187,3 +187,19 @@ fn marks_stay_when_a_full_history_gets_narrow_and_when_the_panel_grows_under_a_p
         }
     });
 }
+
+#[gpui::test]
+fn no_letter_is_lost_in_a_full_history(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx, 100);
+    term.update(cx, |t, _| {
+        t.feed("fill\r\n".repeat(200).as_bytes());
+        for block in 0..40 {
+            let text: String = (0..200).map(|line| format!("{block} {line} ağaç dağa çıktı, öğle çağı\r\n")).collect();
+            t.feed(text.as_bytes());
+            let shown = t.scrollback_text();
+            for (shown, printed) in shown.trim_end().lines().rev().zip(text.lines().rev()).take(100) {
+                assert_eq!(shown, printed);
+            }
+        }
+    });
+}

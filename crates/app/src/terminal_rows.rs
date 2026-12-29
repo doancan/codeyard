@@ -42,10 +42,16 @@ impl TerminalView {
     /// Output for the parser; the rows that leave a full history are counted on the way.
     pub(super) fn advance_counted(&mut self, data: &[u8]) {
         let room = (self.scrollback + SPARE_ROWS).saturating_sub(self.history() as usize);
-        let piece = if data.len() < room { data.len().max(1) } else { PIECE };
-        for piece in data.chunks(piece) {
-            self.parser.advance(&mut self.term, piece);
+        let most = if data.len() < room { data.len() } else { PIECE };
+        let mut rest = data;
+        while !rest.is_empty() {
+            let mut piece = rest.len().min(most);
+            if piece < rest.len() {
+                piece -= clear::partial_character_at_end(&rest[..piece]);
+            }
+            self.parser.advance(&mut self.term, &rest[..piece]);
             self.count_rows();
+            rest = &rest[piece..];
         }
     }
 
