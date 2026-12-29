@@ -71,45 +71,11 @@ pub fn compile(q: &SearchQuery) -> Result<Regex, Error> {
 /// The pattern of a query that spans lines, with every line break in it written as `\n` (`Text` has only those); `None` for
 /// a query that is matched line by line.
 fn pattern_across_lines(q: &SearchQuery) -> Option<String> {
+    if q.regex {
+        return crate::line_breaks::for_folded_text(&q.pattern);
+    }
     let pattern = q.pattern.replace("\r\n", "\n");
-    if !q.regex {
-        return pattern.contains('\n').then_some(pattern);
-    }
-    let (mut out, mut found) = (String::with_capacity(pattern.len()), false);
-    // Inside `[…]` (they nest) `\r\n` names two characters, not one line break.
-    let mut depth = 0usize;
-    let mut rest = pattern.chars();
-    while let Some(ch) = rest.next() {
-        match ch {
-            '\\' => match rest.next() {
-                Some('r') if depth == 0 && rest.as_str().starts_with("\\n") => {}
-                Some(escaped) => {
-                    found |= escaped == 'n';
-                    out.extend(['\\', escaped]);
-                }
-                None => out.push('\\'),
-            },
-            '[' => {
-                depth += 1;
-                out.push('[');
-                // A `]` right after the opening (or its `^`) is an ordinary character.
-                for literal in ['^', ']'] {
-                    if rest.as_str().starts_with(literal) {
-                        rest.next();
-                        out.push(literal);
-                    }
-                }
-            }
-            _ => {
-                if ch == ']' {
-                    depth = depth.saturating_sub(1);
-                }
-                found |= ch == '\n';
-                out.push(ch);
-            }
-        }
-    }
-    found.then_some(out)
+    pattern.contains('\n').then_some(pattern)
 }
 
 /// Whether this query's matches may span lines.

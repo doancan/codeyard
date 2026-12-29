@@ -201,3 +201,17 @@ fn compile_leaves_line_breaks_as_they_are() {
     let q = SearchQuery { case_sensitive: false, whole_word: true, ..query("ai(", false) };
     assert_eq!(compile(&q).unwrap().as_str(), r"\b(?:a[iIıİ]\()");
 }
+
+/// `\r\n?` is a CRLF or a lone `\r`: it must not become an optional line break, which matches nothing at all.
+#[test]
+fn a_repeated_line_feed_after_a_carriage_return_still_needs_a_break() {
+    let text = b"ab a\r\nb a\rb a\nb";
+    let crlf = &b"a\r\nb"[..];
+    let (cr, lf) = (&b"a\rb"[..], &b"a\nb"[..]);
+    for pattern in [r"a\r\n?b", r"a\r\n??b", r"a\r\n*b", r"a\r\n{0,3}b", r"a(\r\n?)b"] {
+        assert_eq!(covered(&query(pattern, true), text), [crlf, cr, lf], "{pattern}");
+    }
+    for pattern in [r"a\r\n+b", r"a\r+\nb", r"a(?:\r\n)+b", r"a\r?\nb"] {
+        assert_eq!(covered(&query(pattern, true), text), [crlf, lf], "{pattern}");
+    }
+}
