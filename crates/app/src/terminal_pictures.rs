@@ -229,9 +229,11 @@ impl Pictures {
     }
 
     fn transmit(&mut self, header: Header, payload: Vec<u8>, too_long: bool) -> Option<String> {
-        let continues = self.transfer.as_ref().is_some_and(|t| {
-            header.chunk && !header.starts && (header.id == 0 || header.id == t.header.id) && (header.number == 0 || header.number == t.header.number)
-        });
+        // Without an `m` too: kitty's `icat` leaves out keys that have their default, so its last piece has none.
+        let continues = self
+            .transfer
+            .as_ref()
+            .is_some_and(|t| !header.starts && (header.id == 0 || header.id == t.header.id) && (header.number == 0 || header.number == t.header.number));
         if continues {
             let transfer = self.transfer.as_mut()?;
             transfer.too_long |= too_long || transfer.text.len() + payload.len() > MAX_PAYLOAD;

@@ -301,3 +301,56 @@ fn a_picture_keeps_its_shape_in_the_middle_of_its_box() {
     assert_eq!(drawn, Bounds::new(point(px(50.), px(10.)), size(px(20.), px(40.))));
     assert_eq!(whole, Bounds::new(point(px(30.), px(10.)), size(px(40.), px(40.))));
 }
+
+/// The escape sequences of the common tools, written by hand after their source code (December 2026), not recorded: kitty's
+/// `icat`, `timg`, `chafa` and `yazi`. Only the pieces are shorter than theirs, so that a small picture has several.
+#[gpui::test]
+fn the_output_of_common_tools_is_drawn(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let (term, cx) = setup(cx);
+    feed(&term, cx, "");
+    let (cell_w, cell_h) = term.read_with(cx, |t, _| t.pictures.cell);
+    // Three cells wide and two high, as a tool that asked for the size of a cell sends it.
+    let (width, height) = ((cell_w * 3.) as u32, (cell_h * 2.) as u32);
+    let pixels = image::RgbImage::from_fn(width, height, |x, y| image::Rgb([x as u8, y as u8, 90]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut packed, &pixels).unwrap();
+    let (raw, png, packed) = (pixels.into_raw(), png.into_inner(), packed.finish().unwrap());
+    // `first` and `next` hold the keys of the first piece and of those after it; `M` is where the "more follows" goes.
+    let pieces = |data: &[u8], size: usize, first: &str, next: &str| {
+        let count = data.len().div_ceil(size);
+        assert!(count > 1, "{first}");
+        let piece = |(i, piece): (usize, &[u8])| {
+            let keys = if i == 0 { first } else { next }.replace('M', if i + 1 < count { "1" } else { "0" });
+            format!("\x1b_G{keys};{}\x1b\\", String::from_utf8_lossy(piece))
+        };
+        data.chunks(size).enumerate().map(piece).collect::<String>()
+    };
+    let standard = |data: &[u8]| base64::engine::general_purpose::STANDARD.encode(data).into_bytes();
+    // kittens/icat/transmit.go, tools/tui/graphics/command.go: one base64 without padding, packed with zlib. It writes no key
+    // that has its default, so the last piece has no `m` at all. (Cut at 101, between two groups of four, where `icat` cuts at 128 KiB.)
+    let unpadded = base64::engine::general_purpose::STANDARD_NO_PAD.encode(&packed).into_bytes();
+    let icat = pieces(&unpadded, 101, &format!("a=T,q=2,f=24,o=z,m=M,s={width},v={height}"), "a=T,q=2,m=M").replace("a=T,q=2,m=0;", "a=T,q=2;");
+    // src/kitty-canvas.cc: PNG, and a new line after it.
+    let timg = pieces(&standard(&png), 100, "a=T,i=77,q=2,f=100,m=M", "q=2,m=M") + "\n";
+    // chafa/chafa-term-db.c: the keys come without data, and the end is an empty piece.
+    let chafa = format!("\x1b_Ga=T,f=24,s={width},v={height},c=3,r=2,m=1,q=2\x1b\\{}\x1b_Gm=0\x1b\\", pieces(&standard(&raw), 512, "m=1", "m=1"));
+    for (tool, output) in [("icat", icat), ("timg", timg), ("chafa", chafa)] {
+        feed(&term, cx, &format!("\x1bc{output}"));
+        assert_eq!(drawn(&term, cx), [((0, 2), (0, 3), true)], "{tool}");
+    }
+    // yazi-adapter/src/drivers/kgp.rs: placeholders at an area of its own, the number as a 24-bit colour.
+    let id = 0x01_02_03;
+    let sent = pieces(&standard(&raw), 512, &format!("q=2,a=T,C=1,U=1,f=24,s={width},v={height},i={id},m=M"), "m=M");
+    let place = |row: usize| {
+        let cells: String = (0..3).map(|col| format!("{}{}{}", picture_cells::PLACEHOLDER, ROW[row], ROW[col])).collect();
+        format!("\x1b[{};5H{cells}", 3 + row)
+    };
+    feed(&term, cx, &format!("\x1bc\x1b[?1049h{sent}\x1b[38;2;1;2;3m{}{}\x1b[0m", place(0), place(1)));
+    assert_eq!(drawn(&term, cx), [((2, 4), (4, 7), true)], "yazi");
+    // It takes the picture away by printing blanks over it.
+    feed(&term, cx, "\x1b[3;5H   \x1b[4;5H   \x1b[0m\x1b_Gq=2,a=d,d=A\x1b\\");
+    assert!(drawn(&term, cx).is_empty(), "yazi is done with it");
+}
