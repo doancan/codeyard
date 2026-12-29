@@ -444,8 +444,7 @@ pub fn commit(host: &dyn Host, root: &str, message: &str, opts: CommitOptions) -
         // The commit is made: without this answer only its name is missing from the message.
         Ok(git_ok(host, root, &["log", "-1", "--format=%h %s"]).unwrap_or_default().trim().to_string())
     } else {
-        let msg = [out.stderr_str(), out.stdout_str().trim().to_string()].into_iter().find(|s| !s.is_empty());
-        Err(explain_commit_error(&msg.unwrap_or_else(|| crate::i18n::t("git commit failed").into())))
+        Err(explain_commit_error(&failure_text(&out)))
     }
 }
 

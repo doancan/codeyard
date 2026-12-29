@@ -13,10 +13,7 @@ pub(crate) fn ask(host: &dyn Host, cwd: &str, args: &[&str], no: i32) -> Result<
     match out.code {
         Some(0) => Ok(Some(out.stdout_str())),
         Some(code) if code == no => Ok(None),
-        _ => Err(match failure_text(&out) {
-            text if text.is_empty() => crate::i18n::tf("git {} failed", &[args.first().unwrap_or(&"")]),
-            text => text,
-        }),
+        _ => Err(failure_text(&out)),
     }
 }
 

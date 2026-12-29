@@ -142,7 +142,7 @@ fn probe_some(host: &dyn Host, dirs: &[String]) -> Vec<Result<Option<(Probe, i64
         const NOT_USABLE: i32 = 128;
         let out = ask(host, dir)?;
         if !out.ok() && out.code != Some(NOT_USABLE) {
-            return Err(out.stderr_str());
+            return Err(crate::git::failure_text(&out));
         }
         match out.ok().then(|| out.stdout_str()).and_then(|text| read_probe(dir, &text)) {
             Some(p) if p.top => {

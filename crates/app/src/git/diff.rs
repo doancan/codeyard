@@ -277,7 +277,7 @@ pub fn write_index(host: &dyn Host, root: &str, rel: &str, content: &str) -> Res
     let mode = entry.split_whitespace().next().unwrap_or("100644");
     let out = super::exec(host, root, &["hash-object", "-w", "--stdin"], Some(content.as_bytes().to_vec()))?;
     if !out.ok() {
-        return Err(out.stderr_str());
+        return Err(super::failure_text(&out));
     }
     let sha = out.stdout_str().trim().to_string();
     let info = format!("{mode},{sha},{rel}");

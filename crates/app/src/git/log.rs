@@ -89,7 +89,7 @@ pub fn blame_line(host: &dyn Host, root: &str, rel: &str, line: usize, contents:
     args.extend(["--", rel]);
     let out = super::exec(host, root, &args, contents.map(String::into_bytes))?;
     if !out.ok() {
-        return Err(out.stderr_str());
+        return Err(super::failure_text(&out));
     }
     parse_blame(&out.stdout_str(), rel).ok_or_else(|| crate::i18n::t("git blame gave no answer").into())
 }

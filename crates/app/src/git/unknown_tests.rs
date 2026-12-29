@@ -14,6 +14,11 @@ fn no_connection() -> host::Result<proto::Response> {
     Err(host::HostError::Disconnected(LOST.into()))
 }
 
+/// Git's process ended without an exit code and without a word: something killed it.
+fn killed() -> host::Result<proto::Response> {
+    Ok(proto::Response::Exited { code: None, stdout: Vec::new(), stderr: Vec::new() })
+}
+
 /// The local host with a connection that drops before one request, and a count of the requests.
 pub(crate) struct Dropping {
     local: Arc<dyn Host>,
@@ -329,4 +334,27 @@ fn an_empty_commit_is_not_the_first_one() {
     assert!(host.dropped());
     assert_eq!(state(&dir, &run), before, "{undone:?}");
     assert!(undone.is_err());
+}
+
+/// Out of memory, or `kill`: git says nothing then, and the user must still be told what happened.
+#[test]
+fn a_killed_git_is_named_in_the_error() {
+    let commands: [(&str, &[&'static str], Act); 7] = [
+        ("merge", &["merge"], |h, r| merge(h, r, "topic").map(drop)),
+        ("rebase", &["rebase"], |h, r| rebase(h, r, "topic").map(drop)),
+        ("pull", &["pull"], |h, r| sync(h, r, &SyncOp::Pull, SyncOptions::default()).map(drop)),
+        ("stash pop", &["stash", "pop"], |h, r| stash_apply(h, r, "stash@{0}", true)),
+        ("stage lines", &["show"], |h, r| stage_lines(h, r, "f.txt", "staged\n", None, |_| Default::default()).map(drop)),
+        ("graph", &["log"], |h, r| crate::graph::log(h, r, 5, Default::default()).map(drop)),
+        ("commit", &["commit"], |h, r| commit(h, r, "message", CommitOptions::default()).map(drop)),
+    ];
+    let Some((dir, _)) = prepared("unknown-killed") else { return };
+    let root = dir.to_string_lossy().into_owned();
+    for (name, command, act) in commands {
+        let host = Dropping::new().before(command).answering(killed);
+        set_workspace_trust(&host, false, Vec::new(), &[(root.clone(), true)]);
+        let why = act(&host, &root).unwrap_err();
+        assert!(host.dropped(), "{name}");
+        assert!(why.starts_with("Git was stopped before it finished"), "{name}: {why:?}");
+    }
 }

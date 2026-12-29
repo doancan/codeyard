@@ -1427,10 +1427,12 @@ Git Sync
 Git could not sign in to {}. Set up credentials (credential helper, SSH key or `gh auth login`) and try again	
 Git does not trust this folder because another user owns it. If you trust it, run: git config --global --add safe.directory {}	
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
+Git failed without a message (exit code {}).	
 Git identity is not set on this host: commits will be refused. Set user.name and user.email (git config --global …).	
 Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	
 Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	
 Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	
+Git was stopped before it finished (the system or another program ended it).	
 Git: Abort Cherry-pick or Revert	
 Git: Abort Merge	
 Git: Abort Rebase	
@@ -4323,10 +4325,8 @@ function
 function breakpoint	
 function name, e.g. main or app::run	
 git blame gave no answer	
-git commit failed	
 git failed	
 git is not installed on this host	
-git {} failed	
 goes to an address whose host cannot be read reliably	
 goes to {}, which you have not sent anything to in this session	
 goto	

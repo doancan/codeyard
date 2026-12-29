@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   computer (`ssh`, or a git server you run) runs the hooks of the repository there.
 - Git: when a command is refused, takes too long or loses its connection, Codeyard stops with the error instead of taking it for
   "no". Undo Last Commit could then delete the branch, Unstage could stage the file as deleted, and Stash, Amend, Push, Reset and
-  Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone.
+  Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone. When something ended
+  Git itself, the message says so instead of being empty.
 - Git: a branch and a tag of the same name are no longer mixed up. Delete Branch counted the tag's commits, called the branch
   fully merged and deleted the only name of commits nobody else had; merge, rebase, pull from, compare, detached checkout and
   a new branch from another one took the tag, and pull and force push could use the wrong name of the branch or refuse.

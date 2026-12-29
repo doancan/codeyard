@@ -100,16 +100,20 @@ pub(crate) fn git_ok(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<String
     if out.ok() {
         return Ok(out.stdout_str());
     }
-    // Some commands explain a failure on stdout (a stash that conflicts): the text is there when stderr is empty.
-    let text = failure_text(&out);
-    Err(if text.is_empty() { crate::i18n::tf("git {} failed", &[args.first().unwrap_or(&"")]) } else { text })
+    Err(failure_text(&out))
 }
 
-/// Error message: stderr first (the real cause is there), otherwise stdout.
-fn failure_text(out: &host::ExecOutput) -> String {
+/// What went wrong, never empty: stderr first (the real cause is there), otherwise stdout, where some commands explain a failure
+/// (a stash that conflicts).
+pub(crate) fn failure_text(out: &host::ExecOutput) -> String {
     let err = out.stderr_str();
-    let text = if err.trim().is_empty() { out.stdout_str() } else { err };
-    text.trim().to_string()
+    let Some(code) = out.code else {
+        // A signal ended it; the message may show one line only, so this comes before what git had said until then.
+        let stopped = crate::i18n::t("Git was stopped before it finished (the system or another program ended it).");
+        return if err.is_empty() { stopped.into() } else { format!("{stopped}\n{err}") };
+    };
+    let text = if err.is_empty() { out.stdout_str().trim().to_string() } else { err };
+    if text.is_empty() { crate::i18n::tf("Git failed without a message (exit code {}).", &[&code]) } else { text }
 }
 
 /// A fresh repository with one commit, and a runner for git commands in it; `None` without a git binary.

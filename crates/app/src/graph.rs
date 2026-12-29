@@ -303,8 +303,7 @@ pub fn log(host: &dyn Host, root: &str, limit: usize, scope: Scope) -> Result<Ve
         if crate::git::head(host, root)?.is_none() {
             return Ok(Vec::new());
         }
-        let err = out.stderr_str();
-        return Err(if err.is_empty() { "git log failed".into() } else { err });
+        return Err(crate::git::failure_text(&out));
     }
     Ok(parse_graph_log(&out.stdout_str()))
 }
@@ -322,7 +321,7 @@ fn between(host: &dyn Host, root: &str, limit: usize, range: &str) -> Result<std
         return Ok(out.stdout_str().lines().map(str::to_string).collect());
     }
     // Git has one exit code for every failure: ask for the two reasons that are none.
-    if crate::git::head(host, root)?.is_none() || !crate::git::has_upstream(host, root)? { Ok(Default::default()) } else { Err(out.stderr_str()) }
+    if crate::git::head(host, root)?.is_none() || !crate::git::has_upstream(host, root)? { Ok(Default::default()) } else { Err(crate::git::failure_text(&out)) }
 }
 
 /// Commits the checked-out branch has and its upstream does not (`@{upstream}..HEAD`): what a push would send. Empty without an
@@ -335,7 +334,7 @@ pub fn outgoing(host: &dyn Host, root: &str, limit: usize) -> Result<std::collec
 pub fn changed_files(host: &dyn Host, root: &str, hash: &str) -> Result<Vec<(char, String, Option<String>)>, String> {
     let out = crate::git::exec(host, root, &["-c", "core.quotepath=off", "show", "--name-status", "--format=", "-M", "--first-parent", hash], None)?;
     if !out.ok() {
-        return Err(out.stderr_str());
+        return Err(crate::git::failure_text(&out));
     }
     Ok(parse_name_status(&out.stdout_str()))
 }
@@ -591,8 +590,7 @@ fn undone_on_failure(host: &dyn Host, root: &str, args: &[&str]) -> Result<Optio
     if out.ok() {
         return Ok(None);
     }
-    let why = if out.stderr_str().is_empty() { out.stdout_str() } else { out.stderr_str() };
-    let why = why.trim().lines().next().unwrap_or("conflict").to_string();
+    let why = crate::git::failure_text(&out).lines().next().unwrap_or_default().to_string();
     // Git refuses to begin when it would overwrite changes: nothing waits then.
     if crate::git::blocking_operation(host, root)?.is_some() {
         crate::git::git_ok(host, root, &[args[0], "--abort"])?;

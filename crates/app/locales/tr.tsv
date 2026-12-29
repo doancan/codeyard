@@ -1888,9 +1888,9 @@ just now	az önce
 {} year ago|{} years ago	{} yıl önce
 # ---- git.rs explanations and errors ----
 git is not installed on this host	git bu sunucuda kurulu değil
-git {} failed	git {} başarısız oldu
+Git was stopped before it finished (the system or another program ended it).	Git bitmeden durduruldu (sistem ya da başka bir program sonlandırdı).
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	Git bu sunucuda kim olduğunuzu bilmiyor. Terminalde şunları çalıştırın: {0} ve {1}
-git commit failed	git commit başarısız oldu
+Git failed without a message (exit code {}).	Git bir ileti vermeden başarısız oldu (çıkış kodu {}).
 There is no commit to undo	Geri alınacak commit yok
 Could not tell whether {0} is merged: {1}	{0} birleştirilmiş mi, anlaşılamadı: {1}
 The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	Son commit'ten önceki commit bu sığ klonda yok; bu yüzden son commit geri alınamaz.
