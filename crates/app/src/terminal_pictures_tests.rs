@@ -290,6 +290,20 @@ fn large_pictures_are_scaled_down_and_keep_their_shape() {
 }
 
 #[test]
+fn small_pictures_are_enlarged_so_that_their_edges_stay_sharp() {
+    let mut p = pictures();
+    for (id, size, kept) in [(1, (1, 1), (128, 128)), (2, (300, 2), (2400, 16)), (3, (130, 128), (130, 128)), (4, (2560, 1), (2560, 1))] {
+        let raw = zlib(&vec![200; (size.0 * size.1 * 3) as usize]);
+        send(&mut p, &command(&format!("a=T,U=1,q=2,i={id},s={},v={},f=24,o=z", size.0, size.1), &raw));
+        let shown = show(&p, id, 0).unwrap();
+        assert_eq!(shown.size, size, "the size is still the picture's own");
+        let image = shown.image.unwrap();
+        assert_eq!((image.size(0).width.0, image.size(0).height.0), kept);
+        assert!(image.as_bytes(0).unwrap().as_chunks::<4>().0.iter().all(|pixel| *pixel == [200, 200, 200, 255]));
+    }
+}
+
+#[test]
 fn a_bomb_stops_at_the_size_it_announced() {
     // 200 MB of zeros in 200 KB.
     let bomb = zlib(&vec![0; 200 << 20]);

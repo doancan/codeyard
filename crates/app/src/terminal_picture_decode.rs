@@ -12,6 +12,8 @@ pub(super) const MAX_SIDE: u32 = 16_384;
 pub(super) const MAX_PIXELS: u64 = 1 << 24;
 /// Larger pictures are scaled down to this side: more than a terminal shows, at a fraction of the memory.
 pub(super) const KEPT_SIDE: u32 = 2560;
+/// The shorter side a picture is enlarged to, as far as the longer one allows.
+const SMALL_SIDE: u32 = 128;
 
 /// How the bytes are to be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +112,7 @@ pub(super) fn decode(text: &[u8], format: Format, compressed: bool) -> Result<(A
         }
     };
     let size = pixels.dimensions();
-    let mut pixels = scaled_down(pixels, KEPT_SIDE);
+    let mut pixels = enlarged(scaled_down(pixels, KEPT_SIDE));
     // GPUI takes BGRA.
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
@@ -126,6 +128,17 @@ fn scaled_down(pixels: image::RgbaImage, side: u32) -> image::RgbaImage {
     }
     let scale = |n: u32| ((n as u64 * side as u64).div_ceil(longest as u64) as u32).max(1);
     image::imageops::thumbnail(&pixels, scale(width), scale(height))
+}
+
+/// The graphics card mixes the outermost pixels of a texture with the nothing around it, half a pixel wide: a very small picture
+/// drawn large would fade out at its edges.
+fn enlarged(pixels: image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = pixels.dimensions();
+    let factor = SMALL_SIDE.div_ceil(width.min(height)).min(KEPT_SIDE / width.max(height));
+    if factor <= 1 {
+        return pixels;
+    }
+    image::imageops::resize(&pixels, width * factor, height * factor, image::imageops::FilterType::Triangle)
 }
 
 /// What a decoded picture takes in memory.
