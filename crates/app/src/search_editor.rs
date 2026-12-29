@@ -17,7 +17,7 @@ use proto::Response;
 use crate::input::{FieldEvent, TextField};
 use crate::replace_apply::Report;
 use crate::replace_plan::{Plan, Selection, Stopper, Tri};
-use crate::search::lines::{Extent, on_one_row, visible_breaks};
+use crate::search::lines::{Extent, mixes_line_ends, named_breaks, on_one_row};
 use crate::search_doc::{self, Row, RunState, SearchDoc, SearchSpec, Stale};
 use crate::ui::{self, c, icon, layout, palette, text};
 
@@ -722,12 +722,11 @@ impl SearchEditor {
                     let s = sel.map_or(&[][..], |s| s.file(f));
                     let Some(file) = plan.files.get(f) else { return (String::new(), None) };
                     let (old, new, _, _) = file.line_diff(ch, s);
+                    let mixed = mixes_line_ends([&old, &new]);
+                    let shown = |line: &str| named_breaks(line.trim(), &[], mixed).0;
                     let on = s.get(ch).copied().unwrap_or(false);
                     (
-                        crate::i18n::tf(
-                            "Line {0}: {1} → {2}",
-                            &[&file.changes.get(ch).map_or(0, |c| c.line), &on_one_row(old.trim()), &on_one_row(new.trim())],
-                        ),
+                        crate::i18n::tf("Line {0}: {1} → {2}", &[&file.changes.get(ch).map_or(0, |c| c.line), &shown(&old), &shown(&new)]),
                         Some((if on { crate::i18n::t("selected") } else { crate::i18n::t("not selected") }).to_string()),
                     )
                 }
@@ -957,10 +956,10 @@ pub struct AccessView {
     pub query_focused: bool,
 }
 
-/// `window_around` with the line breaks shown.
-fn one_row_around(line: &str, range: std::ops::Range<usize>) -> (String, std::ops::Range<usize>) {
+/// `window_around` with the line breaks shown (see `named_breaks`).
+fn one_row_around(line: &str, range: std::ops::Range<usize>, name_crlf: bool) -> (String, std::ops::Range<usize>) {
     let (text, range) = window_around(line, range);
-    let (text, ranges) = visible_breaks(&text, std::slice::from_ref(&range));
+    let (text, ranges) = named_breaks(&text, std::slice::from_ref(&range), name_crlf);
     (text, ranges.into_iter().next().unwrap_or(range))
 }
 
@@ -1371,8 +1370,8 @@ impl SearchEditor {
                     let Some(file) = plan.files.get(f) else { return base.into_any_element() };
                     let s = sel.map_or(&[][..], |s| s.file(f));
                     let on = s.get(ch).copied().unwrap_or(false);
-                    let (old, _, range, _) = file.line_diff(ch, s);
-                    let (text, r) = one_row_around(&old, range);
+                    let (old, new, range, _) = file.line_diff(ch, s);
+                    let (text, r) = one_row_around(&old, range, mixes_line_ends([&old, &new]));
                     let hl = HighlightStyle {
                         background_color: Some(c(p.diff_removed).into()),
                         strikethrough: on.then(|| gpui::StrikethroughStyle { thickness: px(1.), color: Some(c(p.text).into()) }),
@@ -1394,8 +1393,8 @@ impl SearchEditor {
                     let Some(file) = plan.files.get(f) else { return base.into_any_element() };
                     let s = sel.map_or(&[][..], |s| s.file(f));
                     let on = s.get(ch).copied().unwrap_or(false);
-                    let (_, new, _, range) = file.line_diff(ch, s);
-                    let (text, r) = one_row_around(&new, range);
+                    let (old, new, _, range) = file.line_diff(ch, s);
+                    let (text, r) = one_row_around(&new, range, mixes_line_ends([&old, &new]));
                     let hl = HighlightStyle { background_color: Some(c(if on { p.diff_added } else { p.surface_hover }).into()), ..Default::default() };
                     base.child(div().w(px(16. + 16. + 44. + theme::SPACE[3] * 2.)))
                         .child(div().flex_none().text_color(c(if on { p.success } else { p.text_muted })).child(if on { "+" } else { "=" }))

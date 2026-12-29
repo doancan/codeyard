@@ -362,25 +362,35 @@ impl FilePlan {
 
     /// The line a change is on, before and after the selected changes on that line: (old line, new line, the change's
     /// byte range in the old line, its range in the new line). Exactly the bytes that will be written, minus line breaks.
+    /// A change that replaces a line break joins its lines, so all of them are shown, with those that other changes join to them.
     /// A long line is cut to about `DIFF_WINDOW` bytes on each side of the change (marked with "…"), so the work per
-    /// shown row stays bounded however long the line is; changes cut by the window edge show unchanged. A change that spans
-    /// lines shows all of them, and one longer than `DIFF_TEXT` bytes is cut too.
+    /// shown row stays bounded however long the line is; changes cut by the window edge show unchanged, and a change
+    /// longer than `DIFF_TEXT` bytes is cut too.
     pub fn line_diff(&self, change: usize, selected: &[bool]) -> (String, String, Range<usize>, Range<usize>) {
         let Some(c) = self.changes.get(change) else { return Default::default() };
         let text = &self.text;
         let back = text.floor_char_boundary(c.start.saturating_sub(DIFF_WINDOW));
-        let (start, cut_front) = match text[back..c.start].rfind('\n') {
+        let line_start = |at: usize| match text[back..at].rfind('\n') {
             Some(i) => (back + i + 1, false),
             None => (back, back > 0),
         };
+        let (mut start, mut cut_front) = line_start(c.start);
+        // A change on an earlier line that takes this line's start with it.
+        while !cut_front && let Some(o) = self.changes[..self.changes.partition_point(|o| o.start < start)].last().filter(|o| o.end >= start) {
+            (start, cut_front) = if o.start < back { (back, true) } else { line_start(o.start) };
+        }
         let fwd = text.ceil_char_boundary((c.end + DIFF_WINDOW).min(text.len()));
-        let old_shown = shown(&c.old).len();
-        let (end, cut_back) = match text[c.end..fwd].find('\n') {
-            _ if old_shown < c.old.len() => (c.start + old_shown, true),
-            Some(i) if i > 0 && text[..c.end + i].ends_with('\r') => (c.end + i - 1, false),
-            Some(i) => (c.end + i, false),
+        let line_end = |at: usize| match text[at..fwd].find('\n') {
+            Some(i) if i > 0 && text[..at + i].ends_with('\r') => (at + i - 1, false),
+            Some(i) => (at + i, false),
             None => (fwd, fwd < text.len()),
         };
+        let old_shown = shown(&c.old).len();
+        let (mut end, mut cut_back) = if old_shown < c.old.len() { (c.start + old_shown, true) } else { line_end(c.end) };
+        // A change that starts on this line, or at its end, and goes on after it.
+        while !cut_back && let Some(o) = self.changes[..self.changes.partition_point(|o| o.start <= end)].last().filter(|o| o.end > end) {
+            (end, cut_back) = if o.end > fwd { (fwd, true) } else { line_end(o.end) };
+        }
         let (pre, suf) = (if cut_front { "…" } else { "" }, if cut_back { "…" } else { "" });
         let old = format!("{pre}{}{suf}", &text[start..end]);
         let mut new = String::from(pre);

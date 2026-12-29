@@ -30,6 +30,18 @@ impl Extent {
 
 /// Text shown on one row: its line breaks (a match or a change over several lines) become "↵", and the ranges follow.
 pub(crate) fn visible_breaks(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
+    named_breaks(text, ranges, false)
+}
+
+/// Whether the breaks of these texts are not all of one kind: then a row has to say which is which.
+pub(crate) fn mixes_line_ends(texts: [&str; 2]) -> bool {
+    let crlf: usize = texts.iter().map(|t| t.matches("\r\n").count()).sum();
+    let all: usize = texts.iter().map(|t| t.matches('\n').count()).sum();
+    crlf > 0 && crlf < all
+}
+
+/// `visible_breaks`; with `name_crlf` a CRLF reads "␍↵", so that it differs from an LF.
+pub(crate) fn named_breaks(text: &str, ranges: &[Range<usize>], name_crlf: bool) -> (String, Vec<Range<usize>>) {
     if !text.contains(['\n', '\r']) {
         return (text.to_string(), ranges.to_vec());
     }
@@ -43,11 +55,12 @@ pub(crate) fn visible_breaks(text: &str, ranges: &[Range<usize>]) -> (String, Ve
         }
         // "\r\n" is one break.
         let width = if ch == '\r' && chars.next_if(|(_, n)| *n == '\n').is_some() { 2 } else { 1 };
-        out.push('↵');
+        let sign = if name_crlf && width == 2 { "␍↵" } else { "↵" };
+        out.push_str(sign);
         for (range, new) in ranges.iter().zip(&mut moved) {
             for (old, new) in [(range.start, &mut new.start), (range.end, &mut new.end)] {
                 if at < old {
-                    *new = *new + '↵'.len_utf8() - width;
+                    *new = *new + sign.len() - width;
                 }
             }
         }
@@ -76,6 +89,14 @@ mod tests {
         // Edges inside "\r\n" never cut the sign in two.
         let (text, ranges) = visible_breaks("a\r\nb", &[2..4, 0..2]);
         assert_eq!(ranges.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["↵b", "a↵"]);
+    }
+
+    #[test]
+    fn a_crlf_is_named_only_next_to_an_lf() {
+        assert!(mixes_line_ends(["a\r\nb", "b\na"]) && mixes_line_ends(["a\r\nb\n", ""]));
+        assert!(!mixes_line_ends(["a\r\nb", "b\r\na"]) && !mixes_line_ends(["a\n", "b"]) && !mixes_line_ends(["a", "b"]));
+        let (text, ranges) = named_breaks("a\r\nb\nc", &[3..4], true);
+        assert_eq!((text.as_str(), &text[ranges[0].clone()]), ("a␍↵b↵c", "b"));
     }
 
     #[test]

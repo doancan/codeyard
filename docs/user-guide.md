@@ -503,7 +503,8 @@ it. A line break in the query matches both LF and CRLF line endings, so it canno
 end and the start of a line. Only such queries look across lines: without a line break or `\n`, `\s+` or `[^x]` never leaves its
 line. A result is listed at its first line with "↵" for each line break, and opening it selects the whole match. A file in which
 such a pattern takes longer than five seconds is given up, and the status says that the results are incomplete. Files over 4 MB
-are left out, as in every folder search. The field shows six lines and follows the caret; ↑ and ↓ move between the lines first.
+are left out, as in every folder search. The field shows six lines and follows the caret; ↑ and ↓ move between the lines first, Home and End stay on the line, and a
+click puts the caret where it lands.
 
 **Scopes.** Under the file filter, *Search in:* chooses what Find in files looks in: **Workspace** (the default),
 **Open Editors** (the files that are open now), **Changed Files** (what Git reports as changed: staged, unstaged and
@@ -550,6 +551,8 @@ at once; the Search panel stays free for other queries.
   The plan is made from the current text of each file: an open editor's unsaved text wins over
   the disk. Nothing is written before "Apply 3 changes in 2 files" (the button counts the selected
   changes and files).
+- **Joined lines.** A change that replaces a line break joins lines, so its row shows all of them, with "↵" for each break. In a
+  file that mixes line endings a CRLF reads "␍↵" where a row has both kinds, so you see which one is written.
 - **Stop.** While a preview is being made, its button reads Stop. A file in which a pattern across lines takes longer than
   five seconds is listed and not changed.
 - **Apply.** Apply is refused while the results are incomplete or out of date ("Search results

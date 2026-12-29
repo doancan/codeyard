@@ -448,6 +448,30 @@ fn a_change_that_spans_lines_shows_them_all_and_a_huge_one_is_cut() {
     }
 }
 
+/// Changes that join lines one after the other: every row shows the one line that is written.
+#[test]
+fn a_row_shows_the_line_that_changes_on_other_lines_join_to_it() {
+    let f = disk(b"x\na,\n  b,\n  c\ny\n", &pat(r",\n\s*", true, "; "));
+    assert_eq!(out(&f), b"x\na; b; c\ny\n");
+    for change in 0..2 {
+        let (old, new, r_old, r_new) = f.line_diff(change, &[true, true]);
+        assert_eq!((old.as_str(), new.as_str()), ("a,\n  b,\n  c", "a; b; c"), "change {change}");
+        assert_eq!((&old[r_old], &new[r_new]), (",\n  ", "; "));
+    }
+    assert_eq!(f.line_diff(1, &[false, true]).1, "a,\n  b; c", "an unselected one keeps its break");
+    // A change that ends with the line break, one that starts with it, and CRLF.
+    let f = disk(b"a,\r\nb,\r\nc\r\n", &pat(",\n", false, ";"));
+    assert_eq!(f.line_diff(1, &[true, true]).1, "a;b;c");
+    let f = disk(b"a\r\n+b\r\n+c\r\n", &pat("\n+", false, "-"));
+    assert_eq!((f.line_diff(0, &[true, true]).1, f.line_diff(1, &[true, true]).1), ("a-b-c".into(), "a-b-c".into()));
+    // However many lines are joined, a row stays bounded.
+    let f = disk("ab,\n".repeat(5_000).as_bytes(), &pat(",\n", false, ";"));
+    let (old, new, r_old, r_new) = f.line_diff(2_500, &all(&f));
+    assert!(old.len() <= 2 * DIFF_WINDOW + 16 && new.len() <= 2 * DIFF_WINDOW + 16, "{} {}", old.len(), new.len());
+    assert!(old.starts_with('…') && old.ends_with('…'));
+    assert_eq!((&old[r_old], &new[r_new]), (",\n", ";"));
+}
+
 /// Stop ends the whole plan, and no file is blamed for it.
 #[test]
 fn a_stopped_plan_is_not_made() {

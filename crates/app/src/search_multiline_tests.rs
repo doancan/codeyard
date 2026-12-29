@@ -164,6 +164,75 @@ fn a_replacement_across_lines_is_reviewed_applied_and_undone(cx: &mut TestAppCon
     assert!(ed.read_with(cx, |e, _| !e.title().contains('\n') && e.doc.as_text().contains("  2: foo↵bar\n")));
 }
 
+/// A captured line break is written with the file's first line ending: where that changes it, the row tells the two apart.
+#[gpui::test]
+fn a_row_says_which_line_ending_is_written(cx: &mut TestAppContext) {
+    let dir = folder("ml-endings", &[("a.txt", "x\r\nfoo\nbar\r\n"), ("b.txt", "foo\r\nbar\r\n")]);
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let ed = open_editor(&wb, r"foo(\n)bar", true, "bar$1foo", cx);
+    send(&ed, SearchEditorEvent::Preview, cx);
+    let rows = ed.read_with(cx, |e, _| e.rows_for_test());
+    for row in ["Line 2: foo↵bar → bar␍↵foo", "Line 1: foo↵bar → bar↵foo"] {
+        assert!(rows.contains(&row.to_string()), "{rows:?}");
+    }
+    send(&ed, SearchEditorEvent::Apply, cx);
+    assert_eq!((read(&dir, "a.txt").as_str(), read(&dir, "b.txt").as_str()), ("x\r\nbar\r\nfoo\r\n", "bar\r\nfoo\r\n"));
+}
+
+/// The search field of the side bar with `text` pasted into it.
+fn pasted<'a>(cx: &'a mut TestAppContext, name: &str, text: &str) -> (Entity<SearchPanel>, &'a mut VisualTestContext) {
+    let dir = folder(name, &[("a.txt", "a\n")]);
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    cx.simulate_keystrokes("cmd-shift-f");
+    cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+    cx.simulate_keystrokes("cmd-v");
+    (wb.read_with(cx, |wb, _| wb.search_panel()), cx)
+}
+
+#[gpui::test]
+fn home_and_end_stay_on_the_line_of_the_caret(cx: &mut TestAppContext) {
+    let (search, cx) = pasted(cx, "ml-home", "one\ntwo\nthree");
+    cx.simulate_keystrokes("up end x home y");
+    assert_eq!(search.read_with(cx, |s, cx| s.spec(cx).pattern), "one\nytwox\nthree");
+}
+
+/// In a field that shows its lines a click puts the caret where it lands.
+#[gpui::test]
+fn a_click_moves_the_caret_to_its_line_and_character(cx: &mut TestAppContext) {
+    let (search, cx) = pasted(cx, "ml-click", "one\n\tçift\nthree");
+    let text = |cx: &mut VisualTestContext| search.read_with(cx, |s, cx| s.spec(cx).pattern);
+    let field = cx.debug_bounds("text-field-lines").expect("the lines are painted");
+    let click = |x: f32, line: f32, cx: &mut VisualTestContext| {
+        cx.simulate_click(field.origin + gpui::point(gpui::px(x), gpui::px(line * 18. + 9.)), gpui::Modifiers::none());
+    };
+    // Past the end of a line, at its start, and below the last line (inside the box).
+    click(40., 0., cx);
+    cx.simulate_keystrokes("1");
+    click(0., 1., cx);
+    cx.simulate_keystrokes("2");
+    click(40., 2., cx);
+    cx.simulate_keystrokes("3");
+    assert_eq!(text(cx), "one1\n2\tçift\nthree3");
+    // All of it selected: a click ends the selection.
+    cx.simulate_keystrokes("cmd-a");
+    click(0., 0., cx);
+    cx.simulate_keystrokes("4");
+    assert_eq!(text(cx), "4one1\n2\tçift\nthree3");
+    // With more lines than are shown, the line under the pointer is not the one with that number.
+    cx.simulate_keystrokes("cmd-a");
+    cx.write_to_clipboard(ClipboardItem::new_string("0\n1\n2\n3\n4\n5\n6\n7".into()));
+    cx.simulate_keystrokes("cmd-v");
+    click(0., 1., cx);
+    cx.simulate_keystrokes("a");
+    assert_eq!(text(cx), "0\n1\n2\na3\n4\n5\n6\n7");
+    // The caret was in view, so the lines stayed where they were.
+    click(0., 5., cx);
+    cx.simulate_keystrokes("b");
+    assert_eq!(text(cx), "0\n1\n2\na3\n4\n5\n6\nb7");
+}
+
 /// Stop ends a preview that is being made; the results stay and can be previewed again.
 #[gpui::test]
 fn a_preview_can_be_stopped(cx: &mut TestAppContext) {
