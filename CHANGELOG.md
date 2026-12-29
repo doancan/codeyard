@@ -18,6 +18,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Undoing everything in a file with a very long undo history no longer marks it as saved while its text differs from the disk.
+- macOS and Linux: saving a file keeps its group. When the system refuses that, the save still works and nobody gets more access.
+- Restricted Mode: the Git commands Codeyard runs accept only settings known to be harmless from an untrusted repository, so
+  they start no program on this computer that it brings or names. Before, only the status refresh was covered, and not for
+  every filter: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, its submodules'
+  filters ran too, and a push to a path ran the hooks there. One way is left: a push to an address that leads back to this
+  computer (`ssh`, or a git server you run) runs the hooks of the repository there.
+- Git: when a command is refused, takes too long or loses its connection, Codeyard stops with the error instead of taking it for
+  "no". Undo Last Commit could then delete the branch, Unstage could stage the file as deleted, and Stash, Amend, Push, Reset and
+  Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone, and a conflicted file that cannot be
+  read is not staged as resolved (above 32 MB, stage it with `git add` in the terminal). When something ended Git itself, the message says so instead of being empty.
+- Git: a branch and a tag of the same name are no longer mixed up. Delete Branch counted the tag's commits, called the branch
+  fully merged and deleted the only name of commits nobody else had; merge, rebase, pull from, compare, detached checkout and
+  a new branch from another one took the tag, and pull and force push could use the wrong name of the branch or refuse.
+- Git: the Graph, Undo Last Commit, Reset, copying the changes as a patch and rewriting commits work in a repository with a file
+  or folder called `HEAD` (or `head`, where the disk does not tell them apart).
+- *Git: Commit (Amend)* asks before it changes a commit that is already on a remote, like the Amend button, and Delete Branch
+  deletes nothing when the number of commits that would be lost cannot be counted or has changed since you were asked.
+- Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a
+  `file://` address are refused. With any other setting, a rewritten address (`url.*.insteadOf`) too,
+  Git is paused, and the message names the setting. Commits are signed only when your own settings say so. Trust the folder to
+  use them.
+- Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
+  file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
+- Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.
+- A slow reload of a file that changed on disk no longer replaces text that was typed or saved while it was being read.
+- Quitting right after a file was reloaded from disk and edited again backs up the new text instead of taking an earlier backup for it.
+- With `window.restoreSession` off, unsaved changes that quitting kept (`files.hotExit`) come back when the folder is opened, and a
+  start on the Welcome page names the folders that have some. Before, they were hidden and the next edit replaced them.
+- Saving a project no longer replaces a `projects.jsonc` that cannot be read (a typing mistake, no permission): the file stays as it
+  is and the reason is shown. Comments and entries written by hand are kept when a project is saved.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.

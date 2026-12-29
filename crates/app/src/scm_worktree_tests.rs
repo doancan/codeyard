@@ -415,6 +415,25 @@ fn the_graph_menu_button_stays_inside_a_narrow_sidebar(cx: &mut TestAppContext) 
     }
 }
 
+/// A checkout beside the open folder belongs to its repository: with the folder trusted, or trust turned off, its state is read
+/// although the repository's settings name programs (hooks of husky, filters of Git LFS).
+#[gpui::test]
+fn a_changed_worktree_beside_a_repository_with_programs_is_marked(cx: &mut TestAppContext) {
+    let dir = repo("worktree-beside");
+    let linked = dir.with_extension("linked");
+    let _ = std::fs::remove_dir_all(&linked);
+    git_in(&dir, &["worktree", "prune"]);
+    git_in(&dir, &["worktree", "add", "-q", "-B", "beside", linked.to_str().unwrap()]);
+    git_in(&dir, &["config", "core.hooksPath", ".husky"]);
+    std::fs::write(linked.join("README.md"), "changed\n").unwrap();
+    crate::git::AS_IN_THE_APP.set(true);
+    let (_wb, scm, cx) = open(cx, &dir);
+    wait_ticking(cx, "the other checkout was asked", |cx| scm.read_with(cx, |s, _| s.worktrees.dirty_checked_for_test()));
+    let marked = scm.read_with(cx, |s, _| s.worktrees.dirty_paths_for_test());
+    crate::git::AS_IN_THE_APP.set(false);
+    assert_eq!(marked.len(), 1, "{marked:?}");
+}
+
 /// A linked checkout with uncommitted changes is marked in the list, and the mark goes when the changes do. The open checkout is
 /// marked from the changes Source Control already knows.
 #[gpui::test]

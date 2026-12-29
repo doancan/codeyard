@@ -529,6 +529,18 @@ impl State {
             .collect()
     }
 
+    /// The workspaces with unsaved-change backups (host alias or `None`, path), the last opened first; also those removed from
+    /// the recent list.
+    pub fn workspaces_with_backups(&self) -> Result<Vec<(Option<String>, String)>, Error> {
+        let mut stmt = self.db.prepare(
+            "select h.alias, w.path
+             from workspaces w left join hosts h on h.id = w.host_id
+             where exists (select 1 from backups b where b.workspace_id = w.id and b.rel_path is not null)
+             order by w.last_opened_at desc",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+    }
+
     /// Returns the deleted record's file path (the caller deletes the file).
     pub fn remove_backup(&self, workspace: i64, rel_path: &str) -> Result<Option<String>, Error> {
         let blob: Option<String> = self
@@ -884,6 +896,26 @@ mod tests {
         s.set("theme", "nord").unwrap();
         s.set("theme", "dracula").unwrap();
         assert_eq!(s.get("theme").as_deref(), Some("dracula"));
+    }
+
+    #[test]
+    fn workspaces_with_backups_are_listed_until_their_last_backup_goes() {
+        let s = State::in_memory().unwrap();
+        let backup = |ws: i64, rel: &str| Backup { rel_path: rel.into(), blob_path: format!("/{ws}-{rel}"), base_hash: 0 };
+        let local = s.record_workspace(None, "/a").unwrap();
+        s.record_workspace(None, "/clean").unwrap();
+        let remote = s.record_workspace(Some("node-dev"), "/a").unwrap();
+        for ws in [local, remote] {
+            s.save_backup(ws, &backup(ws, "x.rs")).unwrap();
+            s.save_backup(ws, &backup(ws, "y.rs")).unwrap();
+        }
+        s.forget_workspace(None, "/a").unwrap();
+        let both = vec![(Some("node-dev".to_string()), "/a".to_string()), (None, "/a".to_string())];
+        assert_eq!(s.workspaces_with_backups().unwrap(), both);
+        s.remove_backup(remote, "x.rs").unwrap();
+        assert_eq!(s.workspaces_with_backups().unwrap(), both);
+        s.remove_backup(remote, "y.rs").unwrap();
+        assert_eq!(s.workspaces_with_backups().unwrap(), both[1..]);
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub fn stash(host: &dyn Host, root: &str, untracked: bool) -> Result<(), String>
 }
 
 pub fn stash_push(host: &dyn Host, root: &str, opts: &StashOptions) -> Result<(), String> {
+    let _action = super::gate::Action::begin();
     let mut args = vec!["stash", "push", "-q"];
     if opts.untracked {
         args.push("-u");
@@ -33,13 +34,13 @@ pub fn stash_push(host: &dyn Host, root: &str, opts: &StashOptions) -> Result<()
         args.extend(["-m", m]);
     }
     // With `--staged` and nothing staged git fails without a message, so ask first.
-    if opts.staged && super::git(host, root, &["diff", "--cached", "--quiet"]).is_ok_and(|o| o.ok()) {
+    if opts.staged && !super::facts::has_staged(host, root)? {
         return Err(crate::i18n::t("There are no staged changes to stash").into());
     }
-    let before = git_ok(host, root, &["stash", "list", "--format=%H"]).unwrap_or_default();
+    let before = git_ok(host, root, &["stash", "list", "--format=%H"])?;
     git_ok(host, root, &args)?;
     // With no changes git returns success but no stash is created.
-    if git_ok(host, root, &["stash", "list", "--format=%H"]).unwrap_or_default() == before {
+    if git_ok(host, root, &["stash", "list", "--format=%H"])? == before {
         return Err(if opts.staged {
             crate::i18n::t("There are no staged changes to stash").into()
         } else {
@@ -70,7 +71,7 @@ pub fn stash_apply(host: &dyn Host, root: &str, stash: &str, pop: bool) -> Resul
         return Ok(());
     }
     // Git reports the conflicts on stdout and exits with a bare failure; the files are left conflicted and the stash is kept.
-    if super::has_unmerged(host, root) {
+    if super::has_unmerged(host, root)? {
         return Err(crate::i18n::tf(
             "{} conflicts with your changes: resolve the conflicts in Source Control. The stash is kept until you drop it.",
             &[&stash],
@@ -191,8 +192,8 @@ mod tests {
         files.sort();
         assert_eq!(files, [('A', "added.txt".to_string()), ('M', "f.txt".to_string())]);
         // The commit's version of the file is the stashed text, its parent's the committed one.
-        assert_eq!(crate::git::show(&host, &root, &hash, "f.txt").as_deref(), Some("edited\n"));
-        assert_eq!(crate::git::show(&host, &root, &format!("{hash}^"), "f.txt").as_deref(), Some("base\n"));
+        assert_eq!(crate::git::show_checked(&host, &root, &hash, "f.txt").unwrap().as_deref(), Some("edited\n"));
+        assert_eq!(crate::git::show_checked(&host, &root, &format!("{hash}^"), "f.txt").unwrap().as_deref(), Some("base\n"));
         assert!(stash_files(&host, &root, "stash@{4}").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

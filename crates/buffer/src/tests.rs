@@ -702,6 +702,31 @@ fn undo_history_is_bounded_and_the_newest_steps_survive() {
     assert!((1..=100).contains(&kept), "{kept} steps of ~2 MB each stay near the 64 MB cap");
 }
 
+/// The state the trimmed history starts from is not the state the buffer was opened (and saved) in: undoing as far as possible
+/// must not bring the opened state's identity back, or the changed text would pass for saved.
+#[test]
+fn undoing_a_trimmed_history_to_its_start_is_not_the_opened_state() {
+    let opened = Buffer::from_str("").version();
+    let mut by_steps = Buffer::from_str("");
+    for i in 0..(MAX_UNDO_STEPS + UNDO_SLACK + 1) {
+        by_steps.replace(by_steps.len_chars()..by_steps.len_chars(), &format!("{}\n", i % 10), false);
+    }
+    let mut by_size = Buffer::from_str(&"x".repeat(4 * 1024 * 1024));
+    for _ in 0..20 {
+        by_size.replace(0..by_size.len_chars(), &"y".repeat(4 * 1024 * 1024), false);
+    }
+    for (what, mut b) in [("step limit", by_steps), ("byte limit", by_size)] {
+        let newest = b.version();
+        while b.undo() {}
+        let oldest = b.version();
+        assert_ne!(oldest, opened, "{what}: the dropped steps are still in the text");
+        while b.redo() {}
+        assert_eq!(b.version(), newest, "{what}");
+        while b.undo() {}
+        assert_eq!(b.version(), oldest, "{what}: the same state has the same identity");
+    }
+}
+
 #[test]
 fn a_few_huge_steps_do_not_wait_for_the_64th_step_to_be_trimmed() {
     // Each replace-all of a 4 MB file keeps 8 MB in the history: 20 of them are 160 MB, far over the cap.

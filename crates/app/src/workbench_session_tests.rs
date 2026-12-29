@@ -193,6 +193,72 @@ fn a_late_backup_from_the_previous_folder_keeps_its_newer_backup(cx: &mut TestAp
     assert_eq!(std::fs::read_to_string(&backup.blob_path).unwrap(), "// older\n// newer\nfn main() {}\n");
 }
 
+/// A document read again from the disk counts its versions from the start: an edit in it is not the edit backed up before.
+#[gpui::test]
+fn an_edit_after_a_reload_is_not_taken_for_the_one_backed_up_before(cx: &mut TestAppContext) {
+    let home = fresh("home-backup-epoch");
+    let dir = project("backup-epoch");
+    let (wb, cx) = setup_persistent(cx, &home);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    type_and_back_up(cx, "a");
+    let ed = wb.read_with(cx, |w, _| w.active_editor_entity()).expect("the editor");
+    std::fs::write(dir.join("src/main.rs"), "from outside\n").unwrap();
+    ed.update(cx, |e, cx| e.reload(cx));
+    cx.run_until_parked();
+    cx.simulate_input("b");
+    let text = ed.read_with(cx, |e, _| e.text());
+    assert!(text.contains("from outside"), "{text}");
+    assert!(wb.read_with(cx, |wb, cx| wb.has_unbacked_dirty(cx)), "the new edit has no backup yet");
+    assert!(wb.update(cx, |wb, cx| wb.prepare_quit(cx)));
+    let ws = wb.read_with(cx, |wb, _| wb.persist.workspace_id).expect("a workspace");
+    let backups = state::State::open(&home.join("state.db")).unwrap().backups(ws).unwrap();
+    assert_eq!(std::fs::read_to_string(&backups[0].blob_path).unwrap(), text, "quitting backed up the new text");
+}
+
+/// `window.restoreSession` is about tabs; unsaved text is kept by `files.hotExit` alone. A quit that did not ask brings it back.
+#[gpui::test]
+fn unsaved_edits_come_back_without_session_restore_and_the_other_tabs_do_not(cx: &mut TestAppContext) {
+    for (n, killed) in [("quit", false), ("killed", true)] {
+        let home = fresh(&format!("home-no-restore-{n}"));
+        let dir = project(&format!("no-restore-{n}"));
+        let (wb, cx) = setup_persistent(cx, &home);
+        cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().restore_session = false);
+        open(&wb, &dir, cx);
+        open_in(&wb, &dir.join("README.md"), cx);
+        open_in(&wb, &dir.join("src/main.rs"), cx);
+        type_and_back_up(cx, "// unsaved\n");
+        let wb =
+            if killed { restart_after_kill(wb, cx, &home) } else { crate::qa_workbench_tests::restart_with(wb, cx, &home, crate::settings::Startup::Continue) };
+        let paths = wb.read_with(cx, |w, cx| w.open_paths(cx));
+        assert!(paths.len() == 1 && paths[0].ends_with("src/main.rs"), "{n}: only the file with unsaved text: {paths:?}");
+        let ed = wb.read_with(cx, |w, _| w.active_editor_entity()).expect("the editor");
+        assert_eq!(ed.read_with(cx, |e, _| (e.text(), e.is_dirty())), ("// unsaved\nfn main() {}\n".to_string(), true), "{n}");
+    }
+}
+
+/// With nothing reopened at the start, the start says where unsaved text waits.
+#[gpui::test]
+fn a_start_on_the_welcome_page_names_the_folders_with_unsaved_edits(cx: &mut TestAppContext) {
+    let home = fresh("home-kept-edits");
+    let dir = project("kept-edits");
+    let (wb, cx) = setup_persistent(cx, &home);
+    cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().restore_session = false);
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    let told = |wb: &gpui::Entity<super::Workbench>, cx: &mut gpui::VisualTestContext| {
+        wb.read_with(cx, |w, _| w.notice_history().iter().any(|(_, m)| m.contains("Unsaved changes are kept") && m.contains("kept-edits")))
+    };
+    let wb = crate::qa_workbench_tests::restart_with(wb, cx, &home, crate::settings::Startup::Welcome);
+    assert!(!told(&wb, cx), "nothing unsaved, nothing said");
+    open(&wb, &dir, cx);
+    open_in(&wb, &dir.join("src/main.rs"), cx);
+    type_and_back_up(cx, "// unsaved\n");
+    let wb = crate::qa_workbench_tests::restart_with(wb, cx, &home, crate::settings::Startup::Welcome);
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.root_for_test(cx)), None, "the start stays on the Welcome page");
+    assert!(told(&wb, cx), "{:?}", wb.read_with(cx, |w, _| w.notice_history()));
+}
+
 /// The UI thread takes a generation for every backup plan: that must not wait while a background write holds the
 /// lock that orders the renames.
 #[test]
