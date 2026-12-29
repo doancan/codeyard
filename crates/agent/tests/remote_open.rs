@@ -215,7 +215,11 @@ impl Client {
     fn environment_in(&mut self, daemon: &Daemon, pty: u32) -> Env {
         let file = daemon.dir.join(format!("env-{pty}"));
         self.type_line(pty, &format!("env > '{0}.part' && mv '{0}.part' '{0}'", file.display()));
-        wait_for("the terminal's environment", || file.exists());
+        let deadline = Instant::now() + LIMIT;
+        while !file.exists() {
+            assert!(Instant::now() < deadline, "waited for the terminal's environment; the terminal shows {:?}", self.output.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
         text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -248,7 +252,8 @@ fn still_runs(child: &mut Child) {
 fn path_after_startup(name: &str, shell: &str, files: &[(&str, &str)]) {
     let daemon = Daemon::start(name);
     let home = daemon.dir.join("home");
-    for (file, text) in files {
+    // Ubuntu's own zshrc sets completion up and asks a question first where others can write to its folders, as on GitHub's runners.
+    for (file, text) in [&[(".zshenv", "skip_global_compinit=1\n")], files].concat() {
         let file = home.join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
