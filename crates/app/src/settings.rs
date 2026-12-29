@@ -190,6 +190,8 @@ pub struct Settings {
     pub cursor_blinking: bool,
     /// Cmd/Ctrl + mouse wheel over an editor zooms its text (`editor.mouseWheelZoom`; editor_zoom.rs).
     pub mouse_wheel_zoom: bool,
+    /// Selected text can be dragged to another place (`editor.dragAndDrop`; editor_text_drag.rs).
+    pub drag_and_drop: bool,
     /// The key a click holds to add a cursor (`editor.multiCursorModifier`): "alt" or "ctrlCmd" (then Alt-click goes to the definition).
     pub multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier,
     /// Format with the language server on save.
@@ -372,6 +374,8 @@ pub struct Settings {
     pub search_exclude: Vec<String>,
     /// `files.associations`: (glob, language or extension).
     pub file_associations: Vec<(String, String)>,
+    /// What language blocks (`"[rust]": { … }`) set, over the plain values whichever file those come from.
+    pub languages: Languages,
 }
 
 /// Language key → server entry; `None`: disabled for that language.
@@ -494,6 +498,7 @@ impl Default for Settings {
             auto_reveal: true,
             cursor_blinking: true,
             mouse_wheel_zoom: false,
+            drag_and_drop: true,
             multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier::Alt,
             word_based_suggestions: true,
             enable_trash: false,
@@ -573,6 +578,7 @@ impl Default for Settings {
             quick_suggestions: true,
             search_exclude: Vec::new(),
             file_associations: Vec::new(),
+            languages: Languages::default(),
         }
     }
 }
@@ -595,6 +601,8 @@ pub use scope::{Scope, ScopedLayer, Sources, is_user_only, name_layer};
 mod keybindings;
 #[path = "settings_lsp.rs"]
 mod lsp_servers;
+#[path = "settings_overrides.rs"]
+mod overrides;
 #[path = "settings_reader.rs"]
 mod reader;
 #[path = "settings_rust.rs"]
@@ -606,6 +614,7 @@ mod terminal;
 #[path = "settings_workbench.rs"]
 mod workbench;
 pub use keybindings::parse_keybindings;
+pub use overrides::{Languages, Overrides, block_languages, language_warnings};
 use reader::Reader;
 #[cfg(test)]
 pub use scale::UI_SCALE_STEPS;
@@ -649,18 +658,16 @@ pub fn parse_scoped(user: &str, layers: &[ScopedLayer]) -> Result<(Settings, Vec
     let Some(user_obj) = value.as_object() else {
         return Err(format!("settings.jsonc: {}", crate::i18n::t("expected an object { … } (previous settings kept)")));
     };
-    if layers.is_empty() {
-        let (settings, warnings) = parse_object(user_obj, &[]);
-        return Ok((settings, warnings, Sources::default()));
-    }
     let mut merged = user_obj.clone();
+    let mut languages = overrides::take_languages(&mut merged, "settings.jsonc", true, &mut warnings);
     let mut quiet: Vec<String> = Vec::new();
     let mut sources = Sources::default();
     // The file each effective key was read from, so a warning about its value names that file.
     let mut origin: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for &ScopedLayer { name, text, warn, trusted, scope } in layers {
         match serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) {
-            Ok(Value::Object(o)) => {
+            Ok(Value::Object(mut o)) => {
+                languages.put_over(overrides::take_languages(&mut o, name, warn, &mut warnings));
                 for (k, v) in o {
                     if is_user_only(&k) {
                         warnings.push(crate::i18n::tf("{}: “{}” can only be set in your own settings.jsonc", &[&name, &k]));
@@ -682,15 +689,37 @@ pub fn parse_scoped(user: &str, layers: &[ScopedLayer]) -> Result<(Settings, Vec
             Err(e) => warnings.push(format!("{name}: {e}")),
         }
     }
-    let (s, more) = parse_object(&merged, &quiet);
+    let (mut s, more) = parse_object(&merged, &quiet);
+    s.languages = languages;
     warnings.extend(more.into_iter().map(|w| name_layer(w, &origin)));
     Ok((s, warnings, sources))
+}
+
+/// The settings a file can have of its own, plain and per language; `None` when the text is not a settings object. The
+/// warnings about them are given where the file is read as a layer (`parse_scoped`).
+pub fn read_overrides(text: &str) -> Option<(Overrides, Languages)> {
+    let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) else { return None };
+    let mut warnings = Vec::new();
+    let languages = overrides::take_languages(&mut obj, "", false, &mut warnings);
+    Some((Overrides::read(&mut Reader { obj: &obj, warnings: &mut warnings }), languages))
 }
 
 fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<String>) {
     let mut s = Settings::default();
     let mut warnings = Vec::new();
     let mut r = Reader { obj, warnings: &mut warnings };
+    let plain = Overrides::read(&mut r);
+    s.tab_size = plain.tab_size;
+    s.insert_spaces = plain.insert_spaces;
+    s.format_on_save = plain.format_on_save.unwrap_or(s.format_on_save);
+    s.format_on_save_mode = plain.format_on_save_mode.unwrap_or(s.format_on_save_mode);
+    s.code_actions_on_save = plain.code_actions_on_save.unwrap_or(s.code_actions_on_save);
+    s.format_on_paste = plain.format_on_paste.unwrap_or(s.format_on_paste);
+    s.format_on_type = plain.format_on_type.unwrap_or(s.format_on_type);
+    s.trim_trailing_whitespace = plain.trim_trailing_whitespace.unwrap_or(s.trim_trailing_whitespace);
+    s.insert_final_newline = plain.insert_final_newline.unwrap_or(s.insert_final_newline);
+    s.trim_final_newlines = plain.trim_final_newlines.unwrap_or(s.trim_final_newlines);
+    s.rulers = plain.rulers.unwrap_or(s.rulers);
     if let Some(v) = r.string("theme") {
         s.theme = v;
     }
@@ -701,19 +730,11 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.number("editor.lineHeight", 10., 80.) {
         s.editor_line_height = v as f32;
     }
-    s.tab_size = r.number("editor.tabSize", 1., 16.).map(|v| v as usize);
-    s.insert_spaces = r.bool("editor.insertSpaces");
     if let Some(v) = r.bool("editor.wordHighlight") {
         s.word_highlight = v;
     }
     if let Some(v) = r.bool("editor.indentGuides") {
         s.indent_guides = v;
-    }
-    if let Some(v) = r.bool("files.trimTrailingWhitespace") {
-        s.trim_trailing_whitespace = v;
-    }
-    if let Some(v) = r.bool("files.insertFinalNewline") {
-        s.insert_final_newline = v;
     }
     let delay = r.number("files.autoSaveDelay", 100., 600_000.).unwrap_or(1000.) as u64;
     if let Some(v) = r.string("files.autoSave") {
@@ -816,6 +837,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("editor.mouseWheelZoom") {
         s.mouse_wheel_zoom = v;
     }
+    if let Some(v) = r.bool("editor.dragAndDrop") {
+        s.drag_and_drop = v;
+    }
     if let Some(v) = r.choice("editor.multiCursorModifier", &crate::multi_cursor::MultiCursorModifier::CHOICES) {
         s.multi_cursor_modifier = crate::multi_cursor::MultiCursorModifier::parse(&v).unwrap_or_default();
     }
@@ -864,21 +888,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("editor.editorconfig") {
         s.editorconfig = v;
     }
-    if let Some(v) = r.bool("editor.formatOnSave") {
-        s.format_on_save = v;
-    }
-    if let Some(v) = r.choice("editor.formatOnSaveMode", &crate::save_format::FormatOnSaveMode::CHOICES) {
-        s.format_on_save_mode = crate::save_format::FormatOnSaveMode::parse(&v).unwrap_or_default();
-    }
-    if let Some(v) = r.bool("editor.formatOnPaste") {
-        s.format_on_paste = v;
-    }
-    if let Some(v) = r.bool("editor.formatOnType") {
-        s.format_on_type = v;
-    }
-    if let Some(v) = r.code_actions("editor.codeActionsOnSave") {
-        s.code_actions_on_save = v;
-    }
     if let Some(v) = r.bool("editor.autoClosingBrackets") {
         s.auto_close_brackets = v;
     }
@@ -917,9 +926,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("explorer.openEditors") {
         s.open_editors = v;
-    }
-    if let Some(v) = r.numbers("editor.rulers", 1., 500.) {
-        s.rulers = v;
     }
     if let Some(v) = r.choice("editor.renderWhitespace", &["none", "boundary", "all"]) {
         s.render_whitespace = v;
@@ -1360,6 +1366,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "files.fallbackEncoding",
         "editor.cursorBlinking",
         "editor.mouseWheelZoom",
+        "editor.dragAndDrop",
         "editor.multiCursorModifier",
         "files.enableTrash",
         "editor.wordBasedSuggestions",

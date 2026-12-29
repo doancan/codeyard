@@ -88,7 +88,7 @@ impl EditorView {
     /// Move the view by `rows` screen rows (a folded region and each wrapped piece are one), leaving the caret and the
     /// popups alone; the view stops at the top and at the end. The new top is a whole row, even after a trackpad
     /// left it between two.
-    fn scroll_rows(&mut self, rows: isize, cx: &mut Context<Self>) {
+    pub(super) fn scroll_rows(&mut self, rows: isize, cx: &mut Context<Self>) {
         let Some(row_h) = self.visible.first().map(|v| v.bounds.size.height).filter(|h| *h > px(0.)) else { return };
         let handle = self.scroll.0.borrow().base_handle.clone();
         let (offset, max) = (handle.offset(), handle.max_offset().height);

@@ -275,6 +275,50 @@ fn go(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
     Some(TestRun { label: format!("test: {name}"), command: format!("go test {pkg} -run {}", quote(&format!("^{name}$"), family)), id: name })
 }
 
+/// The command of a JavaScript runner this app does not know by name.
+const NPM_TEST: &str = "npm test --";
+
+/// A regular expression for the title a test gets from `source`, the text between its quotes in the file: escapes are
+/// resolved, `${…}` of a template stands for anything, and the rest is meant literally.
+fn js_name_pattern(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(ch) = rest.chars().next() {
+        if rest.starts_with("${")
+            && let Some(end) = rest.find('}')
+        {
+            out.push_str(".*");
+            rest = &rest[end + 1..];
+            continue;
+        }
+        rest = &rest[ch.len_utf8()..];
+        let ch = match (ch, rest.chars().next()) {
+            // `\n`, `\u…` and the like: whatever the character is.
+            ('\\', Some(c)) if c.is_ascii_alphanumeric() => {
+                let len = match c {
+                    'u' if rest.starts_with("u{") => rest.find('}').map_or(1, |end| end + 1),
+                    'u' => 5,
+                    'x' => 3,
+                    _ => 1,
+                };
+                rest = rest.get(len..).unwrap_or_default();
+                out.push_str(".*");
+                continue;
+            }
+            ('\\', Some(c)) => {
+                rest = &rest[c.len_utf8()..];
+                c
+            }
+            _ => ch,
+        };
+        if r"\.+*?()|[]{}^$".contains(ch) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// The project's JavaScript test runner, from the root package.json.
 pub fn js_runner(package_json: Option<&str>) -> Option<&'static str> {
     let pkg: serde_json::Value = package_json.and_then(|p| serde_json::from_str(p).ok()).unwrap_or_default();
@@ -284,7 +328,7 @@ pub fn js_runner(package_json: Option<&str>) -> Option<&'static str> {
     } else if has("jest") || has("ts-jest") {
         Some("npx jest")
     } else if pkg["scripts"]["test"].is_string() {
-        Some("npm test --")
+        Some(NPM_TEST)
     } else {
         None
     }
@@ -304,7 +348,9 @@ fn js(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
         })
     };
     let name = case(&["it", "test"]).or_else(|| case(&["describe"]))?;
-    Some(TestRun { label: format!("test: {name}"), command: format!("{runner} {} -t {}", quote(rel, family), quote(&name, family)), id: name })
+    // Jest and Vitest read `-t` as a regular expression; what another runner makes of it is not known.
+    let filter = if runner == NPM_TEST { name.clone() } else { js_name_pattern(&name) };
+    Some(TestRun { label: format!("test: {name}"), command: format!("{runner} {} -t {}", quote(rel, family), quote(&filter, family)), id: name })
 }
 
 fn python(src: &Source, cursor: usize, whole_file: bool) -> Option<TestRun> {
@@ -432,6 +478,23 @@ mod tests {
         assert_eq!(plan("src/m.test.ts", src, 0, true, Some(r#"{ "scripts": { "test": "mocha" } }"#)).unwrap().command, "npm test -- 'src/m.test.ts'");
         assert_eq!(plan("src/m.test.ts", src, 2, false, Some("{}")), None, "unknown runner");
         assert_eq!(plan("src/m.test.ts", src, 2, false, None), None);
+    }
+
+    /// `-t` takes a regular expression in Jest and Vitest: a title with special characters still names its own test. The id
+    /// (what the Testing view keys results by) stays the title.
+    #[test]
+    fn js_titles_are_matched_literally() {
+        let jest = r#"{ "devDependencies": { "jest": "^29" } }"#;
+        // PowerShell's quotes keep a backslash as it is, so the pattern can be read here.
+        let run = |src: &str, pj: &str| super::plan("m.test.ts", src, 0, false, Some(pj), Family::PowerShell).unwrap();
+        let r = run("it('adds (1 + 1) [fast]? $5.00', () => {});", jest);
+        assert_eq!(r.command, r"npx jest m.test.ts -t 'adds \(1 \+ 1\) \[fast\]\? \$5\.00'");
+        assert_eq!(r.id, "adds (1 + 1) [fast]? $5.00");
+        assert_eq!(js_name_pattern(r"it\'s \\ here"), r"it's \\ here");
+        assert_eq!(js_name_pattern("çift ${a.b} ğ"), "çift .* ğ");
+        assert_eq!(js_name_pattern(r"a\u{1F600}b\n"), "a.*b.*");
+        let mocha = run("it('a (b)', () => {});", r#"{ "scripts": { "test": "mocha" } }"#);
+        assert_eq!(mocha.command, "npm test -- m.test.ts -t 'a (b)'", "not known to read a pattern");
     }
 
     #[test]

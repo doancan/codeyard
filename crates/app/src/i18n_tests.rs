@@ -300,6 +300,8 @@ fn known_english_keys(cx: &mut TestAppContext) -> BTreeSet<String> {
     known.extend(menu_labels(&crate::menus::desktop_menus(&recents)));
     known.extend(menu_labels(&[Menu { name: "dock".into(), items: crate::menus::dock_items(&[], &recents) }]));
     known.extend(source_keys());
+    // Shown when hovering a setting in the file.
+    known.extend(crate::settings_file_only::FILE_ONLY.iter().map(|(.., about)| about.to_string()));
     // Names from test data (fake dock menu, sample folder, product name) aren't text to translate.
     for not_text in ["dock", "y", "Codeyard"] {
         known.remove(not_text);

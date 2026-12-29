@@ -268,9 +268,9 @@ pub(super) struct ConfigState {
     pub(super) dirty: bool,
     /// Own settings of extra folders (root -> settings): applied to that folder's files.
     pub(super) folders: std::collections::HashMap<String, Arc<crate::folder_settings::FolderSettings>>,
-    /// Texts of each extra folder's settings files (root -> layers, lowest first): re-resolved when the user file or the
+    /// Path and text of each extra folder's settings files (root -> layers, lowest first): re-resolved when the user file or the
     /// workspace file changes.
-    pub(super) folder_texts: std::collections::HashMap<String, Vec<String>>,
+    pub(super) folder_texts: std::collections::HashMap<String, Vec<(String, String)>>,
     /// The user settings file as last read (`None`: no settings folder, as in tests).
     pub(super) user_text: Option<String>,
     /// The Extensions view: installed list, search, detail page and consent sheet (see workbench_ext.rs).

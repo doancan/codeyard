@@ -139,14 +139,9 @@ impl Workbench {
                     return;
                 }
                 for (rel, file) in read {
-                    let at = t.files.iter().position(|f| f.rel == rel);
-                    match (at, file) {
-                        (Some(i), Some(file)) => t.files[i] = file,
-                        (Some(i), None) => {
-                            t.files.remove(i);
-                        }
-                        (None, Some(file)) => t.files.push(file),
-                        (None, None) => {}
+                    match file {
+                        Some(file) => t.put_file(file),
+                        None => t.files.retain(|f| f.rel != rel),
                     }
                 }
                 let family = super::tests_glue::shell_family(this.remote.host.as_ref());

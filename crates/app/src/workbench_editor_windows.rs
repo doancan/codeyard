@@ -100,6 +100,7 @@ impl Render for EditorWindow {
             // Input here makes this the window commands act on.
             .capture_key_down(cx.listener(|this, _, _, cx| this.in_use(cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.in_use(cx)))
+            .child(editor::watch_text_drag())
             .child(
                 div()
                     .size_full()
