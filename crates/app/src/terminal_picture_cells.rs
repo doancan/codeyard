@@ -59,6 +59,11 @@ pub(super) fn text_char(c: char) -> char {
     if is_picture(c) { ' ' } else { c }
 }
 
+/// Whether a picture's character in `text` has a row or column with it, as programs print them.
+pub(super) fn has_numbered_cells(text: &str) -> bool {
+    text.chars().zip(text.chars().skip(1)).any(|(c, next)| is_picture(c) && number(next).is_some())
+}
+
 /// `text` as the terminal gives it (a selection, a command's output) without its picture cells. Lines that held only a
 /// picture are left out.
 pub(super) fn without_pictures(text: String) -> String {

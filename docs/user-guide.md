@@ -2726,7 +2726,7 @@ out of copied and saved text.
   the number it goes, and its place is blank.
 - After a restart of the app the pictures are gone and their place stays blank until the program draws again.
 - Inside tmux or screen pictures do not show. A profile that starts one of them does not set the variable. One started from a
-  shell inherits it, and hands it to every shell in it: put `[ -n "$TMUX" ] && unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES` in the
+  shell inherits it, and hands it to every shell in it: put `[ -n "$TMUX$STY" ] && unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES` in the
   shell's startup file to get Claude Code's text instead of blank lines. Typing `ssh host` in a local terminal does not pass it on.
 - On a Windows host the variable is not set.
 

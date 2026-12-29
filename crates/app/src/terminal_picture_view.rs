@@ -117,6 +117,8 @@ impl TerminalView {
         let blank = |cell: &mut alacritty_terminal::term::cell::Cell| {
             cell.c = ' ';
             cell.flags.remove(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER);
+            // Its combining characters.
+            cell.extra = None;
         };
         if from > 0 && row[Column(from)].flags.contains(Flags::WIDE_CHAR_SPACER) {
             blank(&mut row[Column(from - 1)]);
@@ -319,9 +321,10 @@ impl TerminalView {
         self.term.selection_to_string().map(|text| self.without_pictures(text)).filter(|text| !text.is_empty())
     }
 
-    /// `text` of the terminal without the cells of pictures. Where no program ever sent one, their character is text.
+    /// `text` of the terminal without the cells of pictures. Where no program ever sent one, their character is
+    /// text, unless it is numbered as a cell: the pictures of the time before a restart are gone, their cells are not.
     pub(super) fn without_pictures(&self, text: String) -> String {
-        if self.pictures.had_any() { picture_cells::without_pictures(text) } else { text }
+        if self.pictures.had_any() || picture_cells::has_numbered_cells(&text) { picture_cells::without_pictures(text) } else { text }
     }
 }
 

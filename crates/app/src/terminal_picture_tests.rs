@@ -391,7 +391,7 @@ fn a_picture_over_half_a_wide_character_takes_both_halves(cx: &mut TestAppContex
     let (term, cx) = setup(cx);
     // The picture covers columns 1 to 3 of the first row and 2 to 4 of the third: each time half a character is outside.
     let small = at_cursor("i=7,C=1,").replace("r=2", "r=1");
-    feed(&term, cx, &format!("漢字漢字\r\n\r\n漢字漢字\x1b[1;2H{small}\x1b[3;3H{small}"));
+    feed(&term, cx, &format!("漢\u{301}字漢字\r\n\r\n漢字漢字\x1b[1;2H{small}\x1b[3;3H{small}"));
     term.read_with(cx, |t, _| {
         let row = |line: i32| {
             let cell = |c: usize| &t.term.grid()[Line(line)][Column(c)];
@@ -409,6 +409,7 @@ fn a_picture_over_half_a_wide_character_takes_both_halves(cx: &mut TestAppContex
                 .collect::<String>()
         };
         assert_eq!([row(0), row(2)], [" ###wwww", "ww### ww"]);
+        assert!(t.term.grid()[Line(0)][Column(0)].zerowidth().is_none(), "its accent goes too");
     });
 }
 
@@ -425,6 +426,10 @@ fn the_placeholder_character_is_copied_where_no_picture_was(cx: &mut TestAppCont
     };
     feed(&term, cx, &text);
     assert_eq!(copied(cx), text);
+    // After a restart the cells of a picture are still there, and the picture is not.
+    feed(&term, cx, &format!("\x1b[2J\x1b[Ha{}b", placeholders(7, 3, 1)));
+    assert_eq!(copied(cx), "ab");
+    feed(&term, cx, &format!("\x1b[2J\x1b[H{text}"));
     feed(&term, cx, &picture(7, 6, 4));
     assert_eq!(copied(cx), "ab");
 }
