@@ -47,21 +47,22 @@ impl Cells {
 
     pub fn finish(self, pictures: &pictures::Pictures) -> Drawing {
         let parts = self.blocks.finish().into_iter().filter_map(|b| {
-            let shown = pictures.shown(b.image, b.placement)?;
+            let shown = pictures.shown(&b)?;
             Some(Part { shown, origin: b.origin, rows: b.rows, cols: b.cols })
         });
         Drawing { parts: parts.collect(), selected: self.selected }
     }
 }
 
-/// Where the whole of a picture goes so that its `source` part fills as much of `frame` as its shape allows, in the middle;
-/// and where that part ends up.
-fn fit(frame: Bounds<Pixels>, (width, height): (u32, u32), source: [u32; 4]) -> (Bounds<Pixels>, Bounds<Pixels>) {
+/// Where the whole of a picture goes so that its `source` part fills `frame` when it is stretched, else as much of it as its
+/// shape allows, in the middle; and where that part ends up.
+fn fit(frame: Bounds<Pixels>, (width, height): (u32, u32), source: [u32; 4], stretched: bool) -> (Bounds<Pixels>, Bounds<Pixels>) {
     let [x, y, w, h] = source.map(|n| n as f32);
-    let scale = (frame.size.width / px(w.max(1.))).min(frame.size.height / px(h.max(1.)));
-    let part = size(px(w * scale), px(h * scale));
+    let (across, down) = (frame.size.width / px(w.max(1.)), frame.size.height / px(h.max(1.)));
+    let (across, down) = if stretched { (across, down) } else { (across.min(down), across.min(down)) };
+    let part = size(px(w * across), px(h * down));
     let at = point(frame.origin.x + (frame.size.width - part.width) / 2., frame.origin.y + (frame.size.height - part.height) / 2.);
-    let whole = Bounds::new(point(at.x - px(x * scale), at.y - px(y * scale)), size(px(width as f32 * scale), px(height as f32 * scale)));
+    let whole = Bounds::new(point(at.x - px(x * across), at.y - px(y * down)), size(px(width as f32 * across), px(height as f32 * down)));
     (whole, Bounds::new(at, part))
 }
 
@@ -77,7 +78,7 @@ impl Drawing {
             let visible = area((part.rows.0 as f32, part.rows.1 as f32), (part.cols.0 as f32, part.cols.1 as f32));
             match &part.shown.image {
                 Some(image) => {
-                    let (whole, drawn) = fit(frame, part.shown.size, part.shown.source);
+                    let (whole, drawn) = fit(frame, part.shown.size, part.shown.source, part.shown.stretched);
                     paint_image(image, whole, visible.intersect(&drawn), window);
                 }
                 None => window.with_content_mask(Some(ContentMask { bounds: visible }), |window| {

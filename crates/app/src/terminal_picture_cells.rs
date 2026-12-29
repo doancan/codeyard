@@ -4,10 +4,14 @@
 
 use alacritty_terminal::index::Point as GridPoint;
 use alacritty_terminal::term::cell::Cell;
-use alacritty_terminal::vte::ansi::Color;
+use alacritty_terminal::vte::ansi::{Color, Rgb};
 
 /// The character a program prints for a cell of a picture.
 pub(super) const PLACEHOLDER: char = '\u{10EEEE}';
+
+/// The same for a picture placed at the cursor, whose cells Codeyard writes: the text colour is the number of the placement
+/// here (`Pictures::at_cursor`). Another character, so that no program can name one of these by accident.
+pub(super) const AT_CURSOR: char = '\u{10EEED}';
 
 /// Most rows and columns of a picture: there are this many combining characters to count with.
 pub(super) const MAX_CELLS: u32 = DIACRITICS.len() as u32;
@@ -47,7 +51,7 @@ fn number(c: char) -> Option<u32> {
 }
 
 pub(super) fn is_picture(c: char) -> bool {
-    c == PLACEHOLDER
+    matches!(c, PLACEHOLDER | AT_CURSOR)
 }
 
 /// A cell's character as text: a blank for a part of a picture.
@@ -58,12 +62,12 @@ pub(super) fn text_char(c: char) -> char {
 /// `text` as the terminal gives it (a selection, a command's output) without its picture cells. Lines that held only a
 /// picture are left out.
 pub(super) fn without_pictures(text: String) -> String {
-    if !text.contains(PLACEHOLDER) {
+    if !text.contains(is_picture) {
         return text;
     }
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        if !line.contains(PLACEHOLDER) {
+        if !line.contains(is_picture) {
             out.push_str(line);
             continue;
         }
@@ -87,7 +91,9 @@ pub(super) fn without_pictures(text: String) -> String {
 /// What a picture cell shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Part {
+    /// The picture; the placement's own number for a cell of a picture at the cursor.
     pub image: u32,
+    pub at_cursor: bool,
     /// 0: any placement of the picture.
     pub placement: u32,
     pub row: u32,
@@ -104,6 +110,21 @@ fn color_number(color: Color) -> u32 {
     }
 }
 
+/// The cell of a picture at the cursor: `serial` of its placement (24 bits), and its row and column of the picture.
+pub(super) fn at_cursor(serial: u32, row: u32, col: u32) -> Cell {
+    let [_, r, g, b] = serial.to_be_bytes();
+    let mut cell = Cell { c: AT_CURSOR, fg: Color::Spec(Rgb { r, g, b }), ..Cell::default() };
+    for n in [row, col] {
+        cell.push_zerowidth(char::from_u32(DIACRITICS[n.min(MAX_CELLS - 1) as usize]).unwrap_or('\u{305}'));
+    }
+    cell
+}
+
+/// The placement a cell of a picture at the cursor belongs to.
+pub(super) fn serial(cell: &Cell) -> Option<u32> {
+    (cell.c == AT_CURSOR).then(|| color_number(cell.fg))
+}
+
 /// Reads picture cells in grid order. A cell may leave out what follows from the one before it.
 #[derive(Default)]
 pub(super) struct Reader {
@@ -112,17 +133,24 @@ pub(super) struct Reader {
 
 impl Reader {
     pub fn read(&mut self, at: GridPoint, cell: &Cell) -> Part {
+        let at_cursor = cell.c == AT_CURSOR;
         let low = color_number(cell.fg);
         let placement = cell.underline_color().map_or(0, color_number);
         let mut numbers = cell.zerowidth().unwrap_or_default().iter().map_while(|&c| number(c));
         let (row, col, high) = (numbers.next(), numbers.next(), numbers.next());
         // The cell to the left, when it is of the same picture (and of the same row of it).
         let left = self.last.filter(|(p, part)| {
-            p.line == at.line && p.column + 1 == at.column && part.image & 0xff_ffff == low && part.placement == placement && row.is_none_or(|r| r == part.row)
+            p.line == at.line
+                && p.column + 1 == at.column
+                && part.at_cursor == at_cursor
+                && part.image & 0xff_ffff == low
+                && part.placement == placement
+                && row.is_none_or(|r| r == part.row)
         });
         let left = left.map(|(_, part)| part).filter(|part| col.is_none_or(|c| c == part.col + 1));
         let part = Part {
             image: low | high.filter(|h| *h < 256).map_or(left.map_or(0, |l| l.image & 0xff00_0000), |h| h << 24),
+            at_cursor,
             placement,
             row: row.or(left.map(|l| l.row)).unwrap_or(0),
             col: col.or(left.map(|l| l.col + 1)).unwrap_or(0),
@@ -136,6 +164,7 @@ impl Reader {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Block {
     pub image: u32,
+    pub at_cursor: bool,
     pub placement: u32,
     /// Where the picture's first cell would be on screen (row, column); negative when that is above or left of the view.
     pub origin: (i32, i32),
@@ -149,7 +178,7 @@ pub(super) struct Block {
 pub(super) struct Blocks {
     done: Vec<Block>,
     /// The blocks whose last row is `open_row`, by what the next row has to match.
-    open: std::collections::HashMap<(u32, u32, (i32, i32), (usize, usize)), usize>,
+    open: std::collections::HashMap<(u32, bool, u32, (i32, i32), (usize, usize)), usize>,
     open_row: usize,
     current: Option<Block>,
 }
@@ -158,13 +187,14 @@ impl Blocks {
     pub fn push(&mut self, row: usize, col: usize, part: Part) {
         let origin = (row as i32 - part.row as i32, col as i32 - part.col as i32);
         if let Some(b) = &mut self.current {
-            if b.rows.0 == row && b.cols.1 == col && b.origin == origin && (b.image, b.placement) == (part.image, part.placement) {
+            if b.rows.0 == row && b.cols.1 == col && b.origin == origin && (b.image, b.at_cursor, b.placement) == (part.image, part.at_cursor, part.placement) {
                 b.cols.1 += 1;
                 return;
             }
             self.close();
         }
-        self.current = Some(Block { image: part.image, placement: part.placement, origin, rows: (row, row + 1), cols: (col, col + 1) });
+        self.current =
+            Some(Block { image: part.image, at_cursor: part.at_cursor, placement: part.placement, origin, rows: (row, row + 1), cols: (col, col + 1) });
     }
 
     /// The current strip is complete: it makes a block above it taller, or starts one.
@@ -175,7 +205,7 @@ impl Blocks {
             self.open.retain(|_, i| done[*i].rows.1 == strip.rows.0);
             self.open_row = strip.rows.0;
         }
-        let key = (strip.image, strip.placement, strip.origin, strip.cols);
+        let key = (strip.image, strip.at_cursor, strip.placement, strip.origin, strip.cols);
         match self.open.get(&key) {
             Some(&i) => self.done[i].rows.1 = strip.rows.1,
             None => {

@@ -29,18 +29,24 @@ fn send(pictures: &mut Pictures, output: &str) -> Vec<String> {
         if let Piece::Command(command) = piece {
             answers.extend(pictures.apply(command));
         }
-        answers.extend(decode_all(pictures));
+        decode_all(pictures);
     }
     answers.iter().map(|a| a.strip_prefix("\x1b_G").and_then(|a| a.strip_suffix("\x1b\\")).expect("a graphics answer").to_string()).collect()
 }
 
-fn decode_all(pictures: &mut Pictures) -> Vec<String> {
-    let jobs = pictures.take_jobs();
-    jobs.iter().filter_map(|job| pictures.decoded(job, decode::decode(&job.text, job.format, job.compressed))).collect()
+fn decode_all(pictures: &mut Pictures) {
+    for job in pictures.take_jobs() {
+        pictures.decoded(&job, decode::decode(&job.text, job.format, job.compressed));
+    }
 }
 
 fn command(keys: &str, data: &[u8]) -> String {
     format!("\x1b_G{keys};{}\x1b\\", base64(data))
+}
+
+/// What cells of picture `image` with placement `placement` show.
+fn show(pictures: &Pictures, image: u32, placement: u32) -> Option<Shown> {
+    pictures.shown(&Block { image, at_cursor: false, placement, origin: (0, 0), rows: (0, 1), cols: (0, 1) })
 }
 
 fn pictures() -> Pictures {
@@ -56,11 +62,11 @@ fn a_png_in_chunks_is_placed_and_drawn_in_its_box() {
     let (a, b) = text.split_at(text.len() / 8 * 4);
     let answers = send(&mut p, &format!("\x1b_Ga=T,U=1,q=2,f=100,i=7,c=4,r=2,m=1;{a}\x1b\\\x1b_Gm=0;{b}\x1b\\"));
     assert!(answers.is_empty(), "q=2 asks for silence: {answers:?}");
-    let shown = p.shown(7, 0).expect("placed");
+    let shown = show(&p, 7, 0).expect("placed");
     assert!(shown.image.is_some());
     assert_eq!((shown.size, shown.cols, shown.rows, shown.source), ((40, 20), 4, 2, [0, 0, 40, 20]));
     assert_eq!(shown.image.unwrap().as_bytes(0).unwrap()[..4], [30, 20, 10, 255], "BGRA, as GPUI takes it");
-    assert_eq!(p.shown(8, 0), None);
+    assert_eq!(show(&p, 8, 0), None);
 }
 
 #[test]
@@ -75,19 +81,20 @@ fn commands_get_the_answers_programs_wait_for() {
         (command("i=1,f=100", &good), &["i=1;OK"]),
         (command("i=1,f=100,q=1", &good), &[]),
         (command("f=100,a=T,U=1", &good), &[]),
+        (command("f=100,a=T", &good), &[]),
+        (command("i=1,f=100,a=T", &good), &["i=1;OK"]),
+        ("\x1b_Ga=T,i=1,f=100,P=2,Q=1;AAAA\x1b\\".into(), &["i=1;EINVAL:Unsupported key or value"]),
         (command("i=1,s=3,v=2", &raw), &["i=1;OK"]),
         (command("i=1,s=2,v=4,f=24", &raw), &["i=1;OK"]),
         (command("i=1,s=3,v=2,o=z", &zlib(&raw)), &["i=1;OK"]),
         (command("i=1,f=100,o=z", &zlib(&good)), &["i=1;OK"]),
         (command("i=1,p=4,a=T,U=1,f=100", &good), &["i=1,p=4;OK"]),
         (command("i=1,s=3,v=3", &raw), &["i=1;EINVAL:Image data has the wrong length"]),
-        (command("i=1,s=3,v=1,o=z", &zlib(&raw)), &["i=1;EINVAL:Image data has the wrong length"]),
-        (command("i=1,s=3,v=2,o=z", &raw), &["i=1;EBADF:Failed to read image data"]),
         (command("i=1,s=0,v=2", &raw), &["i=1;EINVAL:Invalid image size"]),
         (command("i=1,s=4294967295,v=4294967295", &raw), &["i=1;EFBIG:Image is too large"]),
         (command("i=1,f=100", &huge), &["i=1;EFBIG:Image is too large"]),
         (command("i=1,f=100,o=z", &zlib(&huge)), &["i=1;EFBIG:Image is too large"]),
-        (command("i=1,f=100", &good[..good.len() / 2]), &["i=1;EBADF:Failed to read image data"]),
+        (command("i=1,f=100", &good[..10]), &["i=1;EBADF:Failed to read image data"]),
         (command("i=1,f=100,q=1", b"no picture at all, only a long line of text"), &["i=1;EBADF:Failed to read image data"]),
         ("\x1b_Gi=1,f=100;\x1b\\".into(), &["i=1;EBADF:Failed to read image data"]),
         ("\x1b_Gi=1,s=1,v=1;%%%%\x1b\\".into(), &["i=1;EBADF:Failed to read image data"]),
@@ -129,9 +136,9 @@ fn a_picture_sent_by_number_is_given_an_id() {
     assert_eq!(answers, ["i=2147483648,I=5;OK"]);
     assert_eq!(send(&mut p, &command("I=5,f=100", &png(2, 1))), ["i=2147483649,I=5;OK"]);
     assert_eq!(send(&mut p, "\x1b_Ga=p,U=1,I=5,c=1,r=1\x1b\\"), ["I=5;OK"]);
-    assert_eq!(p.shown(OWN_IDS + 1, 0).unwrap().size, (2, 1), "the newest one with the number");
+    assert_eq!(show(&p, OWN_IDS + 1, 0).unwrap().size, (2, 1), "the newest one with the number");
     send(&mut p, "\x1b_Ga=d,d=N,I=5\x1b\\");
-    assert_eq!((p.shown(OWN_IDS + 1, 0), p.pictures.len()), (None, 1));
+    assert_eq!((show(&p, OWN_IDS + 1, 0), p.pictures.len()), (None, 1));
 }
 
 #[test]
@@ -141,11 +148,11 @@ fn deleting_takes_what_it_names() {
     send(&mut p, "\x1b_Ga=p,U=1,q=2,i=1,p=2\x1b\\");
     // Claude Code clears the screen's pictures this way and keeps its placeholders.
     send(&mut p, "\x1b_Ga=d,d=a\x1b\\\x1b_Ga=d\x1b\\\x1b_Ga=d,d=A\x1b\\");
-    assert!(p.shown(1, 1).is_some() && p.shown(1, 2).is_some());
+    assert!(show(&p, 1, 1).is_some() && show(&p, 1, 2).is_some());
     send(&mut p, "\x1b_Ga=d,d=I,i=1,p=1\x1b\\");
-    assert!(p.shown(1, 1).is_none() && p.shown(1, 2).is_some());
+    assert!(show(&p, 1, 1).is_none() && show(&p, 1, 2).is_some());
     send(&mut p, "\x1b_Ga=d,d=i,i=1\x1b\\");
-    assert_eq!((p.shown(1, 0), p.pictures.len()), (None, 1), "the data stays for another placement");
+    assert_eq!((show(&p, 1, 0), p.pictures.len()), (None, 1), "the data stays for another placement");
     assert_eq!(send(&mut p, "\x1b_Ga=p,U=1,i=1\x1b\\"), ["i=1;OK"]);
     send(&mut p, "\x1b_Ga=d,d=I,i=1\x1b\\");
     assert!(p.is_empty() && p.take_released().len() == 1, "the texture goes with it");
@@ -175,10 +182,10 @@ fn a_picture_sent_again_replaces_the_old_one_without_a_blank_between() {
     let again = command("a=T,U=1,q=2,i=1,f=100", &png(2, 2));
     let Some(Piece::Command(c)) = scanner.next(&mut again.as_bytes()) else { panic!() };
     p.apply(c);
-    assert!(p.shown(1, 0).unwrap().image.is_some(), "the old one stays until the new one is decoded");
-    assert!(p.shown(1, 3).is_none(), "its placements are gone");
+    assert!(show(&p, 1, 0).unwrap().image.is_some(), "the old one stays until the new one is decoded");
+    assert!(show(&p, 1, 3).is_none(), "its placements are gone");
     decode_all(&mut p);
-    assert_eq!((p.shown(1, 0).unwrap().size, p.take_released().len()), ((2, 2), 1));
+    assert_eq!((show(&p, 1, 0).unwrap().size, p.take_released().len()), ((2, 2), 1));
 }
 
 #[test]
@@ -196,7 +203,7 @@ fn a_late_result_is_dropped() {
         }
         let job = &jobs[0];
         assert!(!p.wants(job));
-        assert_eq!(p.decoded(job, decode::decode(&job.text, job.format, job.compressed)), None);
+        p.decoded(job, decode::decode(&job.text, job.format, job.compressed));
         assert!(p.is_empty() && p.waiting == 0);
     }
 }
@@ -206,18 +213,18 @@ fn a_cut_transfer_does_not_run_into_the_next_picture() {
     let mut p = pictures();
     send(&mut p, "\x1b_Ga=T,U=1,i=1,f=100,m=1;iVBORw0K\x1b\\");
     assert_eq!(send(&mut p, &command("a=T,U=1,i=2,f=100", &png(1, 1))), ["i=2;OK"]);
-    assert!(p.shown(1, 0).is_none() && p.shown(2, 0).is_some());
+    assert!(show(&p, 1, 0).is_none() && show(&p, 2, 0).is_some());
     send(&mut p, "\x1b_Ga=T,U=1,i=1,f=100,m=1;iVBORw0K\x1b\\");
     p.forget_transfer();
     assert!(send(&mut p, "\x1b_Gm=0;Ggo=\x1b\\").is_empty());
-    assert!(p.shown(1, 0).is_none());
+    assert!(show(&p, 1, 0).is_none());
 }
 
 #[test]
 fn a_refused_picture_leaves_an_empty_frame_of_its_size() {
     let mut p = pictures();
     send(&mut p, &command("a=T,U=1,q=2,i=1,c=5,r=3,f=100", b"not a picture, but long enough to be looked at"));
-    let shown = p.shown(1, 0).expect("the frame");
+    let shown = show(&p, 1, 0).expect("the frame");
     assert_eq!((shown.image, shown.cols, shown.rows), (None, 5, 3));
 }
 
@@ -229,7 +236,7 @@ fn nothing_grows_without_end() {
         send(&mut p, &command(&format!("a=T,U=1,q=2,i={i},f=100"), &small));
     }
     assert_eq!(p.pictures.len(), MAX_PICTURES);
-    assert!(p.shown(1, 0).is_none() && p.shown(MAX_PICTURES as u32 + 50, 0).is_some(), "the oldest went");
+    assert!(show(&p, 1, 0).is_none() && show(&p, MAX_PICTURES as u32 + 50, 0).is_some(), "the oldest went");
     for i in 1..=(MAX_PLACEMENTS as u32 + 50) {
         send(&mut p, &format!("\x1b_Ga=p,U=1,q=2,i=300,p={i}\x1b\\"));
     }
@@ -263,11 +270,11 @@ fn over_the_memory_limit_the_picture_shown_least_recently_becomes_a_frame() {
     for i in 1..=fit as u32 {
         send(&mut p, &command(&format!("a=T,U=1,q=2,i={i},s=2560,v=2560,o=z"), &raw));
     }
-    assert!(p.shown(1, 0).unwrap().image.is_some());
+    assert!(show(&p, 1, 0).unwrap().image.is_some());
     send(&mut p, &command("a=T,U=1,q=2,i=99,s=2560,v=2560,o=z", &raw));
     assert!(p.bytes() <= MAX_BYTES);
-    assert!(p.shown(1, 0).unwrap().image.is_some() && p.shown(99, 0).unwrap().image.is_some());
-    assert!(p.shown(2, 0).unwrap().image.is_none());
+    assert!(show(&p, 1, 0).unwrap().image.is_some() && show(&p, 99, 0).unwrap().image.is_some());
+    assert!(show(&p, 2, 0).unwrap().image.is_none());
     assert_eq!(p.take_released().len(), 1);
 }
 
@@ -276,7 +283,7 @@ fn large_pictures_are_scaled_down_and_keep_their_shape() {
     let mut p = pictures();
     let raw = zlib(&vec![90; 5120 * 100 * 3]);
     send(&mut p, &command("a=T,U=1,q=2,i=1,s=5120,v=100,f=24,o=z", &raw));
-    let shown = p.shown(1, 0).unwrap();
+    let shown = show(&p, 1, 0).unwrap();
     assert_eq!(shown.size, (5120, 100), "the size is still the picture's own");
     let kept = shown.image.unwrap().size(0);
     assert_eq!((kept.width.0, kept.height.0), (2560, 50));
@@ -288,8 +295,20 @@ fn a_bomb_stops_at_the_size_it_announced() {
     let bomb = zlib(&vec![0; 200 << 20]);
     assert!(bomb.len() < 1 << 20);
     let mut p = pictures();
-    assert_eq!(send(&mut p, &command("i=1,s=10,v=10,o=z", &bomb)), ["i=1;EINVAL:Image data has the wrong length"]);
-    assert_eq!(send(&mut p, &command("i=1,f=100,o=z", &bomb)), ["i=1;EFBIG:Image is too large"]);
+    let tried = |p: &mut Pictures, keys: &str, data: &[u8]| {
+        send(p, &format!("{}\x1b_Ga=p,U=1,q=2,i=1\x1b\\", command(keys, data)));
+        show(p, 1, 0).expect("a frame").image.is_some()
+    };
+    assert!(!tried(&mut p, "i=1,s=10,v=10,o=z", &bomb));
+    let behind_a_picture = zlib(&[png(1, 1), vec![0; 200 << 20]].concat());
+    assert!(!tried(&mut p, "i=1,f=100,o=z", &behind_a_picture));
+    // Broken data that only decoding can find is an empty frame too.
+    let raw = [7; 3 * 2 * 4];
+    assert!(!tried(&mut p, "i=1,s=3,v=1,o=z", &zlib(&raw)));
+    assert!(!tried(&mut p, "i=1,s=3,v=2,o=z", &raw));
+    let good = png(3, 2);
+    assert!(!tried(&mut p, "i=1,f=100", &good[..good.len() / 2]));
+    assert!(tried(&mut p, "i=1,f=100", &good));
 }
 
 #[test]
@@ -330,7 +349,7 @@ fn random_commands_never_panic_and_stay_within_the_limits() {
         }
         send(&mut p, &command(&keys.join(","), &data));
         for i in 0..6 {
-            if let Some(s) = p.shown(i, 0) {
+            if let Some(s) = show(&p, i, 0) {
                 assert!((1..=MAX_CELLS).contains(&s.cols) && (1..=MAX_CELLS).contains(&s.rows));
                 assert!(s.size == (0, 0) || (s.source[0] + s.source[2] <= s.size.0 && s.source[1] + s.source[3] <= s.size.1));
             }
@@ -338,4 +357,44 @@ fn random_commands_never_panic_and_stay_within_the_limits() {
         assert_eq!(p.waiting, 0);
     }
     assert!(p.pictures.len() <= MAX_PICTURES && p.bytes() <= MAX_BYTES);
+}
+
+#[test]
+fn a_picture_at_the_cursor_gets_cells_of_its_own_size() {
+    let mut p = pictures();
+    send(&mut p, &command("a=T,q=2,i=1,f=100", &png(35, 50)));
+    assert_eq!(p.take_draw(), Some(Draw { serial: 1, cols: 4, rows: 3, cursor_stays: false }));
+    send(&mut p, "\x1b_Ga=p,q=2,i=1,c=2,C=1\x1b\\");
+    assert_eq!(p.take_draw(), Some(Draw { serial: 2, cols: 2, rows: 2, cursor_stays: true }));
+    send(&mut p, "\x1b_Ga=p,q=2,i=1,p=9,c=1,r=1\x1b\\\x1b_Ga=p,q=2,i=1,p=9,c=5,r=5\x1b\\");
+    assert_eq!(p.at_cursor.keys().collect::<HashSet<_>>(), HashSet::from([&1, &2, &4]), "a numbered placement moves");
+    p.remove_at_cursor(|_| true, false);
+    assert_eq!(p.pictures.len(), 1, "it has a name: it can be placed again");
+    send(&mut p, "\x1b_Ga=p,q=2,i=1\x1b\\\x1b_Ga=d,d=I,i=1\x1b\\");
+    assert!(p.is_empty() && !p.has_at_cursor());
+    send(&mut p, &command("a=T,f=100", &png(1, 1)));
+    p.remove_at_cursor(|_| true, false);
+    assert!(p.is_empty(), "nobody can ask for one without a name");
+}
+
+#[test]
+fn every_picture_is_answered_once_and_at_once() {
+    let mut p = pictures();
+    let scan = |p: &mut Pictures, output: &str| {
+        let (mut scanner, mut rest, mut answers) = (Scanner::default(), output.as_bytes(), Vec::new());
+        while let Some(piece) = scanner.next(&mut rest) {
+            let Piece::Command(command) = piece else { continue };
+            answers.extend(p.apply(command));
+        }
+        answers
+    };
+    // Nothing is decoded in between: sent again, deleted and shown before that, each still gets its answer.
+    let one = command("i=1,f=100", &png(2, 2));
+    let answers = scan(&mut p, &format!("{one}{one}\x1b_Ga=p,i=1,c=1\x1b\\\x1b_Ga=d,d=I,i=1\x1b\\"));
+    assert_eq!(answers, ["\x1b_Gi=1;OK\x1b\\"; 3]);
+    for id in 1..=MAX_PLACEMENTS {
+        scan(&mut p, &format!("{}\x1b_Ga=p,U=1,q=2,i=1,p={id}\x1b\\", if id == 1 { &one } else { "" }));
+    }
+    assert_eq!(scan(&mut p, &command("a=T,U=1,i=2,f=100", &png(2, 2))), ["\x1b_Gi=2;ENOSPC:Too many images\x1b\\"]);
+    decode_all(&mut p);
 }

@@ -471,16 +471,20 @@ impl TerminalView {
         }
         self.advance_marked(&data[at..]);
         self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
-        // Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
-        // parser's view offset past the end of the history, and drawing that panics: bring it back inside.
+        self.keep_view_in_history();
+        self.update_mark_shift();
+        // New output can push lines into the history, so a remembered match would point at the wrong cells.
+        self.forget_find_match();
+    }
+
+    /// Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
+    /// parser's view offset past the end of the history, and drawing that panics: bring it back inside.
+    fn keep_view_in_history(&mut self) {
         let grid = self.term.grid();
         let (offset, history) = (grid.display_offset(), grid.history_size());
         if offset > history {
             self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(history as i32 - offset as i32));
         }
-        self.update_mark_shift();
-        // New output can push lines into the history, so a remembered match would point at the wrong cells.
-        self.forget_find_match();
     }
 
     /// A program that began a synchronized update (`CSI ? 2026 h`) and never ended it must not freeze the screen: the parser

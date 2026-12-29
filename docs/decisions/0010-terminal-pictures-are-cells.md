@@ -13,6 +13,9 @@ emulator (`alacritty_terminal`) drops the commands and has no hook to say where 
 - **A picture is tied to cells of the grid.** Claude Code prints placeholder characters (U+10EEEE) whose colour and combining
   characters say which part of which picture a cell shows. The grid moves, wraps and erases them like any text, so scrolling, the
   history limit, the alternate screen and clearing need no code. Drawing turns the cells in view into rectangles of a picture.
+- **A picture placed at the cursor becomes such cells too.** Codeyard writes them itself, with another private character
+  (U+10EEED) and the number of the placement as colour, and moves the cursor behind them as Kitty does. So there is one way to
+  scroll, clear, select and draw a picture.
 - **The commands are taken out before the parser** (`terminal_graphics.rs`). Inside a synchronized update the parser would
   buffer the picture and end the update early.
 - **No files.** The protocol lets a program name a file to draw. The program may run on another machine than the view thinks
@@ -31,6 +34,13 @@ emulator (`alacritty_terminal`) drops the commands and has no hook to say where 
   closed, or the limits need the room. It is not freed when its text leaves the history.
 - Pictures are not saved. After a restart their cells are blank.
 - No protocol change between the app and its agents: pictures are ordinary output.
+
+- A picture placed at the cursor is replaced by text written over it, where Kitty would draw one over the other; `z`, offsets
+  inside a cell and placements relative to another one are not carried out. The history is searched for its cells every ten
+  seconds at most. When they are gone the picture goes too, unless the program gave it an id or a number: it can then ask for
+  it again, and the limits decide.
+- A picture is answered for before it is decoded, so that the answers keep their order. Data that turns out to be broken is an
+  empty frame, and the program is not told.
 
 ## Alternatives
 

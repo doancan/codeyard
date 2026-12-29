@@ -23,7 +23,7 @@ fn parts(term: &Term<VoidListener>, line: i32) -> Vec<Part> {
 }
 
 fn part(image: u32, placement: u32, row: u32, col: u32) -> Part {
-    Part { image, placement, row, col }
+    Part { image, at_cursor: false, placement, row, col }
 }
 
 /// What everything here rests on: the emulator keeps a placeholder in one cell and its marks with it.
@@ -77,9 +77,9 @@ fn neighbouring_cells_become_one_rectangle() {
     assert_eq!(
         blocks.finish(),
         [
-            Block { image: 1, placement: 0, origin: (3, 10), rows: (5, 8), cols: (10, 14) },
-            Block { image: 2, placement: 0, origin: (8, 10), rows: (8, 9), cols: (10, 11) },
-            Block { image: 2, placement: 0, origin: (8, 6), rows: (8, 9), cols: (11, 12) },
+            Block { image: 1, at_cursor: false, placement: 0, origin: (3, 10), rows: (5, 8), cols: (10, 14) },
+            Block { image: 2, at_cursor: false, placement: 0, origin: (8, 10), rows: (8, 9), cols: (10, 11) },
+            Block { image: 2, at_cursor: false, placement: 0, origin: (8, 6), rows: (8, 9), cols: (11, 12) },
         ]
     );
 }

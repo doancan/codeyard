@@ -93,7 +93,7 @@ fn headers_are_read_leniently_and_nonsense_is_marked() {
     let parse = |text: &str| Header::parse(text.as_bytes());
     assert_eq!(parse(""), Header::default());
     assert_eq!(parse(",,=,a,x=,"), Header { starts: true, invalid: true, ..Header::default() });
-    assert_eq!(parse("z=-1,X=3,Y=2,N=1,%=5").invalid, false, "unknown keys and offsets are ignored");
+    assert!(!parse("z=-1,X=3,Y=2,N=1,%=5").invalid, "unknown keys and offsets are ignored");
     for bad in ["i=-1", "i=4294967296", "s=1.5", "a=TT", "c=", "P=3", "i=\u{661}"] {
         assert!(parse(bad).invalid, "{bad}");
     }

@@ -23,6 +23,10 @@ fn setup(cx: &mut TestAppContext) -> (Entity<TerminalView>, &mut VisualTestConte
     cx.add_window_view(|_, cx| TerminalView::output_only(Arc::new(host::local()), "pictures".into(), cx))
 }
 
+fn shown(term: &TerminalView, image: u32) -> Option<Shown> {
+    term.pictures.shown(&picture_cells::Block { image, at_cursor: false, placement: 0, origin: (0, 0), rows: (0, 1), cols: (0, 1) })
+}
+
 /// Output as the pump gives it to the view, then everything it started.
 fn feed(term: &Entity<TerminalView>, cx: &mut VisualTestContext, output: &str) {
     term.update(cx, |t, cx| {
@@ -116,7 +120,7 @@ fn a_reset_forgets_the_pictures_before_it(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx);
     feed(&term, cx, &format!("{}\x1bc{}{}", picture(7, 6, 4), picture(8, 6, 4), placeholders(8, 3, 2)));
     assert_eq!(drawn(&term, cx), [((0, 2), (0, 3), true)]);
-    assert!(term.read_with(cx, |t, _| t.pictures.shown(7, 0).is_none()));
+    assert!(term.read_with(cx, |t, _| shown(t, 7).is_none()));
 }
 
 #[gpui::test]
@@ -135,6 +139,101 @@ fn switched_off_the_cells_are_blank_and_the_memory_is_free(cx: &mut TestAppConte
     set(true, cx);
     feed(&term, cx, &picture(7, 6, 4));
     assert_eq!(drawn(&term, cx), [((0, 2), (0, 3), true)], "on again, a picture sent again is back");
+}
+
+/// A picture at the cursor, 3 cells wide and 2 high.
+fn at_cursor(keys: &str) -> String {
+    picture(7, 6, 4).replace("U=1,", "").replace("i=7,", keys)
+}
+
+fn cursor(term: &Entity<TerminalView>, cx: &mut VisualTestContext) -> (i32, usize) {
+    term.read_with(cx, |t, _| (t.term.grid().cursor.point.line.0, t.term.grid().cursor.point.column.0))
+}
+
+#[gpui::test]
+fn a_picture_at_the_cursor_moves_it_behind_its_last_row(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    feed(&term, cx, &format!("ab{}|", at_cursor("")));
+    assert_eq!(drawn(&term, cx), [((0, 2), (2, 5), true)]);
+    assert_eq!(cursor(&term, cx), (1, 6));
+    assert_eq!(term.read_with(cx, |t, _| t.scrollback_text().trim_end().to_string()), "ab\n     |");
+    feed(&term, cx, &format!("\x1b[2J\x1b[H{}|", at_cursor("C=1,")));
+    assert_eq!(drawn(&term, cx), [((0, 1), (1, 3), true), ((1, 2), (0, 3), true)], "text over it replaces that part");
+    assert_eq!(cursor(&term, cx), (0, 1), "C=1 leaves the cursor where it was");
+    // At the bottom the screen scrolls, and with C=1 it does not.
+    let last = term.read_with(cx, |t, _| t.term.screen_lines());
+    feed(&term, cx, &format!("\x1b[2J\x1b[{last};1H{}", at_cursor("")));
+    assert_eq!(drawn(&term, cx), [((last - 2, last), (0, 3), true)]);
+    feed(&term, cx, &format!("\x1b[2J\x1b[{last};1H{}", at_cursor("C=1,")));
+    assert_eq!(drawn(&term, cx), [((last - 1, last), (0, 3), true)]);
+    // At the right edge it is cut, and the next character goes to the next line.
+    let width = term.read_with(cx, |t, _| t.term.columns());
+    feed(&term, cx, &format!("\x1b[2J\x1b[1;{width}H{}|", at_cursor("")));
+    assert_eq!(drawn(&term, cx), [((0, 2), (width - 1, width), true)]);
+    assert_eq!(cursor(&term, cx), (2, 1));
+}
+
+#[gpui::test]
+fn a_picture_at_the_cursor_waits_for_the_text_before_it(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    feed(&term, cx, &format!("\x1b[?2026h\x1b[5;10H{}\x1b[?2026l", at_cursor("")));
+    assert_eq!(drawn(&term, cx), [((4, 6), (9, 12), true)]);
+}
+
+#[gpui::test]
+fn pictures_at_the_cursor_are_deleted_and_freed(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    let empty = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.pictures.is_empty());
+    feed(&term, cx, &format!("{}\r\n{}{}", at_cursor(""), picture(8, 6, 4), placeholders(8, 3, 2)));
+    feed(&term, cx, "\x1b_Ga=d\x1b\\");
+    assert_eq!(drawn(&term, cx), [((2, 4), (0, 3), true)], "only the one at the cursor; placeholders stay");
+    feed(&term, cx, "\x1b_Ga=d,d=I,i=8\x1b\\");
+    assert!(empty(cx));
+    feed(&term, cx, &format!("\x1b[2J\x1b[H{}\x1b[1;2H\x1b_Ga=d,d=C\x1b\\", at_cursor("i=7,")));
+    assert!(drawn(&term, cx).is_empty() && empty(cx));
+    // Out of the history.
+    cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().terminal_scrollback = 20);
+    term.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    feed(&term, cx, &at_cursor(""));
+    let search = |cx: &mut VisualTestContext| term.update(cx, |t, _| t.free_pictures_out_of_history());
+    let rows = term.read_with(cx, |t, _| t.term.screen_lines());
+    feed(&term, cx, &"\r\nx".repeat(rows + 5));
+    search(cx);
+    assert!(!empty(cx), "still in the history");
+    feed(&term, cx, &"\r\nx".repeat(30));
+    feed(&term, cx, "\x1b[?1049h");
+    search(cx);
+    assert!(!empty(cx), "the other screen hides the history");
+    feed(&term, cx, "\x1b[?1049l");
+    search(cx);
+    assert!(empty(cx));
+}
+
+#[gpui::test]
+fn a_picture_scrolled_in_a_region_does_not_push_the_view_out_of_the_history(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    let rows = term.read_with(cx, |t, _| t.term.screen_lines());
+    feed(&term, cx, &format!("{}{}", "x\r\n".repeat(rows + 5), at_cursor("i=7,C=1,")));
+    term.update(cx, |t, _| t.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(2)));
+    feed(&term, cx, &format!("\x1b[2;{rows}r\x1b[{rows};1H{}", "\x1b_Ga=p,q=2,i=7,c=1,r=297\x1b\\".repeat(20)));
+    term.read_with(cx, |t, _| {
+        let grid = t.term.grid();
+        assert!(grid.display_offset() <= grid.history_size(), "{} of {}", grid.display_offset(), grid.history_size());
+        assert_eq!(t.term.renderable_content().display_iter.count(), rows * t.term.columns());
+    });
+}
+
+#[gpui::test]
+fn a_flood_of_placements_writes_a_bounded_number_of_cells(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    feed(&term, cx, &at_cursor("i=7,"));
+    term.update(cx, |t, cx| {
+        t.feed("\x1b_Ga=p,i=7,c=297,r=297,q=2\x1b\\".repeat(5000).as_bytes());
+        assert!(t.pictures.cells_left < 297 * 100, "all but the rest of the budget is used");
+        t.drain_events(cx);
+        assert_eq!(t.pictures.cells_left, pictures::CELLS_PER_TURN, "the next turn has its own");
+    });
 }
 
 #[gpui::test]
@@ -156,7 +255,7 @@ fn closing_a_terminal_frees_its_pictures(cx: &mut TestAppContext) {
     let term = cx.update(|_, cx| cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "other".into(), cx)));
     feed(&first, cx, &picture(1, 6, 4));
     feed(&term, cx, &picture(1, 6, 4));
-    let image = term.read_with(cx, |t, _| t.pictures.shown(1, 0).unwrap().image.unwrap());
+    let image = term.read_with(cx, |t, _| shown(t, 1).unwrap().image.unwrap());
     let weak = Arc::downgrade(&image);
     drop(image);
     assert_eq!(cx.update(|_, cx| picture_view::terminals_with_pictures(cx)), 2);
@@ -189,11 +288,11 @@ fn new_shells_are_told_that_pictures_work_unless_they_are_off(cx: &mut TestAppCo
 #[test]
 fn a_picture_keeps_its_shape_in_the_middle_of_its_box() {
     let frame = Bounds::new(point(px(10.), px(10.)), size(px(100.), px(40.)));
-    let (whole, drawn) = fit(frame, (20, 20), [0, 0, 20, 20]);
+    let (whole, drawn) = fit(frame, (20, 20), [0, 0, 20, 20], false);
     assert_eq!(whole, Bounds::new(point(px(40.), px(10.)), size(px(40.), px(40.))));
     assert_eq!(drawn, whole);
     // The right half of it: the whole is drawn further left and cut.
-    let (whole, drawn) = fit(frame, (20, 20), [10, 0, 10, 20]);
+    let (whole, drawn) = fit(frame, (20, 20), [10, 0, 10, 20], false);
     assert_eq!(drawn, Bounds::new(point(px(50.), px(10.)), size(px(20.), px(40.))));
     assert_eq!(whole, Bounds::new(point(px(30.), px(10.)), size(px(40.), px(40.))));
 }

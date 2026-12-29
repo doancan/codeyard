@@ -3,14 +3,14 @@
 //! comes out (`take_jobs`, `take_released`; terminal_picture_view.rs).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::RenderImage;
 
 use super::graphics::{Command, Header, MAX_PAYLOAD};
-use super::picture_cells::MAX_CELLS;
+use super::picture_cells::{Block, MAX_CELLS};
 use super::picture_decode::{self as decode, Format, Refused};
 
 /// Most pictures and placements of one terminal, and most memory for its decoded pictures.
@@ -19,6 +19,8 @@ const MAX_PLACEMENTS: usize = 1024;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 /// Most data that waits to be decoded: two of the largest pictures.
 const MAX_WAITING: usize = MAX_PAYLOAD * 2;
+/// Most cells written for pictures at the cursor in one turn of output: some full screens.
+pub(super) const CELLS_PER_TURN: usize = 100_000;
 /// Longest payload of a query that is counted.
 const MAX_COUNTED: usize = 64 * 1024;
 /// Numbers for pictures that came without one: the upper half, where programs do not start to count.
@@ -47,7 +49,6 @@ pub(super) struct Job {
     pub text: Vec<u8>,
     pub format: Format,
     pub compressed: bool,
-    answer: Answer,
 }
 
 /// Who asked, and what they want to hear.
@@ -94,7 +95,25 @@ struct Placement {
     id: u32,
     cols: u32,
     rows: u32,
+    /// The picture fills the box whatever its own shape: at the cursor, when both sides of the box were given.
+    stretched: bool,
     source: [u32; 4],
+}
+
+/// A placement at the cursor: its cells name it by the number it has in `Pictures::at_cursor`.
+#[derive(Debug)]
+struct AtCursor {
+    image: u32,
+    placement: Placement,
+}
+
+/// Cells to write at the cursor for a new placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Draw {
+    pub serial: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub cursor_stays: bool,
 }
 
 #[derive(Debug)]
@@ -102,7 +121,9 @@ struct Picture {
     /// Tells a late result for an earlier picture with the same number apart.
     serial: u64,
     number: u32,
-    /// As it was sent, in pixels; (0, 0) while that is not known.
+    /// The program gave it no name: once it is not on the screen or in the history nobody can ask for it again.
+    nameless: bool,
+    /// As it was sent, in pixels; (0, 0) for one that was refused.
     size: (u32, u32),
     state: State,
     placements: Vec<Placement>,
@@ -128,6 +149,7 @@ pub(super) struct Shown {
     /// The box in cells.
     pub cols: u32,
     pub rows: u32,
+    pub stretched: bool,
     /// The part to draw, in the pixels of `size`: x, y, width, height.
     pub source: [u32; 4],
 }
@@ -141,9 +163,16 @@ struct Transfer {
 pub(super) struct Pictures {
     /// `terminal.images`: off, commands are dropped without an answer.
     pub enabled: bool,
+    /// Cells that may still be written for pictures in this turn of output.
+    pub cells_left: usize,
+    /// When the history is searched next for pictures that are still in it.
+    pub next_search: std::time::Instant,
     /// A cell in device pixels, from the last paint.
     pub cell: (f32, f32),
     pictures: HashMap<u32, Picture>,
+    at_cursor: HashMap<u32, AtCursor>,
+    last_at_cursor: u32,
+    draw: Option<Draw>,
     transfer: Option<Transfer>,
     jobs: Vec<Job>,
     /// Bytes in `jobs` and in those being decoded.
@@ -154,14 +183,29 @@ pub(super) struct Pictures {
 
 impl Pictures {
     pub fn new(enabled: bool) -> Self {
-        Self { enabled, cell: (8., 16.), pictures: HashMap::new(), transfer: None, jobs: Vec::new(), waiting: 0, released: Vec::new(), serial: 0 }
+        Self {
+            enabled,
+            cells_left: CELLS_PER_TURN,
+            next_search: std::time::Instant::now(),
+            cell: (8., 16.),
+            pictures: HashMap::new(),
+            at_cursor: HashMap::new(),
+            last_at_cursor: 0,
+            draw: None,
+            transfer: None,
+            jobs: Vec::new(),
+            waiting: 0,
+            released: Vec::new(),
+            serial: 0,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.pictures.is_empty()
     }
 
-    /// Carry out a command; what is to be answered now comes back (a picture is answered for once it is decoded).
+    /// Carry out a command; the answer to it comes back. It is given at once, so that answers keep the order of the questions
+    /// and none is missing: that a picture's data is broken further in shows only later, as an empty frame.
     pub fn apply(&mut self, command: Command) -> Option<String> {
         if !self.enabled {
             return None;
@@ -172,7 +216,7 @@ impl Pictures {
         }
         let result = match header.action {
             _ if header.invalid => Err(UNSUPPORTED_KEY),
-            b'q' => query(&header, &payload, too_long),
+            b'q' => query(&header, &payload, too_long).map(|_| ()),
             b'p' => self.place_existing(&header),
             b'd' => self.delete(&header),
             _ => Err(UNSUPPORTED_ACTION),
@@ -214,18 +258,18 @@ impl Pictures {
 
     /// A picture arrived whole.
     fn receive(&mut self, Transfer { header, text, too_long }: Transfer) -> Option<String> {
-        let answer = Answer::to(&header);
-        let id = match (header.id, header.number) {
-            (0, 0) => return None,
-            (0, _) => self.free_id(),
-            (id, _) => id,
-        };
-        let answer = Answer { id, ..answer };
-        let checked = if header.invalid { Err(UNSUPPORTED_KEY) } else { format_of(&header) }
-            .and_then(|format| check(format, &header, &text, too_long).map(|size| (format, size)))
+        let nameless = header.id == 0 && header.number == 0;
+        // Nothing could ever show it.
+        if nameless && (header.action != b'T' || header.placeholders) {
+            return None;
+        }
+        let id = if header.id == 0 { self.free_id() } else { header.id };
+        let answer = Answer { id: if nameless { 0 } else { id }, ..Answer::to(&header) };
+        let checked = if header.invalid { Err(UNSUPPORTED_KEY) } else { query(&header, &text, too_long) }
             .and_then(|checked| if self.waiting + text.len() > MAX_WAITING { Err(NO_ROOM) } else { Ok(checked) });
         self.serial += 1;
         // The placements of an earlier picture with this number go with it.
+        self.at_cursor.retain(|_, p| p.image != id);
         let before = self.pictures.remove(&id).and_then(|p| match p.state {
             State::Ready(image) | State::Loading(Some(image)) => Some(image),
             _ => None,
@@ -234,26 +278,31 @@ impl Pictures {
         let state = match checked {
             Ok((format, _)) => {
                 self.waiting += text.len();
-                self.jobs.push(Job { id, serial: self.serial, text, format, compressed: header.compression.is_some(), answer });
+                self.jobs.push(Job { id, serial: self.serial, text, format, compressed: header.compression.is_some() });
                 State::Loading(before)
+            }
+            // At the cursor a program goes on as if nothing had been sent.
+            Err(refused) if !header.placeholders => {
+                self.released.extend(before);
+                return answer.say(Err(refused));
             }
             Err(_) => {
                 self.released.extend(before);
                 State::Missing
             }
         };
-        self.pictures.insert(id, Picture { serial: self.serial, number: header.number, size, state, placements: Vec::new(), shown: Cell::new(now()) });
+        self.pictures
+            .insert(id, Picture { serial: self.serial, number: header.number, nameless, size, state, placements: Vec::new(), shown: Cell::new(now()) });
         let placed = if header.action == b'T' { self.place(id, &header) } else { Ok(()) };
         self.keep_within_limits();
-        checked.map(|_| ()).and(placed).err().and_then(|refused| answer.say(Err(refused)))
+        answer.say(checked.map(|_| ()).and(placed))
     }
 
-    /// A picture was decoded, or could not be; the answer to its program comes back.
-    pub fn decoded(&mut self, job: &Job, result: Result<(Arc<RenderImage>, (u32, u32)), Refused>) -> Option<String> {
+    /// A picture was decoded, or could not be: an empty frame is drawn then.
+    pub fn decoded(&mut self, job: &Job, result: Result<(Arc<RenderImage>, (u32, u32)), Refused>) {
         self.waiting = self.waiting.saturating_sub(job.text.len());
         // Deleted, replaced or forgotten since: the result is dropped.
-        let picture = self.pictures.get_mut(&job.id).filter(|p| p.serial == job.serial)?;
-        let answer = result.as_ref().map(|_| ()).map_err(|e| *e);
+        let Some(picture) = self.pictures.get_mut(&job.id).filter(|p| p.serial == job.serial) else { return };
         let state = match result {
             Ok((image, size)) => {
                 picture.size = size;
@@ -266,7 +315,6 @@ impl Pictures {
         }
         picture.shown.set(now());
         self.keep_within_limits();
-        job.answer.say(answer)
     }
 
     /// Whether the picture of `job` is still wanted.
@@ -293,13 +341,12 @@ impl Pictures {
     }
 
     fn place(&mut self, id: u32, h: &Header) -> Result<(), Refused> {
-        // A picture at the cursor is not drawn yet.
         if !h.placeholders {
-            return Err(UNSUPPORTED_KEY);
+            return self.place_at_cursor(id, h);
         }
         let others: usize = self.pictures.values().map(|p| p.placements.len()).sum();
         let picture = self.pictures.get_mut(&id).ok_or(NOT_FOUND)?;
-        let new = Placement { id: h.placement, cols: h.cols.min(MAX_CELLS), rows: h.rows.min(MAX_CELLS), source: h.source };
+        let new = Placement { id: h.placement, cols: h.cols.min(MAX_CELLS), rows: h.rows.min(MAX_CELLS), stretched: false, source: h.source };
         match picture.placements.iter_mut().find(|p| p.id == h.placement) {
             Some(same) => *same = new,
             None if others >= MAX_PLACEMENTS => return Err(NO_ROOM),
@@ -308,9 +355,60 @@ impl Pictures {
         Ok(())
     }
 
+    fn place_at_cursor(&mut self, id: u32, h: &Header) -> Result<(), Refused> {
+        let picture = self.pictures.get(&id).ok_or(NOT_FOUND)?;
+        let source = source_in(h.source, picture.size);
+        let (cols, rows) = box_of(h.cols.min(MAX_CELLS), h.rows.min(MAX_CELLS), (source[2], source[3]), self.cell);
+        // A placement with a number of its own is moved.
+        self.at_cursor.retain(|_, p| h.placement == 0 || (p.image, p.placement.id) != (id, h.placement));
+        while self.at_cursor.len() >= MAX_PLACEMENTS {
+            let Some(oldest) = self.at_cursor.keys().min().copied() else { break };
+            self.at_cursor.remove(&oldest);
+        }
+        // 24 bits fit in a cell's colour.
+        self.last_at_cursor = self.last_at_cursor % 0xff_ffff + 1;
+        let serial = self.last_at_cursor;
+        self.at_cursor.insert(
+            serial,
+            AtCursor { image: id, placement: Placement { id: h.placement, cols, rows, stretched: h.cols > 0 && h.rows > 0, source: h.source } },
+        );
+        self.draw = Some(Draw { serial, cols, rows, cursor_stays: h.cursor_stays });
+        Ok(())
+    }
+
+    /// The cells to write for the command that was just carried out.
+    pub fn take_draw(&mut self) -> Option<Draw> {
+        self.draw.take()
+    }
+
+    /// Whether anything was placed at the cursor.
+    pub fn has_at_cursor(&self) -> bool {
+        !self.at_cursor.is_empty()
+    }
+
+    /// Placements at the cursor go when `gone` says so, and pictures nobody can show any more with them; `free`: those with
+    /// a name too.
+    pub fn remove_at_cursor(&mut self, gone: impl Fn(u32) -> bool, free: bool) {
+        let mut images = HashSet::new();
+        self.at_cursor.retain(|serial, p| {
+            let gone = gone(*serial);
+            if gone {
+                images.insert(p.image);
+            }
+            !gone
+        });
+        for id in images {
+            let unused = self.pictures.get(&id).is_some_and(|p| (free || p.nameless) && p.placements.is_empty());
+            if unused && !self.at_cursor.values().any(|p| p.image == id) {
+                self.remove(id);
+            }
+        }
+    }
+
     fn delete(&mut self, h: &Header) -> Result<(), Refused> {
         match h.delete {
-            // These are about pictures placed at the cursor; those in placeholders stay until their text is gone.
+            // These are about pictures at the cursor, which only the view can find (`on_graphics`). Those in placeholders stay
+            // until their text is gone: Claude Code sends `d=a` and keeps its own.
             b'a' | b'A' | b'c' | b'C' => Ok(()),
             b'i' | b'I' | b'n' | b'N' => {
                 let by_number = matches!(h.delete, b'n' | b'N');
@@ -318,7 +416,9 @@ impl Pictures {
                 let Some(id) = self.find(&named) else { return Ok(()) };
                 let Some(picture) = self.pictures.get_mut(&id) else { return Ok(()) };
                 picture.placements.retain(|p| h.placement != 0 && p.id != h.placement);
-                if h.delete.is_ascii_uppercase() && picture.placements.is_empty() {
+                let unused = picture.placements.is_empty();
+                self.at_cursor.retain(|_, p| p.image != id || (h.placement != 0 && p.placement.id != h.placement));
+                if h.delete.is_ascii_uppercase() && unused && !self.at_cursor.values().any(|p| p.image == id) {
                     self.remove(id);
                 }
                 Ok(())
@@ -328,6 +428,7 @@ impl Pictures {
     }
 
     fn remove(&mut self, id: u32) {
+        self.at_cursor.retain(|_, p| p.image != id);
         if let Some(Picture { state: State::Ready(image) | State::Loading(Some(image)), .. }) = self.pictures.remove(&id) {
             self.released.push(image);
         }
@@ -393,15 +494,24 @@ impl Pictures {
         }
     }
 
-    /// What a picture cell belongs to; `None` when the program never sent it or deleted it: the cell is blank.
-    pub fn shown(&self, image: u32, placement: u32) -> Option<Shown> {
-        let picture = self.pictures.get(&image)?;
-        let place = picture.placements.iter().find(|p| placement == 0 || p.id == placement)?;
-        picture.shown.set(now());
-        let (width, height) = picture.size;
-        let source = source_in(place.source, picture.size);
-        let (cols, rows) = box_of(place.cols, place.rows, (source[2], source[3]), self.cell);
-        Some(Shown { image: picture.image().cloned(), size: (width, height), cols, rows, source })
+    /// What the cells of `block` belong to; `None` when the program never sent it or deleted it: they are blank.
+    pub fn shown(&self, block: &Block) -> Option<Shown> {
+        if block.at_cursor {
+            let at = self.at_cursor.get(&block.image)?;
+            return Some(self.pictures.get(&at.image)?.shown(&at.placement, self.cell));
+        }
+        let picture = self.pictures.get(&block.image)?;
+        let place = picture.placements.iter().find(|p| block.placement == 0 || p.id == block.placement)?;
+        Some(picture.shown(place, self.cell))
+    }
+}
+
+impl Picture {
+    fn shown(&self, place: &Placement, cell: (f32, f32)) -> Shown {
+        self.shown.set(now());
+        let source = source_in(place.source, self.size);
+        let (cols, rows) = box_of(place.cols, place.rows, (source[2], source[3]), cell);
+        Shown { image: self.image().cloned(), size: self.size, cols, rows, stretched: place.stretched, source }
     }
 }
 
@@ -423,11 +533,11 @@ fn format_of(h: &Header) -> Result<Format, Refused> {
     }
 }
 
-/// Whether a picture like this would be drawn. Answered at once and in order, so the data is not decoded; the few bytes a
-/// program asks with are counted.
-fn query(h: &Header, text: &[u8], too_long: bool) -> Result<(), Refused> {
+/// How to read a picture and its size, as far as that can be told without decoding it; the few bytes a program asks with
+/// are counted.
+fn query(h: &Header, text: &[u8], too_long: bool) -> Result<(Format, (u32, u32)), Refused> {
     let format = format_of(h)?;
-    check(format, h, text, too_long)?;
+    let size = check(format, h, text, too_long)?;
     if let Format::Raw { width, height, bytes } = format
         && h.compression.is_none()
         && text.len() <= MAX_COUNTED
@@ -435,18 +545,17 @@ fn query(h: &Header, text: &[u8], too_long: bool) -> Result<(), Refused> {
     {
         return Err(decode::WRONG_LENGTH);
     }
-    Ok(())
+    Ok((format, size))
 }
 
-/// The size of the picture, from what can be seen without decoding it; (0, 0) when that takes decoding.
+/// The size of the picture, from what can be seen without decoding it.
 fn check(format: Format, h: &Header, text: &[u8], too_long: bool) -> Result<(u32, u32), Refused> {
     if too_long {
         return Err(decode::TOO_LARGE);
     }
     match format {
         Format::Raw { width, height, .. } => decode::check_size(width as u64, height as u64),
-        Format::Png if h.compression.is_some() => Ok((0, 0)),
-        Format::Png => decode::png_size(text).ok_or(decode::BAD_DATA).and_then(|(w, h)| decode::check_size(w, h)),
+        Format::Png => decode::png_size(text, h.compression.is_some()).ok_or(decode::BAD_DATA).and_then(|(w, h)| decode::check_size(w, h)),
     }
 }
 

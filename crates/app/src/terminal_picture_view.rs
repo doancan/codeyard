@@ -3,6 +3,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use alacritty_terminal::term::cell::LineLength as _;
+use alacritty_terminal::vte::ansi::Handler as _;
 use gpui::{EntityId, Global, WeakEntity};
 
 use super::pictures::Job;
@@ -12,6 +14,11 @@ use super::*;
 const DECODERS: usize = 2;
 /// Memory for the decoded pictures of all terminals.
 const MAX_BYTES: usize = 320 * 1024 * 1024;
+
+/// How often the history is searched for the cells of pictures placed at the cursor, at most.
+const SEARCH_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+/// The pause after a search, in times of what it took: a long history is searched less often.
+const SEARCH_PAUSE: u32 = 2000;
 
 /// Tells Claude Code that this terminal draws Kitty graphics with Unicode placeholders. It goes by a list of terminal names
 /// otherwise, and Codeyard is not on it.
@@ -34,8 +41,17 @@ impl TerminalView {
         match piece {
             graphics::Piece::Text(text) => self.feed_text(&text),
             graphics::Piece::Command(command) => {
+                let deleted = (command.header.action == b'd' && !command.header.invalid).then_some(command.header.delete);
                 let answer = self.pictures.apply(command);
+                if let Some(draw) = self.pictures.take_draw() {
+                    self.write_picture_cells(draw);
+                }
                 self.answer_program(answer);
+                match deleted {
+                    Some(what @ (b'a' | b'A')) => self.delete_at_cursor(0..self.term.screen_lines(), what == b'A'),
+                    Some(what @ (b'c' | b'C')) => self.delete_under_cursor(what == b'C'),
+                    _ => {}
+                }
             }
             graphics::Piece::Cut => self.pictures.forget_transfer(),
         }
@@ -50,6 +66,97 @@ impl TerminalView {
             env.push((CLAUDE_CODE_DRAWS.into(), "1".into()));
         }
         env
+    }
+
+    /// A picture placed at the cursor becomes cells like those a program prints for one. The cursor ends up behind its last
+    /// row, as in Kitty; with `C=1` it stays, and what does not fit under it is not drawn.
+    fn write_picture_cells(&mut self, draw: pictures::Draw) {
+        self.release_sync();
+        if self.term.grid().cursor.input_needs_wrap && !draw.cursor_stays {
+            self.term.carriage_return();
+            self.term.linefeed();
+        }
+        let first = self.term.grid().cursor.point.column.0;
+        let cols = (draw.cols as usize).min(self.term.columns() - first);
+        if !self.picture_cells_left(cols * draw.rows as usize) {
+            return self.pictures.remove_at_cursor(|serial| serial == draw.serial, false);
+        }
+        let mut line = self.term.grid().cursor.point.line;
+        for row in 0..draw.rows {
+            if row > 0 && draw.cursor_stays {
+                line += 1;
+                if line > self.term.bottommost_line() {
+                    break;
+                }
+            } else if row > 0 {
+                self.term.linefeed();
+                line = self.term.grid().cursor.point.line;
+            }
+            for col in 0..cols {
+                self.term.grid_mut()[line][Column(first + col)] = picture_cells::at_cursor(draw.serial, row, col as u32);
+            }
+        }
+        if !draw.cursor_stays {
+            let last = self.term.last_column();
+            let cursor = &mut self.term.grid_mut().cursor;
+            cursor.input_needs_wrap = first + cols > last.0;
+            cursor.point.column = Column(first + cols).min(last);
+        }
+        self.keep_view_in_history();
+        self.update_mark_shift();
+        self.forget_find_match();
+    }
+
+    /// Whether `cells` more cells of pictures may be written in this turn of output. A command of a few bytes can ask for
+    /// thousands, so a flood of them would hold up the window.
+    fn picture_cells_left(&mut self, cells: usize) -> bool {
+        let left = self.pictures.cells_left.checked_sub(cells);
+        self.pictures.cells_left = left.unwrap_or(self.pictures.cells_left);
+        left.is_some()
+    }
+
+    /// What a synchronized update holds back comes first: where the cursor is depends on it.
+    fn release_sync(&mut self) {
+        if self.parser.sync_timeout().sync_timeout().is_some() {
+            self.parser.stop_sync(&mut self.term);
+            self.keep_view_in_history();
+        }
+    }
+
+    /// Delete the pictures placed at the cursor that these rows of the screen show.
+    fn delete_at_cursor(&mut self, rows: std::ops::Range<usize>, free: bool) {
+        if !self.pictures.has_at_cursor() {
+            return;
+        }
+        self.release_sync();
+        let grid = self.term.grid();
+        let on_screen: std::collections::HashSet<u32> =
+            rows.flat_map(|r| (0..grid.columns()).filter_map(move |c| picture_cells::serial(&grid[Line(r as i32)][Column(c)]))).collect();
+        self.pictures.remove_at_cursor(|serial| on_screen.contains(&serial), free);
+    }
+
+    fn delete_under_cursor(&mut self, free: bool) {
+        self.release_sync();
+        let grid = self.term.grid();
+        if let Some(under) = picture_cells::serial(&grid[grid.cursor.point]) {
+            self.pictures.remove_at_cursor(|serial| serial == under, free);
+        }
+    }
+
+    /// Pictures placed at the cursor go once their cells have left the history. The other screen's cells cannot be seen, so
+    /// nothing is decided while a full-screen program runs.
+    pub(super) fn free_pictures_out_of_history(&mut self) {
+        if !self.pictures.has_at_cursor() || self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let grid = self.term.grid();
+        let mut left = std::collections::HashSet::new();
+        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+            let row = &grid[Line(line)];
+            // Blank ends of rows are most of a history.
+            left.extend((0..row.line_length().0).filter_map(|c| picture_cells::serial(&row[Column(c)])));
+        }
+        self.pictures.remove_at_cursor(|serial| !left.contains(&serial), false);
     }
 
     fn answer_program(&self, answer: Option<String>) {
@@ -81,6 +188,12 @@ impl TerminalView {
 
     /// Start decoding what arrived and give back what is not shown any more. Costs nothing without pictures.
     pub(super) fn work_on_pictures(&mut self, cx: &mut Context<Self>) {
+        self.pictures.cells_left = pictures::CELLS_PER_TURN;
+        let started = std::time::Instant::now();
+        if self.pictures.has_at_cursor() && started >= self.pictures.next_search {
+            self.free_pictures_out_of_history();
+            self.pictures.next_search = started + SEARCH_EVERY.max(started.elapsed() * SEARCH_PAUSE);
+        }
         let released = self.pictures.take_released();
         let jobs = self.pictures.take_jobs();
         if released.is_empty() && jobs.is_empty() {
@@ -108,9 +221,8 @@ impl TerminalView {
     }
 
     fn picture_decoded(&mut self, job: &Job, result: DecodeResult, cx: &mut Context<Self>) {
-        let answer = self.pictures.decoded(job, result);
-        self.answer_program(answer);
-        self.drain_events(cx);
+        self.pictures.decoded(job, result);
+        self.work_on_pictures(cx);
         cx.notify();
     }
 
@@ -139,8 +251,8 @@ impl TerminalView {
         }
         let mut said = std::collections::HashSet::new();
         for block in blocks.finish() {
-            let Some(shown) = self.pictures.shown(block.image, block.placement) else { continue };
-            let (Some(row), true) = (rows.get_mut(block.rows.0), said.insert((block.image, block.placement, block.origin))) else { continue };
+            let Some(shown) = self.pictures.shown(&block) else { continue };
+            let (Some(row), true) = (rows.get_mut(block.rows.0), said.insert((block.image, block.at_cursor, block.placement, block.origin))) else { continue };
             let room = block.cols.1 - block.cols.0;
             let full = crate::i18n::tf("Picture, {0} by {1} pixels", &[&shown.size.0, &shown.size.1]);
             let short = crate::i18n::t("Picture");

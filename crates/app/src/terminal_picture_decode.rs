@@ -57,9 +57,14 @@ pub(super) fn from_base64(text: &[u8]) -> Result<Vec<u8>, Refused> {
 }
 
 /// The size of a PNG from the start of its base64 (`None`: not a PNG).
-pub(super) fn png_size(text: &[u8]) -> Option<(u64, u64)> {
-    // 24 bytes of signature and header.
-    let start = from_base64(text.get(..32)?).ok()?;
+pub(super) fn png_size(text: &[u8], compressed: bool) -> Option<(u64, u64)> {
+    // 24 bytes of signature and header, or enough zlib to hold them.
+    let mut start = from_base64(&text[..text.len().min(if compressed { 4096 } else { 32 })]).ok()?;
+    if compressed {
+        let mut header = [0; 24];
+        flate2::read::ZlibDecoder::new(&start[..]).read_exact(&mut header).ok()?;
+        start = header.to_vec();
+    }
     start.starts_with(b"\x89PNG").then(|| crate::image_size::dimensions(&start)).flatten()
 }
 
