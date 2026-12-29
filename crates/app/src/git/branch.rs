@@ -147,8 +147,9 @@ pub fn merge_with_reused(host: &dyn Host, root: &str, branch: &str) -> Result<(b
     let full = branch_ref(branch)?;
     // Git's own short name for exactly this branch, `heads/x` when a tag is called `x` too: the merge message and the conflict
     // markers repeat it.
-    let short = git_ok(host, root, &["for-each-ref", "--format=%(refname:short)", &full])?;
-    let name = if short.trim().is_empty() { full.as_str() } else { short.trim() };
+    let refs = git_ok(host, root, &["for-each-ref", "--format=%(refname)%09%(refname:short)", &full])?;
+    // The pattern also finds what is below the name (`x/y`): without `x` itself git says that there is no such branch.
+    let name = refs.lines().filter_map(|line| line.split_once('\t')).find(|(name, _)| *name == full).map_or(full.as_str(), |(_, short)| short);
     let out = git(host, root, &["merge", "--no-edit", name])?;
     if out.ok() {
         return Ok((false, Vec::new()));

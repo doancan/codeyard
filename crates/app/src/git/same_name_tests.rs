@@ -214,3 +214,17 @@ fn a_file_called_head_is_not_the_commit() {
     let results = (commits.map(|commits| commits.len()), leaving.map(|leaving| leaving.count), patch.map(|patch| patch.contains("+changed")), folded.map(drop));
     assert_eq!(results, (Ok(3), Ok(1), Ok(true), Ok(())));
 }
+
+/// The branch was deleted after the list was shown, and another one is below its name: that one was not picked.
+#[test]
+fn a_deleted_branch_is_not_the_one_below_its_name() {
+    let Some((dir, run)) = repo("same-name-below") else { return };
+    run(&["checkout", "-q", "-b", "gone/child"]).unwrap();
+    run(&["commit", "-q", "--allow-empty", "-m", "child"]).unwrap();
+    run(&["checkout", "-q", "main"]).unwrap();
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    let before = head(&host, &root);
+    let merged = merge(&host, &root, "gone");
+    assert_eq!(head(&host, &root), before, "{merged:?}");
+    assert!(merged.is_err());
+}
