@@ -358,6 +358,7 @@ impl Workbench {
             Command::action("File: Refresh Explorer", RefreshExplorer),
             Command::action("Files: Filter Files in Explorer", crate::tree::ToggleFilter),
             Command::action("File: Cancel File Operation", CancelFileOperation),
+            Command::action("File: Undo File Operation", crate::tree::UndoFileOperation),
             Command::action("File: Copy Path of Active File", CopyActivePath),
             Command::action("File: Copy Relative Path of Active File", CopyActiveRelativePath),
             Command::action("File: Compare Active File With…", CompareActiveWith),

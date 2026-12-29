@@ -12,6 +12,9 @@ pub(super) fn this_subscribe(wb: &mut Workbench, ed: &Entity<EditorView>, window
                 {
                     server.changed(&ed.read(cx).path);
                 }
+                if ed.read(cx).uses_host(&this.remote.host) {
+                    this.note_file_written(&ed.read(cx).path.clone(), cx);
+                }
                 this.reload_snippets_if_edited(ed, cx);
                 this.save_failure_resolved(ed, cx);
                 this.refresh_git(200, cx);

@@ -80,13 +80,15 @@ impl Workbench {
             let (host, dir) = (host.clone(), dir.clone());
             cx.background_executor().spawn(async move { crate::explorer_image_paste::save_into(host.as_ref(), &dir, image) })
         };
+        let running = self.begin_undoable();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 let same_host = Arc::ptr_eq(&host, &this.remote.host) && this.root(cx) == root;
                 match result {
-                    Ok(path) => {
+                    Ok((path, undo)) => {
                         if same_host {
+                            this.record_undo(undo, cx);
                             this.reload_in_trees(&dir, cx);
                             this.roots.file_index = None;
                         }
@@ -97,6 +99,7 @@ impl Workbench {
                 cx.notify();
             })
             .ok();
+            drop(running);
         })
         .detach();
     }
@@ -119,7 +122,7 @@ impl Workbench {
     }
 
     pub(super) fn delete_file_selection(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let trash = !self.remote.host.is_remote() && cx.global::<Settings>().enable_trash;
+        let trash = cx.global::<Settings>().enable_trash;
         // A batch always gets a summary even when recoverable single-file deletion is configured not to ask.
         self.start_file_batch(paths, Operation::Delete { trash }, None, true, window, cx);
     }
@@ -149,6 +152,9 @@ impl Workbench {
         let question = crate::file_batch::question(&operation, paths.len(), &self.file_host_name(), host.is_remote());
         let answer = if confirm || paths.len() > 1 {
             let mut detail = question.detail.clone();
+            if matches!(operation, Operation::Delete { trash: false }) && !cx.global::<Settings>().enable_trash {
+                detail.push_str(&format!(" {}", crate::file_undo::undoable_hint()));
+            }
             if matches!(operation, Operation::Delete { .. })
                 && self.all_editors().iter().any(|e| {
                     let e = e.read(cx);
@@ -186,18 +192,7 @@ impl Workbench {
                     cx.notify();
                     return;
                 }
-                let clients: Vec<_> = if matches!(operation, Operation::Move(_)) {
-                    this.lsp
-                        .servers
-                        .values()
-                        .filter_map(|slot| match slot {
-                            lsp_glue::ServerSlot::Running(c) if c.capabilities["workspace"]["fileOperations"]["willRename"].is_object() => Some(c.clone()),
-                            _ => None,
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                let clients = if matches!(operation, Operation::Move(_)) { this.rename_clients() } else { Vec::new() };
                 let (h, ps, op, run) = (host.clone(), paths.clone(), operation.clone(), progress.clone());
                 let task = cx.background_executor().spawn(async move { crate::file_batch::run(h.as_ref(), &ps, &op, &run, &clients) });
                 cx.spawn_in(window, async move |this, cx| {
@@ -210,6 +205,7 @@ impl Workbench {
                             return;
                         }
                         this.roots.file_operation = None;
+                        this.record_undo(result.completed.iter().map(|item| item.undo.clone()).collect(), cx);
                         if let Some(clip) = clipboard.filter(|clip| clip.cut)
                             && this.roots.file_clip.as_ref().is_some_and(|now| Arc::ptr_eq(now, &clip))
                         {
@@ -260,6 +256,12 @@ impl Workbench {
                         );
                         this.schedule_backup(cx);
                         this.persist_session(cx);
+                        if matches!(operation, Operation::Delete { trash: true }) {
+                            this.clean_set_aside(cx);
+                        }
+                        if !result.not_set_aside.is_empty() {
+                            this.start_file_batch(result.not_set_aside, Operation::Delete { trash: false }, None, true, window, cx);
+                        }
                         cx.notify();
                     })
                     .ok();

@@ -8,6 +8,9 @@ use gpui::PromptLevel;
 use crate::i18n::{t, tf, tn};
 use crate::question::Question;
 
+/// Paths a question lists before it points to Output.
+const MAX_NAMED: usize = 12;
+
 /// "Delete “a.txt” permanently?" and the like: the verb confirms, Cancel changes nothing.
 fn confirm(level: PromptLevel, title: String, detail: String, verb: &str) -> Question {
     Question::new(level, title).detail(detail).button(verb).cancel(t("Cancel"))
@@ -376,14 +379,41 @@ pub(crate) fn delete_entry(title: &str, detail: &str, verb: &str, trash: bool) -
     confirm(if trash { PromptLevel::Warning } else { PromptLevel::Critical }, title.into(), detail.into(), verb)
 }
 
-/// The Trash refused an entry: delete it for good instead?
-pub(crate) fn delete_permanently(name: &str, why: &str) -> Question {
+/// The Trash (or an SSH host's folder of deleted files) refused an entry: delete it for good instead?
+pub(crate) fn delete_permanently(name: &str, why: &str, remote: bool) -> Question {
     confirm(
         PromptLevel::Warning,
         tf("Delete “{}” permanently?", &[&name]),
-        tf("It can't be moved to the Trash ({}). Deleting it permanently can't be undone.", &[&why]),
+        if remote {
+            tf("It can't be kept for undo ({}). Deleting it permanently can't be undone.", &[&why])
+        } else {
+            tf("It can't be moved to the Trash ({}). Deleting it permanently can't be undone.", &[&why])
+        },
         t("Delete Permanently"),
     )
+}
+
+/// Undoing a create or a copy whose result cannot be moved to the folder of deleted files: delete it for good? Cancel comes first,
+/// so Return never does.
+pub(crate) fn undo_for_good(paths: &[String], why: &str) -> Question {
+    let (title, detail) = match paths {
+        [one] => (
+            tf("Delete “{}” permanently?", &[&crate::ui::file_name(one)]),
+            tf("Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.", &[&why]),
+        ),
+        many => {
+            let mut detail =
+                tf("Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.", &[&why]);
+            for path in many.iter().take(MAX_NAMED) {
+                detail.push_str(&format!("\n{path}"));
+            }
+            if many.len() > MAX_NAMED {
+                detail.push_str(&format!("\n{}", t("The complete file list is available in Output.")));
+            }
+            (tn("Permanently delete {} item?", "Permanently delete {} items?", many.len(), &[]), detail)
+        }
+    };
+    Question::new(PromptLevel::Warning, title).detail(detail).cancel(t("Cancel")).button(t("Delete Permanently"))
 }
 
 /// Quitting or restarting with unsaved changes.

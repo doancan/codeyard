@@ -374,6 +374,7 @@ pub(super) struct RootsState {
     /// Path taken in the tree with ⌘C / ⌘X (`true` if cut).
     pub(super) file_clip: Option<Arc<crate::file_batch::Clipboard>>,
     pub(super) file_operation: Option<Arc<crate::file_batch::Progress>>,
+    pub(super) file_undo: crate::file_undo::History,
     /// File marked with "Select for Compare".
     pub(super) compare_a: Option<String>,
     // --- compare ---

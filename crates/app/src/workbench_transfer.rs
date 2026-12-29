@@ -399,6 +399,7 @@ impl Workbench {
                     let dir = dir.clone();
                     self.roots.primary.update(cx, |t, cx| t.reload(&dir, cx));
                     self.roots.file_index = None;
+                    self.record_transfer(cx);
                 }
                 self.notify(NoticeSource::Files, Notice::Info(msg.into()));
             }

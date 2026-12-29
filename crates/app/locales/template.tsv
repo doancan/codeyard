@@ -190,9 +190,9 @@ Apr
 As Terminal: System Notifications says	
 Ask before .http requests and schema downloads leave this computer: never, remote (the first request to each new host per session) or always. Your own settings only; a folder cannot change it	
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	
+Ask before a delete that can be undone (files.enableTrash)	
 Ask before closing a terminal	
 Ask before moving a file or folder by dragging it in the explorer	
-Ask before moving a file to the Trash	
 Ask before pasting several lines into the terminal	
 Ask before running tasks, tests or the debugger of an untrusted folder	
 Ask whether to trust a folder when it opens: once, every time, or never	
@@ -950,9 +950,11 @@ Delete which branch?
 Delete which group? Its projects go back to their hosts.	
 Delete which tag on the remote?	
 Delete which tag?	
+Delete {0} item on {1}?|Delete {0} items on {1}?	
 Delete {}	
 Delete {} MiB of local BuildKit cache?	
 Delete “{0}” from {1}?	
+Delete “{0}” on {1}?	
 Delete “{}” permanently?	
 Deleted	
 Deleted tag {0} on {1}	
@@ -1352,6 +1354,7 @@ File: Save Workspace As…
 File: Save a Copy to This Computer…	
 File: Save with Encoding…	
 File: Toggle Auto Save	
+File: Undo File Operation	
 Files	
 Files Local History does not copy, added to the built-in list: `.env` and `.env.*` (not `.env.example` or `.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` and `*.tfstate`. A pattern without `/` matches a file or folder name, one with `/` a run of folders and the file at its end (`config/*.secret.yaml`). Case is ignored. Copies that already exist of a file that matches are deleted the next time it is saved. Only your own settings file counts; a folder's setting is ignored.	
 Files are still unsaved. Resolve editor errors, then start debugging again.	
@@ -1722,13 +1725,16 @@ Invalid image pull response
 Invalid pattern	
 Invalid string	
 It brings its own programs, built for each platform. They run on the computer that holds the workspace (this one, or the SSH server) with your rights.	
+It can't be kept for undo ({}). Deleting it permanently can't be undone.	
 It can't be moved to the Trash ({}). Deleting it permanently can't be undone.	
 It connects only to the servers you allow here, such as the one in its “{}” setting.	
+It could not be moved to the folder of deleted files, so it is deleted for good.	
 It declares no permissions.	
 It does not exist (it may have been moved or deleted).	
 It holds a Git repository (.git), which a refactoring never deletes.	
 It holds too many files to check what would be deleted.	
 It is a folder, not a file.	
+It is deleted from {} at once and can't be restored.	
 It may send requests to {0} over HTTPS, with whatever it can read or store, such as a token you give it. Remove it on the extension's page in Extensions.	
 It may sign in to your account on {0} with the OAuth application you registered there (client id {1}, redirect URI {2}). Codeyard signs its requests to {0} with that account; the extension never sees the token. Remove it on the extension's page in Extensions.	
 It wants to read the text you copied, here or in other apps.	
@@ -1760,6 +1766,7 @@ Keep Local History of files on servers
 Keep Local History of files on {} on this computer?	
 Keep Waiting	
 Keep a copy of a file on every save (Local History)	
+Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	
 Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	
 Keep unsaved changes across restarts	
 Key binding: {0} runs {1}	
@@ -1983,7 +1990,6 @@ Move Terminal Left
 Move Terminal Right	
 Move Terminal into Editor Area	
 Move Up	
-Move deleted local files to the Trash	
 Move this project to…	
 Move to Group	
 Move to Trash	
@@ -1994,6 +2000,7 @@ Move which host group up?
 Move “{0}” into “{1}”?	
 Move “{}” to the Trash?	
 Moved {}	
+Moved “{0}” back to {1}.	
 Moving {0} would conflict with {1}: nothing was changed	
 Name	
 Name of the copy (it starts with the settings, keybindings and snippets in use)	
@@ -2474,6 +2481,7 @@ Permalink copied.
 Permalink copied. The file has changes that are not committed, so the link shows the committed version.	
 Permanently delete {0} item on {1}?|Permanently delete {0} items on {1}?	
 Permanently delete {0} item? It cannot be undone and is not moved to the trash: {1}|Permanently delete {0} items? They cannot be undone and are not moved to the trash: {1}	
+Permanently delete {} item?|Permanently delete {} items?	
 Permanently delete “{0}” on {1}?	
 Permanently deletes the file; it is not moved to the trash.	
 Permanently deletes the folder and everything in it; it is not moved to the trash.	
@@ -2491,6 +2499,7 @@ Pick lines to stage them, or use a change's button
 Pick lines to unstage them, or use a change's button	
 Pin	
 Pin session	
+Pin the command whose output you are reading while its prompt is above the view	
 Pin the enclosing function or class line while scrolling	
 Pin to the top	
 Pinned	
@@ -2839,6 +2848,7 @@ Removed worktree {}
 Removed {0} from “{1}”	
 Removed {} from “{}”.	
 Removed “{0}” by editing the file (cargo remove: {1}). Save the file to keep it.	
+Removed “{}” again.	
 Removed “{}” from ~/.ssh/config	
 Removed “{}”. Save the file to keep it.	
 Removing {}…	
@@ -2859,6 +2869,7 @@ Rename {0} to {1}
 Renamed	
 Renamed remote {0} to {1}	
 Renamed {0} to {1}	
+Renamed “{0}” back to “{1}”.	
 Renamed: unstage it as a whole	
 Rename…	
 Renaming {}…	
@@ -2931,6 +2942,7 @@ Restore window
 Restored from the last session, only the first {} results were kept: they may be out of date. Rerun to refresh.	
 Restored from the last session: the results may be out of date. Rerun to refresh.	
 Restored {} file: {}|Restored {} files: {}	
+Restored “{}”.	
 Restricted Mode	
 Restricted Mode keeps these off until you trust it:	
 Restricted Mode: tasks, debugging, and the project's terminal shell and language servers are switched off until you trust this folder. Click to manage trust.	
@@ -3094,6 +3106,7 @@ Schema cache cleared. Schemas are downloaded again when needed.
 Schemas: Clear Download Cache	
 Scroll to Bottom	
 Scroll to Top	
+Scroll to command: {}	
 Search	
 Search (⇧⌘F)	
 Search Commits	
@@ -3633,6 +3646,7 @@ The host name was not found. Check its spelling, your network and your VPN.
 The host stopped responding. Installation files were retained because a process may still be running. Reconnect and inspect the destination before retrying.	
 The input “{0}” is of type “{1}”, which would run a command; use promptString or pickString.	
 The input “{}” would run an editor command; use promptString or pickString.	
+The items are deleted from {} at once and can't be restored.	
 The jump host or proxy command failed. Check ProxyJump and ProxyCommand for this host.	
 The key needs its passphrase. Add it to the agent with ssh-add.	
 The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	
@@ -3641,7 +3655,10 @@ The language server sent a documentation link that is not a web page or a local 
 The language server's refactoring is too large to review ({0} files, {1} changes; the limit is {2} files and {3} changes). Nothing was changed.	
 The last background fetch failed: {}	
 The last command exited with code {}	
+The last delete was permanent and can't be undone.	
+The last file operation can't be undone: its result could not be recorded.	
 The last session ended without closing normally, and no crash report explains why.	
+The last upload or copy from outside can't be undone.	
 The list holds up to {} groups.	
 The list holds up to {} projects; close one first.	
 The local port is busy	
@@ -3687,6 +3704,7 @@ The repeated string would be too long
 The request failed.	
 The response could not be saved (curl write error).	
 The response is larger than {} and was not downloaded.	
+The rest was not reached; undo again to go on.	
 The result would be too large.	
 The result would not parse in {0} file: {1}|The result would not parse in {0} files: {1}	
 The rewritten commits would end with different files. Nothing was changed.	
@@ -3726,6 +3744,7 @@ The source and the target are on different disks.
 The state database was damaged ({0}). It was moved to {1} and a new one was started; recent folders and open tabs were forgotten.	
 The state database {0} is damaged ({1}) and could not be moved aside. {2} Tabs, recent folders and backups will not be remembered this session.	
 The string is not closed	
+The system did not let it be taken out of the Trash: {}	
 The system does not allow this: the item may be protected, locked or sandboxed.	
 The system reported an error: {}.	
 The tag disappears from the remote repository for everyone. Your local copy is kept.	
@@ -3780,6 +3799,7 @@ There is no commit below to swap with
 There is no commit to amend	
 There is no commit to undo	
 There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	
+There is no file operation to undo.	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
 There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
@@ -3907,6 +3927,7 @@ Try again.
 Try again; copy the details if it keeps happening.	
 Tuesday	
 Turn on Do Not Disturb	
+Turn on files.enableTrash to make deletes undoable.	
 Two tasks are called “{}”.	
 Type > for commands	
 Type a commit message first	
@@ -3935,14 +3956,19 @@ Unclosed quote in container arguments.
 Uncommitted changes	
 Underline misspelled words in prose files and in code comments	
 Undid commit “{0}” (the branch was at {1})	
+Undid the last file operation for {} item.|Undid the last file operation for {} items.	
 Undo	
 Undo Commit	
 Undo Last Commit	
 Undo Replace	
 Undo a commit that is already on {}?	
+Undo can't bring items back from the Recycle Bin. Restore them there.	
 Undo conflict: {} changed after the replacement and was left as it is.	
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	
 Undo is not available here: the refactoring was made in another folder or connection.	
 Undo is not available here: the replacement was made in another folder or connection.	
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	
 Unexpected text after the closing quote	
 Unexpected “{}”	
 Unfold	
@@ -4145,6 +4171,7 @@ What opens at start: welcome (the start page), continue (where you left off, SSH
 What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it	
 What runs the tests: cargo (cargo test), nextest (cargo-nextest) or auto (nextest when it is installed)	
 What the log file records: error, warn, info or debug (debug is for bug reports). Your own settings only	
+What was removed is kept in {} for up to 7 days.	
 What you can do	
 When	
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
@@ -4877,8 +4904,6 @@ your words
 {} gets pre-releases from now on.	
 {} gets releases only; the pre-release you have stays until a release passes it.	
 {} has more entries than compare.folders.maxFiles allows, so the result is partial.	
-{} has no Trash: it is deleted at once and can't be restored.	
-{} has no Trash: the items are deleted at once and can't be restored.	
 {} has no changes.	
 {} has no commits yet.	
 {} has no keys	
@@ -4938,6 +4963,7 @@ your words
 {} more entry that the comparison hides (ignored by .gitignore or the compare settings) goes too.|{} more entries that the comparison hides (ignored by .gitignore or the compare settings) go too.	
 {} more file is not shown here: open its diff from its header|{} more files are not shown here: open each one's diff from its header	
 {} more files. Double-click the commit to see them all.	
+{} more item was not undone; see Output.|{} more items were not undone; see Output.	
 {} more ports are not listed here	
 {} more terminal|{} more terminals	
 {} needs a file operation that is not selected.	
@@ -5040,6 +5066,7 @@ your words
 “localhost” means {0}: for a service on your own computer set http.runOn to {1}.	
 “{0}” cannot be written in {1}: not changed.	
 “{0}” found more than {1} problems: only the first {1} are shown.	
+“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	
 “{0}” is not a valid regular expression ({1}). Escape special characters with a backslash.	
 “{0}” is now the default build task.	
 “{0}” is now the default test task.	
@@ -5051,14 +5078,18 @@ your words
 “{}” can't be opened	
 “{}” cannot be used in a key binding	
 “{}” has another spelling that is the same folder on macOS. Use the usual letter.	
+“{}” has changed since, so it stays.	
+“{}” has unsaved changes in a tab.	
 “{}” in Cargo.toml is not a table	
 “{}” is a built-in shortcut; an extension cannot change it	
 “{}” is a reserved name on Windows. Choose another.	
 “{}” is already a dependency here	
 “{}” is already the active profile.	
+“{}” is another file now, so it stays.	
 “{}” is back to its default keys	
 “{}” is called with the wrong number of arguments	
 “{}” is missing here	
+“{}” is no longer there.	
 “{}” is not a branch of a known remote	
 “{}” is not a crate name	
 “{}” is not a free local port	
@@ -5076,6 +5107,7 @@ your words
 “{}” is not supported	
 “{}” is not the command of an active extension	
 “{}” is still running in this terminal. Close it anyway?	
+“{}” is taken by something else now, which is never overwritten.	
 “{}” is the active profile. The default profile takes over, then the folder of “{}” with its settings, keybindings and snippets is deleted.	
 “{}” was not found in the file	
 “{}” was not found in ~/.ssh/config	

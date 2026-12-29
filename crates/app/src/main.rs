@@ -151,6 +151,7 @@ mod features_tests;
 mod file_batch;
 mod file_icons_assets;
 mod file_icons_drawn;
+mod file_undo;
 mod find;
 mod fold_nav;
 mod folder_settings;
@@ -710,6 +711,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-c", t::CopyEntry, tr),
         KeyBinding::new("secondary-x", t::CutEntry, tr),
         KeyBinding::new("secondary-v", t::PasteEntry, tr),
+        KeyBinding::new("secondary-z", t::UndoFileOperation, tr),
         // Rows of the Run and Debug, Testing, Remote Explorer and Ports lists
         KeyBinding::new("up", workbench::RowPrevious, Some(workbench::ROW_LIST)),
         KeyBinding::new("down", workbench::RowNext, Some(workbench::ROW_LIST)),
@@ -1314,6 +1316,7 @@ fn main() {
                 }
                 wb.sync_dock_menu(cx);
                 wb.announce_previous_crash(cx);
+                wb.clean_set_aside(cx);
                 if let Some(name) = args.panel.clone() {
                     wb.show_panel_named(&name, window, cx);
                 }

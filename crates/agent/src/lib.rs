@@ -10,6 +10,7 @@ pub mod bigfile;
 pub mod daemon;
 mod file_identity;
 mod fileops;
+mod fingerprint;
 pub mod guard;
 pub mod hashtree;
 #[cfg(all(unix, debug_assertions))]
@@ -21,6 +22,7 @@ pub mod proc;
 pub mod pty;
 mod reattach;
 pub mod search;
+mod set_aside;
 mod shell_integration;
 pub mod watch;
 mod write_locks;
@@ -38,6 +40,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
+pub use fileops::rename_exclusive;
 use proto::{DirEntry, Error, Frame, HostInfo, Kind, Meta, Request, Response, content_hash};
 
 /// `Mutex::lock` that ignores poisoning. The guarded state (tables of sessions, buffers) stays
@@ -58,7 +61,8 @@ pub fn handle(req: Request) -> Response {
         Request::ReadDir { path } => read_dir(&expand(&path)).map(Response::Entries),
         Request::Stat { path } => stat(&expand(&path)).map(Response::Stat),
         Request::Lstat { path } => {
-            fs::symlink_metadata(expand(&path)).map(|metadata| Response::Stat(file_meta(metadata))).map_err(|error| map_err(&expand(&path), error))
+            let path = expand(&path);
+            lstat(&path).map(Response::Stat).map_err(|error| map_err(&path, error))
         }
         Request::Read { path } => read(&expand(&path)),
         Request::ReadPreview { root, path } => preview::read(&expand(&root), &path),
@@ -67,8 +71,20 @@ pub fn handle(req: Request) -> Response {
         Request::CreateFile { path } => create_file(&expand(&path)).map(|_| Response::Done),
         Request::CreateDir { path } => create_dir(&expand(&path)).map(|_| Response::Done),
         Request::Rename { from, to } => rename(&expand(&from), &expand(&to)).map(|_| Response::Done),
-        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(|_| Response::Done),
+        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(Response::Fingerprint),
         Request::Delete { path } => delete(&expand(&path)).map(|_| Response::Done),
+        Request::Fingerprint { path } => fingerprint::of(&expand(&path)).map(Response::Fingerprint),
+        Request::DeleteUnchanged { path, fingerprint, for_good } => {
+            let home = home();
+            fingerprint::take_back(&expand(&path), fingerprint, for_good, &home, &set_aside::folder(&home), set_aside::now())
+                .map(|kept| kept.map_or(Response::Done, |to| Response::SetAside { path: to.to_string_lossy().into_owned() }))
+        }
+        Request::SetAside { path } => {
+            let home = home();
+            set_aside::keep(&expand(&path), &home, &set_aside::folder(&home), set_aside::now())
+                .map(|to| Response::SetAside { path: to.to_string_lossy().into_owned() })
+        }
+        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now(), set_aside::running()).map(|_| Response::Done),
         // Streaming requests are handled inside `serve`; here only one-shot responses.
         Request::Search(_)
         | Request::HashTree { .. }
@@ -312,7 +328,7 @@ impl Session {
                 self.pool.run(move || {
                     let result = fileops::copy_cancellable(&expand(&from), &expand(&to), &flag);
                     cancels.locked().remove(&id);
-                    let _ = send(&out, id, result.map_or_else(Response::Error, |()| Response::Done));
+                    let _ = send(&out, id, result.map_or_else(Response::Error, Response::Fingerprint));
                 });
                 Ok(())
             }
@@ -678,6 +694,14 @@ fn stat(path: &Path) -> Result<Meta, Error> {
     Ok(file_meta(m))
 }
 
+fn lstat(path: &Path) -> io::Result<Meta> {
+    let meta = file_meta(fs::symlink_metadata(path)?);
+    // The creation time is left out: a move can change it (see `fingerprint::identity`).
+    #[cfg(windows)]
+    let meta = Meta { file_id: file_identity::entry(path)?, created_ms: 0, ..meta };
+    Ok(meta)
+}
+
 fn file_meta(m: fs::Metadata) -> Meta {
     let mtime_ms = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     let created_ms = m.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
@@ -691,7 +715,7 @@ fn file_id(m: &fs::Metadata) -> u64 {
     m.ino() ^ m.dev().rotate_left(32)
 }
 
-/// Windows has no stable file index in the standard library; the creation time stands in for it.
+/// The standard library has no stable file index for Windows; the creation time stands in for it. `lstat` asks for the index.
 #[cfg(not(unix))]
 fn file_id(_: &fs::Metadata) -> u64 {
     0
@@ -786,7 +810,8 @@ fn delete(path: &Path) -> Result<(), Error> {
     delete_guarded(path, &home())
 }
 
-fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
+/// Refuse what is never deleted: the root, the home directory and its parents (/home, /Users).
+fn protect(path: &Path, home: &Path) -> Result<fs::Metadata, Error> {
     let meta = fs::symlink_metadata(path).map_err(|e| map_err(path, e))?;
     if meta.file_type().is_symlink() {
         // Resolve only the parent: a dangling link has no canonical target, and
@@ -800,20 +825,24 @@ fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
         if is_home_entry || home_uses_link {
             return Err(Error::PermissionDenied(format!("{} (the home directory and its parents are never deleted)", path.display())));
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileTypeExt;
-            if meta.file_type().is_symlink_dir() {
-                return fs::remove_dir(path).map_err(|e| map_err(path, e));
-            }
-        }
-        return fs::remove_file(path).map_err(|e| map_err(path, e));
+        return Ok(meta);
     }
     let canon = fs::canonicalize(path).map_err(|e| map_err(path, e))?;
-    // The root, the home directory and its parents (/home, /Users) are never deleted.
     let home_dir = fs::canonicalize(home).unwrap_or_default();
     if canon.parent().is_none() || home_dir.starts_with(&canon) {
         return Err(Error::PermissionDenied(format!("{} (the root, the home directory and its parents are never deleted)", path.display())));
+    }
+    Ok(meta)
+}
+
+fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
+    let meta = protect(path, home)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return fs::remove_dir(path).map_err(|e| map_err(path, e));
+        }
     }
     let result = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
     result.map_err(|e| map_err(path, e))

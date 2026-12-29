@@ -9,6 +9,7 @@ impl Workbench {
     pub(super) fn with_actions(&self, d: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         d.on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::cancel_file_operation))
+            .on_action(cx.listener(Self::undo_file_operation))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::trust_this_folder))
             .on_action(cx.listener(Self::show_explorer))
