@@ -246,6 +246,11 @@ fn answers_come_in_the_order_of_the_questions(cx: &mut TestAppContext) {
         t.drain_events(cx);
         let answers = String::from_utf8(t.pending_input.clone()).unwrap();
         assert!(answers.starts_with("\x1b_Gi=31;OK\x1b\\\x1b[?"), "{answers:?}");
+        // Also of those a synchronized update holds back.
+        t.pending_input.clear();
+        t.feed(b"\x1b[?2026h\x1b[6n\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[?2026l");
+        t.drain_events(cx);
+        assert_eq!(String::from_utf8(t.pending_input.clone()).unwrap(), "\x1b[1;1R\x1b_Gi=31;OK\x1b\\");
     });
 }
 

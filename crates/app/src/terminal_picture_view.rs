@@ -79,6 +79,7 @@ impl TerminalView {
         let first = self.term.grid().cursor.point.column.0;
         let cols = (draw.cols as usize).min(self.term.columns() - first);
         if !self.picture_cells_left(cols * draw.rows as usize) {
+            self.keep_view_in_history();
             return self.pictures.remove_at_cursor(|serial| serial == draw.serial, false);
         }
         let mut line = self.term.grid().cursor.point.line;
@@ -159,8 +160,10 @@ impl TerminalView {
         self.pictures.remove_at_cursor(|serial| !left.contains(&serial), false);
     }
 
-    fn answer_program(&self, answer: Option<String>) {
+    fn answer_program(&mut self, answer: Option<String>) {
         if let Some(answer) = answer {
+            // What a synchronized update holds back was asked earlier.
+            self.release_sync();
             self.events.0.borrow_mut().push(TermEvent::PtyWrite(answer));
         }
     }

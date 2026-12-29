@@ -281,18 +281,18 @@ fn over_the_memory_limit_the_picture_shown_least_recently_becomes_a_frame() {
 #[test]
 fn large_pictures_are_scaled_down_and_keep_their_shape() {
     let mut p = pictures();
-    let raw = zlib(&vec![90; 5120 * 100 * 3]);
-    send(&mut p, &command("a=T,U=1,q=2,i=1,s=5120,v=100,f=24,o=z", &raw));
+    let raw = zlib(&vec![90; 5120 * 400 * 3]);
+    send(&mut p, &command("a=T,U=1,q=2,i=1,s=5120,v=400,f=24,o=z", &raw));
     let shown = show(&p, 1, 0).unwrap();
-    assert_eq!(shown.size, (5120, 100), "the size is still the picture's own");
+    assert_eq!(shown.size, (5120, 400), "the size is still the picture's own");
     let kept = shown.image.unwrap().size(0);
-    assert_eq!((kept.width.0, kept.height.0), (2560, 50));
+    assert_eq!((kept.width.0, kept.height.0), (2560, 200));
 }
 
 #[test]
 fn small_pictures_are_enlarged_so_that_their_edges_stay_sharp() {
     let mut p = pictures();
-    for (id, size, kept) in [(1, (1, 1), (128, 128)), (2, (300, 2), (2400, 16)), (3, (130, 128), (130, 128)), (4, (2560, 1), (2560, 1))] {
+    for (id, size, kept) in [(1, (1, 1), (128, 128)), (2, (300, 2), (300, 128)), (3, (130, 128), (130, 128)), (4, (1, 20), (128, 128))] {
         let raw = zlib(&vec![200; (size.0 * size.1 * 3) as usize]);
         send(&mut p, &command(&format!("a=T,U=1,q=2,i={id},s={},v={},f=24,o=z", size.0, size.1), &raw));
         let shown = show(&p, id, 0).unwrap();

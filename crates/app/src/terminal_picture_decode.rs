@@ -12,7 +12,7 @@ pub(super) const MAX_SIDE: u32 = 16_384;
 pub(super) const MAX_PIXELS: u64 = 1 << 24;
 /// Larger pictures are scaled down to this side: more than a terminal shows, at a fraction of the memory.
 pub(super) const KEPT_SIDE: u32 = 2560;
-/// The shorter side a picture is enlarged to, as far as the longer one allows.
+/// What each side of a picture has at least; a shorter one is enlarged.
 const SMALL_SIDE: u32 = 128;
 
 /// How the bytes are to be read.
@@ -131,14 +131,13 @@ fn scaled_down(pixels: image::RgbaImage, side: u32) -> image::RgbaImage {
 }
 
 /// The graphics card mixes the outermost pixels of a texture with the nothing around it, half a pixel wide: a very small picture
-/// drawn large would fade out at its edges.
+/// drawn large would fade out at its edges. Each side by itself: the picture is drawn in the shape it was sent in anyway.
 fn enlarged(pixels: image::RgbaImage) -> image::RgbaImage {
     let (width, height) = pixels.dimensions();
-    let factor = SMALL_SIDE.div_ceil(width.min(height)).min(KEPT_SIDE / width.max(height));
-    if factor <= 1 {
+    if width.min(height) >= SMALL_SIDE {
         return pixels;
     }
-    image::imageops::resize(&pixels, width * factor, height * factor, image::imageops::FilterType::Triangle)
+    image::imageops::resize(&pixels, width.max(SMALL_SIDE), height.max(SMALL_SIDE), image::imageops::FilterType::Triangle)
 }
 
 /// What a decoded picture takes in memory.
