@@ -224,3 +224,20 @@ fn a_tooltip_names_the_shortcut_of_its_command(cx: &mut TestAppContext) {
     let keys = crate::commands::format_keystroke(&gpui::Keystroke::parse("alt-up").unwrap());
     assert_eq!(tip(cx), format!("Up ({keys})"));
 }
+
+#[gpui::test]
+fn the_tooltip_of_a_step_leaves_the_buttons_free(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (term, cx) = setup(cx);
+    cx.update(|_, cx| cx.clear_key_bindings());
+    feed(&term, cx, &("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07".to_string() + &"file\r\n".repeat(40)));
+    step(&term, cx, true);
+    for (button, tip) in [("terminal-step-up", "tooltip:Go to Previous Command or Message"), ("terminal-to-end", "tooltip:Scroll to Bottom")] {
+        let at = cx.debug_bounds(button).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let (tip, group) = (cx.debug_bounds(tip).expect(tip), cx.debug_bounds("terminal-steps").unwrap());
+        assert!(tip.bottom() <= group.top() && tip.right() <= px(640.), "{tip:?} {group:?}");
+    }
+}

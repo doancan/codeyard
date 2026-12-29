@@ -39,6 +39,23 @@ pub(super) fn tip(label: &str, action: &dyn gpui::Action, cx: &App) -> SharedStr
     command.shortcut(cx).map_or_else(|| label.to_string(), |keys| format!("{label} ({keys})")).into()
 }
 
+/// The tooltip of a step button, over the group: at the pointer it would cover the buttons beside it.
+struct StepTip {
+    tip: Entity<crate::workbench::Tooltip>,
+    /// The upper right corner of the button; `None`: at the pointer.
+    over: Option<Point<Pixels>>,
+}
+
+impl Render for StepTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = gpui::anchored().snap_to_window().child(self.tip.clone());
+        match self.over {
+            Some(corner) => place.anchor(gpui::Corner::BottomRight).position(corner - gpui::point(px(0.), px(theme::SPACE[3]))),
+            None => place,
+        }
+    }
+}
+
 impl TerminalView {
     pub(super) fn floating(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
@@ -93,7 +110,8 @@ impl TerminalView {
         let terminal = cx.entity_id();
         let p = *p;
         let button = |id: &'static str, glyph: &'static str, label: String, enabled: bool, action: &dyn gpui::Action, cx: &App| {
-            let tip = tip(&label, action, cx);
+            let (tip, key) = (tip(&label, action, cx), format!("{id}-{terminal}"));
+            let shown_key = key.clone();
             let button = div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -108,8 +126,12 @@ impl TerminalView {
                 .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(c(p.surface_hover))).active(|d| d.bg(c(p.surface_active))))
                 .when(!enabled, |d| d.opacity(0.4))
                 .child(crate::ui::icon(glyph, 14., p.text))
-                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into());
-            let mut control = crate::a11y_controls::Control::button(surface, format!("{id}-{terminal}"), label, |_, _| {});
+                .tooltip(move |window, cx| {
+                    let over = crate::a11y_controls::bounds_of(cx, window, "Terminal", &shown_key).map(|button| button.top_right());
+                    let tip = cx.new(|_| crate::workbench::Tooltip(tip.clone()));
+                    cx.new(|_| StepTip { tip, over }).into()
+                });
+            let mut control = crate::a11y_controls::Control::button(surface, key, label, |_, _| {});
             control.disabled = !enabled;
             (button, control)
         };
