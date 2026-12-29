@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Extensions: `workspace.search` with a line break in the pattern reports matches that span lines; the range ends on the last one.
 - SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
 - SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.
+- The Linux agent's size budget is 1792 KB (was 1664 KB): undo of file operations took it to 1672 KB, and opening remote projects adds more.
 
 ### Fixed
 

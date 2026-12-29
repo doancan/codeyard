@@ -426,8 +426,8 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           SIZE=$(du -k target/x86_64-unknown-linux-musl/release-agent/codeyard-agent | cut -f1)
-          echo "agent: ${SIZE} KB (budget 1664 KB)"
-          test "$SIZE" -le 1664
+          echo "agent: ${SIZE} KB (budget 1792 KB)"
+          test "$SIZE" -le 1792
 
   # Full workspace and GPUI on Linux. Promoted after four consecutive successful
   # workspace test runs; failures now fail CI instead of being converted to warnings.
