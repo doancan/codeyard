@@ -733,6 +733,8 @@ pub struct EditorView {
     /// While selecting with the mouse outside the text area: (direction and speed: screen lines/step), continuous scrolling.
     drag_outside: Option<isize>,
     autoscroll_task: Option<gpui::Task<()>>,
+    /// The left button is down on selected text (see `text_drag`).
+    text_press: Option<text_drag::TextPress>,
     /// The snippet being filled in (navigated with Tab/Shift+Tab).
     snippet: Option<SnippetSession>,
     /// Expand/shrink selection history: (previous selections, expanded selections).
@@ -882,6 +884,9 @@ impl SlotListener for Context<'_, EditorView> {
         })
     }
 }
+
+#[path = "editor_text_drag.rs"]
+mod text_drag;
 
 #[path = "editor_slots.rs"]
 mod slots;
@@ -1188,6 +1193,7 @@ impl EditorView {
             blink_test_active: false,
             drag_outside: None,
             autoscroll_task: None,
+            text_press: None,
             expand_stack: Vec::new(),
             display: DisplayMap::identity(0),
             display_key: None,

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Settings for one language: `"[rust]": { "editor.tabSize": 4 }` in your settings, a workspace file or a project's settings sets indentation, formatting, saving and rulers for that language's files. *Preferences: Configure Language Settings…* opens the block, the settings files complete the names of settings and languages, and the VS Code import brings the blocks along.
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
+- Selected text can be dragged to another place, also into another editor: it moves, or is copied while Option (macOS) or Ctrl (Windows, Linux) is held. `"editor.dragAndDrop": false` turns it off.
 
 ### Changed
 

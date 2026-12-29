@@ -57,6 +57,7 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
             | "editor.insertSpaces"
             | "editor.formatOnSave"
             | "editor.mouseWheelZoom"
+            | "editor.dragAndDrop"
             | "files.trimTrailingWhitespace"
             | "files.insertFinalNewline"
             | "files.autoSaveDelay"

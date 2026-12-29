@@ -314,6 +314,13 @@ Alt-click adds or removes a cursor and Cmd-click (Ctrl-click on Windows and Linu
 link. `ctrlCmd`: Cmd/Ctrl-click adds or removes a cursor and Alt-click goes to the definition. Alt+Shift+drag selects a
 column with either value, and a plain or Shift click is unchanged.
 
+**Dragging text.** Press on selected text and drag it to move it to another place, in the same editor or in another one of the
+window; a dashed line shows where it will go, and the view scrolls while the pointer rests on its first or last line. Hold
+Option (macOS) or Ctrl (Windows and Linux) when you let go to copy it instead. Escape cancels, and so does a drop outside an
+editor or on the text itself. Moving text to another file is one undo step in each of the two files. With several selections, the
+one under the pointer moves. A click on selected text still places the cursor, when you let go. From the keyboard, cut and paste
+do the same. `"editor.dragAndDrop": false` turns it off.
+
 **Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
 default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in
 `keybindings.jsonc` if you want some) change only the size of the text in the editors of that window, 1 px at a time,

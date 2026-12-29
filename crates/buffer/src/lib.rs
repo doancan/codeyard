@@ -1758,6 +1758,7 @@ fn char_to_byte(s: &str, chars: usize) -> usize {
 mod brackets;
 mod edit_bytes;
 mod lines;
+mod moves;
 mod occurrences;
 mod transform;
 mod word_parts;

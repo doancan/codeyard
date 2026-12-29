@@ -1049,6 +1049,7 @@ Downloading works with a connected SSH host: connect first (⌃R).
 Downloads folder unavailable	
 Download…	
 Drag projects here	
+Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels)	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
 Draw a coloured line on the top edge of a tab that has unsaved changes	
 Draw programming ligatures (=>, !=, …) in the editor font	

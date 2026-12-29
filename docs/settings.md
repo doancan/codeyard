@@ -46,6 +46,7 @@ status bar reports it.
 | `editor.cursorBlinking` | `blink`, `solid` | `blink` | Cursor animation |
 | `editor.cursorStyle` | `line`, `block`, `underline` | `line` | Shape of the cursor |
 | `editor.cursorWidth` | number 1–8 | `2` | Width of the line cursor (px) |
+| `editor.dragAndDrop` | `true` / `false` | `true` | Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels) |
 | `editor.editorconfig` | `true` / `false` | `true` | Apply .editorconfig files (indent, line endings, final newline…) |
 | `editor.folding` | `true` / `false` | `true` | Show fold arrows in the gutter |
 | `editor.fontFamily` | text | empty | Editor font (empty: built-in monospace) |

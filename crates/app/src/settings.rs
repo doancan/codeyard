@@ -185,6 +185,8 @@ pub struct Settings {
     pub cursor_blinking: bool,
     /// Cmd/Ctrl + mouse wheel over an editor zooms its text (`editor.mouseWheelZoom`; editor_zoom.rs).
     pub mouse_wheel_zoom: bool,
+    /// Selected text can be dragged to another place (`editor.dragAndDrop`; editor_text_drag.rs).
+    pub drag_and_drop: bool,
     /// The key a click holds to add a cursor (`editor.multiCursorModifier`): "alt" or "ctrlCmd" (then Alt-click goes to the definition).
     pub multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier,
     /// Format with the language server on save.
@@ -489,6 +491,7 @@ impl Default for Settings {
             auto_reveal: true,
             cursor_blinking: true,
             mouse_wheel_zoom: false,
+            drag_and_drop: true,
             multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier::Alt,
             word_based_suggestions: true,
             enable_trash: false,
@@ -826,6 +829,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("editor.mouseWheelZoom") {
         s.mouse_wheel_zoom = v;
+    }
+    if let Some(v) = r.bool("editor.dragAndDrop") {
+        s.drag_and_drop = v;
     }
     if let Some(v) = r.choice("editor.multiCursorModifier", &crate::multi_cursor::MultiCursorModifier::CHOICES) {
         s.multi_cursor_modifier = crate::multi_cursor::MultiCursorModifier::parse(&v).unwrap_or_default();
@@ -1353,6 +1359,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "files.fallbackEncoding",
         "editor.cursorBlinking",
         "editor.mouseWheelZoom",
+        "editor.dragAndDrop",
         "editor.multiCursorModifier",
         "files.enableTrash",
         "editor.wordBasedSuggestions",

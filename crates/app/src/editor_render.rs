@@ -37,7 +37,7 @@ impl Render for EditorView {
         let entity = cx.entity();
         let focus = self.focus_handle.clone();
         // While dragging: listen at window level (even if the mouse leaves the editor).
-        let dragging = (self.selecting || self.scrollbar_drag.is_some()).then_some((cx.entity(), self.slot));
+        let dragging = (self.selecting || self.scrollbar_drag.is_some() || self.text_press.is_some()).then_some((cx.entity(), self.slot));
         let settings = cx.global::<Settings>();
         let wheel_zoom = settings.mouse_wheel_zoom;
         let modifiers = settings.rust_build.modifiers;
@@ -329,6 +329,7 @@ impl Render for EditorView {
                                 }
                             }))
                             .on_mouse_move(cx.on(Self::on_mouse_move))
+                            .on_mouse_up(MouseButton::Left, cx.on(Self::drop_text))
                             .on_mouse_up(MouseButton::Left, cx.on(Self::on_mouse_up))
                             .on_mouse_up_out(MouseButton::Left, cx.on(Self::on_mouse_up))
                             .child(
@@ -950,6 +951,7 @@ impl Render for EditorView {
                                             });
                                         }
                                         origin_sink.update(cx, |e, _| e.surface_origin = bounds.origin);
+                                        super::text_drag::paint(&origin_sink, window, cx);
                                         if minimap {
                                             let start = origin_sink.read(cx).paint_minimap(bounds, line_h, &p, window);
                                             origin_sink.update(cx, |e, _| e.minimap_start = start);
