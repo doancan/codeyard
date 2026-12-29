@@ -36,13 +36,12 @@ mod tests {
         "tab\there",
     ];
 
-    /// `shell`, wherever it is usually installed (`CODEYARD_FISH` points at a fish that is elsewhere).
+    /// `shell` on the `PATH` or where it is usually installed (`CODEYARD_FISH` points at a fish that is elsewhere).
     fn installed(shell: &str) -> Option<std::path::PathBuf> {
-        let given = (shell == "fish").then(|| std::env::var_os("CODEYARD_FISH")).flatten().map(Into::into);
-        given
-            .into_iter()
-            .chain(["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(|dir| std::path::Path::new(dir).join(shell)))
-            .find(|p| p.exists())
+        let given = (shell == "fish").then(|| std::env::var_os("CODEYARD_FISH")).flatten().map(std::path::PathBuf::from);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let usual = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(std::path::PathBuf::from);
+        given.into_iter().chain(std::env::split_paths(&path).chain(usual).map(|dir| dir.join(shell))).find(|p| p.is_file())
     }
 
     /// Every hostile name comes back from the shell exactly as it went in, and nothing else runs.
