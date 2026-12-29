@@ -7,6 +7,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 use std::process::Stdio;
 
+use crate::Locked as _;
 use crate::ssh::{Target, check_target, ssh_base, target_of};
 
 #[cfg(windows)]
@@ -197,21 +198,33 @@ fn mux(alias: &str, flag: &str, spec: &str, cancel: bool, local: u16) -> Result<
 /// otherwise hold the caller, and the forward it was asked to close, for ever.
 pub(crate) const MUX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long the output of a process that has ended is still read. All it wrote is in the pipe by then; the pipe stays open when
+/// a process that lives on has it too: one it started, or one this application started at the same moment (where a pipe
+/// cannot be made close-on-exec in one step, as on macOS, that one inherits it).
+const OUTPUT_LAG: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// `command.output()`, but the process is killed and an error returned when it has not finished after `limit`.
 pub(crate) fn output_within(command: &mut std::process::Command, limit: std::time::Duration) -> std::io::Result<std::process::Output> {
-    use std::io::Read;
+    output_of(command, None, limit)
+}
+
+/// `output_within` for a process that reads `input`. Never waits longer than `limit` and `OUTPUT_LAG`.
+pub(crate) fn output_of(command: &mut std::process::Command, input: Option<&[u8]>, limit: std::time::Duration) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    // The output is read on threads: a child that fills a pipe nobody reads would never finish.
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+    // On its own thread: a process that ends early (EPIPE) says why on stderr.
+    if let Some((data, mut stdin)) = input.zip(child.stdin.take()) {
+        let data = data.to_vec();
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    };
-    let (stdout, stderr) = (drain(child.stdout.take().map(|p| Box::new(p) as _)), drain(child.stderr.take().map(|p| Box::new(p) as _)));
+            let _ = stdin.write_all(&data);
+        });
+    }
+    // The output is read on threads: a child that fills a pipe nobody reads would never finish.
+    let (stdout, stderr) = (Drain::start(child.stdout.take()), Drain::start(child.stderr.take()));
     let start = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -220,12 +233,48 @@ pub(crate) fn output_within(command: &mut std::process::Command, limit: std::tim
         if start.elapsed() >= limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("ssh did not answer within {} s", limit.as_secs())));
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{program} did not answer within {} s", limit.as_secs())));
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
-    let join = |t: std::thread::JoinHandle<Vec<u8>>| t.join().unwrap_or_default();
-    Ok(std::process::Output { status, stdout: join(stdout), stderr: join(stderr) })
+    let until = std::time::Instant::now() + OUTPUT_LAG;
+    Ok(std::process::Output { status, stdout: stdout.finish(until), stderr: stderr.finish(until) })
+}
+
+/// Reads a pipe on a thread of its own.
+struct Drain {
+    read: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl Drain {
+    fn start(pipe: Option<impl std::io::Read + Send + 'static>) -> Self {
+        let read = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
+        let (tx, ended) = std::sync::mpsc::channel();
+        if let Some(mut pipe) = pipe {
+            let read = read.clone();
+            std::thread::spawn(move || {
+                let _tx = tx;
+                let mut chunk = [0u8; 16 * 1024];
+                loop {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => read.locked().extend_from_slice(&chunk[..n]),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+        Drain { read, ended }
+    }
+
+    /// What was read once the pipe has ended, at the latest `until`.
+    fn finish(self, until: std::time::Instant) -> Vec<u8> {
+        // The end is the sender being dropped.
+        let _ = self.ended.recv_timeout(until.saturating_duration_since(std::time::Instant::now()));
+        std::mem::take(&mut *self.read.locked())
+    }
 }
 
 /// Opens `-L spec` (or cancels it).
@@ -385,6 +434,18 @@ mod tests {
         let mut flood = std::process::Command::new("sh");
         flood.args(["-c", "head -c 300000 /dev/zero"]);
         assert_eq!(output_within(&mut flood, std::time::Duration::from_secs(10)).unwrap().stdout.len(), 300_000);
+    }
+
+    /// The pipe of a process that ended can still be open in another one: its output is returned all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_keeps_the_output_open_does_not_hold_the_caller() {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "cat; echo err >&2; sleep 30 &"]);
+        let started = std::time::Instant::now();
+        let out = output_of(&mut command, Some(b"in"), std::time::Duration::from_secs(20)).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "took {:?}", started.elapsed());
+        assert_eq!((out.status.code(), out.stdout.as_slice(), out.stderr.as_slice()), (Some(0), b"in".as_slice(), b"err\n".as_slice()));
     }
 
     #[test]
