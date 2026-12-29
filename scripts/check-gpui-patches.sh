@@ -27,6 +27,7 @@ need vendor/gpui/src/app/test_context.rs 'pub fn tooltip_shown\(' "test support:
 need vendor/gpui/src/platform/windows/clipboard.rs 'format == CF_DIB\.0 as u32 \|\| format == CF_DIBV5\.0 as u32' "Windows DIB clipboard image formats"
 need vendor/gpui/src/platform/windows/clipboard.rs 'fn dib_to_png\(' "bounded Windows DIB to PNG conversion"
 need vendor/gpui/src/platform/windows/events.rs 'modifiers.control \|\| altgr,' "AltGr characters in key_char (Windows)"
+need vendor/gpui/src/platform/windows/events.rs '!self\.take_accent\(handle\)' "Enter, Backspace and Escape after a lone dead key (Windows)"
 need vendor/gpui/src/platform/mac/events.rs 'mods \|= ALPHA_LOCK_MOD' "key_char follows Caps Lock"
 need vendor/gpui/src/platform/mac/dispatcher.rs 'let queue = timer_queue\(\);' "timers fire while every background thread is blocked"
 need vendor/gpui/src/platform/mac/metal_renderer.rs 'set_maximum_drawable_count\(2\)' "drawable count 2"
