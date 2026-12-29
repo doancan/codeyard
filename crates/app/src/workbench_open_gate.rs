@@ -45,6 +45,11 @@ impl Gate {
         (asker.user_was_here, asker.announced) = (Some(now), false);
     }
 
+    /// The user was seen elsewhere: what terminal `pty` asks for waits from now on.
+    pub(super) fn user_left(&mut self, pty: u32) {
+        self.0.entry(pty).or_default().user_was_here = None;
+    }
+
     /// What to do with a file that terminal `pty` asks for. `Open` counts as opened.
     pub(super) fn turn(&mut self, pty: u32, now: Instant) -> Turn {
         let asker = self.0.entry(pty).or_default();
@@ -81,6 +86,9 @@ mod tests {
         assert_eq!(gate.turn(1, after(start, 6.)), Turn::Open, "the next file of the same command");
         assert_eq!(gate.turn(1, after(start, 8.)), Turn::Wait { tell: true }, "the user has gone on to something else");
         assert_eq!(gate.turn(2, after(start, 5.)), Turn::Wait { tell: true }, "another terminal gains nothing from it");
+        gate.user_is_at(1, after(start, 9.));
+        gate.user_left(1);
+        assert_eq!(gate.turn(1, after(start, 9.)), Turn::Wait { tell: true });
     }
 
     #[test]

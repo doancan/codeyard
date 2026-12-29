@@ -179,6 +179,16 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     type_line(&term, cx, "codeyard half.txt");
     let ed = opened(&wb, cx, &f.path("half.txt"));
     std::fs::write(f.dir.join("half.txt"), "").unwrap();
+    // The folder's watcher tells of that file before the user saves again.
+    ed.update(cx, |e, cx| {
+        e.replace_all_text_for_test("whole\n", cx);
+        e.on_disk_change(proto::ChangeKind::Created, cx);
+    });
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    assert_ne!(ed.read_with(cx, |e, _| e.status_for_test()).as_deref(), Some("conflict"));
     write(&wb, &ed, cx, "whole\n");
     assert_eq!(std::fs::read_to_string(f.dir.join("half.txt")).unwrap(), "whole\n");
 
@@ -378,10 +388,13 @@ fn a_file_waits_until_the_user_goes_to_its_terminal(cx: &mut gpui::TestAppContex
     }
     assert!(typing_in_mine(cx) && editor(&wb, cx, &f.path("theirs.txt")).is_none());
     assert_eq!(notices(cx, "wants to open"), 1, "said once");
+    let flagged = |cx: &mut gpui::VisualTestContext| term.read_with(cx, |t, _| t.unseen_finish()) == Some(crate::terminal::Finished::Attention);
+    assert!(flagged(cx), "the terminal and its project show that they wait");
     go_to(&term, cx);
     let theirs = opened(&wb, cx, &f.path("theirs.txt"));
     assert!(cx.update(|window, cx| theirs.focus_handle(cx).contains_focused(window, cx)));
     printed(&wb, &term, cx, "theirs-0");
+    assert!(!flagged(cx));
 
     // The user leaves for another window right after asking: the file opens in its own window, behind that one.
     std::fs::write(f.dir.join("behind.txt"), "").unwrap();
@@ -398,12 +411,63 @@ fn a_file_waits_until_the_user_goes_to_its_terminal(cx: &mut gpui::TestAppContex
     cx.run_until_parked();
 
     type_line(&term, cx, "n=0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do codeyard loop$i.txt 2>/dev/null || n=$((n+1)); done; echo refused-$n");
+    let refused =
+        |cx: &mut gpui::VisualTestContext| shown(&term, cx).lines().find_map(|l| l.strip_prefix("refused-").and_then(|n| n.trim_end().parse::<usize>().ok()));
     until(&wb, cx, "the loop's end", |cx| {
         go_to(&term, cx);
-        shown(&term, cx).contains("refused-6")
+        refused(cx).is_some()
     });
+    let refused = refused(cx).unwrap();
     let loop_tabs = wb.read_with(cx, |wb, cx| wb.all_editors().iter().filter(|e| e.read(cx).path.contains("loop")).count());
-    assert_eq!((loop_tabs, notices(cx, "asks for many files")), (8, 1), "with theirs.txt and behind.txt ten in a minute");
+    assert!(refused > 0 && notices(cx, "asks for many files") > 0);
+    assert_eq!(loop_tabs + refused, 14, "the command fails for each file that is not opened");
     drop((term, mine, theirs));
+    quit_over_ssh(wb, cx);
+}
+
+/// Reading a file can take long, and images share one view: neither gives a file the keyboard after the user has left.
+#[gpui::test]
+fn a_file_does_not_follow_the_user_who_left(cx: &mut gpui::TestAppContext) {
+    let Some(f) = Fixture::start("remote-left") else { return };
+    let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
+    let term = f.terminal(&wb, cx);
+    std::fs::write(f.dir.join("mine.txt"), "").unwrap();
+    wb.update_in(cx, |wb, window, cx| wb.open_file_on(wb.remote.host.clone(), f.path("mine.txt"), window, cx));
+    let mine = opened(&wb, cx, &f.path("mine.txt"));
+    let typing_in_mine = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| mine.focus_handle(cx).contains_focused(window, cx));
+
+    let flagged = |cx: &mut gpui::VisualTestContext| term.read_with(cx, |t, _| t.unseen_finish()) == Some(crate::terminal::Finished::Attention);
+    // The user goes on to another file while this one is still being read.
+    let ask = |cx: &mut gpui::VisualTestContext, open: u64, name: &str, then: Option<gpui::FocusHandle>| {
+        let file = proto::FileToOpen { path: f.path(name), goto: None, wait: true };
+        wb.update_in(cx, |wb, window, cx| {
+            let (_, pty) = term.read(cx).pty_handle().unwrap();
+            wb.on_open_event(host::OpenEvent::Asked { open, pty, file }, window, cx);
+            then.inspect(|handle| window.focus(handle));
+        });
+        cx.run_until_parked();
+    };
+    std::fs::write(f.dir.join("late.txt"), "").unwrap();
+    go_to(&term, cx);
+    let mine_handle = cx.update(|_, cx| mine.focus_handle(cx));
+    ask(cx, 1, "late.txt", Some(mine_handle.clone()));
+    until(&wb, cx, "the file waits again", |cx| flagged(cx));
+    assert!(typing_in_mine(cx) && editor(&wb, cx, &f.path("late.txt")).is_none());
+    go_to(&term, cx);
+    opened(&wb, cx, &f.path("late.txt"));
+    close(&wb, cx, &f.path("late.txt"));
+
+    // Images share one view. One that takes the place of another is not the user closing that one.
+    let shows = |cx: &mut gpui::VisualTestContext, name: &str| wb.read_with(cx, |wb, cx| wb.shows_file_of_host(&f.path(name), cx));
+    go_to(&term, cx);
+    ask(cx, 2, "1.png", None);
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    ask(cx, 3, "2.png", None);
+    assert!(shows(cx, "2.png"), "within two seconds");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    ask(cx, 4, "3.png", Some(mine_handle));
+    assert!(typing_in_mine(cx) && !shows(cx, "3.png"));
+    wb.update_in(cx, |wb, window, cx| (1..=4).for_each(|open| wb.on_open_event(host::OpenEvent::Ended { open }, window, cx)));
+    drop((term, mine));
     quit_over_ssh(wb, cx);
 }

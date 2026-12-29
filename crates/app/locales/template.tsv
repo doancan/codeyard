@@ -18,7 +18,7 @@
 A .git folder is never deleted by a refactoring.	
 A command failed with code {}	
 A command finished	
-A command in the terminal “{0}” wants to open {1}. It opens when you go to that terminal.	
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	
 A command is running	
 A commit could not be made while rewriting ({}). Nothing was changed.	
 A compatible Node.js runtime could not be used on this host. Install Node.js 22.22.2 or newer with npm, then retry.	

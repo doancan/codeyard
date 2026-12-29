@@ -147,7 +147,8 @@ the window ([decision 0008](decisions/0008-opening-files-from-ssh-terminals.md))
   close a file that is waited for. When the session ends the command fails.
 - **The window** opens the file as a tab whatever folder is open, one after the other, and not while a dialog, picker or menu is up.
   Only the terminal the user is in opens files at once; for another one, the terminal and its project are marked and the file opens
-  when the user goes there (`workbench_open_gate.rs`). At most ten files a minute open for one terminal. An image or a very large file is shown in a view each editor group has
+  when the user goes there (`workbench_open_gate.rs`), if the command still waits: without `--wait` it gives up after 30 seconds.
+  A file that took long to read waits as well when the user has gone elsewhere meanwhile. At most ten files a minute open for one terminal. An image or a very large file is shown in a view each editor group has
   one of, so another one in its place ends a `--wait` like closing it.
 
 ## Surviving a dropped connection

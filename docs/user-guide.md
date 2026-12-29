@@ -668,8 +668,8 @@ a file whose name starts with `-` goes after `--`.
 
 In a terminal of an SSH window, a container or WSL, `codeyard FILE[:LINE[:COLUMN]]` opens that machine's file as a tab in the
 window the terminal belongs to, with nothing to install there; a file that does not exist yet is made when you save it. It opens
-at once when you are in that terminal; otherwise the terminal and its project are marked and the file opens when you go there. A
-terminal gets at most ten files a minute, and the command fails for more. `-w`
+at once when you are in that terminal; otherwise the terminal and its project are marked and the file opens when you go there
+(without `--wait` the command gives up after 30 seconds). A terminal gets at most ten files a minute, and the command fails for more. `-w`
 (`--wait`) returns when the tab is closed, also when the connection dropped or the window was reloaded meanwhile. Git uses it by
 itself: `git commit` opens the message in Codeyard, unless you have set `GIT_EDITOR`, `core.editor`, `VISUAL` or `EDITOR` on
 that machine. Quitting Codeyard, or closing its window, before the tab is closed makes the command fail, so Git does not commit. When

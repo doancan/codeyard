@@ -27,8 +27,9 @@ connection may drop, or the window may reload, while Git waits for a commit mess
 - **Anything but a closed tab is a failure** (non-zero exit): the app quit, the session ended, the file could not be opened. Git
   then aborts instead of committing what it finds.
 - **Only the terminal the user is in opens files.** A file that opens takes the keyboard, so what the user types next goes into it.
-  A request from the terminal with the focus (or one the user left, or whose waited file they closed, within two seconds:
-  `git rebase` starts one editor after another) opens at once. Any other waits: its terminal and project are marked, one message
+  A request from the terminal with the focus opens at once, and so does the next one within two seconds, or within two
+  seconds of the user closing the file it waited for: `git rebase` starts one editor after another. The user's place is checked
+  again when the file has been read. Any other waits: its terminal and project are marked, one message
   says so, and it opens when the user goes there. No request brings another project or Codeyard itself to the front. A terminal
   gets at most ten files a minute; the command fails for more, and one message says so.
 - **`GIT_EDITOR` is a wrapper**, unless the user has set it. Git asks `GIT_EDITOR` before anything else, so the wrapper looks for the

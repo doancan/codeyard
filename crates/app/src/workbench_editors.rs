@@ -100,6 +100,10 @@ impl Workbench {
                 let previous_group = this.tabs.current_key();
                 this.tabs.focus(group_key);
                 this.tabs.opening = None;
+                if this.user_left_opening(&path, window, cx) {
+                    this.tabs.focus(previous_group);
+                    return this.step_opens(window, cx);
+                }
                 let shared = this.all_editors().into_iter().find(|ed| {
                     let e = ed.read(cx);
                     e.path == path && e.uses_host(&editor_host)

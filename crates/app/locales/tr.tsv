@@ -5257,5 +5257,5 @@ Type an address	Bir adres yazın
 Review Changes	Değişiklikleri İncele
 This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
 wants to open {}	{} dosyasını açmak istiyor
-A command in the terminal “{0}” wants to open {1}. It opens when you go to that terminal.	“{0}” terminalindeki bir komut {1} dosyasını açmak istiyor. O terminale geçtiğinizde açılır.
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	“{0}” terminalindeki bir komut {1} dosyasını açmak istiyor. Açmak için o terminale geçin.
 The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	“{0}” terminali çok sayıda dosya istiyor: dakikada en çok {1} dosya açılır, diğerleri açılmadı.

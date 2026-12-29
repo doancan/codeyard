@@ -357,6 +357,11 @@ impl TerminalView {
         }
     }
 
+    /// Something waits for the user to come to this terminal: it is flagged like a program that asked for them.
+    pub fn wait_for_user(&mut self) {
+        self.marks.unseen = Some(Finished::Attention);
+    }
+
     /// Where the shell is (`Unknown` until the first prompt says).
     pub fn prompt_state(&self) -> PromptState {
         self.marks.prompt

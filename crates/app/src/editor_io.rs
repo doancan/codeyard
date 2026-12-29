@@ -399,7 +399,6 @@ impl EditorView {
         if self.saving {
             return; // our own save
         }
-        (self.deleted_on_disk, self.new_file) = (false, false);
         let known = self.disk_hash;
         let host = self.host.clone();
         let path = self.path.clone();
@@ -408,6 +407,11 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let Ok(loaded) = task.await else { return };
             this.update(cx, |this, cx| {
+                // An empty file where this one is to be made holds nothing: a save of ours that got no further, for one.
+                if this.new_file && loaded.hash == proto::content_hash(b"") {
+                    return;
+                }
+                (this.deleted_on_disk, this.new_file) = (false, false);
                 if loaded.hash == this.disk_hash || this.saving {
                     return; // same content (our own save, or only the timestamp changed)
                 }
