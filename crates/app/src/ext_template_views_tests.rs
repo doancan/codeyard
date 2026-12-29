@@ -58,7 +58,7 @@ fn toolchain(ts: bool) -> Option<PathBuf> {
     match missing {
         Some(why) if std::env::var_os("CODEYARD_REQUIRE_WASM").is_some() => panic!("CODEYARD_REQUIRE_WASM is set, but {why}"),
         Some(why) => {
-            eprintln!("skipped: {why}");
+            eprintln!("SKIPPED: {why}");
             None
         }
         None => cyx(),

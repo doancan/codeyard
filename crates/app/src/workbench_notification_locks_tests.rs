@@ -25,7 +25,7 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 fn skipped(what: &str) -> Option<Locked> {
-    eprintln!("skipped: this process can still write to {what} after chmod (running as root?)");
+    eprintln!("SKIPPED: this process can still write to {what} after chmod (running as root?)");
     None
 }
 
