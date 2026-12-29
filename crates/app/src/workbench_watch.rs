@@ -58,12 +58,12 @@ impl Workbench {
         }));
     }
 
-    /// Watch set: open files on this host and folders open in the tree. Recomputed
+    /// Watch set: open files on this host (in every group and window) and folders open in the tree. Recomputed
     /// every render and sent only on change, so nothing gets forgotten.
     pub(super) fn sync_watches(&mut self, cx: &App) {
         // The watcher keeps `MAX_PATHS`: what matters most is added first (open files, the Cargo files of each folder), so an overflow never drops them.
         let mut watch = WatchSet::new(agent::watch::MAX_PATHS);
-        watch.add(self.tabs.editors.iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()));
+        watch.add(self.all_editors().iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()));
         watch.add(self.rust_root_paths());
         let mut core: Vec<String> = Vec::new();
         if let Some(server) = &self.chrome.web_preview.server {

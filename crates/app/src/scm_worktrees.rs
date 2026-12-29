@@ -133,15 +133,8 @@ impl ScmPanel {
         let root = self.status.as_ref().map(|s| s.root.clone());
         let asked = host.clone();
         let task = cx.background_executor().spawn(async move {
-            let mut dirty = Vec::new();
-            for path in paths {
-                if git::git_ok(asked.as_ref(), &path, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"])
-                    .is_ok_and(|out| !out.trim().is_empty())
-                {
-                    dirty.push(path);
-                }
-            }
-            dirty
+            let status = |path: &str| git::git_ok(asked.as_ref(), path, &["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"]);
+            paths.into_iter().filter_map(|path| status(&path).ok().map(|out| (path, !out.trim().is_empty()))).collect::<Vec<_>>()
         });
         self.worktrees.dirty_task = Some(cx.spawn(async move |this, cx| {
             let timeout = cx.background_executor().timer(std::time::Duration::from_secs(30));
@@ -156,7 +149,16 @@ impl ScmPanel {
                     return;
                 }
                 let Some(dirty) = answer else { return };
-                let marked: std::collections::HashSet<String> = dirty.into_iter().collect();
+                // A checkout that did not answer keeps its mark.
+                let mut marked = this.worktrees.dirty.clone();
+                marked.retain(|path| this.worktrees.entries.iter().any(|e| e.path == *path));
+                for (path, is_dirty) in dirty {
+                    if is_dirty {
+                        marked.insert(path)
+                    } else {
+                        marked.remove(&path)
+                    };
+                }
                 if marked != this.worktrees.dirty {
                     this.worktrees.dirty = marked;
                     cx.notify();

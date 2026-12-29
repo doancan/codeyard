@@ -577,7 +577,7 @@ pub use templates::{config_dir, ensure_file};
 #[path = "settings_text.rs"]
 mod text;
 pub(crate) use text::skip_trivia;
-pub use text::{Seg, after_trivia, array_items, members, set_path_in, set_string_in, set_value_in, value_range};
+pub use text::{Seg, after_trivia, array_items, insert_item, members, set_path_in, set_string_in, set_value_in, value_range};
 #[path = "settings_scope.rs"]
 mod scope;
 pub use scope::RESTRICTED_KEYS;

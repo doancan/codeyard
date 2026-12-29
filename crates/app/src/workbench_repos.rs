@@ -179,7 +179,11 @@ impl Workbench {
         let target = id.clone();
         let task = cx.background_executor().spawn(async move {
             let status = crate::git::status_for(host.as_ref(), &target.worktree, trusted);
-            let op = OpState::read(host.as_ref(), &target.git_dir);
+            let op = match &status {
+                Ok(Some(status)) => status.op,
+                // The error is shown beside it.
+                _ => OpState::read(host.as_ref(), &target.git_dir).unwrap_or_default(),
+            };
             (status, op)
         });
         cx.spawn(async move |this, cx| {

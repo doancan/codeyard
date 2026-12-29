@@ -3,6 +3,7 @@
 use host::Host;
 use ring::rand::{SecureRandom, SystemRandom};
 
+use super::branch::branch_ref;
 use super::{git_ok, plain_name};
 
 struct PullRef<'a> {
@@ -46,6 +47,14 @@ fn checkout_pull_with_ref(host: &dyn Host, root: &str, remote: &str, number: u64
     object?;
     git_ok(host, root, &["checkout", "-q", "-B", &format!("pr-{number}"), &reference.oid])?;
     Ok(())
+}
+
+/// Fetch `reference` (a full name, or a branch: a tag that is called the same there is not meant) from `from`, a remote or a URL, and switch to `branch` at what came. `-B`: a branch
+/// of that name is reset to it; git refuses when changed files are in the way.
+pub fn checkout_fetched(host: &dyn Host, root: &str, from: &str, reference: &str, branch: &str) -> Result<(), String> {
+    let full = if reference.starts_with("refs/") { reference.to_string() } else { branch_ref(reference)? };
+    git_ok(host, root, &["fetch", "--quiet", "--", from, &full])?;
+    git_ok(host, root, &["checkout", "-q", "-B", plain_name(branch)?, "FETCH_HEAD", "--"]).map(|_| ())
 }
 
 #[cfg(test)]

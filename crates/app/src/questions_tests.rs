@@ -103,10 +103,10 @@ fn source_control_and_editor_questions() {
     assert!(q.acts(Some(1)));
     assert!(q.detail.unwrap().starts_with("Repository: /repo"));
     assert_eq!(discard(&["a", "b"], true, None).title, "Discard changes in 2 files?");
-    check(&hard_reset("1a2b3c4", None, None), PromptLevel::Warning, "Hard reset to 1a2b3c4?", &["Reset", "Cancel"], 1, Some(0));
     // Counted: what leaves, what exists nowhere else, what Sync brings back.
     let leaving = crate::git::Leaving { head: "h".into(), count: 3, upstream: Some("origin/main".into()), pushed: 1, only_here: 2 };
-    let q = hard_reset("1a2b3c4", None, Some(&leaving));
+    let q = hard_reset("1a2b3c4", None, &leaving);
+    check(&q, PromptLevel::Warning, "Hard reset to 1a2b3c4?", &["Reset", "Cancel"], 1, Some(0));
     assert_eq!(
         q.detail.as_deref(),
         Some(
@@ -115,7 +115,7 @@ fn source_control_and_editor_questions() {
     );
     let quiet = crate::git::Leaving { head: "h".into(), count: 1, upstream: None, pushed: 0, only_here: 0 };
     assert_eq!(
-        hard_reset("1a2b3c4", Some("/r"), Some(&quiet)).detail.as_deref(),
+        hard_reset("1a2b3c4", Some("/r"), &quiet).detail.as_deref(),
         Some("Repository: /r\n1 commit leaves this branch.\nEvery uncommitted change is lost. This can't be undone.")
     );
     check(&undo_pushed("origin/main", None), PromptLevel::Warning, "Undo a commit that is already on origin/main?", &["Undo Commit", "Cancel"], 1, Some(0));

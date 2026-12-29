@@ -13,7 +13,8 @@ use crate::workbench::Workbench;
 struct Sleeper(std::process::Child);
 
 impl Sleeper {
-    /// The seconds make its command line (`sleep 31337`) one that no other process has.
+    /// The seconds make its command line (`sleep 31337000`) one that no other process has. They are above the highest process
+    /// ID a system gives (4194304 on Linux), so a search for them never finds a process by its ID.
     fn start(seconds: u32) -> Option<Self> {
         std::process::Command::new("sleep").arg(seconds.to_string()).spawn().ok().map(Sleeper)
     }
@@ -66,12 +67,12 @@ fn the_picked_process_is_attached_with_its_pid_as_a_number(cx: &mut TestAppConte
     if !crate::test_lsp::have_python() || cfg!(windows) {
         return;
     }
-    let Some(sleeper) = Sleeper::start(31337) else { return };
+    let Some(sleeper) = Sleeper::start(31_337_000) else { return };
     let home = project("dbg-attach-home");
     let (dir, log) = attach_project("dbg-attach");
     let (wb, cx) = setup_persistent(cx, &home);
     crate::qa_workbench_tests::open(&wb, &dir, cx);
-    let index = start_and_find_row(&wb, cx, 31337);
+    let index = start_and_find_row(&wb, cx, 31_337_000);
     let detail = wb.read_with(cx, |wb, cx| wb.overlay_details(cx)).unwrap()[index].clone();
     assert!(detail.starts_with(&format!("{} · ", sleeper.0.id())), "{detail}");
     wb.update_in(cx, |wb, window, cx| wb.confirm_overlay_item_for_test(index, window, cx));
@@ -86,16 +87,16 @@ fn typing_filters_by_name_pid_and_command_and_a_cancelled_pick_starts_nothing(cx
     if !crate::test_lsp::have_python() || cfg!(windows) {
         return;
     }
-    let Some(sleeper) = Sleeper::start(31338) else { return };
+    let Some(sleeper) = Sleeper::start(31_338_000) else { return };
     let home = project("dbg-attach-cancel-home");
     let (dir, log) = attach_project("dbg-attach-cancel");
     let (wb, cx) = setup_persistent(cx, &home);
     crate::qa_workbench_tests::open(&wb, &dir, cx);
-    start_and_find_row(&wb, cx, 31338);
-    for query in ["31338", &sleeper.0.id().to_string()] {
+    start_and_find_row(&wb, cx, 31_338_000);
+    for query in ["31338000", &sleeper.0.id().to_string()] {
         wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(query.to_string(), cx));
         let rows = wb.read_with(cx, |wb, cx| wb.overlay_details(cx)).unwrap();
-        assert!(rows.first().is_some_and(|row| row.ends_with(" · sleep 31338")), "{query}: the best match is first, not {:?}", rows.first());
+        assert!(rows.first().is_some_and(|row| row.ends_with(" · sleep 31338000")), "{query}: the best match is first, not {:?}", rows.first());
     }
     wb.update(cx, |wb, cx| wb.set_overlay_query_for_test("§§§ωω".into(), cx));
     assert!(wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().is_empty());
@@ -112,10 +113,10 @@ fn the_processes_of_an_ssh_server_are_listed_and_attached(cx: &mut TestAppContex
         return;
     }
     let Some(_sshd) = crate::test_sshd::start("dbg-attach-ssh") else { return };
-    let Some(sleeper) = Sleeper::start(31339) else { return };
+    let Some(sleeper) = Sleeper::start(31_339_000) else { return };
     let (dir, log) = attach_project("dbg-attach-ssh");
     let (wb, cx) = crate::qa_integration_tests::ssh_workbench(cx, &dir);
-    let index = start_and_find_row(&wb, cx, 31339);
+    let index = start_and_find_row(&wb, cx, 31_339_000);
     wb.update_in(cx, |wb, window, cx| wb.confirm_overlay_item_for_test(index, window, cx));
     wait_secs(cx, 30, "the attach request over ssh", |_| !attach_requests(&log).is_empty());
     assert_eq!(attach_requests(&log)[0]["pid"].as_u64(), Some(u64::from(sleeper.0.id())));

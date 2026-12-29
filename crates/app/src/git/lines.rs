@@ -228,16 +228,7 @@ fn read_index(host: &dyn Host, root: &str, rel: &str) -> Result<Option<IndexText
 
 /// The file at `HEAD` (`None`: not there), with the same checks as the index.
 fn read_head(host: &dyn Host, root: &str, rel: &str) -> Result<Option<IndexText>, String> {
-    let spec = format!("HEAD:{rel}");
-    let exists = git(host, root, &["cat-file", "-e", &spec]).is_ok_and(|o| o.ok());
-    if !exists {
-        return Ok(None);
-    }
-    let out = git(host, root, &["show", "--no-textconv", &spec])?;
-    if !out.ok() {
-        return Err(failure_text(&out));
-    }
-    text_of(out.stdout).map(Some)
+    super::show_bytes_checked(host, root, "HEAD", rel)?.map(text_of).transpose()
 }
 
 fn text_of(bytes: Vec<u8>) -> Result<IndexText, String> {
@@ -268,6 +259,7 @@ pub fn stage_lines(
     expect_index: Option<&str>,
     pick: impl FnOnce(&[DiffRow]) -> Picked,
 ) -> Result<Taken, String> {
+    let _action = super::gate::Action::begin();
     if super::has_lone_cr(current) {
         return Err(t("Staging changes is not supported in files with old-Mac (CR only) line endings").into());
     }
@@ -295,6 +287,7 @@ pub fn stage_lines(
 /// `expect_index` its two texts). Picked rows go back to `HEAD`'s lines. When that unstages every change of a file
 /// `HEAD` does not have, the file leaves the index instead of staying there empty.
 pub fn unstage_lines(host: &dyn Host, root: &str, rel: &str, expect_head: &str, expect_index: &str, picked: &Picked) -> Result<Taken, String> {
+    let _action = super::gate::Action::begin();
     let Some(index) = read_index(host, root, rel)? else {
         return Err(t("This change removes the file: unstage the whole file instead").into());
     };
