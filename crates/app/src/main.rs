@@ -743,11 +743,12 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-home", terminal::TermScrollToTop, Some("Terminal")),
         KeyBinding::new("cmd-up", terminal::TermScrollToTop, Some("Terminal")),
         KeyBinding::new("alt-cmd-up", terminal::TermPrevCommand, Some("Terminal")),
+        // The last of several keys is the one shown in menus and tooltips: small keyboards have no End.
+        KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-down", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("alt-cmd-down", terminal::TermNextCommand, Some("Terminal")),
         // In agent mode a terminal always has the keyboard, so these chords walk the projects there (bound after the terminal's own
         // so that, being as deep, they win).
-        KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-g", FindNext, ed),
         KeyBinding::new("cmd-g", FindNext, Some("FindBar")),
         KeyBinding::new("cmd-shift-g", find::FindPrev, ed),

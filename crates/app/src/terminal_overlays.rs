@@ -11,54 +11,89 @@ pub(super) const STEP_SIZE: f32 = 26.;
 /// Narrower terminals show the number of new lines without a word.
 const WORDS_COLUMNS: usize = 45;
 
-/// A small raised label over the text.
-fn chip(p: &Palette) -> gpui::Div {
+/// Room for the find bar with its margin.
+const FIND_BAR_H: f32 = 48.;
+
+/// A small raised label over the text, cut with an ellipsis where the terminal is narrow.
+fn chip(p: &Palette, label: impl IntoElement) -> gpui::Div {
     div()
-        .absolute()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
         .px(px(theme::SPACE[3]))
         .py(px(theme::SPACE[1]))
         .rounded(px(theme::radius::SM))
+        .border_1()
+        .border_color(c(p.border))
         .bg(c(p.surface_raised))
+        .font_family(crate::ui::UI_FONT)
         .text_color(c(p.text))
         .text_size(px(crate::ui::text::XS.0))
+        .child(label)
+}
+
+/// What a control does and the shortcut of the command that does the same.
+pub(super) fn tip(label: &str, action: &dyn gpui::Action, cx: &App) -> SharedString {
+    let command = crate::commands::Command { label: String::new(), run: crate::commands::Run::Action(action.boxed_clone()) };
+    command.shortcut(cx).map_or_else(|| label.to_string(), |keys| format!("{label} ({keys})")).into()
 }
 
 impl TerminalView {
     pub(super) fn floating(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        out.extend(self.step_controls().map(|controls| self.step_buttons(controls, p, cx)));
-        if let Some(uri) = self.hover_uri.clone() {
-            out.push(
-                chip(p)
-                    .bottom(px(theme::SPACE[3]))
-                    .left(px(theme::SPACE[5]))
-                    .max_w_full()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(uri)
-                    .into_any_element(),
-            );
-        }
+        out.extend(self.bottom_row(p, cx));
         if let Some(row) = self.quick_fix_row() {
             out.push(self.quick_fix_bulb(row, p, cx));
         }
-        let upload = self.upload_bar(p, cx);
-        let uploading = upload.is_some();
-        out.extend(upload);
-        if self.shift_hint && !uploading {
-            out.push(chip(p).top(px(theme::SPACE[2])).right(px(theme::SPACE[4])).child(crate::i18n::t("Hold Shift or ⌥ to select text")).into_any_element());
-        }
+        let hint = || chip(p, crate::i18n::t("Hold Shift or ⌥ to select text")).debug_selector(|| "terminal-shift-hint".into()).into_any_element();
+        let notice = self.upload_bar(p, cx).or_else(|| self.shift_hint.then(hint));
+        out.extend(notice.map(|notice| self.top_corner(notice, cx)));
         out
     }
 
-    /// Up, down and to the end, in the lower right corner. The keyboard has commands for the same.
+    /// `notice` in the upper right corner, below what is there already: the find bar or the pinned command.
+    fn top_corner(&self, notice: AnyElement, cx: &App) -> AnyElement {
+        let taken = if self.find.is_some() {
+            FIND_BAR_H
+        } else if self.pinned_command(cx).is_some() {
+            PAD_Y + self.metrics.1
+        } else {
+            0.
+        };
+        let side = px(theme::SPACE[2]);
+        div().absolute().top(px(taken + theme::SPACE[2])).left(side).right(side).flex().justify_end().child(notice).into_any_element()
+    }
+
+    /// Where a hovered link goes, and the buttons beside it: a long address gives way to them.
+    fn bottom_row(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let link = self.hover_uri.clone().map(|uri| chip(p, uri).debug_selector(|| "terminal-link".into()));
+        let steps = self.step_controls().map(|controls| self.step_buttons(controls, p, cx));
+        if link.is_none() && steps.is_none() {
+            return None;
+        }
+        // Above the line that says that the program ended.
+        let below = if self.exit.is_some() || self.error.is_some() || self.waits_for_its_shell() { self.metrics.1 + theme::SPACE[2] * 2. } else { 0. };
+        let row = div()
+            .absolute()
+            .bottom(px(theme::SPACE[3] + below))
+            .left(px(theme::SPACE[5]))
+            .right(px(theme::SPACE[5]))
+            .flex()
+            .items_end()
+            .gap(px(theme::SPACE[3]))
+            .child(div().flex_1().min_w_0().flex().children(link))
+            .children(steps);
+        Some(row.into_any_element())
+    }
+
+    /// One step up, one down and to the bottom, in the lower right corner. The keyboard has commands for the same.
     fn step_buttons(&self, controls: StepControls, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let surface = crate::i18n::t("Terminal");
         let terminal = cx.entity_id();
         let p = *p;
-        let button = |id: &'static str, glyph: &'static str, label: String, enabled: bool| {
-            let tip: SharedString = label.clone().into();
+        let button = |id: &'static str, glyph: &'static str, label: String, enabled: bool, action: &dyn gpui::Action, cx: &App| {
+            let tip = tip(&label, action, cx);
             let button = div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -79,36 +114,32 @@ impl TerminalView {
             (button, control)
         };
         let step = |previous: bool, cx: &mut Context<Self>| {
-            let (id, glyph, label) = if previous {
-                ("terminal-step-up", "chevron-up", crate::i18n::t("Previous Command or Message"))
+            let (id, glyph, label, action): (_, _, _, &dyn gpui::Action) = if previous {
+                ("terminal-step-up", "chevron-up", crate::i18n::t("Go to Previous Command or Message"), &TermPrevCommand)
             } else {
-                ("terminal-step-down", "chevron-down", crate::i18n::t("Next Command or Message"))
+                ("terminal-step-down", "chevron-down", crate::i18n::t("Go to Next Command or Message"), &TermNextCommand)
             };
-            let (button, control) = button(id, glyph, label.into(), self.can_step(previous));
+            let (button, control) = button(id, glyph, label.into(), self.can_step(previous), action, cx);
             crate::a11y_controls::press_on(button, control, cx, move |this, _, cx| this.step(previous, cx))
         };
         let new = self.new_lines();
         let end = |cx: &mut Context<Self>| {
             let label = if new == 0 {
-                crate::i18n::t("To the End").to_string()
+                crate::i18n::t("Scroll to Bottom").to_string()
             } else {
-                crate::i18n::tn("To the End: {} new line", "To the End: {} new lines", new, &[])
+                crate::i18n::tn("Scroll to Bottom: {} new line", "Scroll to Bottom: {} new lines", new, &[])
             };
-            let (button, control) = button("terminal-to-end", "arrow-down", label, true);
+            let (button, control) = button("terminal-to-end", "arrow-down", label, true, &TermScrollToBottom, cx);
             let button = button.when(new > 0, |d| {
                 let count = if self.size.cols < WORDS_COLUMNS { new.to_string() } else { crate::i18n::tn("{} new line", "{} new lines", new, &[]) };
                 d.px(px(theme::SPACE[3])).child(count)
             });
             crate::a11y_controls::press_on(button, control, cx, |this, _, cx| this.go_to_end(cx))
         };
-        // Above the line that says that the program ended.
-        let below = if self.exit.is_some() || self.error.is_some() || self.waits_for_its_shell() { self.metrics.1 + theme::SPACE[2] * 2. } else { 0. };
         div()
             .id("terminal-steps")
             .debug_selector(|| "terminal-steps".into())
-            .absolute()
-            .bottom(px(theme::SPACE[3] + below))
-            .right(px(theme::SPACE[5]))
+            .flex_none()
             // The keyboard stays where it is, and neither a selection nor the program gets the click.
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();

@@ -116,6 +116,29 @@ fn the_notice_leaves_the_find_bar_free(cx: &mut TestAppContext) {
     assert!(!find.intersects(&button), "{find:?} {button:?}");
 }
 
+#[gpui::test]
+fn the_notice_and_the_hint_leave_what_is_above_them_free(cx: &mut TestAppContext) {
+    let (term, cx) = terminal(ImagePasteHost::new(false), cx);
+    let output = "file\r\n".repeat(200);
+    term.update(cx, |t, cx| {
+        t.feed(format!("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07{output}").as_bytes());
+        t.uploads.running = Some(Running { pictures: 1, cancel: Default::default(), said: true });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let pinned = cx.update(|window, cx| crate::terminal::sticky::sticky_bounds_for_test(&term, window, cx)).expect("the command is pinned");
+    let button = cx.debug_bounds("terminal-upload-cancel").unwrap();
+    assert!(button.top() > pinned.bottom(), "{pinned:?} {button:?}");
+    term.update_in(cx, |t, window, cx| {
+        t.uploads.running = None;
+        t.shift_hint = true;
+        t.find(&TermFind, window, cx);
+    });
+    cx.run_until_parked();
+    let (find, hint) = (cx.debug_bounds("term-find-bar").unwrap(), cx.debug_bounds("terminal-shift-hint").unwrap());
+    assert!(hint.top() > find.bottom() && hint.right() == find.right(), "{find:?} {hint:?}");
+}
+
 /// A connection carries whole frames in order: a picture in one frame would hold up every key pressed after it.
 #[gpui::test]
 fn a_large_picture_goes_in_pieces_and_a_cancel_stops_the_rest(cx: &mut TestAppContext) {

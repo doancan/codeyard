@@ -199,3 +199,28 @@ fn a_full_screen_program_gets_the_end_key_only_if_it_has_one(cx: &mut TestAppCon
     cx.dispatch_action(TermScrollToBottom);
     assert_eq!(sent(cx), "");
 }
+
+#[gpui::test]
+fn a_long_link_gives_way_to_the_controls(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    cx.simulate_resize(size(px(300.), px(300.)));
+    let link = format!("\x1b]8;;https://example.com/{}\x07here\x1b]8;;\x07\r\n", "long/".repeat(40));
+    feed(&term, cx, &("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07".to_string() + &link.repeat(60)));
+    step(&term, cx, true);
+    cx.simulate_mouse_move(point(px(PAD_X + 4.), px(PAD_Y + 60.)), None, Modifiers::none());
+    cx.run_until_parked();
+    let (link, steps) = (cx.debug_bounds("terminal-link").unwrap(), cx.debug_bounds("terminal-steps").unwrap());
+    assert!(link.size.width > px(100.) && link.right() < steps.left(), "{link:?} {steps:?}");
+    assert!(steps.right() < px(300.), "{steps:?}");
+}
+
+#[gpui::test]
+fn a_tooltip_names_the_shortcut_of_its_command(cx: &mut TestAppContext) {
+    let (_, cx) = setup(cx);
+    let tip = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::tip("Up", &TermPrevCommand, cx).to_string());
+    cx.update(|_, cx| cx.clear_key_bindings());
+    assert_eq!(tip(cx), "Up", "no key, no brackets");
+    cx.update(|_, cx| cx.bind_keys([gpui::KeyBinding::new("alt-up", TermPrevCommand, Some("Terminal"))]));
+    let keys = crate::commands::format_keystroke(&gpui::Keystroke::parse("alt-up").unwrap());
+    assert_eq!(tip(cx), format!("Up ({keys})"));
+}

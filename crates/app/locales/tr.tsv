@@ -2435,10 +2435,9 @@ Next Match	Sonraki Eşleşme
 {}+ results	{}+ sonuç
 Clear Terminal	Terminali Temizle
 Reset Terminal	Terminali Sıfırla
-Previous Command or Message	Önceki Komut veya Mesaj
-Next Command or Message	Sonraki Komut veya Mesaj
-To the End	Sona Git
-To the End: {} new line|To the End: {} new lines	Sona Git: {} yeni satır
+Go to Previous Command or Message	Önceki Komuta veya Mesaja Git
+Go to Next Command or Message	Sonraki Komuta veya Mesaja Git
+Scroll to Bottom: {} new line|Scroll to Bottom: {} new lines	En Alta Kaydır: {} yeni satır
 {} new line|{} new lines	{} yeni satır
 Terminal: Reset Terminal	Terminal: Terminali Sıfırla
 Terminal: Paste as Image	Terminal: Görsel Olarak Yapıştır

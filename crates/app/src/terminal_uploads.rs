@@ -14,9 +14,6 @@ use crate::terminal_image_paste::{self, Failed};
 /// Saving on this computer, and on a near host, is done before that: a notice would only flash.
 const SAID_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
 
-/// Room for the find bar with its margin.
-const FIND_BAR_H: f32 = 48.;
-
 #[derive(Clone, Debug)]
 pub(super) enum Picture {
     /// From the clipboard.
@@ -219,7 +216,7 @@ impl TerminalView {
         let button = press_on(button, Control::button(surface, "terminal-upload-cancel", label, |_, _| {}), cx, |this, _, cx| this.cancel_uploads(cx));
         let said = Control::text(surface, "terminal-upload", accesskit::Role::Status, text.clone()).announced();
         let notice = div()
-            .max_w_full()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(theme::SPACE[3]))
@@ -239,9 +236,7 @@ impl TerminalView {
             .child(crate::ui::spinner("terminal-upload", crate::ui::text::SM.0, p.text_muted))
             .child(div().relative().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(text).child(control(said)))
             .child(button);
-        // Under the find bar, which has the same corner.
-        let top = if self.find.is_some() { FIND_BAR_H } else { 0. } + theme::SPACE[2];
-        Some(div().absolute().top(px(top)).left(px(theme::SPACE[4])).right(px(theme::SPACE[4])).flex().justify_end().child(notice).into_any_element())
+        Some(notice.into_any_element())
     }
 }
 
