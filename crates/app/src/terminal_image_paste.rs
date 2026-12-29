@@ -18,6 +18,16 @@ const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_BITMAP_BYTES: usize = 256 * 1024 * 1024;
 /// Two 6K displays in one screenshot fit.
 const MAX_BITMAP_PIXELS: u64 = 1 << 26;
+/// Decoding holds the pixels twice, so deeper colours leave room for fewer of them.
+const MAX_DECODED_BYTES: u64 = MAX_BITMAP_PIXELS * 4;
+
+/// A connection carries whole messages in order, so what is typed waits for the piece before it. Each piece is confirmed
+/// before the next is sent. (The agent queues 512 for a program that is slow to read: enough for `MAX_IMAGE_BYTES`.)
+const PIECE: usize = 128 * 1024;
+/// How often a save that is waited for looks whether it is cancelled.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+/// How long a save that was stopped may take to say where its file is.
+const STOP_TIME: Duration = Duration::from_secs(5);
 
 // All arguments are fixed by this module. Image bytes are passed via stdin,
 // never interpolated into a shell command. mktemp atomically creates a fresh
@@ -152,13 +162,13 @@ pub fn prepared(image: Image) -> Result<(&'static str, Vec<u8>), String> {
 fn to_png(bytes: &[u8], format: image::ImageFormat) -> Result<Vec<u8>, String> {
     let invalid = |_: image::ImageError| unsupported();
     let mut limits = image::Limits::default();
-    // Eight bytes a pixel (16-bit colours) and as much again to work with.
-    limits.max_alloc = Some(MAX_BITMAP_PIXELS * 16);
+    // The pixels, and as much again to work with.
+    limits.max_alloc = Some(MAX_DECODED_BYTES * 2);
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(invalid)?;
     let (width, height) = decoder.dimensions();
-    if width as u64 * height as u64 > MAX_BITMAP_PIXELS {
+    if width as u64 * height as u64 > MAX_BITMAP_PIXELS || decoder.total_bytes() > MAX_DECODED_BYTES {
         return Err(crate::i18n::t("The picture has too many pixels").into());
     }
     // Without the display's colour profile a screenshot looks washed out.
@@ -358,6 +368,45 @@ mod tests {
         for (format, wanted) in [(image::ImageFormat::Png, "png"), (image::ImageFormat::Bmp, "png"), (image::ImageFormat::Tiff, "png")] {
             std::fs::write(dir.join("photo.jpg"), encoded(format, 3, 3)).unwrap();
             assert_eq!(prepared(read_file(&dir.join("photo.jpg")).unwrap()).unwrap().0, wanted, "{format:?}");
+        }
+    }
+
+    /// A TIFF of `width` by `height` pixels of `bits` a colour (red, green, blue, alpha) that holds hardly any.
+    fn tiny_tiff(width: u32, height: u32, bits: u16) -> Vec<u8> {
+        let format = if bits == 32 { 3 } else { 1 };
+        let entries: [(u16, u16, u32, u32); 11] = [
+            (256, 4, 1, width),
+            (257, 4, 1, height),
+            (258, 3, 4, 200),
+            (259, 3, 1, 1),
+            (262, 3, 1, 2),
+            (273, 4, 1, 216),
+            (277, 3, 1, 4),
+            (278, 4, 1, height),
+            (279, 4, 1, 16),
+            (338, 3, 1, 2),
+            (339, 3, 4, 208),
+        ];
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend((entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            tiff.extend([tag.to_le_bytes(), kind.to_le_bytes()].concat());
+            tiff.extend([count.to_le_bytes(), value.to_le_bytes()].concat());
+        }
+        tiff.resize(200, 0);
+        tiff.extend([bits.to_le_bytes(); 4].concat());
+        tiff.extend([u16::to_le_bytes(format); 4].concat());
+        tiff.resize(232, 1);
+        tiff
+    }
+
+    /// The pixels are limited for four bytes each; a picture with more in each may have fewer of them.
+    #[test]
+    fn deep_colours_count_against_the_limit_of_pixels() {
+        let tiff = |width, height, bits| prepared(Image::from_bytes(ImageFormat::Tiff, tiny_tiff(width, height, bits)));
+        assert!(tiff(2, 1, 16).is_ok() && tiff(1, 1, 32).is_ok(), "the file is one that can be read");
+        for (width, bits) in [(8000, 16), (8000, 32), (5000, 32)] {
+            assert!(tiff(width, 8000, bits).unwrap_err().contains("too many pixels"), "{width} {bits}");
         }
     }
 }
