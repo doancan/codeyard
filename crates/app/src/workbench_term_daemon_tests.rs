@@ -645,11 +645,9 @@ fn a_clone_runs_outside_the_daemon_session(cx: &mut gpui::TestAppContext) {
     let source = dir.join("no-such-repo").to_string_lossy().into_owned();
     let target = dir.join("cloned").to_string_lossy().into_owned();
     wb.update_in(cx, |wb, window, cx| wb.start_clone(source, target, window, cx));
-    wait_ticking(cx, "git started", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).pty_handle().is_some())));
-    let on_daemon = wb.read_with(cx, |wb, cx| {
-        let (host, _) = wb.terminals[0].read(cx).pty_handle().unwrap();
-        !Arc::ptr_eq(&host, &wb.remote.host)
-    });
+    // Its end, not its start: git refuses a missing repository at once, and a look in between may come too late to see it run.
+    wait_ticking(cx, "git ended", |cx| wb.read_with(cx, |wb, cx| wb.terminals.first().is_some_and(|t| t.read(cx).exit_code().is_some())));
+    let on_daemon = wb.read_with(cx, |wb, cx| !Arc::ptr_eq(&wb.terminals[0].read(cx).host_for_test(), &wb.remote.host));
     assert!(!on_daemon, "the clone runs on the project's own host, not on the daemon session");
 }
 
