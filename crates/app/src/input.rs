@@ -1,6 +1,8 @@
 //! Text field (search query, globs; commit message in multi-line mode). IME-aware.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Instant;
 
 use ext_manifest::limits::UI_TEXT_LEN;
@@ -58,6 +60,10 @@ actions!(
     ]
 );
 
+/// Lines a search or replacement field shows; it scrolls with the caret beyond them.
+const QUERY_LINES: usize = 6;
+/// Height of a line in a field that shows its lines (not a code input).
+const LINE_HEIGHT: f32 = 18.;
 const CODE_LINE_HEIGHT: f32 = 18.;
 const CODE_PADDING: f32 = 4.;
 pub(crate) const CODE_VIEW_HEIGHT: f32 = CODE_LINE_HEIGHT * 7. + 2. * CODE_PADDING;
@@ -81,6 +87,12 @@ pub struct TextField {
     multiline: bool,
     /// ↵ is a line break and ⌘↵ (Ctrl+↵) submits: for a message of several paragraphs, where Return is typed often.
     modifier_submits: bool,
+    /// A search or replacement text (see `query_input`).
+    query: bool,
+    /// The first line a query field shows (see `QUERY_LINES`).
+    first_line: usize,
+    /// Where the shown lines were painted, for clicks.
+    lines_at: Rc<Cell<Point<Pixels>>>,
     code_scroll: Option<ScrollHandle>,
     code_selecting: bool,
     reveal_caret: bool,
@@ -109,6 +121,9 @@ impl TextField {
             focus_handle: cx.focus_handle(),
             multiline: false,
             modifier_submits: false,
+            query: false,
+            first_line: 0,
+            lines_at: Rc::default(),
             code_scroll: None,
             code_selecting: false,
             reveal_caret: false,
@@ -121,6 +136,18 @@ impl TextField {
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
         self
+    }
+
+    /// A text to search for, or to replace it with: ↵ submits, ⇧↵ and a paste add lines, tabs are kept (code is pasted here),
+    /// and ↑ / ↓ move between the lines before they go to the view around the field.
+    pub fn query_input(mut self) -> Self {
+        self.query = true;
+        self.multiline()
+    }
+
+    /// The text has more than one line and shows them.
+    pub fn has_lines(&self) -> bool {
+        self.multiline && self.text.contains('\n')
     }
 
     #[cfg(target_os = "linux")]
@@ -204,7 +231,7 @@ impl TextField {
             .chars()
             .filter_map(|ch| match ch {
                 '\n' if self.multiline => Some('\n'),
-                '\t' if self.code_scroll.is_some() => Some('\t'),
+                '\t' if self.code_scroll.is_some() || self.query => Some('\t'),
                 '\n' => Some(' '),
                 _ => (!ch.is_control()).then_some(ch),
             })
@@ -348,8 +375,18 @@ impl TextField {
         self.move_to(at, cx);
     }
 
+    /// The start of the caret's line.
+    fn line_start(&self) -> usize {
+        self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    /// The end of the caret's line.
+    fn line_end(&self) -> usize {
+        self.text[self.cursor..].find('\n').map_or(self.text.len(), |i| self.cursor + i)
+    }
+
     fn code_line_target(&self, down: bool) -> Option<usize> {
-        let start = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
+        let start = self.line_start();
         let target = if down {
             self.text[self.cursor..].find('\n').map(|i| self.cursor + i + 1)
         } else {
@@ -418,8 +455,10 @@ impl TextField {
         if let Some(len) = self.current_completion().map(|c| c.items.len()) {
             self.completion.move_selection(down, len);
             cx.notify();
-        } else if let Some(at) = self.code_line_target(down) {
+        } else if let Some(at) = self.code_line_target(down).filter(|_| self.is_code_input() || self.selection_range().is_none()) {
             self.move_to(at, cx);
+        } else if self.query {
+            cx.propagate();
         }
     }
 
@@ -447,10 +486,11 @@ impl TextField {
         }
     }
     fn home(&mut self, _: &FieldHome, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, cx);
+        // A code input goes to the ends of the whole text, as its shift variants do.
+        self.move_to(if self.is_code_input() { 0 } else { self.line_start() }, cx);
     }
     fn end(&mut self, _: &FieldEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.text.len(), cx);
+        self.move_to(if self.is_code_input() { self.text.len() } else { self.line_end() }, cx);
     }
     fn backspace(&mut self, _: &FieldBackspace, _: &mut Window, cx: &mut Context<Self>) {
         let (range, group) = match self.selection_range() {
@@ -673,28 +713,50 @@ impl TextField {
     fn code_byte_at(&self, position: Point<Pixels>, scroll: &ScrollHandle, color: gpui::Hsla, window: &Window) -> usize {
         let origin = scroll.bounds().origin + scroll.offset();
         let y = (f32::from(position.y - origin.y) - CODE_PADDING).max(0.);
-        let mut lines = self.text.split('\n').scan(0, |start, line| {
-            let row = (*start, line);
-            *start += line.len() + 1;
-            Some(row)
-        });
-        let Some((start, line)) = lines.nth((y / CODE_LINE_HEIGHT) as usize) else {
+        let Some((start, line)) = self.line((y / CODE_LINE_HEIGHT) as usize) else {
             return self.text.len();
         };
         if position.x <= origin.x {
             return start;
         }
         let layout = Self::code_shape(line.replace('\t', Self::CODE_TAB), color, window);
-        let target = layout.closest_index_for_x(position.x - origin.x);
+        start + Self::byte_at_x(line, position.x - origin.x, &layout)
+    }
+
+    /// Where line `ix` starts, and its text.
+    fn line(&self, ix: usize) -> Option<(usize, &str)> {
+        let mut starts = self.text.split('\n').scan(0, |start, line| {
+            let row = (*start, line);
+            *start += line.len() + 1;
+            Some(row)
+        });
+        starts.nth(ix)
+    }
+
+    /// The place in `line` closest to `x` in its `layout`, which shows a tab as `CODE_TAB`.
+    fn byte_at_x(line: &str, x: Pixels, layout: &gpui::ShapedLine) -> usize {
+        let target = layout.closest_index_for_x(x);
         let mut displayed = 0;
         for (source, ch) in line.char_indices() {
             let width = if ch == '\t' { Self::CODE_TAB.len() } else { ch.len_utf8() };
             if target < displayed + width {
-                return start + source + usize::from(ch == '\t' && target - displayed >= width / 2);
+                return source + usize::from(ch == '\t' && target - displayed >= width / 2);
             }
             displayed += width;
         }
-        start + line.len()
+        line.len()
+    }
+
+    /// The place in a field that shows its lines (not a code input) under `position`.
+    fn shown_byte_at(&self, position: Point<Pixels>, font: gpui::Font, window: &Window) -> usize {
+        let origin = self.lines_at.get();
+        let last = self.text.matches('\n').count();
+        let ix = (f32::from(position.y - origin.y).max(0.) / LINE_HEIGHT) as usize;
+        let Some((start, line)) = self.line((self.first_line + ix).min(last)) else { return self.text.len() };
+        let shown = line.replace('\t', Self::CODE_TAB);
+        let run = gpui::TextRun { len: shown.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+        let layout = window.text_system().shape_line(shown.into(), px(text::SM.0), &[run], None);
+        start + Self::byte_at_x(line, (position.x - origin.x).max(px(0.)), &layout)
     }
 
     fn code_lines(
@@ -918,9 +980,17 @@ impl Render for TextField {
         let sql = code && self.completion.is_sql_workspace();
         let reveal = std::mem::take(&mut self.reveal_caret);
         let all_selected = self.selection_range() == Some(0..self.text.len());
+        if self.query {
+            // The shown lines stay while the caret is in them.
+            let caret_line = if all_selected { 0 } else { self.text[..self.cursor].matches('\n').count() };
+            let last_first = (self.text.matches('\n').count() + 1).saturating_sub(QUERY_LINES);
+            self.first_line = self.first_line.clamp((caret_line + 1).saturating_sub(QUERY_LINES), caret_line).min(last_first);
+        }
         let completion = focused.then(|| self.current_completion()).flatten();
         let completing = completion.is_some();
         let popup = completion.map(|list| self.completion_menu(list, &p, cx));
+        let shown = |text: &str| if self.query { text.replace('\t', Self::CODE_TAB) } else { text.to_string() };
+        let font = window.text_style().font();
         let caret = || div().flex_none().w(px(1.5)).h(px(15.)).when(focused, |d| d.bg(c(p.accent)));
         div()
             .key_context(match (self.multiline, self.modifier_submits, code, sql) {
@@ -929,16 +999,16 @@ impl Render for TextField {
                 (_, _, true, false) if completing => "TextField multiline modifier_submits code_input code_completion",
                 (_, _, true, false) => "TextField multiline modifier_submits code_input",
                 (_, true, false, false) => "TextField multiline modifier_submits",
+                (true, false, false, false) if self.query => "TextField multiline query_input",
                 (true, false, false, false) => "TextField multiline",
                 (false, false, false, false) => "TextField",
             })
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
+            .when(code || self.query, |d| d.on_action(cx.listener(Self::up)).on_action(cx.listener(Self::down)))
             .when(code, |d| {
-                d.on_action(cx.listener(Self::up))
-                    .on_action(cx.listener(Self::down))
-                    .on_action(cx.listener(Self::show_completion))
+                d.on_action(cx.listener(Self::show_completion))
                     .on_action(cx.listener(Self::select_left))
                     .on_action(cx.listener(Self::select_right))
                     .on_action(cx.listener(Self::select_up))
@@ -966,8 +1036,12 @@ impl Render for TextField {
             .when(!code, |d| {
                 d.on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         window.focus(&this.focus_handle);
+                        if this.has_lines() {
+                            let at = this.shown_byte_at(event.position, font.clone(), window);
+                            this.move_to(at, cx);
+                        }
                         cx.notify();
                     }),
                 )
@@ -987,7 +1061,7 @@ impl Render for TextField {
             .map(|d| {
                 if let Some(scroll) = &self.code_scroll {
                     d.child(self.code_lines(scroll.clone(), reveal, popup, &p, window, cx))
-                } else if self.multiline && self.text.contains('\n') {
+                } else if self.has_lines() {
                     // Line by line; the cursor is on its own line.
                     let mut start = 0;
                     let lines: Vec<gpui::AnyElement> = self
@@ -996,25 +1070,32 @@ impl Render for TextField {
                         .map(|line| {
                             let (a, b) = (start, start + line.len());
                             start = b + 1;
-                            let row = div().h(px(18.)).flex().items_center().text_color(c(p.text));
+                            (a, b, line)
+                        })
+                        .skip(self.first_line)
+                        .take(if self.query { QUERY_LINES } else { usize::MAX })
+                        .map(|(a, b, line)| {
+                            let row = div().h(px(LINE_HEIGHT)).flex().items_center().text_color(c(p.text));
                             if all_selected {
-                                row.child(div().bg(c(p.selection)).child(line.to_string())).into_any_element()
+                                row.child(div().bg(c(p.selection)).child(shown(line))).into_any_element()
                             } else if (a..=b).contains(&self.cursor) {
                                 let at = self.cursor - a;
-                                row.child(line[..at].to_string()).child(caret()).child(line[at..].to_string()).into_any_element()
+                                row.child(shown(&line[..at])).child(caret()).child(shown(&line[at..])).into_any_element()
                             } else {
-                                row.child(line.to_string()).into_any_element()
+                                row.child(shown(line)).into_any_element()
                             }
                         })
                         .collect();
-                    d.items_start().child(div().flex().flex_col().children(lines))
+                    let at = self.lines_at.clone();
+                    let place = canvas(move |bounds, _, _| at.set(bounds.origin), |_, _, _, _| {}).absolute().size_full();
+                    d.items_start().child(div().relative().debug_selector(|| "text-field-lines".into()).flex().flex_col().children(lines).child(place))
                 } else if self.text.is_empty() {
                     d.child(caret()).child(div().text_color(c(p.text_muted)).child(crate::i18n::t(&self.placeholder).to_string()))
                 } else if all_selected {
-                    d.child(div().bg(c(p.selection)).text_color(c(p.text)).child(self.text.clone()))
+                    d.child(div().bg(c(p.selection)).text_color(c(p.text)).child(shown(&self.text)))
                 } else {
                     // The cursor is between two segments: the layout computes its position.
-                    d.text_color(c(p.text)).child(self.text[..self.cursor].to_string()).child(caret()).child(self.text[self.cursor..].to_string())
+                    d.text_color(c(p.text)).child(shown(&self.text[..self.cursor])).child(caret()).child(shown(&self.text[self.cursor..]))
                 }
             })
             .child(

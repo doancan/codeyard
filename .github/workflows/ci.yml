@@ -465,8 +465,8 @@ jobs:
         if: needs.plan.outputs.full == 'true'
         run: |
           SIZE=$(du -k target/x86_64-unknown-linux-musl/release-agent/codeyard-agent | cut -f1)
-          echo "agent: ${SIZE} KB (budget 1664 KB)"
-          test "$SIZE" -le 1664
+          echo "agent: ${SIZE} KB (budget 1792 KB)"
+          test "$SIZE" -le 1792
 
   # A check branch protection asks for on main: everything compiles and passes clippy on Windows (about three minutes with a warm
   # cache). The native tests (`windows-tests`) and the standalone build count in `merge-ready`.
