@@ -29,7 +29,8 @@ linux: cyx is not built
 macos: cyx is not built
 windows: codeyard-exthost is not built (cargo build -p ext-host) or the sandbox is missing
 
-# No runner has it; the test covers its start file for the `codeyard` command.
+# Their start files and the `codeyard` command of a server's terminals: zsh is tested on macOS, fish on a machine that has it.
+linux: zsh is not installed
 linux: fish is not installed
 macos: fish is not installed
 

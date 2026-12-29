@@ -262,23 +262,37 @@ fn path_after_startup(name: &str, shell: &str, files: &[(&str, &str)]) {
     assert!(path.contains(&"/from/the/user") && path.contains(&"/usr/bin"), "{path:?}");
 }
 
+/// Where the shell `name` is; if it is not here, a SKIPPED line (a failure when `CODEYARD_REQUIRE_TOOLS` names it).
+fn installed(name: &str) -> Option<String> {
+    let found = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].iter().map(|dir| format!("{dir}/{name}")).find(|shell| Path::new(shell).exists());
+    if found.is_none() {
+        let required = std::env::var("CODEYARD_REQUIRE_TOOLS").is_ok_and(|r| r == "1" || r.split(',').any(|tool| tool == name));
+        assert!(!required, "{name} is not installed");
+        eprintln!("SKIPPED {name} is not installed (set CODEYARD_REQUIRE_TOOLS=1 to make this an error)");
+    }
+    found
+}
+
 const RESET: &str = "export PATH=/from/the/user:/usr/bin:/bin\n";
 
 #[test]
 fn zsh_finds_the_command_after_a_zshrc_that_resets_path() {
-    path_after_startup("zshrc", "/bin/zsh", &[(".zshrc", RESET)]);
+    let Some(zsh) = installed("zsh") else { return };
+    path_after_startup("zshrc", &zsh, &[(".zshrc", RESET)]);
 }
 
 #[test]
 fn zsh_finds_the_command_after_a_zlogin_that_resets_path() {
-    path_after_startup("zlogin", "/bin/zsh", &[(".zlogin", RESET)]);
+    let Some(zsh) = installed("zsh") else { return };
+    path_after_startup("zlogin", &zsh, &[(".zlogin", RESET)]);
 }
 
 /// Options that change what an array and a pattern are.
 #[test]
 fn zsh_keeps_the_users_path_under_other_options() {
-    path_after_startup("zsh-ksh", "/bin/zsh", &[(".zshrc", &format!("{RESET}setopt ksh_arrays glob_subst\n"))]);
-    path_after_startup("zsh-sh", "/bin/zsh", &[(".zlogin", &format!("{RESET}emulate sh\n"))]);
+    let Some(zsh) = installed("zsh") else { return };
+    path_after_startup("zsh-ksh", &zsh, &[(".zshrc", &format!("{RESET}setopt ksh_arrays glob_subst\n"))]);
+    path_after_startup("zsh-sh", &zsh, &[(".zlogin", &format!("{RESET}emulate sh\n"))]);
 }
 
 #[test]
@@ -288,13 +302,8 @@ fn bash_finds_the_command_after_a_profile_that_resets_path() {
 
 #[test]
 fn fish_finds_the_command_after_a_config_that_resets_path() {
-    let shells = ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"];
-    let Some(fish) = shells.into_iter().find(|s| Path::new(s).exists()) else {
-        assert!(std::env::var_os("CODEYARD_REQUIRE_TOOLS").is_none_or(|v| v.is_empty()), "fish is not installed");
-        eprintln!("SKIPPED: fish is not installed");
-        return;
-    };
-    path_after_startup("fish", fish, &[(".config/fish/config.fish", "set -gx PATH /from/the/user /usr/bin /bin\n")]);
+    let Some(fish) = installed("fish") else { return };
+    path_after_startup("fish", &fish, &[(".config/fish/config.fish", "set -gx PATH /from/the/user /usr/bin /bin\n")]);
 }
 
 #[test]
