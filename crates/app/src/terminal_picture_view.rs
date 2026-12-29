@@ -93,6 +93,7 @@ impl TerminalView {
                 self.term.linefeed();
                 line = self.term.grid().cursor.point.line;
             }
+            self.blank_cut_characters(line, first, first + cols);
             for col in 0..cols {
                 self.term.grid_mut()[line][Column(first + col)] = picture_cells::at_cursor(draw.serial, row, col as u32);
             }
@@ -106,6 +107,22 @@ impl TerminalView {
         self.keep_view_in_history();
         self.update_mark_shift();
         self.forget_find_match();
+    }
+
+    /// Columns `from` to `to` are overwritten: of a wide character that is only half in them the other half goes too, as when
+    /// text is written over it.
+    fn blank_cut_characters(&mut self, line: Line, from: usize, to: usize) {
+        let row = &mut self.term.grid_mut()[line];
+        let blank = |cell: &mut alacritty_terminal::term::cell::Cell| {
+            cell.c = ' ';
+            cell.flags.remove(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER);
+        };
+        if from > 0 && row[Column(from)].flags.contains(Flags::WIDE_CHAR_SPACER) {
+            blank(&mut row[Column(from - 1)]);
+        }
+        if to < row.len() && row[Column(to)].flags.contains(Flags::WIDE_CHAR_SPACER) {
+            blank(&mut row[Column(to)]);
+        }
     }
 
     /// Whether `cells` more cells of pictures may be written in this turn of output. A command of a few bytes can ask for

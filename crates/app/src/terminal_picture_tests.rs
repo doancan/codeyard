@@ -385,3 +385,29 @@ fn switched_off_the_memory_of_a_hidden_terminal_is_free_at_once(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(hidden.read_with(cx, |t, _| t.pictures.bytes()), 0);
 }
+
+#[gpui::test]
+fn a_picture_over_half_a_wide_character_takes_both_halves(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    // The picture covers columns 1 to 3 of the first row and 2 to 4 of the third: each time half a character is outside.
+    let small = at_cursor("i=7,C=1,").replace("r=2", "r=1");
+    feed(&term, cx, &format!("漢字漢字\r\n\r\n漢字漢字\x1b[1;2H{small}\x1b[3;3H{small}"));
+    term.read_with(cx, |t, _| {
+        let row = |line: i32| {
+            let cell = |c: usize| &t.term.grid()[Line(line)][Column(c)];
+            let wide = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER;
+            (0..8)
+                .map(|c| {
+                    if picture_cells::is_picture(cell(c).c) {
+                        '#'
+                    } else if cell(c).flags.intersects(wide) {
+                        'w'
+                    } else {
+                        cell(c).c
+                    }
+                })
+                .collect::<String>()
+        };
+        assert_eq!([row(0), row(2)], [" ###wwww", "ww### ww"]);
+    });
+}
