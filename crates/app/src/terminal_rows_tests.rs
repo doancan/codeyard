@@ -190,14 +190,16 @@ fn marks_stay_when_a_full_history_gets_narrow_and_when_the_panel_grows_under_a_p
 
 #[gpui::test]
 fn no_letter_is_lost_in_a_full_history(cx: &mut TestAppContext) {
-    let (term, cx) = setup(cx, 100);
+    let (term, cx) = setup(cx, 300);
     term.update(cx, |t, _| {
-        t.feed("fill\r\n".repeat(200).as_bytes());
+        t.feed("fill\r\n".repeat(400).as_bytes());
         for block in 0..40 {
-            let text: String = (0..200).map(|line| format!("{block} {line} ağaç dağa çıktı, öğle çağı\r\n")).collect();
+            // Each time the lines begin elsewhere, so the cuts are at other letters.
+            let start = "x".repeat(block);
+            let text: String = (0..200).map(|line| format!("{start} {line} ağaç dağa çıktı, öğle çağı\r\n")).collect();
             t.feed(text.as_bytes());
             let shown = t.scrollback_text();
-            for (shown, printed) in shown.trim_end().lines().rev().zip(text.lines().rev()).take(100) {
+            for (shown, printed) in shown.trim_end().lines().rev().zip(text.lines().rev()).take(200) {
                 assert_eq!(shown, printed);
             }
         }
@@ -208,12 +210,12 @@ fn no_letter_is_lost_in_a_full_history(cx: &mut TestAppContext) {
 fn many_lost_labels_are_looked_for_in_one_go() {
     const LINES: i32 = 1_000;
     const COLUMNS: usize = 100;
-    // The first 500 left at the top; of the others every third is in the middle of a row.
-    let place = |at: usize| (at as i32 - 500, if at % 3 == 0 { 7 } else { 0 });
+    // The first 500 left at the top, and those that stayed are far below it; every third of them is in the middle of a row.
+    let place = |at: usize| (at as i32, if at.is_multiple_of(3) { 7 } else { 0 });
     let mut read = 0;
     let places = labelled_places(1_000, 0..=LINES - 1, COLUMNS, |line, column| {
         read += 1;
-        (500..1_000).find(|at| place(*at) == (line, column))
+        (line >= 500 && place(line as usize).1 == column).then_some(line as usize)
     });
     for (at, found) in places.into_iter().enumerate() {
         let (line, column) = place(at);
