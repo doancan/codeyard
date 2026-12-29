@@ -560,7 +560,8 @@ impl TerminalView {
             notice.push_str(&format!(" ({})", crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&dropped])));
         }
         self.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
-        if dropped > 0 {
+        // Also when nothing was lost: this view has not seen what came before `from`, which may be the start of a picture.
+        if from > 0 || dropped > 0 {
             self.note_output_gap();
         }
         self.source.seen.store(from, Ordering::Relaxed);
