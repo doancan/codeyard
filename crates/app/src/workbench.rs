@@ -242,6 +242,8 @@ mod replace_glue;
 #[path = "workbench_rewrite.rs"]
 mod rewrite_glue;
 // --- structural ---
+#[path = "workbench_language_settings.rs"]
+pub mod language_settings_ui;
 #[path = "workbench_schema.rs"]
 mod schema_glue;
 #[path = "workbench_search_editor.rs"]
@@ -332,6 +334,8 @@ mod menu_fit_tests;
 mod side_headers_tests;
 #[path = "workbench_test_header.rs"]
 mod test_header_glue;
+#[path = "workbench_test_marks.rs"]
+mod test_marks_glue;
 #[cfg(test)]
 #[path = "workbench_testing.rs"]
 mod testing_glue;
@@ -1617,7 +1621,12 @@ impl Workbench {
             }
             let converted = crate::vscode::convert_settings(&vs, &themes);
             for (k, v) in &converted.settings {
-                text = settings::set_value_in(&text, k, v).map_err(|e| format!("{}: {e}", spath.display()))?;
+                text = match v.as_object().filter(|_| settings::block_languages(k).is_some()) {
+                    // Setting by setting: what else this language's block already has here stays.
+                    Some(block) => block.iter().try_fold(text, |text, (key, v)| settings::set_path_in(&text, &[k, key], Some(v))),
+                    None => settings::set_value_in(&text, k, v),
+                }
+                .map_err(|e| format!("{}: {e}", spath.display()))?;
             }
             crate::fsutil::write_atomic(&spath, text).map_err(|e| format!("{}: {e}", spath.display()))?;
             n_settings = converted.settings.len();

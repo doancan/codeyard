@@ -472,6 +472,11 @@ pub fn language_for(path: &str) -> Option<Language> {
     })
 }
 
+/// The ids of the languages the installed extensions add.
+pub fn language_ids() -> Vec<String> {
+    current().active.iter().flat_map(|e| e.manifest.contributions.languages.iter()).map(|l| l.id.clone()).collect()
+}
+
 /// Language server entries for `lsp.servers`, before the user's own (the user's entry for the same key wins). Each
 /// extension server is entered under every language it serves. Programs come from `PATH` where the files are, so they
 /// work over SSH too; a program inside the package (`./bin/server`) starts from the copy pushed to the workspace's host

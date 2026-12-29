@@ -20,6 +20,7 @@ pub enum SettingsEvent {
     PickTheme,
     PickIconTheme,
     OpenJson,
+    ConfigureLanguage,
     OpenKeybindings,
     ResetAll,
 }
@@ -35,7 +36,7 @@ pub struct AccessPage {
     /// theme…" buttons were painted.
     pub search_bounds: Option<accesskit::Rect>,
     pub category_bounds: Vec<Option<accesskit::Rect>>,
-    pub button_bounds: [Option<accesskit::Rect>; 4],
+    pub button_bounds: [Option<accesskit::Rect>; 5],
     pub rows: Vec<AccessSetting>,
     /// Visible settings (`rows` holds the first ones).
     pub total: usize,
@@ -71,6 +72,7 @@ enum SetFrame {
     Search,
     Category(usize),
     Json,
+    Language,
     Keys,
     Icons,
     ResetAll,
@@ -652,7 +654,8 @@ impl SettingsPage {
             focused,
             search_bounds: crate::painted::physical(&self.bounds, &SetFrame::Search, window),
             category_bounds: (0..CATEGORIES.len()).map(|i| crate::painted::physical(&self.bounds, &SetFrame::Category(i), window)).collect(),
-            button_bounds: [SetFrame::Json, SetFrame::Keys, SetFrame::Icons, SetFrame::ResetAll].map(|f| crate::painted::physical(&self.bounds, &f, window)),
+            button_bounds: [SetFrame::Json, SetFrame::Language, SetFrame::Keys, SetFrame::Icons, SetFrame::ResetAll]
+                .map(|f| crate::painted::physical(&self.bounds, &f, window)),
         }
     }
 
@@ -1071,6 +1074,7 @@ impl Render for SettingsPage {
             if searching { crate::i18n::tn("{} result", "{} results", rows.len(), &[]) } else { category_label(CATEGORIES[self.category]).to_string() };
         let tools = [
             ("set-open-json", "Open settings.jsonc", "file-json", SetFrame::Json),
+            ("set-language", "Language Settings…", "code", SetFrame::Language),
             ("set-open-keys", "Keyboard Shortcuts", "keyboard", SetFrame::Keys),
             ("set-icon-theme", "File icon theme…", "folder-tree", SetFrame::Icons),
             ("set-reset-all", "Reset All Settings…", "rotate-ccw", SetFrame::ResetAll),
@@ -1096,6 +1100,7 @@ impl Render for SettingsPage {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(match frame {
                         SetFrame::Json => SettingsEvent::OpenJson,
+                        SetFrame::Language => SettingsEvent::ConfigureLanguage,
                         SetFrame::Keys => SettingsEvent::OpenKeybindings,
                         SetFrame::Icons => SettingsEvent::PickIconTheme,
                         _ => SettingsEvent::ResetAll,

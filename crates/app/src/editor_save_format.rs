@@ -12,11 +12,6 @@ use crate::lsp::Range16;
 use crate::save_format::{Baseline, FormatOnSaveMode, SaveFormat, SkipReason};
 
 impl EditorView {
-    /// `editor.formatOnSaveMode` for this file: its folder's own setting first.
-    pub(super) fn format_on_save_mode(&self, global: FormatOnSaveMode) -> FormatOnSaveMode {
-        self.folder.as_deref().and_then(|f| f.format_on_save_mode).unwrap_or(global)
-    }
-
     /// The buffer version now and what source control knows of the original at that version, compared in the background
     /// as the gutter's marks are. The whole file is formatted under `file`, so nothing is compared then.
     fn save_baseline(&self, mode: FormatOnSaveMode, cx: &App) -> (u64, gpui::Task<Baseline>) {

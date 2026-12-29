@@ -573,6 +573,7 @@ impl Workbench {
             .on_action(cx.listener(Self::apply_rust_setup))
             .on_action(cx.listener(Self::reset_rust_setup))
             .on_action(cx.listener(Self::reset_settings))
+            .on_action(cx.listener(Self::configure_language_settings))
             .on_action(cx.listener(Self::toggle_panel))
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::new_terminal))

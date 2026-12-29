@@ -46,6 +46,7 @@ status bar reports it.
 | `editor.cursorBlinking` | `blink`, `solid` | `blink` | Cursor animation |
 | `editor.cursorStyle` | `line`, `block`, `underline` | `line` | Shape of the cursor |
 | `editor.cursorWidth` | number 1–8 | `2` | Width of the line cursor (px) |
+| `editor.dragAndDrop` | `true` / `false` | `true` | Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels) |
 | `editor.editorconfig` | `true` / `false` | `true` | Apply .editorconfig files (indent, line endings, final newline…) |
 | `editor.folding` | `true` / `false` | `true` | Show fold arrows in the gutter |
 | `editor.fontFamily` | text | empty | Editor font (empty: built-in monospace) |
@@ -319,6 +320,12 @@ status bar reports it.
 | `workbench.tabs.showIcons` | `true` / `false` | `true` | Show file icons on tabs |
 | `workbench.tree.guides` | `true` / `false` | `true` | Draw the folder hierarchy lines in the explorer |
 | `workbench.tree.indent` | number 8–32 | `16` | Indent of each folder level in the explorer (px) |
+
+## Settings for one language
+
+A block named after a language id sets values for the files of that language only: `"[rust]": { "editor.tabSize": 4 }`, or
+`"[javascript][typescript]": { … }` for several. A value in a block wins over every plain value, a project's too. A block can set:
+`editor.tabSize`, `editor.insertSpaces`, `editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`, `editor.formatOnPaste`, `editor.formatOnType`, `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`, `editor.rulers`.
 
 ## File-only settings
 

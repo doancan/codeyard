@@ -50,6 +50,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Leave out to detect from each file.
   // "editor.tabSize": 4,
   // "editor.insertSpaces": true,
+  // Only for the files of one language (Preferences: Configure Language Settings…).
+  // "[rust]": { "editor.tabSize": 4, "editor.formatOnSave": true },
   "editor.wordHighlight": true,
   "editor.indentGuides": true,
   // "on" wraps long lines at the window edge (toggle with ⌥Z).
@@ -59,6 +61,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   "editor.cursorBlinking": "blink",
   // Cmd/Ctrl + mouse wheel zooms the editor text (View: Editor Font Zoom In / Out / Reset do the same; a zoom is not saved).
   "editor.mouseWheelZoom": false,
+  // Drag selected text to move it (hold Alt on macOS, Ctrl elsewhere, to copy); Escape cancels.
+  "editor.dragAndDrop": true,
   // "alt": Alt-click adds a cursor, Cmd/Ctrl-click goes to the definition. "ctrlCmd": the other way round.
   "editor.multiCursorModifier": "alt",
   // Files without a language server suggest words from the file (after two letters).
