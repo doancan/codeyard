@@ -649,7 +649,17 @@ it does from Finder; `-n` (`--new-window`) starts a window of its own anyway, an
 editor: `git config --global core.editor "codeyard --wait"`, and `git commit` opens the message as a tab and goes on once
 you close it (it fails, as with any editor that is not closed, if Codeyard quits first). With nothing running, `--wait`
 starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
-a file whose name starts with `-` goes after `--`. An empty editor
+a file whose name starts with `-` goes after `--`.
+
+In a terminal of an SSH window, a container or WSL, `codeyard FILE[:LINE[:COLUMN]]` opens that machine's file as a tab in the
+window the terminal belongs to, with nothing to install there; a file that does not exist yet is made when you save it. `-w`
+(`--wait`) returns when the tab is closed, also when the connection dropped or the window was reloaded meanwhile. Git uses it by
+itself: `git commit` opens the message in Codeyard, unless you have set `GIT_EDITOR`, `core.editor`, `VISUAL` or `EDITOR` on
+that machine. Quitting Codeyard, or closing its window, before the tab is closed makes the command fail, so Git does not commit. When
+no window is connected, Git gets `vi`. Folders, `--diff` and text from standard input cannot be opened this way. The command does not
+work after `sudo` or a further `ssh`, and in `tmux` only while the terminal that started it is open.
+
+An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
 `"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
 you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,

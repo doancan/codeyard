@@ -1,0 +1,253 @@
+//! `codeyard FILE` in the terminals of an SSH folder, over a real `sshd`, agent daemon and command. What the agent does by itself
+//! (whom it asks, which editor Git gets, who is refused) is tested in `crates/agent/tests/remote_open.rs`.
+
+use super::reconnect::{keep_through_a_drop, kept_terminal, reload, run_line, shown};
+use super::*;
+use crate::editor::EditorView;
+use crate::terminal::TerminalView;
+
+/// Waits with the clock going, for the window's look at the files that are waited for.
+fn until(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, what: &str, mut done: impl FnMut(&mut gpui::VisualTestContext) -> bool) {
+    let state = |cx: &mut gpui::VisualTestContext| {
+        wb.read_with(cx, |wb, cx| {
+            let tabs: Vec<_> = wb.all_editors().iter().map(|e| e.read(cx).path.clone()).collect();
+            let text: Vec<_> = wb.all_terminals().iter().map(|t| t.read(cx).scrollback_text()).collect();
+            format!("asked {:?}, tabs {tabs:?}, terminals {text:?}", wb.remote.opens.asked_for_test())
+        })
+    };
+    crate::qa_integration_tests::wait_secs_describing(cx, 40, what, state, |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        done(cx)
+    });
+}
+
+fn editor(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, path: &str) -> Option<Entity<EditorView>> {
+    wb.read_with(cx, |wb, cx| {
+        let host = &wb.remote.host;
+        wb.all_editors().into_iter().find(|e| e.read(cx).path == path && e.read(cx).uses_host(host))
+    })
+}
+
+fn opened(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, path: &str) -> Entity<EditorView> {
+    until(wb, cx, &format!("{path} in a tab"), |cx| editor(wb, cx, path).is_some());
+    editor(wb, cx, path).unwrap()
+}
+
+fn close(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, path: &str) {
+    wb.update_in(cx, |wb, window, cx| {
+        let ix = wb.tabs.editors.iter().position(|e| e.read(cx).path == path).expect("its tab");
+        wb.close_editor_at(ix, window, cx);
+    });
+}
+
+/// Replaces the text and saves it.
+fn write(wb: &Entity<Workbench>, ed: &Entity<EditorView>, cx: &mut gpui::VisualTestContext, text: &str) {
+    ed.update(cx, |e, cx| e.replace_all_text_for_test(text, cx));
+    ed.update_in(cx, |e, _, cx| e.save_now(cx));
+    until(wb, cx, "the file saved", |cx| ed.read_with(cx, |e, _| !e.is_dirty()));
+}
+
+fn type_line(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext, line: &str) {
+    term.update(cx, |t, _| t.send(&format!("{line}\n")));
+}
+
+fn printed(wb: &Entity<Workbench>, term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext, want: &str) {
+    until(wb, cx, want, |cx| shown(term, cx).lines().any(|l| l.trim_end().ends_with(want)));
+}
+
+/// How many commands of this fixture wait.
+fn waits(sshd: &crate::test_sshd::Sshd) -> usize {
+    let pattern = format!("^{}/remote/agent-.*[.]bin/codeyard|^codeyard --wait", sshd.dir.display());
+    let out = std::process::Command::new("pgrep").arg("-f").arg(pattern).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().count()
+}
+
+struct Fixture {
+    sshd: crate::test_sshd::Sshd,
+    home: std::path::PathBuf,
+    dir: std::path::PathBuf,
+}
+
+impl Fixture {
+    fn start(name: &str) -> Option<Fixture> {
+        let sshd = crate::test_sshd::start(name)?;
+        let home = crate::qa_workbench_tests::fresh(&format!("{name}-home"));
+        let dir = sshd.dir.join("project");
+        std::fs::create_dir_all(&dir).unwrap();
+        Some(Fixture { sshd, home, dir })
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.dir.join(name).to_string_lossy().into_owned()
+    }
+
+    /// A terminal in the project's folder. Its shell starts in the home folder of whoever runs the tests, where nothing may be
+    /// written: it ends when it cannot leave it.
+    fn terminal(&self, wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> Entity<TerminalView> {
+        let term = kept_terminal(wb, cx);
+        run_line(&term, cx, &format!("cd '{}' || exit; echo in-$((40+2))", self.dir.display()), "in-42");
+        term
+    }
+
+    /// Makes the folder a repository, and `term` a shell where nothing of this computer's Git settings counts.
+    fn repository(&self, term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext) {
+        let config = self.sshd.dir.join("gitconfig");
+        std::fs::write(&config, "[user]\nname = T\nemail = t@example.com\n[commit]\ngpgsign = false\n").unwrap();
+        type_line(
+            term,
+            cx,
+            &format!("export GIT_CEILING_DIRECTORIES=\"$PWD/..\" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL='{}'; unset VISUAL EDITOR", config.display()),
+        );
+        run_line(term, cx, "git init -q && echo a > a.txt && git add a.txt; echo made-$?", "made-0");
+    }
+
+    fn last_message(&self) -> String {
+        let out = std::process::Command::new("git").args(["log", "-1", "--format=%s"]).current_dir(&self.dir).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+}
+
+/// From a terminal in a window of its own: the file opens in the project's window at the position, which stays in its folder and
+/// trusts nothing new. A picker that is up is not disturbed.
+#[gpui::test]
+fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppContext) {
+    let Some(f) = Fixture::start("remote-open") else { return };
+    let elsewhere = f.sshd.dir.join("başka yer");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("ığ ü.rs"), "one\ntwo\nthree\n").unwrap();
+    let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
+    let term = f.terminal(&wb, cx);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.active_terminal = 0;
+        wb.detach_terminal(window, cx);
+    });
+    let trusted = |cx: &mut gpui::VisualTestContext| wb.read_with(cx, |wb, cx| [&f.dir, &elsewhere].map(|d| wb.is_trusted_root(&d.to_string_lossy(), cx)));
+    let before = trusted(cx);
+    wb.update_in(cx, |wb, window, cx| wb.show_input(InputPurpose::FilterLog { path: String::new() }, "Question", "", "", window, cx));
+    // From a script: a shell in the C locale takes no Turkish letters from the keyboard.
+    std::fs::write(f.dir.join("ask"), "codeyard '../başka yer/ığ ü.rs:2:3'\n").unwrap();
+    type_line(&term, cx, "sh ./ask; echo ended-$?");
+    let path = elsewhere.join("ığ ü.rs").to_string_lossy().into_owned();
+    until(&wb, cx, "the request", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 1));
+    for _ in 0..10 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    assert!(editor(&wb, cx, &path).is_none() && wb.read_with(cx, |wb, _| wb.overlay.is_some()), "the question first");
+    wb.update_in(cx, |wb, window, cx| wb.close_overlay(window, cx));
+    let ed = opened(&wb, cx, &path);
+    assert_eq!(ed.read_with(cx, |e, _| e.cursor_position()), (2, 3));
+    printed(&wb, &term, cx, "ended-0");
+    assert_eq!(trusted(cx), before);
+    assert_eq!(wb.read_with(cx, |wb, cx| wb.root(cx)), Some(f.dir.to_string_lossy().into_owned()));
+
+    // A file that does not exist yet is made when it is saved.
+    type_line(&term, cx, "codeyard --wait yeni.txt; echo new-$?");
+    let ed = opened(&wb, cx, &f.path("yeni.txt"));
+    assert!(!f.dir.join("yeni.txt").exists());
+    write(&wb, &ed, cx, "içerik\n");
+    assert_eq!(std::fs::read_to_string(f.dir.join("yeni.txt")).unwrap(), "içerik\n");
+    close(&wb, cx, &f.path("yeni.txt"));
+    printed(&wb, &term, cx, "new-0");
+}
+
+#[gpui::test]
+fn git_commit_in_an_ssh_terminal_waits_for_the_tab(cx: &mut gpui::TestAppContext) {
+    let Some(f) = Fixture::start("remote-commit") else { return };
+    let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
+    let term = f.terminal(&wb, cx);
+    f.repository(&term, cx);
+    let message = f.path(".git/COMMIT_EDITMSG");
+    // Saved and closed.
+    type_line(&term, cx, "git commit -q; echo first-$?");
+    let ed = opened(&wb, cx, &message);
+    write(&wb, &ed, cx, "ilk değişiklik\n");
+    assert_eq!(f.last_message(), "", "not before the tab is closed");
+    close(&wb, cx, &message);
+    printed(&wb, &term, cx, "first-0");
+    assert_eq!(f.last_message(), "ilk değişiklik");
+    // Closed as it was, in the moment it is there: Git finds no message.
+    type_line(&term, cx, "git commit -q --allow-empty; echo second-$?");
+    crate::qa_integration_tests::wait_secs(cx, 40, "the message in a tab", |cx| editor(&wb, cx, &message).is_some());
+    close(&wb, cx, &message);
+    printed(&wb, &term, cx, "second-1");
+    // Ctrl+C in the terminal: nobody waits, and the tab is the user's to close.
+    type_line(&term, cx, "codeyard --wait a.txt");
+    opened(&wb, cx, &f.path("a.txt"));
+    until(&wb, cx, "the command waits", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 1));
+    term.update(cx, |t, _| t.send("\u{3}"));
+    until(&wb, cx, "the request taken back", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 0));
+    assert!(editor(&wb, cx, &f.path("a.txt")).is_some());
+    assert_eq!(f.last_message(), "ilk değişiklik");
+}
+
+/// Reload Window takes the tabs away and brings them back, which is not the user closing them; a file outside the folder, whose
+/// tab is not kept, is opened again. A tab closed while the connection is down ends the wait once it is back.
+#[gpui::test]
+fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestAppContext) {
+    let Some(mut f) = Fixture::start("remote-wait") else { return };
+    let outside = f.sshd.dir.join("outside.txt");
+    std::fs::write(&outside, "outside\n").unwrap();
+    std::fs::write(f.dir.join("in.txt"), "in\n").unwrap();
+    let outside = outside.to_string_lossy().into_owned();
+    let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
+    let term = f.terminal(&wb, cx);
+    type_line(&term, cx, "(codeyard --wait in.txt; echo in-$?) & (codeyard --wait ../outside.txt; echo out-$?) & wait");
+    let inside = f.path("in.txt");
+    opened(&wb, cx, &inside);
+    opened(&wb, cx, &outside);
+
+    reload(&wb, cx);
+    opened(&wb, cx, &inside);
+    opened(&wb, cx, &outside);
+    // The moment of a reload between the old tabs and the saved ones.
+    wb.update_in(cx, |wb, window, cx| {
+        wb.replace_root(wb.root(cx).unwrap(), cx);
+        wb.step_opens(window, cx);
+        let asked = wb.remote.opens.asked_for_test();
+        assert!(asked.len() == 2 && !asked.iter().any(|a| a.contains("Over")), "{asked:?}");
+    });
+    opened(&wb, cx, &inside);
+    opened(&wb, cx, &outside);
+    let term = wb.read_with(cx, |wb, _| wb.terminals[0].clone());
+    for _ in 0..10 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    assert_eq!(waits(&f.sshd), 2, "{}", shown(&term, cx));
+    close(&wb, cx, &outside);
+    printed(&wb, &term, cx, "out-0");
+
+    // Not through the clock from here: the window would never come to rest among so many attempts.
+    keep_through_a_drop(&wb, cx, crate::terminal_session::MAX_SESSION_MINUTES);
+    let status = wb.read_with(cx, |wb, _| wb.remote.host.status_events());
+    f.sshd.stop_server();
+    let dropped = status.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    assert!(matches!(dropped, host::ConnStatus::Reconnecting { .. }), "{dropped:?}");
+    close(&wb, cx, &inside);
+    wb.update_in(cx, |wb, window, cx| {
+        wb.step_opens(window, cx);
+        assert_eq!(wb.remote.opens.asked_for_test(), [format!("{inside} Over(Closed)")]);
+    });
+    assert_eq!(waits(&f.sshd), 1, "it cannot know yet");
+    f.sshd.restart_server();
+    printed(&wb, &term, cx, "in-0");
+    until(&wb, cx, "nothing left", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 0));
+}
+
+/// The terminals are kept for the next start, so Git is still there; its editor must fail, or it would commit what it finds.
+#[gpui::test]
+fn quitting_the_app_fails_a_commit_that_waits(cx: &mut gpui::TestAppContext) {
+    let Some(f) = Fixture::start("remote-quit") else { return };
+    let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
+    let term = f.terminal(&wb, cx);
+    f.repository(&term, cx);
+    type_line(&term, cx, "git commit -q; echo $? > status");
+    let ed = opened(&wb, cx, &f.path(".git/COMMIT_EDITMSG"));
+    write(&wb, &ed, cx, "not finished\n");
+    drop((ed, term));
+    quit_over_ssh(wb, cx);
+    crate::qa_integration_tests::wait_secs(cx, 30, "git to end", |_| std::fs::read_to_string(f.dir.join("status")).is_ok_and(|s| s.ends_with('\n')));
+    assert_eq!(std::fs::read_to_string(f.dir.join("status")).unwrap(), "1\n");
+    assert_eq!(f.last_message(), "");
+}

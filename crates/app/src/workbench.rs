@@ -297,6 +297,8 @@ pub use term_daemon_glue::{enable_terminal_daemon, terminal_daemon_socket};
 mod cli_glue;
 #[path = "workbench_patch.rs"]
 mod patch_glue;
+#[path = "workbench_remote_open.rs"]
+mod remote_open_glue;
 pub use patch_glue::{ApplyPatchFromClipboard, CopyChangesAsPatch};
 #[path = "workbench_permalink.rs"]
 mod permalink_glue;
@@ -1450,6 +1452,7 @@ impl Workbench {
                 data_dir: None,
                 pending_restore: None,
                 pending_restore_workspace: None,
+                restores_running: 0,
                 backup_task: None,
                 backup_order: Default::default(),
                 backed_up: Default::default(),
@@ -1485,6 +1488,7 @@ impl Workbench {
                 bundle: Arc::new(crate::bundled_agents::discover()),
                 asks: Default::default(),
                 transfer: None,
+                opens: Default::default(),
                 view: Default::default(),
                 reconnects: 0,
                 #[cfg(test)]
@@ -2010,6 +2014,7 @@ impl Workbench {
         self.close_editor_windows(cx);
         self.close_view_windows(cx);
         self.tabs = Default::default();
+        self.reopen_asked();
         self.tabs.active = None;
         self.tabs.open_error = None;
         self.tabs.opening = None;

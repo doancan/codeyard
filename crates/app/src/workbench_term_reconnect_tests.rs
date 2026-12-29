@@ -11,18 +11,18 @@ fn sh() -> Launch {
 }
 
 /// A new terminal in the panel whose token is saved.
-fn kept_terminal(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> Entity<TerminalView> {
+pub(super) fn kept_terminal(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> Entity<TerminalView> {
     wb.update_in(cx, |wb, window, cx| wb.new_terminal_launch(None, sh(), window, cx));
     let term = wb.read_with(cx, |wb, _| wb.terminals.last().cloned()).expect("a terminal");
     wait_secs(cx, 30, "its token", |cx| term.read_with(cx, |t, _| t.token().is_some()));
     term
 }
 
-fn shown(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext) -> String {
+pub(super) fn shown(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext) -> String {
     term.read_with(cx, |t, _| t.scrollback_text())
 }
 
-fn run_line(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext, line: &str, want: &str) {
+pub(super) fn run_line(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext, line: &str, want: &str) {
     term.update(cx, |t, _| t.send(&format!("{line}\n")));
     wait_secs(cx, 30, want, |cx| shown(term, cx).lines().any(|l| l.trim_end().ends_with(want)));
 }
@@ -42,7 +42,7 @@ fn settled(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext) -> Str
 }
 
 /// Runs Reload Window and waits until the window is attached to its new connection and its terminals are restored.
-fn reload(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
+pub(super) fn reload(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
     let before = wb.read_with(cx, |wb, _| wb.remote.host.clone());
     wb.update_in(cx, |wb, window, cx| wb.reconnect_host(&ReconnectHost, window, cx));
     wait_secs(cx, 60, "the window attached again", |cx| {
@@ -298,7 +298,7 @@ fn keep_nothing_through_a_drop(wb: &Entity<Workbench>, cx: &mut gpui::VisualTest
     keep_through_a_drop(wb, cx, 0);
 }
 
-fn keep_through_a_drop(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, minutes: u64) {
+pub(super) fn keep_through_a_drop(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, minutes: u64) {
     wb.update(cx, |wb, cx| {
         cx.global_mut::<Settings>().terminal_disconnected_session_timeout = minutes;
         wb.keep_terminals_through_drops(cx);

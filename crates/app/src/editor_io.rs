@@ -336,6 +336,11 @@ impl EditorView {
         self.deleted_on_disk = true;
     }
 
+    /// The file does not exist yet: saving makes it.
+    pub fn mark_new_file(&mut self) {
+        (self.deleted_on_disk, self.new_file) = (true, true);
+    }
+
     pub fn uses_host(&self, host: &Arc<dyn Host>) -> bool {
         std::ptr::addr_eq(Arc::as_ptr(&self.host), Arc::as_ptr(host))
     }
@@ -349,7 +354,8 @@ impl EditorView {
     /// The watcher reported that the file changed externally.
     pub fn on_disk_change(&mut self, kind: proto::ChangeKind, cx: &mut Context<Self>) {
         if kind == proto::ChangeKind::Removed {
-            self.deleted_on_disk = true;
+            // A file that was never there is not missed.
+            (self.new_file, self.deleted_on_disk) = (self.new_file && self.deleted_on_disk, true);
             cx.notify();
             return;
         }

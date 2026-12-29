@@ -1,0 +1,243 @@
+//! Workbench: files that `codeyard` commands in this server's terminals want opened (`host::OpenEvent`). The server asks the
+//! window its terminals belong to, wherever they are shown, and asks again after a reconnect or Reload Window; until it says
+//! that nobody waits any more, the window remembers what became of each file. Like `codeyard FILE` on this computer
+//! (`cli_open`), a file is opened as a tab whatever folder is open, and one that is waited for ends the wait when no tab shows it.
+
+use super::*;
+
+use host::OpenEvent;
+use proto::{FileToOpen, OpenState};
+
+use crate::cli_open::{WAIT_FOR_TAB, WAIT_POLL};
+
+#[derive(Default)]
+pub(super) struct Opens {
+    asked: Vec<Asked>,
+    events: Option<gpui::Task<()>>,
+    /// Looks after `asked` while there is something in it.
+    watch: Option<gpui::Task<()>>,
+}
+
+struct Asked {
+    open: u64,
+    file: FileToOpen,
+    stage: Stage,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Stage {
+    /// For its turn, a dialog that is up, or the tabs that come back after a reload.
+    Waiting,
+    Opening(std::time::Instant),
+    Shown,
+    /// This was answered, or will be when the server asks again.
+    Over(OpenState),
+}
+
+impl Opens {
+    /// The requests that are not over for the server.
+    #[cfg(test)]
+    pub(super) fn asked_for_test(&self) -> Vec<String> {
+        self.asked.iter().map(|a| format!("{} {:?}", a.file.path, a.stage)).collect()
+    }
+
+    /// `path` is being opened for a command, which may name a file that does not exist yet.
+    pub(super) fn is_opening(&self, path: &str) -> bool {
+        self.asked.iter().any(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path)
+    }
+}
+
+/// Checked again here: a server decides nothing about what this window shows as a file's name.
+fn is_openable(path: &str) -> bool {
+    path.starts_with('/') && !path.chars().any(char::is_control)
+}
+
+impl Workbench {
+    /// The window has a (new) host: take its requests. Before any terminal starts there, so all of them have the command.
+    pub(super) fn listen_opens(&mut self, same_session: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !same_session {
+            self.remote.opens = Opens::default();
+        }
+        self.reopen_asked();
+        let Some(rx) = self.remote.host.open_requests() else { return };
+        self.remote.opens.events = Some(cx.spawn_in(window, async move |this, cx| {
+            use futures::StreamExt;
+            let mut rx = ui::bridge(rx);
+            while let Some(event) = rx.next().await {
+                if this.update_in(cx, |this, window, cx| this.on_open_event(event, window, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// The tabs went away with their folder or connection, not because the user closed them: what is waited for opens again.
+    pub(super) fn reopen_asked(&mut self) {
+        for asked in &mut self.remote.opens.asked {
+            if matches!(asked.stage, Stage::Opening(_) | Stage::Shown) {
+                asked.stage = Stage::Waiting;
+            }
+        }
+    }
+
+    /// The app quits: a command that waits must fail, so Git does not take the file as it is.
+    pub(super) fn quit_opens(&self) {
+        for asked in &self.remote.opens.asked {
+            if !matches!(asked.stage, Stage::Over(_)) {
+                self.remote.host.answer_open(asked.open, OpenState::Quit);
+            }
+        }
+    }
+
+    fn on_open_event(&mut self, event: OpenEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            OpenEvent::Asked { open, file, .. } => {
+                match self.remote.opens.asked.iter().find(|a| a.open == open).map(|a| a.stage) {
+                    // Asked again: the server may not have heard the answer.
+                    Some(Stage::Over(state)) => self.remote.host.answer_open(open, state),
+                    Some(Stage::Shown) => self.remote.host.answer_open(open, OpenState::Opened),
+                    Some(Stage::Waiting | Stage::Opening(_)) => {}
+                    None => {
+                        let stage = if is_openable(&file.path) { Stage::Waiting } else { Stage::Over(OpenState::NotOpened) };
+                        self.remote.opens.asked.push(Asked { open, file, stage });
+                        if let Stage::Over(state) = stage {
+                            self.remote.host.answer_open(open, state);
+                        }
+                    }
+                }
+                self.step_opens(window, cx);
+                self.watch_opens(window, cx);
+            }
+            OpenEvent::Ended { open } => self.remote.opens.asked.retain(|a| a.open != open),
+            OpenEvent::AllEnded => self.remote.opens.asked.clear(),
+        }
+    }
+
+    fn watch_opens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.remote.opens.watch.is_some() {
+            return;
+        }
+        self.remote.opens.watch = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WAIT_POLL).await;
+                let goes_on = this.update_in(cx, |this, window, cx| {
+                    this.step_opens(window, cx);
+                    let goes_on = !this.remote.opens.asked.is_empty();
+                    if !goes_on {
+                        this.remote.opens.watch = None;
+                    }
+                    goes_on
+                });
+                if !goes_on.unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// See what became of the files, then open the next one. Also called as soon as a file was read: a tab the user closes at
+    /// once was there.
+    pub(super) fn step_opens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Saved tabs are being read: whether a file has one is not known yet.
+        if self.persist.restores_running > 0 {
+            return;
+        }
+        for i in 0..self.remote.opens.asked.len() {
+            let asked = &self.remote.opens.asked[i];
+            let shown = self.shows_file_of_host(&asked.file.path, cx);
+            let next = match asked.stage {
+                Stage::Waiting | Stage::Over(_) => continue,
+                Stage::Shown if shown => continue,
+                Stage::Shown => Stage::Over(OpenState::Closed),
+                Stage::Opening(_) if shown && asked.file.wait => Stage::Shown,
+                Stage::Opening(_) if shown => Stage::Over(OpenState::Opened),
+                Stage::Opening(since) => match self.opening_of(&asked.file.path) {
+                    _ if since.elapsed() > WAIT_FOR_TAB => Stage::Over(OpenState::NotOpened),
+                    Progress::Reading => continue,
+                    Progress::Failed => Stage::Over(OpenState::NotOpened),
+                    // The user opened another file meanwhile, which takes the place of one still being read.
+                    Progress::Displaced => Stage::Waiting,
+                },
+            };
+            let open = asked.open;
+            self.remote.opens.asked[i].stage = next;
+            match next {
+                Stage::Shown => self.remote.host.answer_open(open, OpenState::Opened),
+                Stage::Over(state) => self.remote.host.answer_open(open, state),
+                Stage::Waiting | Stage::Opening(_) => {}
+            }
+        }
+        // One at a time: a group reads one file at once.
+        let asked = &mut self.remote.opens.asked;
+        if asked.iter().any(|a| matches!(a.stage, Stage::Opening(_))) || !matches!(self.remote.conn, Conn::Connected { .. }) {
+            return;
+        }
+        let Some(next) = asked.iter().position(|a| matches!(a.stage, Stage::Waiting)) else { return };
+        if self.asks_something() {
+            return;
+        }
+        self.remote.opens.asked[next].stage = Stage::Opening(std::time::Instant::now());
+        let file = self.remote.opens.asked[next].file.clone();
+        if self.tabs.open_error.as_ref().is_some_and(|(path, _)| *path == file.path) {
+            self.tabs.open_error = None;
+        }
+        self.tabs.pending_reveal = file.goto.map(|(line, column)| (file.path.clone(), line, column.saturating_sub(1), 0));
+        self.open_file_on(self.remote.host.clone(), file.path, window, cx);
+        self.come_forward(window, cx);
+        // One that has a tab already is there at once.
+        self.step_opens(window, cx);
+    }
+
+    /// Whether a tab, a view or an editor window shows `path` of this window's host.
+    fn shows_file_of_host(&self, path: &str, cx: &App) -> bool {
+        let editor = self.all_editors().iter().any(|e| {
+            let e = e.read(cx);
+            e.path == path && e.uses_host(&self.remote.host)
+        });
+        editor || self.tab_groups().any(|g| g.large.as_ref().is_some_and(|v| v.read(cx).path == path))
+    }
+
+    fn tab_groups(&self) -> impl Iterator<Item = &groups_glue::Group> {
+        std::iter::once(&self.tabs.current).chain(self.tabs.groups.values())
+    }
+
+    fn opening_of(&self, path: &str) -> Progress {
+        if self.tab_groups().any(|g| g.opening.as_deref() == Some(path)) {
+            Progress::Reading
+        } else if self.tab_groups().any(|g| g.open_error.as_ref().is_some_and(|(p, _)| p == path)) {
+            Progress::Failed
+        } else {
+            Progress::Displaced
+        }
+    }
+
+    /// A dialog, a picker or a menu waits for the user: opening a file would take the keyboard from it.
+    fn asks_something(&self) -> bool {
+        self.overlay.is_some()
+            || self.menu.is_some()
+            || self.vcs.message_dialog.is_some()
+            || self.cfg.exts.pending.is_some()
+            || self.cfg.trust_ask.dialog.is_some()
+            || self.update.dialog != update_glue::Dialog::Closed
+    }
+
+    /// Show this project, when the user is in Codeyard and not answering a question in another project. Codeyard does not
+    /// come in front of another program: the command may run long after it was typed.
+    fn come_forward(&self, window: &Window, cx: &mut Context<Self>) {
+        let own = window.window_handle();
+        let Some(front) = cx.active_window().filter(|w| *w != own) else { return };
+        let ours = self.chrome.detached.iter().any(|d| *d.window == front) || self.chrome.editor_windows.iter().any(|d| *d.window == front);
+        let quiet_project = || front.downcast::<Workbench>().and_then(|w| w.read(cx).ok()).is_some_and(|wb| !wb.asks_something());
+        if ours || quiet_project() {
+            let id = own.window_id();
+            cx.defer(move |cx| project_rail::show_project(id, cx));
+        }
+    }
+}
+
+/// Where a file is that was asked for and is not shown yet.
+enum Progress {
+    Reading,
+    Failed,
+    Displaced,
+}

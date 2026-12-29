@@ -287,6 +287,8 @@ pub(super) struct PersistState {
     pub(super) pending_restore: Option<i64>,
     /// Workspace whose workspace file is being read again after a restart (its extra folders follow the file).
     pub(super) pending_restore_workspace: Option<i64>,
+    /// Saved tabs being read (one per restore that has begun).
+    pub(super) restores_running: usize,
     pub(super) backup_task: Option<gpui::Task<()>>,
     /// Keeps a late background backup write from replacing a newer one.
     pub(super) backup_order: super::session_glue::BlobOrder,
@@ -353,6 +355,8 @@ pub(super) struct RemoteState {
     pub(super) asks: std::collections::VecDeque<(AskRequest, AskReply)>,
     /// Ongoing file transfer (upload, download, copy); one at a time.
     pub(super) transfer: Option<Arc<super::transfer::TransferRun>>,
+    /// Files that commands in this host's terminals want opened (workbench_remote_open.rs).
+    pub(super) opens: super::remote_open_glue::Opens,
     /// The Remote Explorer view.
     pub(super) view: super::remote_glue::RemoteView,
     /// How many times the present connection, or one before it, came back by itself.

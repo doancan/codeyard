@@ -404,6 +404,13 @@ pub struct Loaded {
     pub rules: crate::editorconfig::Rules,
 }
 
+impl Loaded {
+    /// For a file that is not on disk.
+    pub fn empty() -> Self {
+        Loaded { buffer: Buffer::empty(), hash: 0, syntax: None, encoding: Encoding::Utf8, rules: Default::default() }
+    }
+}
+
 /// `files.associations`: (glob, language name or extension). Updated when settings load.
 static ASSOCIATIONS: std::sync::RwLock<Vec<(String, String)>> = std::sync::RwLock::new(Vec::new());
 
@@ -606,6 +613,8 @@ pub struct EditorView {
     conflict_at: Option<std::time::Instant>,
     /// File was deleted from disk (re-created on save).
     deleted_on_disk: bool,
+    /// It never was on disk: `deleted_on_disk` without the banner that says so.
+    new_file: bool,
     /// Identity of the buffer object: a new one is taken whenever the buffer is replaced (reload, revert), whose undo ids
     /// start over. With the version and a content hash it names one exact document state (see `doc_identity`).
     pub(crate) epoch: u64,
@@ -1102,6 +1111,7 @@ impl EditorView {
             conflict: false,
             conflict_at: None,
             deleted_on_disk: false,
+            new_file: false,
             epoch: next_epoch(),
             preview: false,
             pinned: false,

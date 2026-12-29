@@ -115,9 +115,12 @@ impl Workbench {
                     if previous_group != group_key && this.tabs.contains_key(previous_group) {
                         this.focus_group_key(previous_group, window, cx);
                     }
+                    this.step_opens(window, cx);
                     return;
                 }
-                match result {
+                let is_new =
+                    this.remote.opens.is_opening(&path) && matches!(&result, Err(editor::OpenError::Host(host::HostError::Op(proto::Error::NotFound(_)))));
+                match if is_new { Ok(editor::Loaded::empty()) } else { result } {
                     Ok(loaded) => {
                         let reuse = preview
                             .then(|| {
@@ -128,7 +131,12 @@ impl Workbench {
                             })
                             .flatten();
                         let ed = this.add_editor(editor_host, path, loaded, window, cx);
-                        ed.update(cx, |e, _| e.preview = preview);
+                        ed.update(cx, |e, _| {
+                            e.preview = preview;
+                            if is_new {
+                                e.mark_new_file();
+                            }
+                        });
                         // Mixed line endings collapse to one style on save (can cause a big git diff): warn beforehand.
                         let (mixed, name) = ed.read_with(cx, |e, _| (e.has_mixed_line_endings(), e.line_ending_name()));
                         if mixed {
@@ -172,6 +180,7 @@ impl Workbench {
                 if previous_group != group_key && this.tabs.contains_key(previous_group) {
                     this.focus_group_key(previous_group, window, cx);
                 }
+                this.step_opens(window, cx);
             })
             .ok();
         })

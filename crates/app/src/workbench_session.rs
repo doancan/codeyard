@@ -375,9 +375,11 @@ impl Workbench {
                 })
                 .collect::<Vec<_>>()
         });
+        self.persist.restores_running += 1;
         cx.spawn_in(window, async move |this, cx| {
             let results = task.await;
             this.update_in(cx, |this, window, cx| {
+                this.persist.restores_running -= 1;
                 if this.persist.workspace_id != Some(ws) || !Arc::ptr_eq(&this.remote.host, &restore_host) || !this.tabs.contains_key(restore_group) {
                     return; // switched to another folder in the meantime
                 }
@@ -389,13 +391,7 @@ impl Workbench {
                         (Ok(l), _) => (l, false),
                         // File deleted but a backup exists: keep the content.
                         (Err(editor::OpenError::Host(host::HostError::Op(proto::Error::NotFound(_)))), Some(_)) => (
-                            editor::Loaded {
-                                buffer: buffer::Buffer::empty(),
-                                hash: 0,
-                                syntax: None,
-                                encoding: crate::encoding::Encoding::Utf8,
-                                rules: Default::default(),
-                            },
+                            editor::Loaded::empty(),
                             true,
                         ),
                         // The file is there but cannot be opened (binary, too large, unreadable): an editor would save the
@@ -435,6 +431,7 @@ impl Workbench {
                 if let Some((path, preview)) = request {
                     this.open_file_as(restore_host, path, preview, window, cx);
                 }
+                this.step_opens(window, cx);
             })
             .ok();
         })

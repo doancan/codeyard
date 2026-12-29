@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
+- SSH: `codeyard FILE[:LINE[:COLUMN]]` works in a terminal on the server and opens the file in the window the terminal belongs to; `--wait` returns when its tab is closed, also after a dropped connection or *Reload Window*. Containers and WSL have it too.
+- SSH: `git commit` and Git's other editor calls open in Codeyard in these terminals, unless you have chosen an editor (`GIT_EDITOR`, `core.editor`, `VISUAL`, `EDITOR`).
 
 ### Changed
 
