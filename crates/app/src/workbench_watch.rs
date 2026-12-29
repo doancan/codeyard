@@ -119,6 +119,7 @@ impl Workbench {
         self.coverage_files_changed(&changed, cx);
         self.audit_inputs_changed(&changed, cx);
         self.rust_manifests_changed(&changed, cx);
+        self.test_runner_files_changed(&changed, cx);
         self.ext_files_changed(&changes, cx);
         if let Some(g) = &self.vcs.status {
             let prefix = format!("{}/", g.root.trim_end_matches('/'));

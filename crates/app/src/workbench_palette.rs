@@ -1372,6 +1372,7 @@ impl Workbench {
                 | OverlayKind::Switcher(_)
                 | OverlayKind::LspQuestion(_)
                 | OverlayKind::LanguageSettings(_)
+                | OverlayKind::TestMark(_)
                 | OverlayKind::SettingChoice { .. }
                 | OverlayKind::Profile { .. },
                 PickerEvent::Dismiss,
@@ -1379,6 +1380,12 @@ impl Workbench {
                 self.close_overlay(window, cx);
             }
             (OverlayKind::RustChoice(_), _) => self.on_rust_choice_event(event, window, cx),
+            (OverlayKind::TestMark(_), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let index = *index;
+                if let Some(Overlay { kind: OverlayKind::TestMark(mark), .. }) = self.close_overlay(window, cx) {
+                    self.chose_test_action(mark, index, window, cx);
+                }
+            }
             (OverlayKind::TerminalPick(_), _) => self.on_terminal_pick_event(event, window, cx),
             (OverlayKind::ExtPick { .. } | OverlayKind::Input { purpose: InputPurpose::ExtInput { .. }, .. }, _) => {
                 self.on_extension_overlay_event(event, window, cx);

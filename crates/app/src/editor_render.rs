@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Width the gutter of a Rust file gives to the run marks.
+/// Width the gutter of a file whose tests or runnables get run marks gives to them.
 const RUN_SLOT: f32 = 22.;
 
 impl Render for EditorView {
@@ -19,8 +19,8 @@ impl Render for EditorView {
         let numbers_mode = cx.global::<Settings>().line_numbers.clone();
         let (font_size, line_h) = crate::editor_zoom::metrics(window, cx);
         let gutter_w = if numbers_mode == "off" { theme::SPACE[8] + 4. } else { lines.to_string().len().max(3) as f32 * font_size * 0.62 + theme::SPACE[8] };
-        // Rust files keep a column for the run marks, whether or not a line has one, so the text does not move when they appear.
-        let gutter_w = if self.language() == "Rust" { gutter_w + RUN_SLOT } else { gutter_w };
+        // These files keep a column for the run marks, whether or not a line has one, so the text does not move when they appear.
+        let gutter_w = if self.language() == "Rust" || self.run.tests { gutter_w + RUN_SLOT } else { gutter_w };
         let cursor = self.buffer.cursor();
         let cursors = self.buffer.cursors();
         let selections: Vec<Range<usize>> = self.buffer.selections().into_iter().filter(|r| !r.is_empty()).collect();

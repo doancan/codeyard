@@ -334,6 +334,8 @@ mod menu_fit_tests;
 mod side_headers_tests;
 #[path = "workbench_test_header.rs"]
 mod test_header_glue;
+#[path = "workbench_test_marks.rs"]
+mod test_marks_glue;
 #[cfg(test)]
 #[path = "workbench_testing.rs"]
 mod testing_glue;

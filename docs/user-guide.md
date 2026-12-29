@@ -1981,6 +1981,14 @@ The 🐞 button on a test (or *Test: Debug Test at Cursor*) starts it under the 
 
 *Test: Run Test at Cursor* and *Test: Run Tests in File* still run in a task terminal, with failures in Problems.
 
+**From the gutter.** In the Go, Python, JavaScript and TypeScript files the view reads, a green triangle marks each test it would
+list; it opens *Run*, *Debug* (Go and Python) and *Run Tests in File*. The runs and their results are the Testing view's, and what
+is on disk runs, so save first. A JavaScript test has a triangle only where the folder's `package.json` names a known runner; a
+`describe` block has none, and of two tests with the same title in one file the first has it. In a folder added to the workspace
+the test runs in that folder and its results stay in Test Results. Files above 20,000 lines get no triangles. *Test: Run Test at
+Cursor* and *Test: Debug Test at Cursor* do the same from the keyboard. Rust files have
+marks of their own (*Run and debug from the gutter*, under Rust).
+
 Rust Run All continues through other targets after one fails. A failed build or runner does not leave old passing
 results green. When different targets report the same test name, any failure is retained with a note to run that
 test individually for precise attribution.

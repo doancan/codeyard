@@ -785,6 +785,8 @@ impl SnippetSession {
 }
 /// Linked tag editing: [start of the typed name, start of its counterpart].
 const LINK_MARKS: usize = 95;
+/// Mark keys of the tests found in the file (editor_runnables.rs).
+const TEST_MARKS: usize = 94;
 /// View-specific marks have disjoint namespaces, separate from document marks.
 const FIND_SCOPE_MARKS: usize = 0x1000;
 
