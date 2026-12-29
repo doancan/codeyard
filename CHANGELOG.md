@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Terminal: Ctrl+6 (Ctrl+^), Ctrl+3 to Ctrl+8, Ctrl+?, Ctrl+Alt+letter, Alt+Escape, Alt+Enter, F13 to F20 and F1 to F4 with Shift, Ctrl or Alt reach the program.
+- Windows: characters typed with AltGr (`@`, `{`, `[`, `\`, `€` on a Turkish Q keyboard) reach the terminal instead of the letter on the key.
 - Text pasted into a terminal can no longer run commands through a hidden Ctrl+C or another control character. They are now removed for shells with bracketed paste too, where zsh ran the lines behind a Ctrl+C at once (`terminal.sanitizePaste`: `off` keeps them).
 - Closing a terminal hangs it up, as closing a terminal window does, instead of killing its shell: the shell saves its history and ends its background jobs. What is still there after two seconds is ended by force, without anyone waiting for it. This holds on SSH hosts and for closing a window too; on Windows the console is closed first.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.

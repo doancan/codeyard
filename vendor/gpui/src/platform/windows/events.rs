@@ -1412,12 +1412,14 @@ fn parse_normal_key(
     let mut key_char = None;
     let key = parse_immutable(vkey).or_else(|| {
         let scan_code = lparam.hiword() & 0xFF;
+        // `current_modifiers` leaves Ctrl and Alt out for AltGr, but the layout needs both to find the character.
+        let altgr = altgr_pressed();
         key_char = generate_key_char(
             vkey,
             scan_code as u32,
-            modifiers.control,
+            modifiers.control || altgr,
             modifiers.shift,
-            modifiers.alt,
+            modifiers.alt || altgr,
         );
         get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
     })?;
@@ -1467,14 +1469,18 @@ fn keyboard_uses_altgr() -> bool {
         .unwrap_or(false)
 }
 
+/// Only right Alt + left Ctrl on keyboards that actually use it is AltGr.
+fn altgr_pressed() -> bool {
+    is_virtual_key_pressed(VK_RMENU)
+        && is_virtual_key_pressed(VK_LCONTROL)
+        && keyboard_uses_altgr()
+}
+
 #[inline]
 pub(crate) fn current_modifiers() -> Modifiers {
     let lmenu_pressed = is_virtual_key_pressed(VK_LMENU);
     let rmenu_pressed = is_virtual_key_pressed(VK_RMENU);
-    let lcontrol_pressed = is_virtual_key_pressed(VK_LCONTROL);
-
-    // Only treat right Alt + left Ctrl as AltGr on keyboards that actually use it
-    let altgr = keyboard_uses_altgr() && rmenu_pressed && lcontrol_pressed;
+    let altgr = altgr_pressed();
 
     Modifiers {
         control: is_virtual_key_pressed(VK_CONTROL) && !altgr,
