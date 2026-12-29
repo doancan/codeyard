@@ -2784,7 +2784,7 @@ fn changing_the_local_port_of_a_forward_never_loses_the_forward(cx: &mut TestApp
     assert_eq!(got, "moved");
 }
 
-/// Pasting several lines into a shell without bracketed paste asks first; a marker hidden in the text never reaches the
+/// Pasting several lines, or one with its line break, into a shell without bracketed paste asks first; a marker hidden in the text never reaches the
 /// shell; the answer decides whether anything is sent.
 #[cfg(unix)]
 #[gpui::test]
@@ -2800,9 +2800,15 @@ fn a_multi_line_paste_asks_first_and_hidden_markers_are_removed(cx: &mut TestApp
         cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-shift-v" });
         cx.run_until_parked();
     };
-    paste(cx, "echo one-\x1b[201~two\n");
-    wait_for(cx, "the single line ran", |cx| term.read_with(cx, |t, _| t.screen_text().contains("one-two")));
-    assert!(!cx.has_pending_prompt(), "one line does not ask");
+    paste(cx, "echo one-\x1b[201~two");
+    wait_for(cx, "the single line is typed", |cx| term.read_with(cx, |t, _| t.screen_text().contains("one-two")));
+    assert!(!cx.has_pending_prompt(), "one line that waits for Enter does not ask");
+    paste(cx, "\n");
+    assert!(!cx.has_pending_prompt(), "a line break alone is Enter");
+    paste(cx, "echo three\n");
+    assert!(cx.has_pending_prompt(), "one line that its own line break runs asks");
+    cx.simulate_prompt_answer("Paste");
+    wait_for(cx, "the single line ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().any(|l| l.trim_end() == "three")));
 
     paste(cx, "echo first-line\necho second-line\n");
     assert!(cx.has_pending_prompt(), "several lines ask first");
