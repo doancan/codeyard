@@ -9,7 +9,7 @@ spec.loader.exec_module(sync)
 next_status, epic_status, signal_for = sync.next_status, sync.epic_status, sync.signal_for
 
 STATUSES = (None, "Backlog", "In Progress", "Blocked", "In Review", "Test", "Done")
-SIGNALS = (None, "draft", "ready", "approved", "changes", "ci_passed", "ci_failed", "pr_closed")
+SIGNALS = (None, "draft", "ready", "approved", "changes", "ci_passed", "ci_failed")
 
 
 class IssueRules(unittest.TestCase):
@@ -52,12 +52,9 @@ class IssueRules(unittest.TestCase):
             ("In Review", "ci_failed", "In Review"),
             ("In Progress", "ci_failed", "In Progress"),
             ("Backlog", "ci_failed", "Backlog"),
-            ("In Review", "pr_closed", "In Progress"),
-            ("Backlog", "pr_closed", "Backlog"),
         ]
         for current, signal, expected in cases:
             self.assertEqual(next_status(current, closed=False, blocked=False, assigned=True, signal=signal), expected, (current, signal))
-        self.assertEqual(next_status("Test", closed=False, blocked=False, assigned=False, signal="pr_closed"), "Backlog")
 
     def test_a_green_run_after_a_red_one_reaches_test(self):
         # #26: a red run must not leave a ready pull request's issue somewhere the next green run cannot move it from.
@@ -88,19 +85,6 @@ class EpicRules(unittest.TestCase):
 
 
 class Events(unittest.TestCase):
-    def pr(self, action, draft=False, merged=False):
-        return {"action": action, "pull_request": {"number": 7, "draft": draft, "merged": merged}}
-
-    def test_pull_request_target(self):
-        self.assertEqual(signal_for("pull_request_target", self.pr("opened", draft=True)), ("draft", 7))
-        self.assertEqual(signal_for("pull_request_target", self.pr("opened")), ("ready", 7))
-        self.assertEqual(signal_for("pull_request_target", self.pr("ready_for_review")), ("ready", 7))
-        self.assertEqual(signal_for("pull_request_target", self.pr("converted_to_draft", draft=True)), ("draft", 7))
-        self.assertEqual(signal_for("pull_request_target", self.pr("edited")), ("ready", 7))
-        self.assertEqual(signal_for("pull_request_target", self.pr("closed")), ("pr_closed", 7))
-        self.assertEqual(signal_for("pull_request_target", self.pr("closed", merged=True)), (None, 7))
-        self.assertIsNone(signal_for("pull_request_target", self.pr("labeled")))
-
     def test_reviews(self):
         review = lambda state: {"action": "submitted", "review": {"state": state}, "pull_request": {"number": 7}}
         self.assertEqual(signal_for("pull_request_review", review("APPROVED")), ("approved", 7))
@@ -114,6 +98,15 @@ class Events(unittest.TestCase):
         self.assertEqual(signal_for("workflow_run", run("failure", [{"number": 7}])), ("ci_failed", 7))
         self.assertIsNone(signal_for("workflow_run", run("cancelled", [{"number": 7}])))
         self.assertIsNone(signal_for("workflow_run", run("success", [])), "a push to main has no pull request")
+
+    def test_a_ci_run_that_starts_says_what_the_pull_request_is(self):
+        started = lambda prs: {"action": "requested", "workflow_run": {"conclusion": None, "pull_requests": prs}}
+        self.assertEqual(signal_for("workflow_run", started([{"number": 7}])), ("ci_started", 7))
+        self.assertIsNone(signal_for("workflow_run", started([])))
+        self.assertEqual(sync.pull_request_signal("ci_started", draft=True, open=True), "draft")
+        self.assertEqual(sync.pull_request_signal("ci_started", draft=False, open=True), "ready")
+        self.assertIsNone(sync.pull_request_signal("ci_started", draft=False, open=False))
+        self.assertEqual(sync.pull_request_signal("ci_passed", draft=True, open=True), "ci_passed")
 
     def test_other_events_move_nothing(self):
         self.assertIsNone(signal_for("schedule", {}))
