@@ -93,6 +93,28 @@ fn the_messages_to_an_agent_are_stepped_through(cx: &mut TestAppContext) {
     assert!(shows(&rows, "> third"), "{rows:?}");
 }
 
+/// The command the agent runs in is pinned over the first row (terminal_sticky.rs).
+#[gpui::test]
+fn a_step_leaves_its_message_and_its_command_uncovered(cx: &mut TestAppContext) {
+    let (term, cx) = agent(cx);
+    let pinned = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.sticky_for_test());
+    for above in [1, 2] {
+        message(&term, cx, "before", 40);
+        cx.simulate_keystrokes("h i enter");
+        // The program draws what was sent this many rows above where it was typed.
+        feed(&term, cx, &(state("working") + &format!("\x1b[{above}A\r\x1b[J> sent\r\n\r\n") + &"answer\r\n".repeat(40) + &input("") + &state("done")));
+        let rows = step(&term, cx, true);
+        let at = rows.iter().position(|row| row == "> sent").unwrap_or(usize::MAX);
+        assert_eq!(pinned(cx).as_deref(), Some("$ claude"));
+        assert!((1..5).contains(&at), "{above} above: row {at} of {rows:?}");
+        term.update(cx, |t, cx| t.go_to_end(cx));
+    }
+    while term.read_with(cx, |t, _| t.can_step(true)) {
+        step(&term, cx, true);
+    }
+    assert_eq!((rows(&term, cx)[0].as_str(), pinned(cx)), ("$ claude", None), "nothing is pinned over the command itself");
+}
+
 #[gpui::test]
 fn no_step_leads_to_an_erased_row(cx: &mut TestAppContext) {
     for (erase, left) in [("\x1b[2J\x1b[H", 1), ("\x1b[?2026h\x1b[2J\x1b[H\x1b[?2026l", 1), ("\x1bc", 0)] {

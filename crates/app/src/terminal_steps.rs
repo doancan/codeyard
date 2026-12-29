@@ -9,8 +9,9 @@ use super::*;
 
 /// Most messages remembered per terminal.
 const MAX_MESSAGES: usize = 1000;
-/// Rows shown above a message: the program draws it again a row or two above where it was typed.
-const MESSAGE_LEAD: i64 = 2;
+/// Rows shown above a message: the program draws it again a row or two above where it was typed, and its own command is pinned
+/// over the first row (terminal_sticky.rs).
+const MESSAGE_LEAD: i64 = 3;
 /// Ctrl+End, which Claude Code's documentation gives as the way to the end of its full-screen view.
 const PROGRAM_END: &str = "ctrl-end";
 /// How Claude Code names itself in its reports.
@@ -106,7 +107,9 @@ impl TerminalView {
     /// The lines to stop at, each with where the view then starts.
     fn stops(&self) -> impl Iterator<Item = i64> + '_ {
         let commands = self.marks.list.iter().filter(|m| m.output.is_some()).map(|m| m.prompt);
-        let messages = self.marks.steps.messages.iter().map(|line| (line - MESSAGE_LEAD).max(self.marks.shift));
+        // Below the command they were sent in, which is a stop of its own.
+        let first = |line: i64| self.marks.list.iter().rev().find(|m| m.prompt < line).map_or(self.marks.shift, |m| m.prompt + 1);
+        let messages = self.marks.steps.messages.iter().map(move |line| (line - MESSAGE_LEAD).max(first(*line)));
         commands.chain(messages)
     }
 
