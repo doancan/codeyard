@@ -281,8 +281,10 @@ jobs:
           keys=$(gh cache list --key incr-app-tests-linux- --limit 100 --json id,key --jq '.[] | select(.key != env.KEEP) | .id')
           for id in $keys; do gh cache delete "$id"; done
 
+  # Like the Windows tests it starts after the checks that find a broken push in three minutes; when one fails it is skipped, and
+  # `merge-ready` is red.
   macos-tests:
-    needs: [plan]
+    needs: [plan, fast-checks, windows-check]
     if: needs.plan.outputs.full == 'true'
     strategy:
       fail-fast: false
@@ -500,7 +502,7 @@ jobs:
 
   # One test at a time, after a `release-test` build.
   windows-tests:
-    needs: [plan]
+    needs: [plan, fast-checks, windows-check]
     if: needs.plan.outputs.full == 'true'
     strategy:
       fail-fast: false
@@ -550,7 +552,7 @@ jobs:
           CODEYARD_TEST_TIMEOUT_SCALE: "4"
 
   windows-standalone:
-    needs: [plan]
+    needs: [plan, fast-checks, windows-check]
     if: needs.plan.outputs.full == 'true'
     runs-on: windows-2022
     timeout-minutes: 60

@@ -360,6 +360,12 @@ class WorkflowTests(unittest.TestCase):
         for name in ("lint", "windows", "merge-ready", "release-ready"):
             self.assertIn("\n    if: always()\n", self.jobs[name], "GitHub counts a skipped check as passed")
 
+    def test_the_slow_systems_wait_for_the_quick_checks(self):
+        for name in gate.JOBS - {"fast-checks", "windows-check"}:
+            needs = re.search(r"^    needs: \[(.*)\]$", self.jobs[name], re.M)
+            slow = name in ("macos-tests", "windows-tests", "windows-standalone")
+            self.assertEqual(needs and needs[1], "plan, fast-checks, windows-check" if slow else None if name in gate.ALWAYS else "plan", name)
+
     def test_release_ready_is_merge_ready_for_every_base(self):
         job = self.jobs["release-ready"]
         self.assertIn("\n    needs: [plan, merge-ready]\n", "\n" + job)

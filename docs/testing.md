@@ -188,6 +188,9 @@ kept. `linux-tests` (the crates without GPUI, the extension SDKs and examples, t
 self-hosted runner `ci05`, one job at a time: with several runs at once they queue there. A pull request from a fork uses a hosted runner for
 them. GitHub runs at most five macOS jobs of an account at once; a full run has four.
 
+The tests on macOS and Windows start when `fast-checks` and `windows-check` are green (about three minutes): a push that does not build
+or is not formatted does not occupy those runners.
+
 A newer commit cancels the run of an older one of the same branch, also on `develop`. On `main` runs always finish.
 
 The checks branch protection asks for on `main` are `licenses`, `deny`, `audit`, `lint`, `windows` and `release-ready`; the last one is
