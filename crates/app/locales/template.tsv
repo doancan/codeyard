@@ -2461,6 +2461,7 @@ Permalink copied.
 Permalink copied. The file has changes that are not committed, so the link shows the committed version.	
 Permanently delete {0} item on {1}?|Permanently delete {0} items on {1}?	
 Permanently delete {0} item? It cannot be undone and is not moved to the trash: {1}|Permanently delete {0} items? They cannot be undone and are not moved to the trash: {1}	
+Permanently delete {} item?|Permanently delete {} items?	
 Permanently delete “{0}” on {1}?	
 Permanently deletes the file; it is not moved to the trash.	
 Permanently deletes the folder and everything in it; it is not moved to the trash.	
@@ -3938,6 +3939,8 @@ Undo conflict: {} changed after the replacement and was left as it is.
 Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	
 Undo is not available here: the refactoring was made in another folder or connection.	
 Undo is not available here: the replacement was made in another folder or connection.	
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	
 Unexpected text after the closing quote	
 Unexpected “{}”	
 Unfold	

@@ -69,9 +69,9 @@ pub fn handle(req: Request) -> Response {
         Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(Response::Fingerprint),
         Request::Delete { path } => delete(&expand(&path)).map(|_| Response::Done),
         Request::Fingerprint { path } => fingerprint::of(&expand(&path)).map(Response::Fingerprint),
-        Request::DeleteUnchanged { path, fingerprint } => {
+        Request::DeleteUnchanged { path, fingerprint, for_good } => {
             let home = home();
-            fingerprint::take_back(&expand(&path), fingerprint, &home, &set_aside::folder(&home), set_aside::now())
+            fingerprint::take_back(&expand(&path), fingerprint, for_good, &home, &set_aside::folder(&home), set_aside::now())
                 .map(|kept| kept.map_or(Response::Done, |to| Response::SetAside { path: to.to_string_lossy().into_owned() }))
         }
         Request::SetAside { path } => {

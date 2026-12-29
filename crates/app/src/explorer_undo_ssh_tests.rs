@@ -138,6 +138,21 @@ fn what_cannot_be_kept_is_deleted_only_after_the_permanent_question(cx: &mut Tes
     cx.simulate_prompt_answer("Cancel");
     settle(&wb, cx);
     assert!(dir.join("b.txt").exists() && dir.join("c.txt").exists());
+
+    // Undoing a copy is no silent delete either.
+    event(&wb, TreeEvent::Copy(s(&dir.join("b.txt"))), cx);
+    event(&wb, TreeEvent::Paste { dir: s(&dir) }, cx);
+    settle(&wb, cx);
+    let copy = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| !p.ends_with("b.txt") && !p.ends_with("c.txt")).unwrap();
+    for answer in ["Cancel", "Delete Permanently"] {
+        undo(&wb, cx);
+        let (title, detail) = cx.pending_prompt().expect("a question");
+        assert_eq!(title, format!("Delete “{}” permanently?", copy.file_name().unwrap().to_str().unwrap()));
+        assert!(copy.exists() && detail.contains("can't be brought back"), "{detail}");
+        cx.simulate_prompt_answer(answer);
+        settle(&wb, cx);
+        assert_eq!(copy.exists(), answer == "Cancel");
+    }
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "the link is not followed");
 }
 

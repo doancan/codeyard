@@ -7,7 +7,7 @@ fn conflict<T>(result: Result<T, Error>) -> bool {
 
 /// Undo with the folder of deleted files on the same disk.
 fn delete_unchanged(path: &Path, value: u64, home: &Path) -> Result<Option<PathBuf>, Error> {
-    take_back(path, value, home, &home.with_file_name("deleted"), set_aside::now())
+    take_back(path, value, false, home, &home.with_file_name("deleted"), set_aside::now())
 }
 
 #[test]
@@ -62,7 +62,10 @@ fn only_what_is_unchanged_is_taken_away_and_it_is_kept() {
     // The folder of deleted files cannot be used, as on another disk.
     fs::write(d.join("no folder"), "").unwrap();
     let value = of(&kept).unwrap();
-    assert_eq!(take_back(&kept, value, &home, &d.join("no folder"), set_aside::now()), Ok(None));
+    let refused = take_back(&kept, value, false, &home, &d.join("no folder"), set_aside::now());
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    assert_eq!((fs::read_to_string(&kept).unwrap(), of(&kept).unwrap()), ("edited".into(), value), "nothing goes for good unless that is allowed");
+    assert_eq!(take_back(&kept, value, true, &home, &d.join("no folder"), set_aside::now()), Ok(None));
     assert_eq!((kept.exists(), fs::read_dir(kept.parent().unwrap()).unwrap().count()), (false, 0), "gone, and nothing hidden is left");
     let value = of(&home).unwrap();
     assert!(matches!(delete_unchanged(&home, value, &home), Err(Error::PermissionDenied(_))), "protected like a delete");
@@ -87,7 +90,7 @@ fn links_are_compared_and_taken_away_themselves() {
     fs::write(tree.join("locked/file"), "").unwrap();
     fs::set_permissions(tree.join("locked"), fs::Permissions::from_mode(0o555)).unwrap();
     fs::write(d.join("no folder"), "").unwrap();
-    assert_eq!(take_back(&tree, of(&tree).unwrap(), &d.join("home"), &d.join("no folder"), set_aside::now()), Ok(None));
+    assert_eq!(take_back(&tree, of(&tree).unwrap(), true, &d.join("home"), &d.join("no folder"), set_aside::now()), Ok(None));
     assert!(!tree.exists());
     assert_eq!(fs::read_to_string(outside.join("keep")).unwrap(), "keep");
 }
@@ -116,7 +119,7 @@ fn an_edit_during_the_undo_is_never_lost() {
                     let file = fs::File::options().write(true).truncate(true).open(tree.join("0"));
                     file.is_ok_and(|mut file| io::Write::write_all(&mut file, b"edited").is_ok())
                 });
-                let _ = take_back(&tree, value, &d.join("home"), &folder, set_aside::now());
+                let _ = take_back(&tree, value, true, &d.join("home"), &folder, set_aside::now());
                 editor.join().unwrap()
             });
             let found = |dir: &Path| fs::read(dir.join("0")).is_ok_and(|text| text == b"edited");

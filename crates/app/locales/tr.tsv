@@ -5267,6 +5267,9 @@ There is no file operation to undo.	Geri alınacak bir dosya işlemi yok.
 The last delete was permanent and can't be undone.	Son silme kalıcıydı ve geri alınamaz.
 Turn on files.enableTrash to make deletes undoable.	Silmelerin geri alınabilmesi için files.enableTrash ayarını açın.
 What was removed is kept in {} for up to 7 days.	Kaldırılanlar en fazla 7 gün {} içinde saklanır.
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	Geri alma bunu kaldırır, ancak silinen dosyalar klasörüne taşınamıyor ({}). Silindikten sonra geri getirilemez.
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	Geri alma bunları kaldırır, ancak silinen dosyalar klasörüne taşınamıyorlar ({}). Silindikten sonra geri getirilemezler.
+Permanently delete {} item?|Permanently delete {} items?	{} öğe kalıcı olarak silinsin mi?
 It could not be moved to the folder of deleted files, so it is deleted for good.	Silinen dosyalar klasörüne taşınamadığı için kalıcı olarak silindi.
 “{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	“{0}” o zamandan beri değişti. Adını bu arada başka bir öğe aldığı için artık şurada: {1}.
 Undo can't bring items back from the Recycle Bin. Restore them there.	Geri Al, öğeleri Geri Dönüşüm Kutusu'ndan geri getiremez. Oradan geri yükleyin.

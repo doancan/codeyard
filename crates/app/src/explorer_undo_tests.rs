@@ -227,3 +227,83 @@ fn the_key_acts_on_files_only_in_the_explorer_and_only_on_this_folder(cx: &mut T
     assert_eq!(undo(&wb, cx).1, "There is no file operation to undo.");
     assert!(dir.join("new").exists());
 }
+
+/// An open folder whose entries cannot be moved to the folder of deleted files, as on another disk: it is inside that folder.
+fn not_keepable(name: &str) -> PathBuf {
+    let dir = crate::test_tmp::root().join("deleted").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::canonicalize(&dir).unwrap()
+}
+
+/// An undo that would delete for good asks first. Cancel (what Return and Escape answer) changes nothing and keeps the step.
+#[gpui::test]
+fn an_undo_that_would_delete_for_good_asks_first(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = not_keepable("explorer-undo-asks");
+    std::fs::write(dir.join("ğ.txt"), "text").unwrap();
+    let (wb, cx) = opened(&dir, cx);
+    event(&wb, TreeEvent::Copy(s(&dir.join("ğ.txt"))), cx);
+    event(&wb, TreeEvent::Paste { dir: s(&dir) }, cx);
+    settle(&wb, cx);
+    let copy = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|path| !path.ends_with("ğ.txt")).unwrap();
+    let name = copy.file_name().unwrap().to_str().unwrap().to_string();
+    for answer in ["Cancel", "Delete Permanently"] {
+        undo(&wb, cx);
+        assert!(copy.exists(), "nothing goes before the answer");
+        let (title, detail) = cx.pending_prompt().expect("a question");
+        assert_eq!(title, format!("Delete “{name}” permanently?"));
+        assert!(detail.contains("can't be brought back"), "{detail}");
+        if answer == "Cancel" {
+            crate::question::cancel_keeps_focus(&wb, cx, answer);
+            settle(&wb, cx);
+            assert_eq!(read(copy.clone()), "text");
+        } else {
+            cx.simulate_prompt_answer(answer);
+            settle(&wb, cx);
+        }
+    }
+    assert!(!copy.exists());
+    assert_eq!(
+        wb.read_with(cx, |wb, _| wb.notice_for_test()).unwrap(),
+        (false, format!("Removed “{name}” again.\nIt could not be moved to the folder of deleted files, so it is deleted for good."))
+    );
+    assert_eq!(undo(&wb, cx).1, "There is no file operation to undo.");
+}
+
+/// Several items are one question that names them. What was edited while it was open stays, and so does everything when another
+/// folder was opened meanwhile.
+#[gpui::test]
+fn the_answer_counts_only_for_what_the_question_was_about(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let dir = not_keepable("explorer-undo-asks-many");
+    let dest = dir.join("dest");
+    std::fs::create_dir(&dest).unwrap();
+    let paths: Vec<_> = ["a", "b"].map(|name| dir.join(name)).to_vec();
+    paths.iter().for_each(|p| std::fs::write(p, "text").unwrap());
+    let (wb, cx) = opened(&dir, cx);
+    let paste = |cx: &mut VisualTestContext| {
+        event(&wb, TreeEvent::CopyMany(paths.iter().map(|p| s(p)).collect()), cx);
+        event(&wb, TreeEvent::Paste { dir: s(&dest) }, cx);
+        cx.simulate_prompt_answer("Copy");
+        settle(&wb, cx);
+        assert!(dest.join("a").exists() && dest.join("b").exists());
+    };
+    paste(cx);
+    undo(&wb, cx);
+    let (title, detail) = cx.pending_prompt().expect("a question");
+    assert_eq!(title, "Permanently delete 2 items?");
+    assert!(["a", "b"].iter().all(|name| detail.contains(&s(&dest.join(name)))), "{detail}");
+    std::fs::write(dest.join("b"), "edited since").unwrap();
+    cx.simulate_prompt_answer("Delete Permanently");
+    settle(&wb, cx);
+    assert_eq!((dest.join("a").exists(), read(dest.join("b"))), (false, "edited since".into()));
+
+    std::fs::remove_file(dest.join("b")).unwrap();
+    paste(cx);
+    undo(&wb, cx);
+    open(&wb, &fresh("explorer-undo-asks-other"), cx);
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Delete Permanently");
+    settle(&wb, cx);
+    assert!(dest.join("a").exists() && dest.join("b").exists());
+}

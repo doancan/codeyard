@@ -66,9 +66,10 @@ fn identity(path: &Path, _: &fs::Metadata) -> io::Result<Vec<u8>> {
 /// Take `path` away if its fingerprint is still `expected`; otherwise `Conflict`, naming where the entry is.
 ///
 /// It goes to `folder`, where `set_aside` keeps deleted entries: the answer is its place there. Where that cannot be done (another
-/// disk) it is deleted for good, and the answer is `None`. In both cases it leaves its name first and is compared after that, so
+/// disk) nothing is touched and the answer is `Unsupported` with the reason, unless `for_good` allows deleting it for good (`None`):
+/// the comparison misses an edit of the same length within one tick of the file system's clock (2 s on FAT). In both cases it leaves its name first and is compared after that, so
 /// an edit made while the comparison was running is found, and the entry goes back.
-pub(super) fn take_back(path: &Path, expected: u64, home: &Path, folder: &Path, now: Duration) -> Result<Option<PathBuf>, Error> {
+pub(super) fn take_back(path: &Path, expected: u64, for_good: bool, home: &Path, folder: &Path, now: Duration) -> Result<Option<PathBuf>, Error> {
     protect(path, home)?;
     let current = of(path)?;
     if current != expected {
@@ -77,6 +78,10 @@ pub(super) fn take_back(path: &Path, expected: u64, home: &Path, folder: &Path, 
     match set_aside::keep(path, home, folder, now) {
         Ok(kept) => return_if_changed(&kept, path, expected).map(|()| Some(kept)),
         Err(e @ Error::NotFound(_)) => Err(e),
+        Err(why) if !for_good => {
+            may_leave(path)?;
+            Err(Error::Unsupported(if let Error::Unsupported(why) = why { why } else { why.to_string() }))
+        }
         Err(_) => {
             let hidden = hide(path)?;
             return_if_changed(&hidden, path, expected)?;
@@ -88,6 +93,25 @@ pub(super) fn take_back(path: &Path, expected: u64, home: &Path, folder: &Path, 
             Ok(None)
         }
     }
+}
+
+/// Whether the folder of `path` lets go of it: if not, deleting it for good would fail as well, and nobody has to be asked.
+#[cfg(unix)]
+fn may_leave(path: &Path) -> Result<(), Error> {
+    use std::os::unix::ffi::OsStrExt;
+    let parent = std::ffi::CString::new(parent(path).as_os_str().as_bytes()).map_err(|e| map_err(path, e.into()))?;
+    // SAFETY: a string that ends in NUL and lives through the call.
+    if unsafe { libc::access(parent.as_ptr(), libc::W_OK | libc::X_OK) } == 0 { Ok(()) } else { Err(map_err(path, io::Error::last_os_error())) }
+}
+
+/// Windows says so only when it is tried.
+#[cfg(not(unix))]
+fn may_leave(_: &Path) -> Result<(), Error> {
+    Ok(())
+}
+
+fn parent(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
 /// `at` is what was at `path` a moment ago: unless it is still as `expected`, back it goes, and where the name was taken
@@ -111,9 +135,8 @@ fn changed(place: &Path, current_hash: u64) -> Error {
 /// Give `path` a name of its own beside it.
 fn hide(path: &Path) -> Result<PathBuf, Error> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     loop {
-        let hidden = parent.join(format!(".codeyard-undo-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let hidden = parent(path).join(format!(".codeyard-undo-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         match rename_exclusive(path, &hidden) {
             Ok(()) => return Ok(hidden),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}

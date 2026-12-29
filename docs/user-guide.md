@@ -179,8 +179,8 @@ To empty the folder yourself, run `rm -rf ~/.cache/codeyard/deleted` in a termin
 paste; several files at once are one step. Each window remembers the last 50 for its open folder, until it closes or opens
 another one. Nothing is ever overwritten: a file goes back only if it is still the same file and its old name is free, and a new file
 or a copy is removed only if nothing in it has changed since. What is removed that way goes to `~/.cache/codeyard/deleted` on its own
-machine, this computer too and also with `files.enableTrash` off, and is kept there as described above. If that folder is on another
-disk, it is deleted for good, and the message says so. What cannot be undone is named, and what may work later (a name
+machine, this computer too and also with `files.enableTrash` off, and is kept there as described above. If it cannot be
+moved there, such as from another disk, Codeyard asks before deleting it for good; Cancel keeps it, and you can undo again. What cannot be undone is named, and what may work later (a name
 that is taken, a read-only folder, a lost connection) can be undone again. A permanent delete, an upload and files copied in from
 outside cannot be undone: the first undo after one says so, the next goes on with the step before. On Windows, restore local files
 from the Recycle Bin yourself.

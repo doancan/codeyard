@@ -72,9 +72,8 @@ impl Workbench {
     }
 
     pub(super) fn undo_file_operation(&mut self, _: &UndoFileOperation, window: &mut Window, cx: &mut Context<Self>) {
-        if self.roots.file_operation.is_some() || self.roots.file_undo.is_waiting() {
-            self.notify(NoticeSource::Files, Notice::Info(crate::i18n::t("Wait for the file operation to finish, or cancel it from the status bar.").into()));
-            return cx.notify();
+        if self.undo_has_to_wait(cx) {
+            return;
         }
         let place = self.undo_place(cx);
         let Some(step) = self.roots.file_undo.take(place.clone()) else {
@@ -86,6 +85,22 @@ impl Workbench {
             self.notify(NoticeSource::Files, Notice::Info(step.lost.map(|lost| lost.text(trash)).unwrap_or_default().into()));
             return cx.notify();
         }
+        self.take_back(step, Vec::new(), window, cx);
+    }
+
+    /// Another file operation is running, or has not said yet what it did: says so.
+    fn undo_has_to_wait(&mut self, cx: &mut Context<Self>) -> bool {
+        let waits = self.roots.file_operation.is_some() || self.roots.file_undo.is_waiting();
+        if waits {
+            self.notify(NoticeSource::Files, Notice::Info(crate::i18n::t("Wait for the file operation to finish, or cancel it from the status bar.").into()));
+            cx.notify();
+        }
+        waits
+    }
+
+    /// `for_good`: what the user agreed to delete for good if there is no other way.
+    fn take_back(&mut self, step: Step, for_good: Vec<Change>, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.undo_place(cx);
         let progress = Arc::new(Progress { total: step.changes.len(), ..Default::default() });
         self.roots.file_operation = Some(progress.clone());
         cx.notify();
@@ -95,19 +110,49 @@ impl Workbench {
         let task = {
             let (host, progress) = (host.clone(), progress.clone());
             let changes = step.changes;
-            cx.background_executor().spawn(async move { crate::file_undo::run(host.as_ref(), changes, &unsaved, &progress, &clients) })
+            cx.background_executor().spawn(async move { crate::file_undo::run(host.as_ref(), changes, &for_good, &unsaved, &progress, &clients) })
         };
         let lost = step.lost;
         cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
+            let mut result = task.await;
             this.update_in(cx, |this, window, cx| {
                 // Another host or folder is open: these steps went with the one before.
                 if !this.roots.file_operation.as_ref().is_some_and(|p| Arc::ptr_eq(p, &progress)) || !Arc::ptr_eq(&host, &this.remote.host) {
                     return;
                 }
                 this.roots.file_operation = None;
-                this.roots.file_undo.push(place, result.left());
+                let left = result.left();
+                this.roots.file_undo.push(place, left.clone());
+                let to_ask = std::mem::take(&mut result.to_ask);
+                let ask = !to_ask.is_empty() && result.remaining.is_empty();
                 this.after_undo(result, lost, window, cx);
+                if ask {
+                    this.ask_to_delete_for_good(left, to_ask, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `to_ask` of `step`, which is back in the history, can only be deleted for good. Cancel leaves it all there.
+    fn ask_to_delete_for_good(&mut self, step: Step, to_ask: Vec<(Change, String)>, window: &mut Window, cx: &mut Context<Self>) {
+        let why = to_ask.first().map(|(_, why)| why.clone()).unwrap_or_default();
+        let for_good: Vec<Change> = to_ask.into_iter().map(|(change, _)| change).collect();
+        let paths: Vec<String> = for_good.iter().filter_map(|change| if let Change::Added { path, .. } = change { Some(path.clone()) } else { None }).collect();
+        self.log_output(format!("{}:\n{}", crate::i18n::t("Delete Permanently"), paths.join("\n")));
+        let answer = crate::questions::undo_for_good(&paths, &why).ask(window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            // Cancel is the first button.
+            if answer.await != Some(1) {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                // Not there any more: another host or folder is open.
+                let place = this.undo_place(cx);
+                if !this.undo_has_to_wait(cx) && this.roots.file_undo.remove(place, &step) {
+                    this.take_back(step, for_good, window, cx);
+                }
             })
             .ok();
         })
@@ -156,8 +201,11 @@ impl Workbench {
             text.push(crate::i18n::t("The rest was not reached; undo again to go on.").into());
         }
         text.extend(lost.map(|lost| lost.text(cx.global::<Settings>().enable_trash)));
-        let text = text.join("\n");
-        self.notify(NoticeSource::Files, if problems.is_empty() { Notice::Info(text.into()) } else { Notice::Error(text.into()) });
+        // Nothing to say when all of it has to be asked first.
+        if !text.is_empty() {
+            let text = text.join("\n");
+            self.notify(NoticeSource::Files, if problems.is_empty() { Notice::Info(text.into()) } else { Notice::Error(text.into()) });
+        }
         self.schedule_backup(cx);
         self.persist_session(cx);
         cx.notify();

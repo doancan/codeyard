@@ -503,9 +503,10 @@ pub trait Host: Send + Sync + 'static {
     }
 
     /// Take `path` away if its fingerprint is still this one; `Conflict`, with where it is, if not. Returns where the machine's
-    /// folder of deleted files keeps it, or `None` when it could not be moved there and is deleted for good.
-    fn delete_unchanged(&self, path: &str, fingerprint: u64) -> Result<Option<String>> {
-        match self.call(Request::DeleteUnchanged { path: path.into(), fingerprint })? {
+    /// folder of deleted files keeps it, or `None` when it could not be moved there and `for_good` allowed deleting it; without
+    /// that it stays and the error is `Unsupported`.
+    fn delete_unchanged(&self, path: &str, fingerprint: u64, for_good: bool) -> Result<Option<String>> {
+        match self.call(Request::DeleteUnchanged { path: path.into(), fingerprint, for_good })? {
             Response::SetAside { path } => Ok(Some(path)),
             Response::Done => Ok(None),
             other => Err(unexpected(other)),

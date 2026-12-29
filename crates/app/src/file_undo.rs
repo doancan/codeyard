@@ -143,6 +143,13 @@ impl History {
         self.steps.pop_back()
     }
 
+    /// Take out `step`, if it is still one of this place.
+    pub fn remove(&mut self, place: Place, step: &Step) -> bool {
+        self.enter(place);
+        let at = self.steps.iter().rposition(|other| other == step);
+        at.is_some_and(|at| self.steps.remove(at).is_some())
+    }
+
     /// Another host or folder: its paths are not the ones here.
     fn enter(&mut self, place: Place) {
         if self.place.as_ref() != Some(&place) {
@@ -174,6 +181,8 @@ pub struct Outcome {
     pub undone: Vec<(Change, Vec<serde_json::Value>)>,
     /// Not taken back, and why. It can be tried again.
     pub kept: Vec<(Change, String)>,
+    /// Created or copied, and could only be deleted for good, which has to be asked first; and why. Nothing was changed.
+    pub to_ask: Vec<(Change, String)>,
     /// Not taken back, and never will be.
     pub refused: Vec<(Change, String)>,
     /// Not reached (cancelled, or the connection was lost).
@@ -188,13 +197,15 @@ pub struct Outcome {
 impl Outcome {
     /// What another undo can still do, in the order it was done.
     pub fn left(&self) -> Step {
-        let changes = self.remaining.iter().chain(self.kept.iter().rev().map(|(change, _)| change)).cloned().collect();
+        let changes = self.remaining.iter().chain(self.kept.iter().chain(&self.to_ask).rev().map(|(change, _)| change)).cloned().collect();
         Step { changes, lost: None }
     }
 }
 
 enum Problem {
     Retry(String),
+    /// It could only be deleted for good.
+    Ask(String),
     Refused(String),
     /// The connection is gone: nothing more can be done, and this one may or may not have been.
     Stop(String),
@@ -209,17 +220,26 @@ impl From<HostError> for Problem {
     }
 }
 
-/// Take `changes` back, the last one first. `unsaved` are the paths of tabs with changes that are not on disk.
-pub fn run(host: &dyn Host, mut changes: Vec<Change>, unsaved: &[String], progress: &Progress, clients: &[Arc<crate::lsp::Client>]) -> Outcome {
+/// Take `changes` back, the last one first. `unsaved` are the paths of tabs with changes that are not on disk;
+/// `for_good` are the changes the user agreed to delete for good if there is no other way (`Outcome::to_ask`).
+pub fn run(
+    host: &dyn Host,
+    mut changes: Vec<Change>,
+    for_good: &[Change],
+    unsaved: &[String],
+    progress: &Progress,
+    clients: &[Arc<crate::lsp::Client>],
+) -> Outcome {
     let mut out = Outcome::default();
     while let Some(change) = changes.pop() {
         if progress.cancel.load(Ordering::Acquire) {
             changes.push(change);
             break;
         }
-        match revert(host, &change, unsaved, clients, &mut out) {
+        match revert(host, &change, for_good.contains(&change), unsaved, clients, &mut out) {
             Ok(edits) => out.undone.push((change, edits)),
             Err(Problem::Retry(why)) => out.kept.push((change, why)),
+            Err(Problem::Ask(why)) => out.to_ask.push((change, why)),
             Err(Problem::Refused(why)) => out.refused.push((change, why)),
             Err(Problem::Stop(why)) => {
                 out.kept.push((change, why));
@@ -235,6 +255,7 @@ pub fn run(host: &dyn Host, mut changes: Vec<Change>, unsaved: &[String], progre
 fn revert(
     host: &dyn Host,
     change: &Change,
+    for_good: bool,
     unsaved: &[String],
     clients: &[Arc<crate::lsp::Client>],
     out: &mut Outcome,
@@ -266,7 +287,7 @@ fn revert(
             if unsaved.iter().any(|open| open == path || open.starts_with(&under)) {
                 return Err(Problem::Retry(tf("“{}” has unsaved changes in a tab.", &[&file_name(path)])));
             }
-            match host.delete_unchanged(path, *as_left) {
+            match host.delete_unchanged(path, *as_left, for_good) {
                 Ok(Some(place)) => {
                     // `<folder>/<id>/<name>`
                     let place = crate::ui::local_path(std::path::Path::new(&place));
@@ -277,6 +298,7 @@ fn revert(
                     out.for_good = true;
                     Ok(Vec::new())
                 }
+                Err(HostError::Op(proto::Error::Unsupported(why))) => Err(Problem::Ask(why)),
                 // By someone else, or by an undo whose answer was lost.
                 Err(HostError::Op(proto::Error::NotFound(_))) => Err(Problem::Refused(tf("“{}” is no longer there.", &[&file_name(path)]))),
                 Err(HostError::Op(proto::Error::Conflict { path: place, .. })) => Err(Problem::Refused(if place == *path {

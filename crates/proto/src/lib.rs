@@ -254,12 +254,14 @@ pub enum Request {
     Fingerprint {
         path: String,
     },
-    /// Take the path away if its `Fingerprint` is still this one: into the folder of `SetAside` (which is also the answer), or for
-    /// good (`Done`) where it cannot be moved there. If not, `Conflict` with the path where it is now: its own, or another if that
+    /// Take the path away if its `Fingerprint` is still this one: into the folder of `SetAside` (which is also the answer). Where it
+    /// cannot be moved there, `for_good` deletes it (`Done`); without that nothing is changed (`Unsupported`, with the reason). If
+    /// it is another one, `Conflict` with the path where it is now: its own, or another if that
     /// was taken meanwhile.
     DeleteUnchanged {
         path: String,
         fingerprint: u64,
+        for_good: bool,
     },
     /// Move the path to this machine's folder of deleted files, where it can be moved back from (`SetAside`), instead of
     /// deleting it. Refused where `Delete` is; fails with nothing changed when the folder is on another disk.
@@ -787,7 +789,7 @@ mod tests {
             (Request::Lstat { path: "/entry".into() }, 37),
             (Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] }, 38),
             (Request::Fingerprint { path: "/entry".into() }, 39),
-            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7 }, 40),
+            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7, for_good: false }, 40),
             (Request::SetAside { path: "/entry".into() }, 41),
             (Request::CleanSetAside, 42),
         ] {

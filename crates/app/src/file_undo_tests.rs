@@ -24,7 +24,7 @@ fn as_it_is(host: &dyn Host, path: &str) -> Step {
 }
 
 fn undo(host: &dyn Host, step: Step) -> Outcome {
-    run(host, step.changes, &[], &Progress::default(), &[])
+    run(host, step.changes, &[], &[], &Progress::default(), &[])
 }
 
 fn refused(out: &Outcome) -> &str {
@@ -119,7 +119,7 @@ fn what_was_created_or_copied_is_removed_only_while_it_is_as_it_was_left() {
     assert_eq!(first_missing(&host, &s(&dir.join("other.txt"))), s(&dir.join("other.txt")));
     host.create_file(&path).unwrap();
     let step = as_it_is(&host, &first);
-    let out = run(&host, step.changes.clone(), std::slice::from_ref(&path), &Progress::default(), &[]);
+    let out = run(&host, step.changes.clone(), &[], std::slice::from_ref(&path), &Progress::default(), &[]);
     assert_eq!(kept(&out), "“new” has unsaved changes in a tab.");
     write(&dir.join("new/note"), "");
     assert_eq!(refused(&undo(&host, step.clone())), "“new” has changed since, so it stays.");
@@ -172,7 +172,7 @@ fn a_batch_undoes_what_was_done_and_says_what_is_left() {
     let progress = Progress::default();
     progress.cancel.store(true, Ordering::Release);
     let left = out.left();
-    assert_eq!(run(&host, left.changes.clone(), &[], &progress, &[]).left(), left);
+    assert_eq!(run(&host, left.changes.clone(), &[], &[], &progress, &[]).left(), left);
 }
 
 /// The Trash on this computer gives back what it took; another file of the same name in it is not touched.
