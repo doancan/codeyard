@@ -2808,7 +2808,9 @@ fn a_multi_line_paste_asks_first_and_hidden_markers_are_removed(cx: &mut TestApp
     paste(cx, "echo three\n");
     assert!(cx.has_pending_prompt(), "one line that its own line break runs asks");
     cx.simulate_prompt_answer("Paste");
-    wait_for(cx, "the single line ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().any(|l| l.trim_end() == "three")));
+    // The output may follow a prompt: dash shows a line typed ahead before it prompts for it.
+    let ran = |l: &str, output: &str| l.trim_end().ends_with(output) && !l.contains("echo");
+    wait_for(cx, "the single line ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().any(|l| ran(l, "three"))));
 
     paste(cx, "echo first-line\necho second-line\n");
     assert!(cx.has_pending_prompt(), "several lines ask first");
@@ -2820,9 +2822,7 @@ fn a_multi_line_paste_asks_first_and_hidden_markers_are_removed(cx: &mut TestApp
 
     paste(cx, "echo first-line\necho second-line\n");
     cx.simulate_prompt_answer("Paste");
-    // The output line may follow a prompt (dash echoes both typed lines before running them).
-    let ran = |l: &str| l.trim_end().ends_with("second-line") && !l.contains("echo");
-    wait_for(cx, "both lines ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().filter(|l| ran(l)).count() == 1));
+    wait_for(cx, "both lines ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().filter(|l| ran(l, "second-line")).count() == 1));
 }
 
 /// Closing a terminal asks only while a program runs in it; a split opens where the shell is now; a profile's
