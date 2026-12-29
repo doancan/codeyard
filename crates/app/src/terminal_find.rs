@@ -16,7 +16,7 @@ use crate::ui::{self, Palette, c, icon, text};
 const MAX_COUNT: usize = 999;
 const REFRESH_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
 /// The longest a turn of a search keeps the window waiting, and the pause between two turns.
-const TURN: std::time::Duration = std::time::Duration::from_millis(4);
+const TURN: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 4 });
 const BETWEEN_TURNS: std::time::Duration = std::time::Duration::from_millis(1);
 /// Rows of history up to which a new query is answered at once.
 const LONG: usize = 5_000;
