@@ -36,13 +36,14 @@ const STOP_TIME: Duration = Duration::from_secs(5);
 // folder of mode 0700, so nobody else can race for a name in it, and the file
 // gets mode 0600 from the umask. A file template cannot carry the extension:
 // BSD mktemp fills in only trailing X's, so every paste would get the same name.
-// The path comes first, so that it can be removed when the rest never comes;
+// The path comes first, on a line of its own whatever the login shell printed,
+// so that it can be removed when the rest never comes;
 // stdin stays open, so the size says where the picture ends.
 const SAVE_SCRIPT: &str = r#"exec 2>&1
 umask 077
 d=$(mktemp -d /tmp/codeyard-paste-XXXXXXXX) || exit 1
 f="$d/image.$1"
-printf 'codeyard-picture:%s\n' "$f"
+printf '\ncodeyard-picture:%s\n' "$f"
 if head -c "$2" > "$f" && [ $(wc -c < "$f") -eq "$2" ]; then exit 0; fi
 rm -rf -- "$d"
 exit 1"#;
@@ -103,8 +104,9 @@ fn send(host: &dyn Host, extension: &str, data: &[u8], cancel: &AtomicBool) -> R
         host.proc_kill(program.id);
         said.wait(&program.events, STOP_TIME);
     }
-    let lost = said.ended == Some(None);
     let output = said.output();
+    // The agent also ends a program without an exit code, when it no longer reads. Then it has said why.
+    let lost = output.code.is_none() && output.stderr.trim_ascii().is_empty();
     let result = match sent {
         Ok(()) if lost => Err(Failed::Because(crate::i18n::t("The connection was lost while the picture was sent").into())),
         sent => sent,

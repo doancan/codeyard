@@ -24,6 +24,8 @@ pub(super) struct ImagePasteHost {
     pub(super) lost: std::sync::atomic::AtomicBool,
     /// The upload that arrives in pieces: where its end is told, its size and what is there.
     arriving: std::sync::Mutex<Option<(std::sync::mpsc::Sender<host::ProcEvent>, usize, Vec<u8>)>>,
+    /// What the next shell writes.
+    pub(super) output: std::sync::Mutex<Option<std::sync::mpsc::Receiver<PtyEvent>>>,
     /// The program in front in its terminals.
     pub(super) foreground: std::sync::Mutex<Option<&'static str>>,
 }
@@ -54,6 +56,7 @@ impl ImagePasteHost {
             cancel_after: Default::default(),
             lost: Default::default(),
             arriving: Default::default(),
+            output: Default::default(),
             foreground: Default::default(),
         })
     }
@@ -80,6 +83,9 @@ impl ImagePasteHost {
         let Some((events, size, bytes)) = arriving.as_mut() else { return };
         bytes.extend(data);
         if self.lost.load(Ordering::Relaxed) {
+            if self.fail {
+                events.send(host::ProcEvent::Output(b"disk full\n".to_vec())).unwrap();
+            }
             events.send(host::ProcEvent::Exit(None)).unwrap();
         } else if bytes.len() >= *size {
             let ended = if self.saved(std::mem::take(bytes)) {
@@ -120,7 +126,8 @@ impl Host for ImagePasteHost {
         self.local.cancel(id)
     }
     fn pty_spawn(&self, _: u16, _: u16, _: Option<String>, _: Option<String>) -> host::Result<host::Pty> {
-        Ok(host::Pty { id: 7, events: std::sync::mpsc::channel().1 })
+        let output = self.output.lock().unwrap().take();
+        Ok(host::Pty { id: 7, events: output.unwrap_or_else(|| std::sync::mpsc::channel().1) })
     }
     fn pty_input(&self, _: u32, data: Vec<u8>) {
         self.inputs.lock().unwrap().push(data);

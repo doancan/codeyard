@@ -176,3 +176,12 @@ fn an_upload_that_ends_with_the_connection_says_so(cx: &mut TestAppContext) {
     assert_eq!(told.borrow().len(), 1, "{:?}", told.borrow());
     assert!(told.borrow()[0].contains("connection"), "{:?}", told.borrow());
 }
+
+/// The agent ends a program that no longer reads without an exit code, as a lost connection does. What it said tells them apart.
+#[test]
+fn a_full_disk_in_the_middle_of_an_upload_is_not_a_lost_connection() {
+    let host = ImagePasteHost::new(true);
+    host.lost.store(true, Ordering::Relaxed);
+    let Err(Failed::Because(error)) = save_all(host.as_ref(), picture("first"), &AtomicBool::new(false)) else { panic!("it was not saved") };
+    assert!(error.contains("disk full"), "{error}");
+}
