@@ -230,7 +230,8 @@ fn a_flood_of_placements_writes_a_bounded_number_of_cells(cx: &mut TestAppContex
     feed(&term, cx, &at_cursor("i=7,"));
     term.update(cx, |t, cx| {
         t.feed("\x1b_Ga=p,i=7,c=297,r=297,q=2\x1b\\".repeat(5000).as_bytes());
-        assert!(t.pictures.cells_left < 297 * 100, "all but the rest of the budget is used");
+        let one = 297 * t.term.columns();
+        assert!(t.pictures.cells_left < one, "all but the rest of the budget is used: {} of {one}", t.pictures.cells_left);
         t.drain_events(cx);
         assert_eq!(t.pictures.cells_left, pictures::CELLS_PER_TURN, "the next turn has its own");
     });
