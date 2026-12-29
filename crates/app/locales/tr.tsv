@@ -5283,11 +5283,18 @@ The items are deleted from {} at once and can't be restored.	Öğeler {} üzerin
 It is deleted from {} at once and can't be restored.	{} üzerinden hemen silinir ve geri yüklenemez.
 Delete “{0}” on {1}?	{1} üzerindeki “{0}” silinsin mi?
 Delete {0} item on {1}?|Delete {0} items on {1}?	{1} üzerindeki {0} öğe silinsin mi?
-Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days.	Bu pencere açıkken Gezgin'de Geri Al ile geri gelir. {} silinen dosyaları en fazla 7 gün saklar.
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	Bu pencere açıkken Gezgin'de Geri Al ile geri gelir. {} silinen dosyaları en fazla 7 gün, toplamda en çok 1 GB saklar.
 It can't be kept for undo ({}). Deleting it permanently can't be undone.	Geri almak için saklanamıyor ({}). Kalıcı silme geri alınamaz.
 File: Undo File Operation	Dosya: Dosya İşlemini Geri Al
 There is no file operation to undo.	Geri alınacak bir dosya işlemi yok.
 The last delete was permanent and can't be undone.	Son silme kalıcıydı ve geri alınamaz.
+Turn on files.enableTrash to make deletes undoable.	Silmelerin geri alınabilmesi için files.enableTrash ayarını açın.
+What was removed is kept in {} for up to 7 days.	Kaldırılanlar en fazla 7 gün {} içinde saklanır.
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	Geri alma bunu kaldırır, ancak silinen dosyalar klasörüne taşınamıyor ({}). Silindikten sonra geri getirilemez.
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	Geri alma bunları kaldırır, ancak silinen dosyalar klasörüne taşınamıyorlar ({}). Silindikten sonra geri getirilemezler.
+Permanently delete {} item?|Permanently delete {} items?	{} öğe kalıcı olarak silinsin mi?
+It could not be moved to the folder of deleted files, so it is deleted for good.	Silinen dosyalar klasörüne taşınamadığı için kalıcı olarak silindi.
+“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	“{0}” o zamandan beri değişti. Adını bu arada başka bir öğe aldığı için artık şurada: {1}.
 Undo can't bring items back from the Recycle Bin. Restore them there.	Geri Al, öğeleri Geri Dönüşüm Kutusu'ndan geri getiremez. Oradan geri yükleyin.
 The last upload or copy from outside can't be undone.	Son yükleme ya da dışarıdan kopyalama geri alınamaz.
 The last file operation can't be undone: its result could not be recorded.	Son dosya işlemi geri alınamaz: sonucu kaydedilemedi.

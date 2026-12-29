@@ -203,6 +203,7 @@ pub enum Request {
     },
     /// Copy a file, directory or symlink without following links. Publishes atomically;
     /// `AlreadyExists` if the destination is occupied. Failed copies leave no destination.
+    /// Answers the copy's `Fingerprint`, taken before it had its name.
     Copy {
         from: String,
         to: String,
@@ -256,10 +257,14 @@ pub enum Request {
     Fingerprint {
         path: String,
     },
-    /// Delete the path for good if its `Fingerprint` is still this one; `Conflict`, with nothing touched, if not.
+    /// Take the path away if its `Fingerprint` is still this one: into the folder of `SetAside` (which is also the answer). Where it
+    /// cannot be moved there, `for_good` deletes it (`Done`); without that nothing is changed (`Unsupported`, with the reason). If
+    /// it is another one, `Conflict` with the path where it is now: its own, or another if that
+    /// was taken meanwhile.
     DeleteUnchanged {
         path: String,
         fingerprint: u64,
+        for_good: bool,
     },
     /// Move the path to this machine's folder of deleted files, where it can be moved back from (`SetAside`), instead of
     /// deleting it. Refused where `Delete` is; fails with nothing changed when the folder is on another disk.
@@ -482,7 +487,8 @@ pub struct Meta {
     /// The file's identity on its filesystem (Unix: device and inode mixed into one value); 0 where unknown.
     /// Writing to a file or into a folder keeps it; deleting and creating the path again changes it.
     pub file_id: u64,
-    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it.
+    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it, and in an `Lstat` on Windows, whose
+    /// `file_id` identifies the entry (`Stat` has none there).
     pub created_ms: i64,
 }
 
@@ -786,7 +792,7 @@ mod tests {
             (Request::Lstat { path: "/entry".into() }, 37),
             (Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] }, 38),
             (Request::Fingerprint { path: "/entry".into() }, 39),
-            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7 }, 40),
+            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7, for_good: false }, 40),
             (Request::SetAside { path: "/entry".into() }, 41),
             (Request::CleanSetAside, 42),
         ] {

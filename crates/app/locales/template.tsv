@@ -1730,6 +1730,7 @@ It brings its own programs, built for each platform. They run on the computer th
 It can't be kept for undo ({}). Deleting it permanently can't be undone.	
 It can't be moved to the Trash ({}). Deleting it permanently can't be undone.	
 It connects only to the servers you allow here, such as the one in its “{}” setting.	
+It could not be moved to the folder of deleted files, so it is deleted for good.	
 It declares no permissions.	
 It does not exist (it may have been moved or deleted).	
 It holds a Git repository (.git), which a refactoring never deletes.	
@@ -2482,6 +2483,7 @@ Permalink copied.
 Permalink copied. The file has changes that are not committed, so the link shows the committed version.	
 Permanently delete {0} item on {1}?|Permanently delete {0} items on {1}?	
 Permanently delete {0} item? It cannot be undone and is not moved to the trash: {1}|Permanently delete {0} items? They cannot be undone and are not moved to the trash: {1}	
+Permanently delete {} item?|Permanently delete {} items?	
 Permanently delete “{0}” on {1}?	
 Permanently deletes the file; it is not moved to the trash.	
 Permanently deletes the folder and everything in it; it is not moved to the trash.	
@@ -3933,6 +3935,7 @@ Try again.
 Try again; copy the details if it keeps happening.	
 Tuesday	
 Turn on Do Not Disturb	
+Turn on files.enableTrash to make deletes undoable.	
 Two tasks are called “{}”.	
 Type > for commands	
 Type a commit message first	
@@ -3969,9 +3972,11 @@ Undo Replace
 Undo a commit that is already on {}?	
 Undo can't bring items back from the Recycle Bin. Restore them there.	
 Undo conflict: {} changed after the replacement and was left as it is.	
-Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days.	
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	
 Undo is not available here: the refactoring was made in another folder or connection.	
 Undo is not available here: the replacement was made in another folder or connection.	
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	
 Unexpected text after the closing quote	
 Unexpected “{}”	
 Unfold	
@@ -4177,6 +4182,7 @@ What opens at start: welcome (the start page), continue (where you left off, SSH
 What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it	
 What runs the tests: cargo (cargo test), nextest (cargo-nextest) or auto (nextest when it is installed)	
 What the log file records: error, warn, info or debug (debug is for bug reports). Your own settings only	
+What was removed is kept in {} for up to 7 days.	
 What you can do	
 When	
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
@@ -5076,6 +5082,7 @@ your words
 “localhost” means {0}: for a service on your own computer set http.runOn to {1}.	
 “{0}” cannot be written in {1}: not changed.	
 “{0}” found more than {1} problems: only the first {1} are shown.	
+“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	
 “{0}” is not a valid regular expression ({1}). Escape special characters with a backslash.	
 “{0}” is now the default build task.	
 “{0}” is now the default test task.	

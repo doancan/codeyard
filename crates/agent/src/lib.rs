@@ -61,7 +61,8 @@ pub fn handle(req: Request) -> Response {
         Request::ReadDir { path } => read_dir(&expand(&path)).map(Response::Entries),
         Request::Stat { path } => stat(&expand(&path)).map(Response::Stat),
         Request::Lstat { path } => {
-            fs::symlink_metadata(expand(&path)).map(|metadata| Response::Stat(file_meta(metadata))).map_err(|error| map_err(&expand(&path), error))
+            let path = expand(&path);
+            lstat(&path).map(Response::Stat).map_err(|error| map_err(&path, error))
         }
         Request::Read { path } => read(&expand(&path)),
         Request::ReadPreview { root, path } => preview::read(&expand(&root), &path),
@@ -70,16 +71,20 @@ pub fn handle(req: Request) -> Response {
         Request::CreateFile { path } => create_file(&expand(&path)).map(|_| Response::Done),
         Request::CreateDir { path } => create_dir(&expand(&path)).map(|_| Response::Done),
         Request::Rename { from, to } => rename(&expand(&from), &expand(&to)).map(|_| Response::Done),
-        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(|_| Response::Done),
+        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(Response::Fingerprint),
         Request::Delete { path } => delete(&expand(&path)).map(|_| Response::Done),
         Request::Fingerprint { path } => fingerprint::of(&expand(&path)).map(Response::Fingerprint),
-        Request::DeleteUnchanged { path, fingerprint } => fingerprint::delete_unchanged(&expand(&path), fingerprint, &home()).map(|_| Response::Done),
+        Request::DeleteUnchanged { path, fingerprint, for_good } => {
+            let home = home();
+            fingerprint::take_back(&expand(&path), fingerprint, for_good, &home, &set_aside::folder(&home), set_aside::now())
+                .map(|kept| kept.map_or(Response::Done, |to| Response::SetAside { path: to.to_string_lossy().into_owned() }))
+        }
         Request::SetAside { path } => {
             let home = home();
             set_aside::keep(&expand(&path), &home, &set_aside::folder(&home), set_aside::now())
                 .map(|to| Response::SetAside { path: to.to_string_lossy().into_owned() })
         }
-        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now()).map(|_| Response::Done),
+        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now(), set_aside::running()).map(|_| Response::Done),
         // Streaming requests are handled inside `serve`; here only one-shot responses.
         Request::Search(_)
         | Request::HashTree { .. }
@@ -353,7 +358,7 @@ impl Session {
                 self.pool.run(move || {
                     let result = fileops::copy_cancellable(&expand(&from), &expand(&to), &flag);
                     cancels.locked().remove(&id);
-                    let _ = send(&out, id, result.map_or_else(Response::Error, |()| Response::Done));
+                    let _ = send(&out, id, result.map_or_else(Response::Error, Response::Fingerprint));
                 });
                 Ok(())
             }
@@ -717,6 +722,14 @@ fn stat(path: &Path) -> Result<Meta, Error> {
     Ok(file_meta(m))
 }
 
+fn lstat(path: &Path) -> io::Result<Meta> {
+    let meta = file_meta(fs::symlink_metadata(path)?);
+    // The creation time is left out: a move can change it (see `fingerprint::identity`).
+    #[cfg(windows)]
+    let meta = Meta { file_id: file_identity::entry(path)?, created_ms: 0, ..meta };
+    Ok(meta)
+}
+
 fn file_meta(m: fs::Metadata) -> Meta {
     let mtime_ms = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     let created_ms = m.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
@@ -730,7 +743,7 @@ fn file_id(m: &fs::Metadata) -> u64 {
     m.ino() ^ m.dev().rotate_left(32)
 }
 
-/// Windows has no stable file index in the standard library; the creation time stands in for it.
+/// The standard library has no stable file index for Windows; the creation time stands in for it. `lstat` asks for the index.
 #[cfg(not(unix))]
 fn file_id(_: &fs::Metadata) -> u64 {
     0

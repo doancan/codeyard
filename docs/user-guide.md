@@ -167,13 +167,20 @@ copied into the folder, or uploaded when it is on an SSH host. On Linux this nee
 Drag files and folders onto a folder to move them (an existing file is never
 overwritten). Deleting a file or folder deletes it permanently after asking; on an SSH host the question says
 "Permanently delete … on <host>?" and the button is *Delete Permanently*. With `"files.enableTrash": true` a delete can be undone:
-local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days (1 GB in all, the oldest go
-first). What cannot be moved there, such as a file on another disk, is deleted only after a second question.
+local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days. It keeps 1 GB in all: the
+oldest go first, and a single item over 1 GB may go after 10 minutes. What cannot be moved there, such as a file on another disk, is
+deleted only after a second question.
+
+Files kept there are not gone: until they are cleaned up, you and the server's administrator (root) can read them, passwords and keys
+in them too. Codeyard cleans up when you connect and after deletes, so they stay longer than 7 days if nobody connects any more.
+To empty the folder yourself, run `rm -rf ~/.cache/codeyard/deleted` in a terminal on the server; those deletes can then not be undone.
 
 ⌘Z (Ctrl+Z) in the file tree, or *File: Undo File Operation*, takes back the last delete, move, rename, new file or folder, copy or
 paste; several files at once are one step. Each window remembers the last 50 for its open folder, until it closes or opens
 another one. Nothing is ever overwritten: a file goes back only if it is still the same file and its old name is free, and a new file
-or a copy is removed only if nothing in it has changed since. What cannot be undone is named, and what may work later (a name
+or a copy is removed only if nothing in it has changed since. What is removed that way goes to `~/.cache/codeyard/deleted` on its own
+machine, this computer too and also with `files.enableTrash` off, and is kept there as described above. If it cannot be
+moved there, such as from another disk, Codeyard asks before deleting it for good; Cancel keeps it, and you can undo again. What cannot be undone is named, and what may work later (a name
 that is taken, a read-only folder, a lost connection) can be undone again. A permanent delete, an upload and files copied in from
 outside cannot be undone: the first undo after one says so, the next goes on with the step before. On Windows, restore local files
 from the Recycle Bin yourself.

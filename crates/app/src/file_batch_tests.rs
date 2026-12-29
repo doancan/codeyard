@@ -59,7 +59,10 @@ fn explorer_batch_delete_on_an_ssh_host_says_it_is_permanent_and_names_the_host(
     // With `files.enableTrash` the server keeps them, and the question says how to get them back.
     let kept = question(&Operation::Delete { trash: true }, 3, "build-box", true);
     assert_eq!((kept.title.as_str(), kept.verb.as_str(), kept.destructive), ("Delete 3 items on build-box?", "Delete", false));
-    assert_eq!(kept.detail, "Undo in the Explorer brings it back while this window is open. build-box keeps deleted files for up to 7 days.");
+    assert_eq!(
+        kept.detail,
+        "Undo in the Explorer brings it back while this window is open. build-box keeps deleted files for up to 7 days, at most 1 GB in all."
+    );
     // Locally the Trash is the default; without it the delete is still permanent and destructive.
     let local = question(&Operation::Delete { trash: true }, 2, "local", false);
     assert_eq!((local.verb.as_str(), local.destructive), ("Move to Trash", false));

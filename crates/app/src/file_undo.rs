@@ -68,7 +68,15 @@ pub enum Lost {
 }
 
 impl Lost {
-    pub fn text(self) -> &'static str {
+    /// `trash`: the setting `files.enableTrash`.
+    pub fn text(self, trash: bool) -> String {
+        match self {
+            Lost::Deleted if !trash => format!("{} {}", t("The last delete was permanent and can't be undone."), undoable_hint()),
+            other => other.reason().to_string(),
+        }
+    }
+
+    fn reason(self) -> &'static str {
         match self {
             Lost::Deleted => t("The last delete was permanent and can't be undone."),
             Lost::RecycleBin => t("Undo can't bring items back from the Recycle Bin. Restore them there."),
@@ -135,6 +143,13 @@ impl History {
         self.steps.pop_back()
     }
 
+    /// Take out `step`, if it is still one of this place.
+    pub fn remove(&mut self, place: Place, step: &Step) -> bool {
+        self.enter(place);
+        let at = self.steps.iter().rposition(|other| other == step);
+        at.is_some_and(|at| self.steps.remove(at).is_some())
+    }
+
     /// Another host or folder: its paths are not the ones here.
     fn enter(&mut self, place: Place) {
         if self.place.as_ref() != Some(&place) {
@@ -166,23 +181,31 @@ pub struct Outcome {
     pub undone: Vec<(Change, Vec<serde_json::Value>)>,
     /// Not taken back, and why. It can be tried again.
     pub kept: Vec<(Change, String)>,
+    /// Created or copied, and could only be deleted for good, which has to be asked first; and why. Nothing was changed.
+    pub to_ask: Vec<(Change, String)>,
     /// Not taken back, and never will be.
     pub refused: Vec<(Change, String)>,
     /// Not reached (cancelled, or the connection was lost).
     pub remaining: Vec<Change>,
     pub warnings: Vec<String>,
+    /// The folder of deleted files, if what was created or copied went there.
+    pub kept_in: Option<String>,
+    /// What was created or copied could not be moved there and is deleted for good.
+    pub for_good: bool,
 }
 
 impl Outcome {
     /// What another undo can still do, in the order it was done.
     pub fn left(&self) -> Step {
-        let changes = self.remaining.iter().chain(self.kept.iter().rev().map(|(change, _)| change)).cloned().collect();
+        let changes = self.remaining.iter().chain(self.kept.iter().chain(&self.to_ask).rev().map(|(change, _)| change)).cloned().collect();
         Step { changes, lost: None }
     }
 }
 
 enum Problem {
     Retry(String),
+    /// It could only be deleted for good.
+    Ask(String),
     Refused(String),
     /// The connection is gone: nothing more can be done, and this one may or may not have been.
     Stop(String),
@@ -197,17 +220,26 @@ impl From<HostError> for Problem {
     }
 }
 
-/// Take `changes` back, the last one first. `unsaved` are the paths of tabs with changes that are not on disk.
-pub fn run(host: &dyn Host, mut changes: Vec<Change>, unsaved: &[String], progress: &Progress, clients: &[Arc<crate::lsp::Client>]) -> Outcome {
+/// Take `changes` back, the last one first. `unsaved` are the paths of tabs with changes that are not on disk;
+/// `for_good` are the changes the user agreed to delete for good if there is no other way (`Outcome::to_ask`).
+pub fn run(
+    host: &dyn Host,
+    mut changes: Vec<Change>,
+    for_good: &[Change],
+    unsaved: &[String],
+    progress: &Progress,
+    clients: &[Arc<crate::lsp::Client>],
+) -> Outcome {
     let mut out = Outcome::default();
     while let Some(change) = changes.pop() {
         if progress.cancel.load(Ordering::Acquire) {
             changes.push(change);
             break;
         }
-        match revert(host, &change, unsaved, clients, &mut out.warnings) {
+        match revert(host, &change, for_good.contains(&change), unsaved, clients, &mut out) {
             Ok(edits) => out.undone.push((change, edits)),
             Err(Problem::Retry(why)) => out.kept.push((change, why)),
+            Err(Problem::Ask(why)) => out.to_ask.push((change, why)),
             Err(Problem::Refused(why)) => out.refused.push((change, why)),
             Err(Problem::Stop(why)) => {
                 out.kept.push((change, why));
@@ -223,16 +255,17 @@ pub fn run(host: &dyn Host, mut changes: Vec<Change>, unsaved: &[String], progre
 fn revert(
     host: &dyn Host,
     change: &Change,
+    for_good: bool,
     unsaved: &[String],
     clients: &[Arc<crate::lsp::Client>],
-    warnings: &mut Vec<String>,
+    out: &mut Outcome,
 ) -> Result<Vec<serde_json::Value>, Problem> {
     match change {
         Change::Moved { from, to, was } => {
             if !is_ready_to_move_back(host, from, to, *was)? {
                 return Ok(Vec::new());
             }
-            let edits = crate::file_batch::will_rename(clients, to, from, warnings);
+            let edits = crate::file_batch::will_rename(clients, to, from, &mut out.warnings);
             move_back(host, from, to)?;
             Ok(edits)
         }
@@ -254,10 +287,25 @@ fn revert(
             if unsaved.iter().any(|open| open == path || open.starts_with(&under)) {
                 return Err(Problem::Retry(tf("“{}” has unsaved changes in a tab.", &[&file_name(path)])));
             }
-            match host.delete_unchanged(path, *as_left) {
-                // Gone already, by an undo whose answer was lost or by someone else.
-                Ok(()) | Err(HostError::Op(proto::Error::NotFound(_))) => Ok(Vec::new()),
-                Err(HostError::Op(proto::Error::Conflict { .. })) => Err(Problem::Refused(tf("“{}” has changed since, so it stays.", &[&file_name(path)]))),
+            match host.delete_unchanged(path, *as_left, for_good) {
+                Ok(Some(place)) => {
+                    // `<folder>/<id>/<name>`
+                    let place = crate::ui::local_path(std::path::Path::new(&place));
+                    out.kept_in = Some(crate::workbench::parent_of(&crate::workbench::parent_of(&place)));
+                    Ok(Vec::new())
+                }
+                Ok(None) => {
+                    out.for_good = true;
+                    Ok(Vec::new())
+                }
+                Err(HostError::Op(proto::Error::Unsupported(why))) => Err(Problem::Ask(why)),
+                // By someone else, or by an undo whose answer was lost.
+                Err(HostError::Op(proto::Error::NotFound(_))) => Err(Problem::Refused(tf("“{}” is no longer there.", &[&file_name(path)]))),
+                Err(HostError::Op(proto::Error::Conflict { path: place, .. })) => Err(Problem::Refused(if place == *path {
+                    tf("“{}” has changed since, so it stays.", &[&file_name(path)])
+                } else {
+                    tf("“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.", &[&file_name(path), &place])
+                })),
                 Err(e) => Err(e.into()),
             }
         }
@@ -312,15 +360,54 @@ pub fn summary(undone: &[Change]) -> String {
 
 /// What a delete with `files.enableTrash` does on an SSH host.
 pub fn set_aside_note(host: &str) -> String {
-    tf("Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days.", &[&host])
+    tf("Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.", &[&host])
 }
 
-/// `path` created or copied here by an operation: how it was left, or that it could not be told.
-pub fn added(host: &dyn Host, path: &str) -> Step {
-    match host.fingerprint(path) {
-        Ok(as_left) => Step { changes: vec![Change::Added { path: path.to_string(), as_left }], lost: None },
-        Err(_) => Step { lost: Some(Lost::Unknown), ..Default::default() },
+/// Where what an undo removed is now, for the notice.
+pub fn whereabouts(out: &Outcome) -> Vec<String> {
+    let kept = out.kept_in.as_ref().map(|folder| tf("What was removed is kept in {} for up to 7 days.", &[folder]));
+    let gone = out.for_good.then(|| t("It could not be moved to the folder of deleted files, so it is deleted for good.").to_string());
+    kept.into_iter().chain(gone).collect()
+}
+
+/// Said with every delete that is permanent because the setting is off.
+pub fn undoable_hint() -> &'static str {
+    t("Turn on files.enableTrash to make deletes undoable.")
+}
+
+/// `path` was made by an operation that left it as `as_left` (`Host::fingerprint`).
+pub fn added(path: &str, as_left: u64) -> Step {
+    Step { changes: vec![Change::Added { path: path.to_string(), as_left }], lost: None }
+}
+
+/// `path` was created, with everything from `first` down to it. Someone else may have written to it already: what is there is
+/// looked at only after its fingerprint was taken, so either this finds the change or the undo does.
+pub fn created(host: &dyn Host, first: &str, path: &str) -> Step {
+    recorded(host, first, |host| is_new(host, first, path))
+}
+
+/// `path` was written as a new file with these contents (see `created`).
+pub fn written(host: &dyn Host, path: &str, contents: &[u8]) -> Step {
+    recorded(host, path, |host| Ok(host.read(path)?.0 == contents))
+}
+
+fn recorded(host: &dyn Host, path: &str, is_as_made: impl FnOnce(&dyn Host) -> host::Result<bool>) -> Step {
+    match host.fingerprint(path).and_then(|as_left| Ok(is_as_made(host)?.then_some(as_left))) {
+        Ok(Some(as_left)) => added(path, as_left),
+        _ => Step { lost: Some(Lost::Unknown), ..Default::default() },
     }
+}
+
+/// Whether `path` is empty and each folder from `first` down to it holds nothing else.
+fn is_new(host: &dyn Host, first: &str, path: &str) -> host::Result<bool> {
+    let meta = host.lstat(path)?;
+    let mut only = if meta.kind == Kind::Dir { host.read_dir(path)?.is_empty() } else { meta.size == 0 };
+    let mut at = path.to_string();
+    while only && at != first {
+        at = crate::workbench::parent_of(&at);
+        only = host.read_dir(&at)?.len() == 1;
+    }
+    Ok(only)
 }
 
 /// The highest folder above `path` that is missing, or `path` itself: creating `path` creates all of it, and undo removes it.
