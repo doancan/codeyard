@@ -34,6 +34,8 @@ const STRIP_H: f32 = layout::ROW_H + 2. * theme::SPACE[1];
 const TAB_H: f32 = layout::ROW_H;
 const TAB_MIN_W: f32 = 100.;
 const TAB_MAX_W: f32 = 200.;
+/// The bell, the widest sign of what a terminal does.
+const STATE_SLOT: f32 = 12.;
 /// Width of the fade over the strip's right edge while tabs continue past it.
 const STRIP_FADE_W: f32 = 24.;
 /// Height of the line between two flat tabs.
@@ -214,8 +216,14 @@ fn launch_menu_entries(profiles: &[Profile], shells: &[String], default: Option<
     (items, launches)
 }
 
-/// What a terminal's tab shows.
-struct TermRow {
+/// The name on a tab, cut with an ellipsis. Not `flex_1`: a tab has a fixed height, and text in a box that grows from nothing is
+/// then laid out at its full length and clipped in the middle of a letter.
+pub(super) fn tab_label(name: impl IntoElement) -> gpui::Div {
+    div().flex_grow().flex_shrink().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name)
+}
+
+/// What a terminal's tab shows, in the panel and in the editor area.
+pub(super) struct TermRow {
     label: String,
     mark: Option<String>,
     /// The glyph the user chose (`None`: the plain terminal glyph).
@@ -231,7 +239,7 @@ struct TermRow {
 
 impl TermRow {
     /// `visible`: the terminal is on screen, so a finish it reports has been seen.
-    fn of(t: &TerminalView, visible: bool) -> Self {
+    pub(super) fn of(t: &TerminalView, visible: bool) -> Self {
         let exited = t.has_exited();
         TermRow {
             label: if exited { crate::i18n::tf("{} (exited)", &[&t.title]) } else { t.title.to_string() },
@@ -245,12 +253,17 @@ impl TermRow {
         }
     }
 
-    /// Beside the glyph: a dot while a command runs, for a finish not yet seen, a failed last command or a program asking
+    /// The place of the dot or the bell on a tab. It is there without one too, so what a terminal does moves no tab.
+    pub(super) fn state_slot(&self, p: &Palette) -> gpui::Div {
+        div().size(px(STATE_SLOT)).flex_none().flex().items_center().justify_center().children(self.indicator(p))
+    }
+
+    /// Beside the name: a dot while a command runs, for a finish not yet seen, a failed last command or a program asking
     /// for the user, the most urgent one (`urgency`).
     fn indicator(&self, p: &Palette) -> Option<AnyElement> {
         self.urgency().map(|u| match u {
             // A shape of its own: this one needs the person, and colour alone would not say so.
-            Urgency::Waiting => icon("bell", 12., u.color(p)).into_any_element(),
+            Urgency::Waiting => icon("bell", STATE_SLOT, u.color(p)).into_any_element(),
             _ => div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p))).into_any_element(),
         })
     }
@@ -289,6 +302,12 @@ impl TermRow {
             Some(Urgency::Failed) => tf("{} (failed)", &[label]),
             Some(Urgency::Waiting) => tf("{} (asks for you)", &[label]),
         }
+    }
+
+    /// The whole name and the state in words, for a tooltip.
+    pub(super) fn tooltip(&self) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+        let tip = SharedString::from(self.accessible_description());
+        move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()
     }
 
     fn accessible_description(&self) -> String {
@@ -828,7 +847,7 @@ impl Workbench {
         )
     }
 
-    /// One tab of the strip: glyph, dot, name and close. It drags to a new place (the line on its edge shows where it
+    /// One tab of the strip: glyph, name, dot and close. It drags to a new place (the line on its edge shows where it
     /// lands); a double click renames it, a middle click closes it and a right click opens the terminal menu.
     fn terminal_tab(&self, i: usize, row: &TermRow, paired: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let active = i == self.active_terminal;
@@ -866,6 +885,7 @@ impl Workbench {
             .id(("term-tab", i))
             .debug_selector(move || format!("term-tab-{i}"))
             .group(group.clone())
+            .tooltip(row.tooltip())
             .relative()
             .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
             .child(crate::a11y_controls::control(
@@ -903,8 +923,8 @@ impl Workbench {
             .when(active, |d| d.bg(c(p.bg)).font_weight(gpui::FontWeight::MEDIUM))
             .when(divider, |d| d.child(div().absolute().right(px(edge)).top(px((TAB_H - DIVIDER_H) / 2. - 1.)).h(px(DIVIDER_H)).w(px(1.)).bg(c(p.border))))
             .child(icon(if paired { "tb-split" } else { row.icon.as_deref().unwrap_or("terminal") }, layout::ICON, glyph_color))
-            .children(row.indicator(p))
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(row.exited, |d| d.italic()).child(row.label.clone()))
+            .child(tab_label(row.label.clone()).when(row.exited, |d| d.italic()))
+            .child(row.state_slot(p))
             .child(
                 // Always laid out, shown on the tab in front and the one under the pointer: showing it moves nothing.
                 div()

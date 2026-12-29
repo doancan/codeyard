@@ -232,9 +232,9 @@ impl Workbench {
         let mut out = Vec::new();
         for (ix, term) in state.terminals.iter().enumerate() {
             let active = state.page_active && matches!(&state.page, Some(Page::Terminal(t)) if t == term);
-            let (title, exited) = {
+            let (title, exited, row) = {
                 let t = term.read(cx);
-                (t.title.clone(), t.has_exited())
+                (t.title.clone(), t.has_exited(), super::terminals_glue::TermRow::of(t, active))
             };
             let (show, close, middle) = (term.clone(), term.clone(), term.clone());
             let dragged = DraggedTerminalTab { term: term.clone(), from: key, title: title.clone() };
@@ -242,10 +242,7 @@ impl Workbench {
             let tab = div()
                 .id(SharedString::from(format!("tab-terminal-{}-{ix}", key.id)))
                 .debug_selector(move || format!("tab-terminal-{}-{ix}", key.id))
-                .tooltip({
-                    let tip = title.clone();
-                    move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()
-                })
+                .tooltip(row.tooltip())
                 .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
                 .drag_over::<DraggedTerminalTab>(move |s, _, _, _| s.border_l_2().border_color(c(accent)))
                 .relative()
@@ -264,7 +261,8 @@ impl Workbench {
                 .when(!active, |d| d.hover(|d| d.bg(c(p.surface_hover))))
                 .when(active, |d| d.bg(c(p.bg)).font_weight(gpui::FontWeight::MEDIUM))
                 .child(icon("terminal", layout::ICON, if exited { p.text_muted } else { p.accent }))
-                .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title.clone()))
+                .child(super::terminals_glue::tab_label(title.clone()))
+                .child(row.state_slot(p))
                 .child(
                     div()
                         .id(SharedString::from(format!("tab-terminal-close-{}-{ix}", key.id)))
