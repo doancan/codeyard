@@ -8,23 +8,35 @@ use super::*;
 
 const LOST: &str = "the line went dead";
 
-/// The local host with a connection that drops before one git command, and a count of the requests.
+type Answer = fn() -> host::Result<proto::Response>;
+
+fn no_connection() -> host::Result<proto::Response> {
+    Err(host::HostError::Disconnected(LOST.into()))
+}
+
+/// The local host with a connection that drops before one request, and a count of the requests.
 pub(crate) struct Dropping {
     local: Arc<dyn Host>,
-    /// The first words of the command, after the settings.
-    lost: Mutex<Vec<&'static str>>,
+    /// The first words of a git command, after the settings (none: every command), or the name of another request.
+    lost: Mutex<Option<Vec<&'static str>>>,
+    /// What comes in place of the answer.
+    answer: Answer,
     dropped: AtomicUsize,
     requests: AtomicUsize,
 }
 
 impl Dropping {
     pub(crate) fn new() -> Self {
-        Dropping { local: Arc::new(host::local()), lost: Mutex::default(), dropped: AtomicUsize::new(0), requests: AtomicUsize::new(0) }
+        Dropping { local: Arc::new(host::local()), lost: Mutex::default(), answer: no_connection, dropped: AtomicUsize::new(0), requests: AtomicUsize::new(0) }
     }
 
     pub(crate) fn before(self, command: &[&'static str]) -> Self {
-        *self.lost.lock().unwrap() = command.to_vec();
+        *self.lost.lock().unwrap() = Some(command.to_vec());
         self
+    }
+
+    fn answering(self, answer: Answer) -> Self {
+        Dropping { answer, ..self }
     }
 
     /// Whether the connection was lost since the last look.
@@ -37,10 +49,12 @@ impl Dropping {
     }
 
     fn is_lost(&self, request: &proto::Request) -> bool {
-        let lost = self.lost.lock().unwrap();
-        let proto::Request::Exec { program, args, .. } = request else { return false };
+        let Some(lost) = self.lost.lock().unwrap().clone() else { return false };
+        let proto::Request::Exec { program, args, .. } = request else {
+            return lost.first().is_some_and(|name| format!("{request:?}").split(|c: char| !c.is_alphanumeric()).next() == Some(name));
+        };
         let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "-c" && !a.contains('=') && !a.starts_with("--literal")).collect();
-        program == "git" && !lost.is_empty() && words.starts_with(&lost)
+        program == "git" && words.starts_with(&lost)
     }
 }
 
@@ -58,7 +72,7 @@ impl Host for Dropping {
         self.requests.fetch_add(1, Ordering::SeqCst);
         if self.is_lost(&request) {
             self.dropped.fetch_add(1, Ordering::SeqCst);
-            return Err(host::HostError::Disconnected(LOST.into()));
+            return (self.answer)();
         }
         self.local.call(request)
     }
@@ -67,6 +81,10 @@ impl Host for Dropping {
     }
     fn hash_tree(&self, root: &str, ignore: Vec<String>, gitignore: bool, limit: u32, only: Option<Vec<String>>) -> host::Result<host::HashStream> {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        if self.lost.lock().unwrap().as_deref() == Some(&["HashTree"]) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+            return Err(host::HostError::Disconnected(LOST.into()));
+        }
         self.local.hash_tree(root, ignore, gitignore, limit, only)
     }
     fn cancel(&self, id: u32) {
@@ -295,4 +313,20 @@ fn restricted_mode_asks_the_host_few_questions() {
         let asked = host.requests();
         assert!(asked <= limit, "{name}: {asked} requests");
     }
+}
+
+/// Git's exit code says yes, and nothing came with it: that is no commit without a parent.
+#[test]
+fn an_empty_commit_is_not_the_first_one() {
+    let Some((dir, run)) = prepared("unknown-empty") else { return };
+    let root = dir.to_string_lossy().into_owned();
+    let before = state(&dir, &run);
+    let expected = run(&["rev-parse", "HEAD"]).unwrap();
+    let host =
+        Dropping::new().before(&["cat-file", "commit"]).answering(|| Ok(proto::Response::Exited { code: Some(0), stdout: Vec::new(), stderr: Vec::new() }));
+    set_workspace_trust(&host, false, Vec::new(), &[(root.clone(), true)]);
+    let undone = undo_last_commit(&host, &root, expected.trim());
+    assert!(host.dropped());
+    assert_eq!(state(&dir, &run), before, "{undone:?}");
+    assert!(undone.is_err());
 }

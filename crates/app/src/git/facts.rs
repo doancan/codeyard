@@ -52,6 +52,10 @@ pub(super) fn upstream(host: &dyn Host, root: &str) -> Result<Option<String>, St
 /// The parents of `commit` as it was made: a shallow clone hides those it does not have from every other command.
 pub(super) fn parents(host: &dyn Host, root: &str, commit: &str) -> Result<Vec<String>, String> {
     let raw = git_ok(host, root, &["cat-file", "commit", commit])?;
+    if !raw.starts_with("tree ") {
+        // Every commit begins so. Without it the answer is not one, and "no parents" would be a guess.
+        return Err(crate::i18n::tf("unexpected output: {}", &[&raw.lines().next().unwrap_or_default()]));
+    }
     Ok(raw.lines().take_while(|line| !line.is_empty()).filter_map(|line| line.strip_prefix("parent ")).map(str::to_string).collect())
 }
 
