@@ -234,6 +234,18 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     assert_eq!(opened(&wb, cx, &inside), ed);
     write(&wb, &ed, cx, "saved after it\n");
     assert_eq!(std::fs::read_to_string(&inside).unwrap(), "saved after it\n");
+    // Text that is carried along is there before the user can type: what they type while others still wait for their turn stays.
+    ed.update(cx, |e, cx| e.replace_all_text_for_test("carried\n", cx));
+    wb.update_in(cx, |wb, window, cx| {
+        wb.reopen_asked(cx);
+        let connected = std::mem::replace(&mut wb.remote.conn, crate::workbench::Conn::Reconnecting { alias: String::new(), attempt: 1 });
+        wb.step_opens(window, cx);
+        ed.update(cx, |e, cx| e.replace_all_text_for_test("typed since\n", cx));
+        wb.remote.conn = connected;
+        wb.step_opens(window, cx);
+    });
+    opened(&wb, cx, &outside);
+    assert_eq!(ed.read_with(cx, |e, _| e.text()), "typed since\n");
     // Another folder: what was not saved comes along, and no other tab pushes the file out.
     let ed = editor(&wb, cx, &inside).unwrap();
     ed.update(cx, |e, cx| e.replace_all_text_for_test("half a message\n", cx));

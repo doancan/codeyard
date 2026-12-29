@@ -170,6 +170,7 @@ impl Workbench {
         if self.persist.restores_running > 0 {
             return;
         }
+        self.bring_back_changes(cx);
         for i in 0..self.remote.opens.asked.len() {
             let asked = &self.remote.opens.asked[i];
             let shown = self.shows_file_of_host(&asked.file.path, cx);
@@ -189,9 +190,6 @@ impl Workbench {
             };
             let open = asked.open;
             self.remote.opens.asked[i].stage = next;
-            if shown {
-                self.bring_back_changes(i, cx);
-            }
             match next {
                 Stage::Shown => self.remote.host.answer_open(open, OpenState::Opened),
                 Stage::Over(state) => self.remote.host.answer_open(open, state),
@@ -200,14 +198,17 @@ impl Workbench {
         }
     }
 
-    fn bring_back_changes(&mut self, i: usize, cx: &mut Context<Self>) {
-        let asked = &mut self.remote.opens.asked[i];
-        let Some((bytes, base_hash)) = asked.unsaved.take() else { return };
-        let path = asked.file.path.clone();
-        self.forget_changes(&path);
-        // Also over what a backup brought back: that one is older.
-        if let Some(editor) = self.editor_of_host(&path, cx) {
-            editor.update(cx, |e, cx| e.apply_backup(&bytes, base_hash, cx));
+    /// As soon as a file has its tab, whether or not its turn has come: the user can type in it from then on.
+    fn bring_back_changes(&mut self, cx: &mut Context<Self>) {
+        for i in 0..self.remote.opens.asked.len() {
+            let asked = &self.remote.opens.asked[i];
+            let Some(editor) = asked.unsaved.as_ref().and_then(|_| self.editor_of_host(&asked.file.path, cx)) else { continue };
+            let path = asked.file.path.clone();
+            if let Some((bytes, base_hash)) = self.remote.opens.asked[i].unsaved.take() {
+                // Also over what a backup brought back: that one is older.
+                editor.update(cx, |e, cx| e.apply_backup(&bytes, base_hash, cx));
+            }
+            self.forget_changes(&path);
         }
     }
 
@@ -223,6 +224,7 @@ impl Workbench {
         for editor in self.all_editors() {
             if editor.read(cx).path == path && editor.read(cx).on_same_machine(&host) && !editor.read(cx).uses_host(&host) {
                 editor.update(cx, |e, _| e.move_to_host(host.clone()));
+                self.attach_lsp(&editor, cx);
                 self.forget_changes(path);
             }
         }
