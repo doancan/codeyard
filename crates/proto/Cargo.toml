@@ -13,4 +13,4 @@ serde = { version = "1.0.229", features = ["derive"] }
 xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 
 [dev-dependencies]
-test-home = { version = "0.25.0", path = "../test-home" }
+test-home = { version = "0.26.0", path = "../test-home" }

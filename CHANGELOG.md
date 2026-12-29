@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-30
+
 ### Added
 
 - Terminal: pictures that programs draw with Kitty's graphics protocol are shown, locally and over SSH: Claude Code's pictures instead of question marks (`terminal.images`, on by default).
@@ -2922,6 +2924,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.26.0]: https://github.com/doancan/codeyard/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/doancan/codeyard/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/doancan/codeyard/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/doancan/codeyard/compare/v0.23.1...v0.24.0
