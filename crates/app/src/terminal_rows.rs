@@ -140,7 +140,12 @@ impl TerminalView {
             cell.push_zerowidth(label);
         }
         self.term.resize(size);
-        let places = self.labelled_places(labelled.len());
+        let grid = self.term.grid();
+        let label = |line: i32, column: usize| {
+            let last = *grid[Line(line)][Column(column)].zerowidth()?.last()?;
+            (last as u32).checked_sub(FIRST_LABEL).map(|at| at as usize)
+        };
+        let places = labelled_places(labelled.len(), grid.topmost_line().0..=grid.bottommost_line().0, grid.columns(), label);
         let base = self.history() + self.marks.shift;
         let mut moved = std::collections::HashMap::new();
         for ((line, extra), place) in labelled.into_iter().zip(places) {
@@ -150,34 +155,44 @@ impl TerminalView {
         }
         self.marks.move_lines(|line| moved.get(&line).copied());
     }
+}
 
-    /// Where the `count` labels are; they are still in their order. `None`: the row left at the top.
-    fn labelled_places(&self, count: usize) -> Vec<Option<GridPoint>> {
-        let grid = self.term.grid();
-        let label = |line: i32, column: usize| {
-            let last = *grid[Line(line)][Column(column)].zerowidth()?.last()?;
-            (last as u32).checked_sub(FIRST_LABEL).map(|at| at as usize).filter(|at| *at < count)
-        };
-        let mut places = vec![None; count];
-        // Nearly all are still the first of their row.
-        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-            if let Some(at) = label(line, 0) {
-                places[at] = Some(GridPoint::new(Line(line), Column(0)));
-            }
+/// Where the `count` labels are that `label` reads from a line and a column; they are still in their order. `None`: the row
+/// left at the top. Reads no row more than a few times, however many labels are missing.
+fn labelled_places(
+    count: usize,
+    lines: std::ops::RangeInclusive<i32>,
+    columns: usize,
+    mut label: impl FnMut(i32, usize) -> Option<usize>,
+) -> Vec<Option<GridPoint>> {
+    let mut places = vec![None; count];
+    let mut note = |places: &mut Vec<Option<GridPoint>>, line: i32, column: usize| {
+        if let Some(place) = label(line, column).and_then(|at| places.get_mut(at)) {
+            *place = Some(GridPoint::new(Line(line), Column(column)));
         }
-        // One whose row went on the one above it can now be in the middle of a row: between its neighbours.
-        let mut from = grid.topmost_line().0;
-        for at in 0..count {
-            if places[at].is_none() {
-                let to = places[at..].iter().flatten().next().map_or(grid.bottommost_line().0, |next| next.line.0);
-                let cells = (from..=to).flat_map(|line| (0..grid.columns()).map(move |column| (line, column)));
-                places[at] =
-                    cells.clone().find(|(line, column)| label(*line, *column) == Some(at)).map(|(line, column)| GridPoint::new(Line(line), Column(column)));
-            }
-            from = places[at].map_or(from, |place| place.line.0);
-        }
-        places
+    };
+    if count == 0 {
+        return places;
     }
+    // Nearly all are still the first of their row.
+    lines.clone().for_each(|line| note(&mut places, line, 0));
+    // One whose row went on the one above it can now be in the middle of a row: between its neighbours.
+    let mut at = 0;
+    let mut from = *lines.start();
+    while at < count {
+        if let Some(place) = places[at] {
+            from = place.line.0;
+            at += 1;
+            continue;
+        }
+        let next = (at..count).find(|next| places[*next].is_some());
+        let to = next.and_then(|next| places[next]).map_or(*lines.end(), |place| place.line.0);
+        for line in from..=to {
+            (1..columns).for_each(|column| note(&mut places, line, column));
+        }
+        at = next.unwrap_or(count);
+    }
+    places
 }
 
 #[cfg(test)]

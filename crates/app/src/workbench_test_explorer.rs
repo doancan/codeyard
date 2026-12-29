@@ -54,6 +54,14 @@ pub(super) struct TestingState {
 }
 
 impl TestingState {
+    /// `file` as it reads now, in place of what was listed for its path.
+    pub(super) fn put_file(&mut self, file: TestFile) {
+        match self.files.iter_mut().find(|f| f.rel == file.rel) {
+            Some(listed) => *listed = file,
+            None => self.files.push(file),
+        }
+    }
+
     /// Tests of `scope` still marked running get their earlier result back (or none).
     fn restore_unreported(&mut self, scope: &[(String, String)]) {
         for key in scope {
@@ -97,18 +105,29 @@ fn read_text(host: &dyn Host, root: &str, rel: &str) -> Option<String> {
 
 /// The tests of one candidate file (`None` when it has none or cannot be read).
 pub(super) fn read_test_file(host: &dyn Host, root: &str, rel: &str, package_json: Option<&str>, manifests: &HashSet<String>) -> Option<TestFile> {
-    let kind = testexp::kind_of(rel)?;
+    testexp::kind_of(rel)?;
     let text = read_text(host, root, rel)?;
     let context = crate::cargo_project::context_from_files(rel, manifests);
-    let family = shell_family(host);
-    let tests: Vec<TestItem> = crate::testrun::cases_in_crate(rel, &text, package_json, context.as_ref(), family)
+    test_file(rel, &text, package_json, context.as_ref(), shell_family(host))
+}
+
+/// The tests in `text`, the content of `rel` (`None` when it has none, or their runner is not known).
+pub(super) fn test_file(
+    rel: &str,
+    text: &str,
+    package_json: Option<&str>,
+    context: Option<&crate::cargo_project::CrateContext>,
+    family: crate::task_run::Family,
+) -> Option<TestFile> {
+    let kind = testexp::kind_of(rel)?;
+    let tests: Vec<TestItem> = crate::testrun::cases_in_crate(rel, text, package_json, context, family)
         .into_iter()
         .map(|c| TestItem { name: c.name, id: c.run.id, line: c.line, command: c.run.command })
         .collect();
     if tests.is_empty() {
         return None;
     }
-    let command = crate::testrun::plan_in_crate(rel, &text, 0, true, package_json, context.as_ref(), family).map(|r| r.command);
+    let command = crate::testrun::plan_in_crate(rel, text, 0, true, package_json, context, family).map(|r| r.command);
     Some(TestFile { rel: rel.to_string(), kind, tests, command })
 }
 
@@ -248,6 +267,11 @@ impl Workbench {
         }
         // Trust is asked for the folder the tests run in, whichever file is active.
         let Some(root) = self.jobs.tests.root.clone().or_else(|| self.root(cx)) else { return };
+        self.run_test_jobs_in(root, jobs, run_for, window, cx);
+    }
+
+    /// Runs `jobs` in `root` once the user trusts it.
+    pub(super) fn run_test_jobs_in(&mut self, root: String, jobs: Vec<Job>, run_for: RunFor, window: &mut Window, cx: &mut Context<Self>) {
         self.require_trust_for(Some(root.clone()), window, cx, move |this, window, cx| this.run_test_jobs_trusted(jobs, run_for, root, window, cx));
     }
 
@@ -292,6 +316,8 @@ impl Workbench {
             let reports = crate::coverage_run::reports(&jobs);
             let mut missing = Vec::new();
             let ran = !jobs.is_empty();
+            // Another folder's tests are not listed: there is nothing to sum up.
+            let listed = jobs.iter().any(|job| !job.scope.is_empty());
             for job in jobs {
                 let header = format!("\x1b[1m$ {}\x1b[0m\n", job.command);
                 out.update(cx, |t, cx| t.append(header.as_bytes(), cx)).ok();
@@ -360,7 +386,7 @@ impl Workbench {
                 this.jobs.tests.run = None;
                 this.jobs.tests.before.clear();
                 this.jobs.tests.continuous.run_finished();
-                if ran {
+                if ran && listed {
                     let (passed, failed, _, _) = testexp::summary(&this.jobs.tests.files, &this.jobs.tests.results);
                     let text = crate::i18n::tf("Tests: {0} passed, {1} failed", &[&passed, &failed]);
                     this.notify(NoticeSource::App, if failed > 0 { Notice::Error(text.into()) } else { Notice::Info(text.into()) });

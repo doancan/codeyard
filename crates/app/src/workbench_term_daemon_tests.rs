@@ -1356,3 +1356,6 @@ mod reconnect;
 
 #[path = "workbench_term_link_tests.rs"]
 mod link;
+
+#[path = "workbench_remote_open_tests.rs"]
+mod remote_open;

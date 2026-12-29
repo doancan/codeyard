@@ -6,6 +6,8 @@
 use gpui::Image;
 use host::Host;
 
+use crate::file_undo::Step;
+
 /// How many names are tried before the paste is given up.
 const MAX_NAMES: usize = 1000;
 
@@ -14,8 +16,8 @@ fn candidate(n: usize, ext: &str) -> String {
     if n == 0 { format!("Pasted image.{ext}") } else { format!("Pasted image {}.{ext}", n + 1) }
 }
 
-/// Writes `image` into `dir` on `host` and returns the new file's path. Runs on a background executor: Host calls block.
-pub fn save_into(host: &dyn Host, dir: &str, image: Image) -> Result<String, String> {
+/// Writes `image` into `dir` on `host` and returns the new file's path and how to take it back. Runs on a background executor: Host calls block.
+pub fn save_into(host: &dyn Host, dir: &str, image: Image) -> Result<(String, Step), String> {
     let (ext, bytes) = crate::terminal_image_paste::prepared(image)?;
     for n in 0..MAX_NAMES {
         let path = crate::ui::join(dir, &candidate(n, ext));
@@ -23,7 +25,10 @@ pub fn save_into(host: &dyn Host, dir: &str, image: Image) -> Result<String, Str
             continue;
         }
         return match host.write_new(&path, bytes.clone()) {
-            Ok(_) => Ok(path),
+            Ok(_) => {
+                let undo = crate::file_undo::written(host, &path, &bytes);
+                Ok((path, undo))
+            }
             // Created by someone else between the check and the write: try the next name.
             Err(host::HostError::Op(proto::Error::AlreadyExists(_))) => continue,
             Err(e) => Err(crate::i18n::tf("Could not save the pasted image in {0}: {1}", &[&dir, &e])),
@@ -57,8 +62,8 @@ mod tests {
         let d = dir("save");
         let host = host::local();
         let at = crate::ui::local_path(&d);
-        let first = save_into(&host, &at, Image::from_bytes(ImageFormat::Png, PNG.to_vec())).unwrap();
-        let second = save_into(&host, &at, Image::from_bytes(ImageFormat::Png, PNG.to_vec())).unwrap();
+        let (first, _) = save_into(&host, &at, Image::from_bytes(ImageFormat::Png, PNG.to_vec())).unwrap();
+        let (second, _) = save_into(&host, &at, Image::from_bytes(ImageFormat::Png, PNG.to_vec())).unwrap();
         assert_ne!(first, second);
         assert_eq!(std::fs::read(d.join("Pasted image.png")).unwrap(), PNG);
         assert!(d.join("Pasted image 2.png").exists());

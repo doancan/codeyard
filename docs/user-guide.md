@@ -167,13 +167,20 @@ copied into the folder, or uploaded when it is on an SSH host. On Linux this nee
 Drag files and folders onto a folder to move them (an existing file is never
 overwritten). Deleting a file or folder deletes it permanently after asking; on an SSH host the question says
 "Permanently delete … on <host>?" and the button is *Delete Permanently*. With `"files.enableTrash": true` a delete can be undone:
-local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days (1 GB in all, the oldest go
-first). What cannot be moved there, such as a file on another disk, is deleted only after a second question.
+local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days. It keeps 1 GB in all: the
+oldest go first, and a single item over 1 GB may go after 10 minutes. What cannot be moved there, such as a file on another disk, is
+deleted only after a second question.
+
+Files kept there are not gone: until they are cleaned up, you and the server's administrator (root) can read them, passwords and keys
+in them too. Codeyard cleans up when you connect and after deletes, so they stay longer than 7 days if nobody connects any more.
+To empty the folder yourself, run `rm -rf ~/.cache/codeyard/deleted` in a terminal on the server; those deletes can then not be undone.
 
 ⌘Z (Ctrl+Z) in the file tree, or *File: Undo File Operation*, takes back the last delete, move, rename, new file or folder, copy or
 paste; several files at once are one step. Each window remembers the last 50 for its open folder, until it closes or opens
 another one. Nothing is ever overwritten: a file goes back only if it is still the same file and its old name is free, and a new file
-or a copy is removed only if nothing in it has changed since. What cannot be undone is named, and what may work later (a name
+or a copy is removed only if nothing in it has changed since. What is removed that way goes to `~/.cache/codeyard/deleted` on its own
+machine, this computer too and also with `files.enableTrash` off, and is kept there as described above. If it cannot be
+moved there, such as from another disk, Codeyard asks before deleting it for good; Cancel keeps it, and you can undo again. What cannot be undone is named, and what may work later (a name
 that is taken, a read-only folder, a lost connection) can be undone again. A permanent delete, an upload and files copied in from
 outside cannot be undone: the first undo after one says so, the next goes on with the step before. On Windows, restore local files
 from the Recycle Bin yourself.
@@ -325,6 +332,13 @@ the interface scale (the width is in scaled px).
 Alt-click adds or removes a cursor and Cmd-click (Ctrl-click on Windows and Linux) goes to the definition or opens the
 link. `ctrlCmd`: Cmd/Ctrl-click adds or removes a cursor and Alt-click goes to the definition. Alt+Shift+drag selects a
 column with either value, and a plain or Shift click is unchanged.
+
+**Dragging text.** Press on selected text and drag it to move it to another place, in the same editor or in another one of the
+window; a dashed line shows where it will go, and the view scrolls while the pointer rests on its first or last line. Hold
+Option (macOS) or Ctrl (Windows and Linux) when you let go to copy it instead. Escape cancels, and so does a drop outside an
+editor or on the text itself. Moving text to another file is one undo step in each of the two files. With several selections, the
+one under the pointer moves. A click on selected text still places the cursor, when you let go. From the keyboard, cut and paste
+do the same. `"editor.dragAndDrop": false` turns it off.
 
 **Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
 default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in
@@ -668,14 +682,27 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 *Shell Command: Install codeyard Command in PATH* in the palette links the running Codeyard as `codeyard` in
 `/usr/local/bin` (or `~/.local/bin` when that one is not writable), so a new terminal finds it; on Windows it names the folder
 to add to PATH. A folder or file given on the command line always opens, whatever the setting. `codeyard -g src/main.rs:42:7` (or
-`--goto`) opens the file with the cursor at line 42, column 7; the column is optional. While Codeyard runs (macOS and Linux),
+`--goto`) opens the file with the cursor at line 42, column 7; the column is optional, and so is `-g` unless a file has the whole
+name `main.rs:42:7`. While Codeyard runs (macOS and Linux),
 `codeyard FILE` opens the file as a tab in the window in front instead of starting a second Codeyard, and a folder opens as
 it does from Finder; `-n` (`--new-window`) starts a window of its own anyway, and so does any option that sets up a window
 (`--connect`, `--panel`, `--no-extensions`…). `-w` (`--wait`) returns only when that tab is closed, so Codeyard can be git's
 editor: `git config --global core.editor "codeyard --wait"`, and `git commit` opens the message as a tab and goes on once
 you close it (it fails, as with any editor that is not closed, if Codeyard quits first). With nothing running, `--wait`
 starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
-a file whose name starts with `-` goes after `--`. An empty editor
+a file whose name starts with `-` goes after `--`.
+
+In a terminal of an SSH window, a container or WSL, `codeyard FILE[:LINE[:COLUMN]]` opens that machine's file as a tab in the
+window the terminal belongs to, with nothing to install there; a file that does not exist yet is made when you save it. It opens
+at once when you are in that terminal; otherwise the terminal and its project are marked and the file opens when you go there
+(without `--wait` the command gives up after 30 seconds). A terminal gets at most ten files a minute, and the command fails for more. `-w`
+(`--wait`) returns when the tab is closed, also when the connection dropped or the window was reloaded meanwhile. Git uses it by
+itself: `git commit` opens the message in Codeyard, unless you have set `GIT_EDITOR`, `core.editor`, `VISUAL` or `EDITOR` on
+that machine. Quitting Codeyard, or closing its window, before the tab is closed makes the command fail, so Git does not commit. When
+no window is connected, Git gets `vi`. Folders, `--diff` and text from standard input cannot be opened this way. The command does not
+work after `sudo` or a further `ssh`, and in `tmux` only while the terminal that started it is open.
+
+An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
 `"window.restoreSession"` is separate: it brings a folder's tabs back whenever
 you open that folder. Changes you had not saved come back with the folder whatever it says (`files.hotExit`); when nothing is
@@ -1002,6 +1029,27 @@ in your own `settings.jsonc` turns the check off; a project file can never chang
   "window.restoreSession": true
 }
 ```
+
+**Settings for one language.** A block named after a language applies only to the files of that language:
+
+```jsonc
+{
+  "editor.tabSize": 4,
+  "[rust]": { "editor.formatOnSave": true },
+  "[javascript][typescript]": { "editor.tabSize": 2 }
+}
+```
+
+A block can hold `editor.tabSize`, `editor.insertSpaces`, `editor.formatOnSave`, `editor.formatOnSaveMode`,
+`editor.codeActionsOnSave`, `editor.formatOnPaste`, `editor.formatOnType`, `editor.rulers`, `files.trimTrailingWhitespace`,
+`files.insertFinalNewline` and `files.trimFinalNewlines`. It works in your own `settings.jsonc`, in a workspace file and in a
+project's settings. For a file, the most specific value wins: the project's block, your block, the project's plain setting, your
+plain setting. So your `"[rust]"` tab size also holds in a project that sets another `editor.tabSize`. An `.editorconfig` and an
+indentation chosen in the status bar still come first. A change applies at once to open files, also when a file's language changes.
+An unknown language or a setting that cannot be set per language is named in the settings warning; the rest of the block works.
+*Preferences: Configure Language Settings…* (palette, or **Language Settings…** on the Settings page) asks for a language and opens
+its block. In `settings.jsonc` and a project's settings file, the editor completes and explains the names of settings and languages.
+*Import VS Code Settings* brings the language blocks along.
 
 ```jsonc
 [
@@ -1979,6 +2027,14 @@ The 🐞 button on a test (or *Test: Debug Test at Cursor*) starts it under the 
 
 *Test: Run Test at Cursor* and *Test: Run Tests in File* still run in a task terminal, with failures in Problems.
 
+**From the gutter.** In the Go, Python, JavaScript and TypeScript files the view reads, a green triangle marks each test it would
+list; it opens *Run*, *Debug* (Go and Python) and *Run Tests in File*. The runs and their results are the Testing view's, and what
+is on disk runs, so save first. A JavaScript test has a triangle only where the folder's `package.json` names a known runner; a
+`describe` block has none, and of two tests with the same title in one file the first has it. In a folder added to the workspace
+the test runs in that folder and its results stay in Test Results. Files above 20,000 lines get no triangles. *Test: Run Test at
+Cursor* and *Test: Debug Test at Cursor* do the same from the keyboard. Rust files have
+marks of their own (*Run and debug from the gutter*, under Rust).
+
 Rust Run All continues through other targets after one fails. A failed build or runner does not leave old passing
 results green. When different targets report the same test name, any failure is retained with a note to run that
 test individually for precise attribution.
@@ -2048,7 +2104,7 @@ was picked in Source Control; see **Several repositories** under Git). Each extr
 (`.vscode/settings.json`, `.codeyard/settings.jsonc`) apply to its files: indentation (`editor.tabSize`,
 `editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`,
 `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`), `editor.formatOnPaste` / `formatOnType`
-and `editor.rulers`; the first folder's settings already merge into the global ones. Editing the file
+and `editor.rulers`, also in a language block (`"[rust]": { … }`); the first folder's settings already merge into the global ones. Editing the file
 re-reads it.
 
 ### Workspace files
@@ -2789,7 +2845,9 @@ out of copied and saved text.
 `"terminal.images": false` turns pictures off: their place stays blank, and new terminals do not set the variable.
 
 **Accents and input methods.** Dead keys, input methods (Japanese, Chinese and others), dictation and the character picker write
-into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. A letter you hold down repeats.
+into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. On macOS it is written as it stands
+when the keyboard goes to another part of the window; on Windows and Linux it goes along to the next text field. A letter you
+hold down repeats.
 
 **Selecting and copying.** Drag to select, double-click for a word, triple-click for a line. The selection stays on its
 text while a program such as Claude Code or Codex redraws or adds lines below it. While Claude Code or Codex runs, a
@@ -2814,8 +2872,11 @@ Message*, step through the commands of a shell and through the messages you sent
 scrolled up, buttons at the lower right do the same and go back to the end; they say how many new lines have come below. At the
 end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
 what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
-agent that says nothing has none. Claude Code's fullscreen view keeps its text to itself. After you scroll up in it, the button
-for the end presses its own key for that (Ctrl+End).
+agent that says nothing has none. That needs Claude Code's classic view, where its text goes into the terminal's history:
+`/tui default` in Claude Code switches to it. The fullscreen view keeps its text to itself, so there is nothing to step to; after
+you scroll up in it, the button for the end presses its own key for that (Ctrl+End). In tmux there are no steps either, for
+commands or messages: it shows a screen of its own and keeps the history (its copy mode scrolls it). The steps stay when an SSH
+connection drops and comes back and after *Reload Window*. After a restart of Codeyard they begin anew, like the history.
 
 **Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
 first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click

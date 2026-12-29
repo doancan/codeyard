@@ -65,6 +65,8 @@ pub(super) enum OverlayKind {
     },
     /// A Rust picker: runnables to run or debug, target triples to build for.
     RustChoice(super::rust_glue::Choice),
+    /// The mark of a test was pressed: run it, debug it or run its file.
+    TestMark(super::test_marks_glue::TestMark),
     /// Extra folder to remove from the workspace.
     RemoveFolder(Vec<String>),
     /// Debugger: exception filters (id, name); selecting toggles them.
@@ -167,6 +169,8 @@ pub(super) enum OverlayKind {
         first: Option<compare_glue::Spot>,
         choices: Vec<compare_glue::CompareChoice>,
     },
+    /// "Configure Language Settings…": the languages listed.
+    LanguageSettings(Vec<String>),
     SettingChoice {
         key: &'static str,
         options: &'static [&'static str],

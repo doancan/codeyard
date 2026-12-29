@@ -43,7 +43,7 @@ impl EditorView {
             self.completion = None;
             return;
         }
-        if self.scoped(|f| f.format_on_type, cx.global::<Settings>().format_on_type) {
+        if self.scoped(cx.global::<Settings>(), |o| o.format_on_type, cx.global::<Settings>().format_on_type) {
             self.format_typed(ch, client.clone(), cx);
         }
         // Signature help: request when a call opens or on a new argument, dismiss when it closes.

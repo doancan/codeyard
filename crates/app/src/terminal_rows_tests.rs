@@ -187,3 +187,63 @@ fn marks_stay_when_a_full_history_gets_narrow_and_when_the_panel_grows_under_a_p
         }
     });
 }
+
+#[gpui::test]
+fn no_letter_is_lost_in_a_full_history(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx, 300);
+    term.update(cx, |t, _| {
+        t.feed("fill\r\n".repeat(400).as_bytes());
+        for block in 0..40 {
+            // Each time the lines begin elsewhere, so the cuts are at other letters.
+            let start = "x".repeat(block);
+            let text: String = (0..200).map(|line| format!("{start} {line} ağaç dağa çıktı, öğle çağı\r\n")).collect();
+            t.feed(text.as_bytes());
+            let shown = t.scrollback_text();
+            for (shown, printed) in shown.trim_end().lines().rev().zip(text.lines().rev()).take(200) {
+                assert_eq!(shown, printed);
+            }
+        }
+    });
+}
+
+#[test]
+fn many_lost_labels_are_looked_for_in_one_go() {
+    const LINES: i32 = 1_000;
+    const COLUMNS: usize = 100;
+    // The first 500 left at the top, and those that stayed are far below it; every third of them is in the middle of a row.
+    let place = |at: usize| (at as i32, if at.is_multiple_of(3) { 7 } else { 0 });
+    let mut read = 0;
+    let places = labelled_places(1_000, 0..=LINES - 1, COLUMNS, |line, column| {
+        read += 1;
+        (line >= 500 && place(line as usize).1 == column).then_some(line as usize)
+    });
+    for (at, found) in places.into_iter().enumerate() {
+        let (line, column) = place(at);
+        assert_eq!(found, (at >= 500).then(|| GridPoint::new(Line(line), Column(column))), "{at}");
+    }
+    assert!(read <= 2 * LINES as usize * COLUMNS, "{read} cells for {LINES} rows");
+}
+
+#[gpui::test]
+fn a_read_past_the_limit_uses_the_rows_that_left_again(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx, 10_000);
+    term.update(cx, |t, _| {
+        t.feed("fill\r\n".repeat(12_000).as_bytes());
+        // The memory of a row says whether it is still the same one.
+        let rows = |t: &TerminalView| {
+            let grid = t.term.grid();
+            (grid.topmost_line().0..=grid.bottommost_line().0).map(|line| &raw const grid[Line(line)][Column(0)]).collect::<std::collections::HashSet<_>>()
+        };
+        let mut known = rows(t);
+        (0..20).for_each(|_| {
+            t.feed("\r\n".repeat(500).as_bytes());
+            known.extend(rows(t));
+        });
+        let before = known.len();
+        for _ in 0..20 {
+            t.feed("\r\n".repeat(2_000).as_bytes());
+            known.extend(rows(t));
+        }
+        assert_eq!(known.len(), before, "no row was allocated");
+    });
+}

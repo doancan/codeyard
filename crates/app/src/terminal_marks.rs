@@ -219,6 +219,7 @@ impl TerminalView {
             OscEvent::CutEnd => {}
             OscEvent::Keyboard(request) => self.on_keyboard_request(request),
             OscEvent::Reset => {
+                self.forget_marks();
                 self.keyboard = Default::default();
                 self.follow_theme(false);
                 self.status.clear(None);
@@ -418,6 +419,11 @@ impl TerminalView {
             Some(Some(_)) if message.is_none() => {}
             pending => *pending = Some(message),
         }
+    }
+
+    /// Something waits for the user to come to this terminal: it is flagged like a program that asked for them.
+    pub fn wait_for_user(&mut self) {
+        self.marks.unseen = Some(Finished::Attention);
     }
 
     /// Where the shell is (`Unknown` until the first prompt says).

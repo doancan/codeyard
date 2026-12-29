@@ -78,11 +78,7 @@ impl Workbench {
         let root = self.root(cx);
         let task = {
             let (host, dir) = (host.clone(), dir.clone());
-            cx.background_executor().spawn(async move {
-                let path = crate::explorer_image_paste::save_into(host.as_ref(), &dir, image)?;
-                let undo = crate::file_undo::added(host.as_ref(), &path);
-                Ok::<_, String>((path, undo))
-            })
+            cx.background_executor().spawn(async move { crate::explorer_image_paste::save_into(host.as_ref(), &dir, image) })
         };
         let running = self.begin_undoable();
         cx.spawn(async move |this, cx| {
@@ -156,6 +152,9 @@ impl Workbench {
         let question = crate::file_batch::question(&operation, paths.len(), &self.file_host_name(), host.is_remote());
         let answer = if confirm || paths.len() > 1 {
             let mut detail = question.detail.clone();
+            if matches!(operation, Operation::Delete { trash: false }) && !cx.global::<Settings>().enable_trash {
+                detail.push_str(&format!(" {}", crate::file_undo::undoable_hint()));
+            }
             if matches!(operation, Operation::Delete { .. })
                 && self.all_editors().iter().any(|e| {
                     let e = e.read(cx);

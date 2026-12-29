@@ -58,7 +58,7 @@ impl Workbench {
             self.record_nav(cx);
         }
         // If open in another group or window, the same document shows in this group too (no second copy is loaded).
-        if !self.tabs.editors.iter().any(|e| e.read(cx).path == path)
+        if !self.tabs.editors.iter().any(|e| e.read(cx).path == path && e.read(cx).on_same_machine(&host))
             && let Some(ed) = self
                 .tabs
                 .groups
@@ -74,7 +74,7 @@ impl Workbench {
             self.enforce_editor_limit(window, cx);
             return;
         }
-        if let Some(ix) = self.tabs.editors.iter().position(|e| e.read(cx).path == path) {
+        if let Some(ix) = self.tabs.editors.iter().position(|e| e.read(cx).path == path && e.read(cx).on_same_machine(&host)) {
             if !preview {
                 self.tabs.editors[ix].update(cx, |e, _| e.preview = false);
             }
@@ -84,6 +84,7 @@ impl Workbench {
         self.tabs.opening = Some(path.clone());
         let editor_host = host.clone();
         let group_key = self.tabs.current_key();
+        let comes_back = self.remote.opens.comes_back(&path);
         let workspace_host = self.remote.host.clone();
         let p = path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -100,6 +101,10 @@ impl Workbench {
                 let previous_group = this.tabs.current_key();
                 this.tabs.focus(group_key);
                 this.tabs.opening = None;
+                if this.user_left_opening(&path, window, cx) {
+                    this.tabs.focus(previous_group);
+                    return this.step_opens(window, cx);
+                }
                 let shared = this.all_editors().into_iter().find(|ed| {
                     let e = ed.read(cx);
                     e.path == path && e.uses_host(&editor_host)
@@ -110,14 +115,21 @@ impl Workbench {
                         this.tabs.editors.push(shared);
                         this.tabs.editors.len() - 1
                     });
-                    this.activate(index, window, cx);
+                    if comes_back {
+                        this.show_behind(index, cx);
+                    } else {
+                        this.activate(index, window, cx);
+                    }
                     this.enforce_editor_limit(window, cx);
                     if previous_group != group_key && this.tabs.contains_key(previous_group) {
                         this.focus_group_key(previous_group, window, cx);
                     }
+                    this.step_opens(window, cx);
                     return;
                 }
-                match result {
+                let is_new =
+                    this.remote.opens.is_opening(&path) && matches!(&result, Err(editor::OpenError::Host(host::HostError::Op(proto::Error::NotFound(_)))));
+                match if is_new { Ok(editor::Loaded::empty()) } else { result } {
                     Ok(loaded) => {
                         let reuse = preview
                             .then(|| {
@@ -128,7 +140,12 @@ impl Workbench {
                             })
                             .flatten();
                         let ed = this.add_editor(editor_host, path, loaded, window, cx);
-                        ed.update(cx, |e, _| e.preview = preview);
+                        ed.update(cx, |e, _| {
+                            e.preview = preview;
+                            if is_new {
+                                e.mark_new_file();
+                            }
+                        });
                         // Mixed line endings collapse to one style on save (can cause a big git diff): warn beforehand.
                         let (mixed, name) = ed.read_with(cx, |e, _| (e.has_mixed_line_endings(), e.line_ending_name()));
                         if mixed {
@@ -152,7 +169,11 @@ impl Workbench {
                             }
                             None => this.tabs.editors.len() - 1,
                         };
-                        this.activate(ix, window, cx);
+                        if comes_back {
+                            this.show_behind(ix, cx);
+                        } else {
+                            this.activate(ix, window, cx);
+                        }
                         this.enforce_editor_limit(window, cx);
                     }
                     // Too big to read in one go: read-only view loaded in pieces.
@@ -160,6 +181,9 @@ impl Workbench {
                         this.open_large(path, window, cx);
                     }
                     Err(e) => {
+                        if matches!(e, editor::OpenError::Host(host::HostError::Disconnected(_))) {
+                            this.remote.opens.connection_lost(&path);
+                        }
                         this.tabs.open_error = Some((path, e.to_string().into()));
                         // The previous editor leaves the focus tree while the error is visible.
                         // Keep tab shortcuts and commands routed to the workbench.
@@ -172,10 +196,20 @@ impl Workbench {
                 if previous_group != group_key && this.tabs.contains_key(previous_group) {
                     this.focus_group_key(previous_group, window, cx);
                 }
+                this.step_opens(window, cx);
             })
             .ok();
         })
         .detach();
+        cx.notify();
+    }
+
+    /// A tab that is there again after a reload: the user may be typing by now, so it takes neither the front nor the keyboard.
+    fn show_behind(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.tabs.active.get_or_insert(ix);
+        self.sync_slots(cx);
+        self.refresh_active_flags(cx);
+        self.persist_session(cx);
         cx.notify();
     }
 
@@ -195,7 +229,8 @@ impl Workbench {
                 LimitTab {
                     rank: self.nav.recent_files.iter().position(|p| *p == e.path).unwrap_or(usize::MAX),
                     dirty: e.is_dirty(),
-                    pinned: e.pinned,
+                    // The user closes what a command waits for.
+                    pinned: e.pinned || self.remote.opens.waits_for(&e.path),
                     preview: e.preview,
                 }
             })

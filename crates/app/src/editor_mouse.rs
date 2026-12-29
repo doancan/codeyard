@@ -113,6 +113,7 @@ impl EditorView {
                     cx.notify();
                     return;
                 }
+                Click::Select if self.press_on_selection(ev, ix, cx) => return,
                 Click::Select => {}
             }
             match ev.click_count {
@@ -139,7 +140,7 @@ impl EditorView {
 
     /// Movement over the editor: hover only (dragging is tracked at window level).
     pub(super) fn on_mouse_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selecting || self.scrollbar_drag.is_some() {
+        if self.text_dragged_over(ev, cx) || self.selecting || self.scrollbar_drag.is_some() || self.text_press.is_some() {
             return;
         }
         self.on_drag_move(ev, window, cx);
@@ -147,7 +148,10 @@ impl EditorView {
 
     /// Every mouse move while dragging (outside the editor too): GPUI's element
     /// listener is only called while the mouse is over it, so the selection would break off at the edge.
-    pub(super) fn on_drag_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_drag_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text_press_moved(ev, window, cx) {
+            return;
+        }
         if self.picker_drag_move(ev.position, ev.pressed_button == Some(MouseButton::Left), cx) {
             return;
         }
@@ -309,6 +313,7 @@ impl EditorView {
 
     pub(super) fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.finish_picker_drag(cx);
+        self.release_text_press(cx);
         self.selecting = false;
         self.column_drag = false;
         self.drag_outside = None;
@@ -417,7 +422,7 @@ impl EditorView {
                     .into_any_element(),
             );
         }
-        if self.deleted_on_disk {
+        if self.deleted_on_disk && !self.new_file {
             return Some(
                 div()
                     .flex()

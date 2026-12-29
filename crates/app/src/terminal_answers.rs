@@ -94,7 +94,10 @@ impl TerminalView {
 
     /// Tells a program that asked (mode 1004) that the terminal got or lost the keyboard: vim reads changed files, an agent
     /// knows whether it is looked at.
-    fn focus_changed(&mut self, window: &mut Window, _: &mut Context<Self>) {
+    fn focus_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_handle.is_focused(window) {
+            self.leave_composing(window, cx);
+        }
         let focused = window.is_window_active() && self.focus_handle.is_focused(window);
         if std::mem::replace(&mut self.told.focused, focused) != focused && self.term.mode().contains(TermMode::FOCUS_IN_OUT) {
             self.write(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });

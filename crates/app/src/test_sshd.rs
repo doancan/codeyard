@@ -96,8 +96,8 @@ fn try_start(name: &str) -> Result<Sshd, String> {
         return Err("ssh-keygen failed".into());
     }
     let public = std::fs::read_to_string(dir.join("user_key.pub")).map_err(io("read user_key.pub"))?;
-    // Every server of a test has its own folder of deleted files.
-    let deleted = format!("export CODEYARD_DELETED_DIR='{}/deleted'", dir.display());
+    // The scratch home is shared by all tests of this process; what one deletes is kept in its own folder.
+    let deleted = format!("export CODEYARD_DELETED_DIR='{}'", dir.join("deleted").display());
     std::fs::write(dir.join("authorized_keys"), test_home::authorized_key(&public, &deleted)).map_err(io("write authorized_keys"))?;
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(io("pick a port"))?.port();
     let d = dir.display();
@@ -153,7 +153,7 @@ impl Sshd {
         let _ = Command::new("pkill").arg("-f").arg(format!("{}/remote/agent.*--attach", self.dir.display())).status();
     }
 
-    /// Where the server keeps deleted files (its own default is in the real home folder).
+    /// Where the server keeps deleted files (see `try_start`).
     pub fn deleted_dir(&self) -> PathBuf {
         self.dir.join("deleted")
     }

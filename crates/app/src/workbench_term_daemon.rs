@@ -807,6 +807,7 @@ impl Workbench {
             d.keep = true;
             self.persist.keeping_terminals = true;
         }
+        self.quit_opens();
         let remote = self.remote.host.is_remote() && self.remote.host.session().is_some();
         if remote && keep {
             self.remote.host.keep_session();

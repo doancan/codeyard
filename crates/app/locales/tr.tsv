@@ -1933,6 +1933,8 @@ workbench.colorCustomizations: unknown color role {0} (see crates/theme/design/t
 {0}: each entry needs {1} and {2}	{0}: her girdide {1} ve {2} bulunmalıdır
 {0}: expected an array of {1}	{0}: {1} öğelerinden oluşan bir dizi bekleniyordu
 {}: expected a file pattern or a list of patterns	{}: bir dosya deseni ya da desen listesi bekleniyordu
+unknown language {}	bilinmeyen dil {}
+{0}: “{1}” cannot be set for one language	{0}: “{1}” tek bir dil için ayarlanamaz
 unknown setting {}	bilinmeyen ayar {}
 {}: expected text	{}: metin bekleniyordu
 {}: expected true or false	{}: true ya da false bekleniyordu
@@ -3580,6 +3582,10 @@ output: {}	çıktı: {}
 Apply	Uygula
 Apply the Rust setup to settings.jsonc?	Rust kurulumu settings.jsonc dosyasına uygulansın mı?
 Preferences: Apply Rust Setup…	Tercihler: Rust Kurulumunu Uygula…
+Preferences: Configure Language Settings…	Tercihler: Dil Ayarlarını Yapılandır…
+Language to configure	Ayarlanacak dil
+active file	etkin dosya
+Settings for {} files only	Yalnızca {} dosyaları için ayarlar
 Preferences: Reset Rust Setup…	Tercihler: Rust Kurulumunu Sıfırla…
 Reset the Rust setup in settings.jsonc?	settings.jsonc dosyasındaki Rust kurulumu sıfırlansın mı?
 settings.jsonc already has the Rust setup.	settings.jsonc dosyasında Rust kurulumu zaten var.
@@ -3665,6 +3671,7 @@ Preferences: Reset Settings to Defaults…	Tercihler: Ayarları Varsayılana Sı
 Reset all settings to the defaults?	Tüm ayarlar varsayılana sıfırlansın mı?
 Settings reset. The old file is kept as {}	Ayarlar sıfırlandı. Eski dosya {} olarak saklandı
 {} is replaced by the default settings of this version. The current file is kept next to it as a backup.	{} bu sürümün varsayılan ayarlarıyla değiştirilir. Mevcut dosya yanında yedek olarak saklanır.
+Language Settings…	Dil Ayarları…
 Reset All Settings…	Tüm Ayarları Sıfırla…
 Move Terminal Left	Terminali Sola Taşı
 Move Terminal Right	Terminali Sağa Taşı
@@ -5059,6 +5066,7 @@ View: Editor Font Zoom In	Görünüm: Düzenleyici Yazı Boyutunu Büyüt
 View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
 View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
 Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)
+Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels)	Seçili metni başka bir yere, başka bir düzenleyiciye de sürükle (kopyalamak için macOS'ta Option, diğerlerinde Ctrl tuşunu basılı tut; Escape iptal eder)
 The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	Tıklayınca imleç ekleyen tuş: alt (Cmd/Ctrl-tıklama tanıma gider) veya ctrlCmd (Alt-tıklama tanıma gider)
 # ---- Terminal: recent commands and folders, quick fixes ----
 Could not clear the recent terminal commands: {}	Son terminal komutları temizlenemedi: {}
@@ -5286,6 +5294,9 @@ This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu
 Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	Terminaldeki programların çizdiği görselleri göster. Yeni terminaller bunu Claude Code'a da bildirir
 Picture, {0} by {1} pixels	Görsel, {0} x {1} piksel
 Picture	Görsel
+wants to open {}	{} dosyasını açmak istiyor
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	“{0}” terminalindeki bir komut {1} dosyasını açmak istiyor. Açmak için o terminale geçin.
+The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	“{0}” terminali çok sayıda dosya istiyor: dakikada en çok {1} dosya açılır, diğerleri açılmadı.
 Pin the command whose output you are reading while its prompt is above the view	Çıktısını okuduğunuz komutu, istemi görünümün üstünde kaldığı sürece sabitle
 Scroll to command: {}	Komuta kaydır: {}
 Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	Silinen dosyaları geri getirilebilsin diye sakla: Çöp Kutusu'nda ya da SSH sunucusunda en fazla 7 gün
@@ -5294,11 +5305,18 @@ The items are deleted from {} at once and can't be restored.	Öğeler {} üzerin
 It is deleted from {} at once and can't be restored.	{} üzerinden hemen silinir ve geri yüklenemez.
 Delete “{0}” on {1}?	{1} üzerindeki “{0}” silinsin mi?
 Delete {0} item on {1}?|Delete {0} items on {1}?	{1} üzerindeki {0} öğe silinsin mi?
-Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days.	Bu pencere açıkken Gezgin'de Geri Al ile geri gelir. {} silinen dosyaları en fazla 7 gün saklar.
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	Bu pencere açıkken Gezgin'de Geri Al ile geri gelir. {} silinen dosyaları en fazla 7 gün, toplamda en çok 1 GB saklar.
 It can't be kept for undo ({}). Deleting it permanently can't be undone.	Geri almak için saklanamıyor ({}). Kalıcı silme geri alınamaz.
 File: Undo File Operation	Dosya: Dosya İşlemini Geri Al
 There is no file operation to undo.	Geri alınacak bir dosya işlemi yok.
 The last delete was permanent and can't be undone.	Son silme kalıcıydı ve geri alınamaz.
+Turn on files.enableTrash to make deletes undoable.	Silmelerin geri alınabilmesi için files.enableTrash ayarını açın.
+What was removed is kept in {} for up to 7 days.	Kaldırılanlar en fazla 7 gün {} içinde saklanır.
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	Geri alma bunu kaldırır, ancak silinen dosyalar klasörüne taşınamıyor ({}). Silindikten sonra geri getirilemez.
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	Geri alma bunları kaldırır, ancak silinen dosyalar klasörüne taşınamıyorlar ({}). Silindikten sonra geri getirilemezler.
+Permanently delete {} item?|Permanently delete {} items?	{} öğe kalıcı olarak silinsin mi?
+It could not be moved to the folder of deleted files, so it is deleted for good.	Silinen dosyalar klasörüne taşınamadığı için kalıcı olarak silindi.
+“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	“{0}” o zamandan beri değişti. Adını bu arada başka bir öğe aldığı için artık şurada: {1}.
 Undo can't bring items back from the Recycle Bin. Restore them there.	Geri Al, öğeleri Geri Dönüşüm Kutusu'ndan geri getiremez. Oradan geri yükleyin.
 The last upload or copy from outside can't be undone.	Son yükleme ya da dışarıdan kopyalama geri alınamaz.
 The last file operation can't be undone: its result could not be recorded.	Son dosya işlemi geri alınamaz: sonucu kaydedilemedi.
@@ -5315,3 +5333,30 @@ Removed “{}” again.	“{}” yeniden kaldırıldı.
 Undid the last file operation for {} item.|Undid the last file operation for {} items.	Son dosya işlemi {} öğe için geri alındı.
 {} more item was not undone; see Output.|{} more items were not undone; see Output.	{} öğe daha geri alınmadı; Çıktı'ya bakın.
 The rest was not reached; undo again to go on.	Gerisine gelinmedi; sürdürmek için yeniden geri alın.
+Colour theme; `auto` follows the system light/dark setting. Picked with the theme picker (⌘K ⌘T).	Renk teması; `auto` sistemin açık/koyu ayarını izler. Tema seçiciyle seçilir (⌘K ⌘T).
+Draw vertical rulers at these columns, e.g. `[80, 120]`.	Bu sütunlara dikey cetvel çizer, örneğin `[80, 120]`.
+Status bar entries left out of the bar; set by right-clicking the bar (or *View: Choose Status Bar Items…*) and cleared by *View: Show All Status Bar Items*. Built-in ids: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; an extension's entry is hidden by its id, `publisher.name.item`.	Çubukta gösterilmeyen durum çubuğu öğeleri; çubuğa sağ tıklayarak (ya da *View: Choose Status Bar Items…* ile) ayarlanır, *View: Show All Status Bar Items* ile temizlenir. Yerleşik kimlikler: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; bir eklentinin öğesi kendi kimliğiyle gizlenir: `publisher.name.item`.
+Hide matching paths from the explorer and from file lists, e.g. `["**/node_modules"]`.	Eşleşen yolları gezginden ve dosya listelerinden gizler, örneğin `["**/node_modules"]`.
+Which files the explorer lists under another file when `explorer.fileNesting.enabled` is on, added to the built-in rules. The key is a file name or a pattern with one `*`; the value is a comma-separated list of names (or a list of texts) in the same folder, where `${capture}` stands for the text the `*` matched, e.g. `{ "*.c": "${capture}.h" }`. An entry replaces the built-in rule with the same key; `false` removes it. A file is nested under one parent only (the first matching rule wins). Names are case-sensitive.	`explorer.fileNesting.enabled` açıkken gezginin hangi dosyaları başka bir dosyanın altında göstereceği; yerleşik kurallara eklenir. Anahtar bir dosya adı ya da tek `*` içeren bir kalıptır; değer, aynı klasördeki adların virgülle ayrılmış listesidir (ya da bir metin listesi). `${capture}`, `*` ile eşleşen metnin yerini tutar, örneğin `{ "*.c": "${capture}.h" }`. Bir girdi, aynı anahtarlı yerleşik kuralın yerine geçer; `false` onu kaldırır. Bir dosya yalnız bir üst dosyanın altına girer (eşleşen ilk kural geçerlidir). Adlarda büyük/küçük harf ayrımı vardır.
+Skip matching paths in Find in Files.	Dosyalarda Bul eşleşen yolları atlar.
+Coverage reports *Test: Toggle Coverage* reads, relative to the folder: LCOV (`SF`/`DA`) or Go's `-coverprofile`. `*`, `?` and `**` match; entries outside the folder are ignored. Reports over 32 MB are not read. Nothing is run to make them, except by *Test: Run All Tests with Coverage*.	*Test: Toggle Coverage* komutunun okuduğu kapsam raporları, klasöre göre: LCOV (`SF`/`DA`) ya da Go'nun `-coverprofile` çıktısı. `*`, `?` ve `**` eşleşir; klasörün dışındaki girdiler yok sayılır. 32 MB'tan büyük raporlar okunmaz. Bunları üretmek için *Test: Run All Tests with Coverage* dışında hiçbir şey çalıştırılmaz.
+Files Local History does not copy, added to the built-in list: `.env` and `.env.*` (not `.env.example` or `.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` and `*.tfstate`. A pattern without `/` matches a file or folder name, one with `/` a run of folders and the file at its end (`config/*.secret.yaml`). Case is ignored. Copies that already exist of a file that matches are deleted the next time it is saved. Only your own settings file counts; a folder's setting is ignored.	Yerel Geçmiş'in kopyalamadığı dosyalar; yerleşik listeye eklenir: `.env` ve `.env.*` (`.env.example` ve `.env.sample` hariç), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` ve `*.tfstate`. `/` içermeyen bir kalıp bir dosya ya da klasör adıyla, `/` içeren bir kalıp art arda klasörler ve sonundaki dosyayla eşleşir (`config/*.secret.yaml`). Büyük/küçük harf fark etmez. Eşleşen bir dosyanın var olan kopyaları, dosya bir sonraki kaydedilişinde silinir. Yalnız kendi ayar dosyanız geçerlidir; bir klasörün ayarı yok sayılır.
+Names and paths *Compare: Folders…* leaves out on both sides (gitignore syntax).	*Compare: Folders…* komutunun iki tarafta da dışarıda bıraktığı adlar ve yollar (gitignore söz dizimi).
+Alias of `window.startup`, kept for settings imported from another editor.	`window.startup` ayarının diğer adı; başka bir düzenleyiciden içe aktarılan ayarlar için tutulur.
+Code actions to run on save before formatting, e.g. `{ "source.organizeImports": "explicit" }`; each gives up after 2 s.	Kaydederken biçimlendirmeden önce çalışacak kod eylemleri, örneğin `{ "source.organizeImports": "explicit" }`; her biri 2 sn sonra bırakılır.
+Force a language mode for matching files, e.g. `{ "*.tpl": "html" }`.	Eşleşen dosyalar için bir dil kipini zorunlu kılar, örneğin `{ "*.tpl": "html" }`.
+Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language.	Bir dili kimin biçimlendireceği: `"lsp"` ya da o dili biçimlendiren bir eklentinin kimliği, örneğin `{ "toml": "you.taplo" }`. Girdi yoksa dil sunucusu, o da yoksa dili biçimlendiren tek eklenti biçimlendirir.
+Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file.	macOS'teki terminaller için profiller: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` oturum açma bayrağının yerine geçer, `color` şunlardan biridir: accent, success, warning, danger, info, muted. Bir proje dosyasındaysa güvenilen bir klasör gerekir.
+Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.	Hızlı başlatmak için saklanan komutlar, örneğin `["claude", "codex"]`: her biri Yeni Terminal menüsünün (ve *Terminal: Run Saved Command…* komutunun) en üstünde yer alır ve komutu kabukta çalıştıran bir terminal açar; böylece takma adlar yerelde de SSH sunucusunda da çalışır. *Terminal: Save Command…* yeni bir komut ekler. Bir proje dosyasındaysa güvenilen bir klasör gerekir.
+Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`.	Linux'taki (SSH sunucuları dahil) terminaller için profiller, `terminal.profiles.macos` gibi.
+Profiles for terminals on Windows, like `terminal.profiles.macos`.	Windows'taki terminaller için profiller, `terminal.profiles.macos` gibi.
+Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range.	Yönlendirilen her bağlantı noktası için etiket, protokol (`http`, `https`, `tcp`) ve algılama davranışı (`notify`, `silent`, `openBrowser`, `ignore`), örneğin `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; tek bir bağlantı noktası aralıktan önce gelir.
+Associate JSON files with a schema (URL or path relative to the workspace). Ignored in untrusted folders.	JSON dosyalarını bir şemayla eşler (URL ya da çalışma alanına göre yol). Güvenilmeyen klasörlerde yok sayılır.
+Associate YAML files with a schema. Ignored in untrusted folders.	YAML dosyalarını bir şemayla eşler. Güvenilmeyen klasörlerde yok sayılır.
+Replace, configure or turn off (`null`) the language server of a language. `settings` is what the server reads as its configuration (dotted keys are nested objects; a change reaches a running server without a restart), `initializationOptions` is sent when it starts; without `command` the default server is used. Keys: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` and `toml` have no default and are opt-in. Ignored in untrusted folders.	Bir dilin dil sunucusunu değiştirir, yapılandırır ya da kapatır (`null`). `settings`, sunucunun yapılandırma olarak okuduğu değerlerdir (noktalı anahtarlar iç içe nesnelerdir; bir değişiklik çalışan sunucuya yeniden başlatmadan ulaşır), `initializationOptions` sunucu başlarken gönderilir; `command` yoksa varsayılan sunucu kullanılır. Anahtarlar: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` ve `toml` için varsayılan yoktur, bunları siz açarsınız. Güvenilmeyen klasörlerde yok sayılır.
+Extension registries besides the public one, e.g. a company's own `yard`: a short `name`, its `https://` address, the hex public keys that sign its `root.json` and how many of them must (default: all). User settings only.	Herkese açık olanın yanındaki eklenti kayıtları, örneğin bir şirketin kendi `yard` kaydı: kısa bir `name`, `https://` adresi, `root.json` dosyasını imzalayan onaltılık açık anahtarlar ve bunlardan kaçının imzalaması gerektiği (varsayılan: hepsi). Yalnız kullanıcı ayarı.
+Dictionaries used together; install more with *Spelling: Install Dictionary…*.	Birlikte kullanılan sözlükler; *Spelling: Install Dictionary…* ile daha fazlasını kurun.
+Cargo features Run, Debug, the tasks and rust-analyzer build with, besides a target's required features; rust-analyzer gets those some package declares, unless your `rust-analyzer.cargo.features` says otherwise. *Rust: Select Features…* sets it.	Çalıştır, Hata Ayıkla, görevler ve rust-analyzer'ın derlerken kullandığı Cargo özellikleri (bir hedefin zorunlu özelliklerine ek olarak); `rust-analyzer.cargo.features` ayarınız başka bir şey söylemedikçe rust-analyzer bunlardan bir paketin bildirdiklerini alır. *Rust: Select Features…* ile ayarlanır.
+Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`.	rust-analyzer'ın hangi anlamsal belirteç niteleyicilerinin renklerin üzerine çizileceği: `unsafe` uyarı renginde altı çizili, `mutable` altı çizili, `consumed` (o kullanımla taşınan bir değer) italik gösterilir. `editor.semanticHighlighting` gerekir.
+Override single colour roles; an entry in `[Theme Name]` applies to that theme only.	Tek tek renk rollerini değiştirir; `[Theme Name]` içindeki bir girdi yalnız o temaya uygulanır.
+While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read.	Odak bir terminaldeyken işlev tuşları, Ctrl+harf ve Alt+harf içindeki programa gider. Burada listelenen komutlar kısayollarını orada da korur, örneğin `["workbench.quickOpen", "debug.start"]` (kimlikler `keybindings.jsonc` dosyasındaki gibidir). Yalnız kendi ayarlarınız okunur.

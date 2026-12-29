@@ -105,13 +105,20 @@ pub fn language_of(path: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// A file name for each built-in language id.
+const SAMPLES: &[&str] = &[
+    "x.rs", "x.c", "x.cpp", "x.go", "x.py", "x.ts", "x.tsx", "x.js", "x.jsx", "x.java", "x.cs", "x.php", "x.rb", "x.kt", "x.swift", "x.lua", "x.sh", "x.html",
+    "x.css", "x.scss", "x.less", "x.json", "x.jsonc", "x.yaml", "x.toml",
+];
+
+/// The language ids the table gives built-in files.
+pub fn builtin_language_ids() -> impl Iterator<Item = &'static str> {
+    SAMPLES.iter().filter_map(|f| language_of(f)).map(|(id, _)| id)
+}
+
 /// The server key of a built-in language id (`typescriptreact` → `typescript`); `None` for ids the table does not know,
 /// whose key is the id itself.
 pub fn key_for_language(lang: &str) -> Option<&'static str> {
-    const SAMPLES: &[&str] = &[
-        "x.rs", "x.c", "x.cpp", "x.go", "x.py", "x.ts", "x.tsx", "x.js", "x.jsx", "x.java", "x.cs", "x.php", "x.rb", "x.kt", "x.swift", "x.lua", "x.sh",
-        "x.html", "x.css", "x.scss", "x.less", "x.json", "x.jsonc", "x.yaml", "x.toml",
-    ];
     SAMPLES.iter().filter_map(|f| language_of(f)).find(|(id, _)| *id == lang).map(|(_, key)| key)
 }
 

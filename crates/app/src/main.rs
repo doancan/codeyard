@@ -184,11 +184,14 @@ mod icon_theme;
 mod image_size;
 mod input;
 mod jsonfmt;
+mod language_ids;
 mod language_service_install;
 mod language_services;
 mod language_services_page;
 #[cfg(all(test, unix))]
 mod language_services_real_tests;
+#[cfg(test)]
+mod language_settings_tests;
 mod large;
 mod linked_tag;
 mod links;
@@ -267,8 +270,10 @@ mod sections;
 mod settings;
 #[cfg(test)]
 mod settings_docs;
+mod settings_file_only;
 mod settings_help;
 mod settings_page;
+mod settings_schema;
 mod shortcuts_page;
 mod snippet_vars;
 mod snippets;
@@ -849,26 +854,10 @@ pub fn apply_keymap(cx: &mut App, user_file: Option<&std::path::Path>) -> Vec<St
         Some(Err(e)) => warnings.push(format!("keymap.preset: {e}")),
     }
     warnings.extend(bind_extension_keys(cx));
-    warnings.extend(leave_keys_to_terminal(cx));
+    warnings.extend(terminal_shortcuts::leave_keys_to_terminal(cx));
     if let Some(text) = user_file.and_then(|p| std::fs::read_to_string(p).ok()) {
         warnings.extend(bind_file(cx, &text, "keybindings.jsonc"));
     }
-    warnings
-}
-
-/// Shortcuts bound so far that a program in the terminal needs work everywhere else (`terminal_shortcuts`).
-fn leave_keys_to_terminal(cx: &mut App) -> Vec<String> {
-    let mut warnings = Vec::new();
-    let mut kept = Vec::new();
-    for id in cx.try_global::<settings::Settings>().map(|s| s.terminal_commands_to_skip_shell.clone()).unwrap_or_default() {
-        match commands::action_by_id(&id) {
-            Some(action) => kept.push(action),
-            None => warnings.push(format!("terminal.commandsToSkipShell: {}", i18n::tf("unknown command “{}”", &[&id]))),
-        }
-    }
-    let bindings = cx.key_bindings().borrow().bindings().cloned().collect();
-    cx.clear_key_bindings();
-    cx.bind_keys(terminal_shortcuts::leave_to_program(bindings, &kept));
     warnings
 }
 
@@ -1321,6 +1310,7 @@ fn main() {
                 }
                 wb.sync_dock_menu(cx);
                 wb.announce_previous_crash(cx);
+                wb.clean_set_aside(cx);
                 if let Some(name) = args.panel.clone() {
                     wb.show_panel_named(&name, window, cx);
                 }

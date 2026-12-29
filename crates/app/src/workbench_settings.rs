@@ -61,6 +61,11 @@ pub const CATALOG: &[Entry] = &[
         Kind::Bool,
     ),
     e(
+        "editor.dragAndDrop",
+        crate::i18n::tr("Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels)"),
+        Kind::Bool,
+    ),
+    e(
         "editor.multiCursorModifier",
         crate::i18n::tr("The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)"),
         Kind::Choice(&crate::multi_cursor::MultiCursorModifier::CHOICES),
@@ -473,6 +478,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "editor.wordWrapColumn" => json!(s.word_wrap_limit.map_or(80, |(c, _)| c)),
         "editor.cursorBlinking" => json!(if s.cursor_blinking { "blink" } else { "solid" }),
         "editor.mouseWheelZoom" => json!(s.mouse_wheel_zoom),
+        "editor.dragAndDrop" => json!(s.drag_and_drop),
         "editor.multiCursorModifier" => json!(s.multi_cursor_modifier.as_str()),
         "editor.minimap.enabled" => json!(s.minimap),
         "editor.wordHighlight" => json!(s.word_highlight),

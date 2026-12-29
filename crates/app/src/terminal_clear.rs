@@ -68,23 +68,24 @@ impl TerminalView {
         }
     }
 
-    /// Full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`).
+    /// Full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`). What a read or a slice
+    /// cuts in two waits for the next one: a character, an erase sequence.
     pub(super) fn feed_text(&mut self, data: &[u8]) {
         self.forget_pictures_on_reset(data);
         // Plain output cannot start an erase sequence, but it can complete one split across reads.
-        if self.clear_carry.is_empty() && memchr::memchr(0x1b, data).is_none() {
+        if self.read_carry.is_empty() && memchr::memchr(0x1b, data).is_none() && partial_character_at_end(data) == 0 {
             return self.feed_chunk(data);
         }
         let mut joined;
         let mut data = data;
-        if !self.clear_carry.is_empty() {
-            joined = std::mem::take(&mut self.clear_carry);
+        if !self.read_carry.is_empty() {
+            joined = std::mem::take(&mut self.read_carry);
             joined.extend_from_slice(data);
             data = &joined;
         }
-        let held = partial_erase_at_end(data);
+        let held = partial_erase_at_end(data).max(partial_character_at_end(data));
         if held > 0 {
-            self.clear_carry = data[data.len() - held..].to_vec();
+            self.read_carry = data[data.len() - held..].to_vec();
             data = &data[..data.len() - held];
         }
         let kept;
@@ -107,13 +108,14 @@ impl TerminalView {
     }
 
     /// Every visible row becomes blank (in the current background); the cursor, the history and the modes stay. What pointed
-    /// at the rows (a selection, the prompt marks) goes with them, as it did when the rows moved into the history.
+    /// at the rows (a selection, the prompt marks, the messages) goes with them, as it did when the rows moved into the history.
     fn erase_screen(&mut self) {
         let template = self.term.grid().cursor.template.clone();
         let rows = self.term.screen_lines();
         let first_visible = self.term.grid().history_size() as i64 + self.marks.shift;
         self.marks.list.retain(|m| m.prompt < first_visible);
         self.marks.doubt_output_from(first_visible);
+        self.marks.steps.forget_from(first_visible);
         self.term.selection = None;
         let grid = self.term.grid_mut();
         for line in 0..rows {
@@ -234,6 +236,47 @@ mod tests {
         assert_eq!(partial_erase_at_end(b"abc\x1b"), 0, "a lone ESC is passed on");
         assert_eq!(partial_erase_at_end(b"\x1b[1"), 0, "another sequence is not ours");
         assert_eq!(partial_erase_at_end(b"abc"), 0);
+    }
+
+    #[test]
+    fn only_the_start_of_a_character_is_held_back() {
+        for (text, held) in [("ç", 1), ("€", 2), ("😀", 3)] {
+            let data = format!("a{text}").into_bytes();
+            assert_eq!(partial_character_at_end(&data), 0, "{text}");
+            (1..=held).for_each(|bytes| assert_eq!(partial_character_at_end(&data[..1 + bytes]), bytes, "{text}"));
+        }
+        for data in [&b""[..], b"a", b"a\x80\x80", b"\xff", b"\xc3a", b"\xc0", b"\xe2\x28", b"\xed\xa0", b"\xf0\x9f\x98\x80\x80"] {
+            assert_eq!(partial_character_at_end(data), 0, "{data:x?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_character_split_between_reads_loses_nothing_after_it(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        let text = "çağı €çü 😀ğ 日本ı";
+        for size in 1..text.len() {
+            let shown = term.update(cx, |t, _| {
+                t.feed(b"\x1b[H\x1b[2J");
+                text.as_bytes().chunks(size).for_each(|read| t.feed(read));
+                t.screen_text()
+            });
+            assert_eq!(shown.lines().next().unwrap().replace("日 本 ", "日本"), text, "{size} bytes a read");
+        }
+    }
+
+    #[gpui::test]
+    fn bytes_that_are_no_text_show_as_such_and_hold_nothing_back(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        let first = |t: &TerminalView| t.screen_text().lines().next().unwrap().to_string();
+        term.update(cx, |t, cx| {
+            t.feed(b"a\xff");
+            assert_eq!(first(t), "a\u{fffd}", "at once");
+            t.feed(b"\xc3");
+            t.feed(b"b\xe2\x82");
+            assert_eq!(first(t), "a\u{fffd}\u{fffd}b");
+            t.on_exit(Some(0), cx);
+            assert_eq!(first(t), "a\u{fffd}\u{fffd}b\u{fffd}", "the output ended in the middle of a character");
+        });
     }
 
     #[gpui::test]

@@ -387,7 +387,17 @@ impl WindowsWindowInner {
             .is_some();
         if is_composing {
             translate_message(handle, wparam, lparam);
-            return Some(0);
+            // An input method takes the key itself. After a dead key it can be one that writes nothing (Enter, Backspace,
+            // Escape, an arrow): first the accent, then the key.
+            if VIRTUAL_KEY(wparam.loword()) == VK_PROCESSKEY || !self.take_accent(handle) {
+                return Some(0);
+            }
+            let Some(mut func) = self.state.borrow_mut().callbacks.input.take() else {
+                return Some(1);
+            };
+            let handled = !func(input).propagate;
+            self.state.borrow_mut().callbacks.input = Some(func);
+            return Some(if handled { 0 } else { 1 });
         }
 
         let Some(mut func) = self.state.borrow_mut().callbacks.input.take() else {
@@ -404,6 +414,23 @@ impl WindowsWindowInner {
             translate_message(handle, wparam, lparam);
             Some(1)
         }
+    }
+
+    /// Hands over the text that the key just translated made together with the dead key before it. Whether the key itself wrote
+    /// nothing: its own character, the last one, is a control character, or there is none.
+    fn take_accent(&self, handle: HWND) -> bool {
+        let mut last = None;
+        let mut msg = MSG::default();
+        while unsafe { PeekMessageW(&mut msg, Some(handle), WM_CHAR, WM_DEADCHAR, PM_REMOVE) }.as_bool() {
+            last = Some((msg.message, msg.wParam));
+            match msg.message {
+                WM_CHAR => self.handle_char_msg(msg.wParam),
+                _ => self.handle_dead_char_msg(msg.wParam),
+            };
+        }
+        last.is_none_or(|(message, wparam)| {
+            message == WM_CHAR && char::from_u32(wparam.loword() as u32).is_some_and(char::is_control)
+        })
     }
 
     fn handle_keyup_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {

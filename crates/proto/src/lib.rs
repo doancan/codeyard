@@ -203,6 +203,7 @@ pub enum Request {
     },
     /// Copy a file, directory or symlink without following links. Publishes atomically;
     /// `AlreadyExists` if the destination is occupied. Failed copies leave no destination.
+    /// Answers the copy's `Fingerprint`, taken before it had its name.
     Copy {
         from: String,
         to: String,
@@ -256,10 +257,14 @@ pub enum Request {
     Fingerprint {
         path: String,
     },
-    /// Delete the path for good if its `Fingerprint` is still this one; `Conflict`, with nothing touched, if not.
+    /// Take the path away if its `Fingerprint` is still this one: into the folder of `SetAside` (which is also the answer). Where it
+    /// cannot be moved there, `for_good` deletes it (`Done`); without that nothing is changed (`Unsupported`, with the reason). If
+    /// it is another one, `Conflict` with the path where it is now: its own, or another if that
+    /// was taken meanwhile.
     DeleteUnchanged {
         path: String,
         fingerprint: u64,
+        for_good: bool,
     },
     /// Move the path to this machine's folder of deleted files, where it can be moved back from (`SetAside`), instead of
     /// deleting it. Refused where `Delete` is; fails with nothing changed when the folder is on another disk.
@@ -268,6 +273,59 @@ pub enum Request {
     },
     /// Remove what that folder has kept for too long, or too much of.
     CleanSetAside,
+    /// `codeyard FILE` in a terminal of this daemon: the first and only frame of a connection of its own, never on a client's.
+    /// Answered with `OpenState` (one, or with `wait` a second one when the tab is closed) or `Error`. The connection ending
+    /// before that takes the request back.
+    OpenFile {
+        token: OpenToken,
+        file: FileToOpen,
+    },
+    /// This connection's client answers `Response::OpenFile`: the session's new terminals get the `codeyard` command, and the
+    /// requests nobody has answered yet are sent (again). No reply. Sent on ssh connections only: an agent that does not know
+    /// it ends the connection, and a daemon on the user's own computer can be older than the app.
+    AcceptOpens,
+    /// What became of request `open`. No reply.
+    OpenAnswer {
+        open: u64,
+        state: OpenState,
+    },
+}
+
+/// What a terminal's `codeyard` command proves itself with: random, one per terminal, in the terminal's environment only.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenToken(pub String);
+
+impl std::fmt::Debug for OpenToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenToken(…)")
+    }
+}
+
+/// The file a terminal's `codeyard` command asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileToOpen {
+    /// Absolute, on the machine the terminal runs on.
+    pub path: String,
+    /// Line and column, from 1.
+    pub goto: Option<(u32, u32)>,
+    /// The command returns only when the file's tab is closed.
+    pub wait: bool,
+}
+
+/// How a `codeyard` command's request goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OpenState {
+    Opened,
+    /// Its tab was closed (after `Opened`, with `wait`).
+    Closed,
+    /// The client could not show the file.
+    NotOpened,
+    /// The app quit with the tab still open.
+    Quit,
+    /// The session ended with the tab still open.
+    SessionEnded,
+    /// No client is connected to the terminal's session.
+    NoWindow,
 }
 
 /// The shell a Windows host runs when a request names none: a terminal (`PtySpawn`, found through `%COMSPEC%`, which names
@@ -437,6 +495,20 @@ pub enum Response {
         /// Where the entry is now.
         path: String,
     },
+    /// Event: a `codeyard` command in terminal `pty` asks for a file. Comes again after `AcceptOpens` until `open` is answered
+    /// for good, so a client that knows `open` already only says how it stands.
+    OpenFile {
+        /// Random: never used twice, also across sessions.
+        open: u64,
+        pty: u32,
+        file: FileToOpen,
+    },
+    /// Event: request `open` is over, answered or taken back; nothing said about it is read any more.
+    OpenEnded {
+        open: u64,
+    },
+    /// To the command that sent `Request::OpenFile`.
+    OpenState(OpenState),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -482,7 +554,8 @@ pub struct Meta {
     /// The file's identity on its filesystem (Unix: device and inode mixed into one value); 0 where unknown.
     /// Writing to a file or into a folder keeps it; deleting and creating the path again changes it.
     pub file_id: u64,
-    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it.
+    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it, and in an `Lstat` on Windows, whose
+    /// `file_id` identifies the entry (`Stat` has none there).
     pub created_ms: i64,
 }
 
@@ -592,6 +665,10 @@ pub fn read_frame<T: for<'de> Deserialize<'de>>(r: &mut impl Read) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file_to_open() -> FileToOpen {
+        FileToOpen { path: "/proje/ığüş.rs".into(), goto: Some((3, 7)), wait: true }
+    }
 
     #[test]
     fn frame_roundtrip() {
@@ -720,14 +797,20 @@ mod tests {
             Request::Copy { from: "/source".into(), to: "/copy".into() },
             Request::Lstat { path: "/entry".into() },
             Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] },
+            Request::OpenFile { token: OpenToken("0123".into()), file: file_to_open() },
+            Request::OpenAnswer { open: u64::MAX, state: OpenState::Closed },
         ];
         for body in requests {
             let mut b = Vec::new();
             write_frame(&mut b, &Frame { id: 1, body }).unwrap();
             samples.push(b);
         }
-        let responses =
-            [Response::Files { paths: vec!["a".into(), "b/c".into()], truncated: true }, Response::Error(Error::NotFound("x".into())), Response::Done];
+        let responses = [
+            Response::Files { paths: vec!["a".into(), "b/c".into()], truncated: true },
+            Response::Error(Error::NotFound("x".into())),
+            Response::Done,
+            Response::OpenFile { open: u64::MAX, pty: 3, file: file_to_open() },
+        ];
         for body in responses {
             let mut b = Vec::new();
             write_frame(&mut b, &Frame { id: 2, body }).unwrap();
@@ -786,9 +869,12 @@ mod tests {
             (Request::Lstat { path: "/entry".into() }, 37),
             (Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] }, 38),
             (Request::Fingerprint { path: "/entry".into() }, 39),
-            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7 }, 40),
+            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7, for_good: false }, 40),
             (Request::SetAside { path: "/entry".into() }, 41),
             (Request::CleanSetAside, 42),
+            (Request::OpenFile { token: OpenToken("0123".into()), file: file_to_open() }, 43),
+            (Request::AcceptOpens, 44),
+            (Request::OpenAnswer { open: 7, state: OpenState::Opened }, 45),
         ] {
             let bytes = postcard::to_stdvec(&request).unwrap();
             assert_eq!(bytes[0], tag);
@@ -833,5 +919,25 @@ mod tests {
         check(1, Request::PtyAttach { pty: 7, instance: "i".into(), secret: "s".into() }, &[7, 0, 0, 0, 1, 33, 7, 1, 105, 1, 115]);
         check(1, Request::PtyList, &[2, 0, 0, 0, 1, 34]);
         check(1, Request::KeepFor { secs: 300 }, &[4, 0, 0, 0, 1, 35, 172, 2]);
+    }
+
+    #[test]
+    fn new_responses_append_without_reordering_existing_tags() {
+        for (response, tag) in [
+            (Response::RealPaths(Vec::new()), 27),
+            (Response::OpenFile { open: 7, pty: 1, file: file_to_open() }, 30),
+            (Response::OpenEnded { open: 7 }, 31),
+            (Response::OpenState(OpenState::NoWindow), 32),
+        ] {
+            let bytes = postcard::to_stdvec(&response).unwrap();
+            assert_eq!(bytes[0], tag, "{response:?}");
+            assert_eq!(postcard::from_bytes::<Response>(&bytes).unwrap(), response);
+        }
+    }
+
+    #[test]
+    fn a_printed_request_does_not_show_its_token() {
+        let request = Request::OpenFile { token: OpenToken("s3cret".into()), file: file_to_open() };
+        assert!(!format!("{request:?}").contains("s3cret"), "{request:?}");
     }
 }

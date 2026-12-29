@@ -7,6 +7,14 @@
 test_home::isolate!();
 
 fn main() {
+    // The link the terminals of a server have on their PATH (see `agent::remote_command`).
+    #[cfg(unix)]
+    {
+        let mut args = std::env::args_os();
+        if args.next().is_some_and(|name| std::path::Path::new(&name).file_name().is_some_and(|n| n == agent::remote_command::NAME)) {
+            std::process::exit(agent::remote_command::run(args));
+        }
+    }
     let arg = std::env::args().nth(1);
     match arg.as_deref() {
         Some("--stdio") => {
