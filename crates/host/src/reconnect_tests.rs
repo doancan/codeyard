@@ -324,8 +324,8 @@ fn leaving_waits_until_the_daemon_knows_and_never_long() {
         host.leave(secs);
         host.keep_session();
         network.cut();
-        // Nobody's any more; one that is not kept is gone (`reap` says whether any session is left).
-        wait_for("the daemon sees the connection end", || if secs == 0 { !daemon.sessions.reap(Duration::MAX) } else { !daemon.sessions.any_attached() });
+        // That one that is not kept goes at once, not with the reaper's next round, is tested in the agent.
+        wait_for("the daemon sees the connection end", || if secs == 0 { daemon.sessions.is_empty() } else { !daemon.sessions.any_attached() });
         let again = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
         let resumed = again.info().resumed;
         again.end_session();

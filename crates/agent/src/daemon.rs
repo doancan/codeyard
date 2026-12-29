@@ -138,6 +138,11 @@ impl Registry {
         result
     }
 
+    /// Whether no session is left.
+    pub fn is_empty(&self) -> bool {
+        self.sessions.locked().is_empty()
+    }
+
     /// Whether any session has a connection attached right now.
     pub fn any_attached(&self) -> bool {
         self.sessions.locked().values().any(|e| e.session.out.is_attached())
@@ -590,6 +595,22 @@ mod tests {
         let (_new, info) = connect(&reg, Some("s"));
         assert!(!info.resumed, "a session of its own");
         assert!(!Arc::ptr_eq(&reg.sessions.lock().unwrap()["s"].session, &ending), "the new one is listed");
+    }
+
+    /// No reaper runs here: only the end of the connection can end the session.
+    #[test]
+    fn a_session_that_is_not_kept_ends_with_its_connection() {
+        let reg = Arc::new(Registry::default());
+        let (mut c, _) = connect(&reg, Some("s"));
+        let session = reg.sessions.lock().unwrap()["s"].session.clone();
+        proto::write_frame(&mut c.w, &Frame { id: 0, body: Request::KeepFor { secs: 0 } }).unwrap();
+        drop(c);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reg.is_empty() {
+            assert!(Instant::now() < deadline, "the session is still there");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(session.is_stopped());
     }
 
     #[cfg(unix)]
