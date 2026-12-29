@@ -78,7 +78,8 @@ impl Registry {
         let key = session.unwrap_or_else(new_session_id);
         let (sess, resumed) = {
             let mut map = self.sessions.locked();
-            match map.get_mut(&key) {
+            // One that ended on purpose stays listed until its last connection is through: whoever comes then gets a new session.
+            match map.get_mut(&key).filter(|e| !e.session.is_stopped()) {
                 // An exclusive session is not taken from a connection that is still there.
                 Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.connections > 0 => {
                     let refused = Response::Error(Error::PermissionDenied("the session is in use by another connection".into()));
@@ -536,6 +537,28 @@ mod tests {
         // The same id is a brand-new session now (nothing to resume).
         let (_c, info) = connect(&reg, Some("kapanacak"));
         assert!(!info.resumed);
+    }
+
+    /// A client that opens a session again right after closing it: the closed one may still be listed. Joining it would give
+    /// terminals that nobody keeps when the connection drops.
+    #[test]
+    fn a_session_that_is_being_closed_is_not_resumed() {
+        let reg = Arc::new(Registry::default());
+        let (old, _) = connect(&reg, Some("s"));
+        // What `Bye` does, before the connection it came on is over.
+        reg.sessions.lock().unwrap()["s"].session.shutdown();
+        let (new, info) = connect(&reg, Some("s"));
+        assert!(!info.resumed, "a session of its own");
+        let session = reg.sessions.lock().unwrap()["s"].session.clone();
+        drop(old);
+        drop(new);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reg.sessions.lock().unwrap().get("s").is_some_and(|e| e.detached_since.is_some()) {
+            assert!(Instant::now() < deadline, "the new session is kept, whatever happens to the closed one's connection");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(Arc::ptr_eq(&reg.sessions.lock().unwrap()["s"].session, &session));
+        assert!(!session.is_stopped());
     }
 
     #[cfg(unix)]
