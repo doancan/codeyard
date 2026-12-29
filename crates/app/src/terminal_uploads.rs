@@ -149,9 +149,8 @@ impl TerminalView {
                     return;
                 }
                 this.uploads.running = None;
-                if this.takes_paste(pty)
-                    && let Some(saved) = saved.take()
-                {
+                // An error is told also when the shell is gone: a connection that is lost takes both.
+                if let Some(saved) = saved.take_if(|saved| (saved.is_err() && !this.closed.get()) || this.takes_paste(pty)) {
                     this.paste_saved(saved, cx);
                 }
                 this.next_upload(cx);

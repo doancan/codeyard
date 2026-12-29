@@ -151,3 +151,28 @@ fn the_notice_is_announced(cx: &mut TestAppContext) {
     let notice = nodes.iter().find(|(_, node)| node.role() == accesskit::Role::Status).expect("the notice is in the tree");
     assert_eq!(notice.1.live(), Some(accesskit::Live::Polite));
 }
+
+/// The terminal's shell is gone with the connection, but the user still waits for the picture.
+#[gpui::test]
+fn an_upload_that_ends_with_the_connection_says_so(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::new(false);
+    host.lost.store(true, Ordering::Relaxed);
+    let (term, cx) = terminal(host.clone(), cx);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let log = told.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&term, move |_, event: &TerminalEvent, _| {
+            if let TerminalEvent::ImagePasteFailed(error) = event {
+                log.borrow_mut().push(error.clone());
+            }
+        })
+        .detach();
+    });
+    term.update(cx, |t, cx| {
+        t.paste_pictures(picture("first"), cx);
+        t.on_exit(None, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(told.borrow().len(), 1, "{:?}", told.borrow());
+    assert!(told.borrow()[0].contains("connection"), "{:?}", told.borrow());
+}
