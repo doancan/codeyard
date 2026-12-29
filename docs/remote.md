@@ -146,7 +146,8 @@ the window ([decision 0007](decisions/0007-opening-files-from-ssh-terminals.md))
   over and answers again, or opens the file again, with its unsaved changes, when a reload or another folder took its tab. The tab limit does not
   close a file that is waited for. When the session ends the command fails.
 - **The window** opens the file as a tab whatever folder is open, one after the other, and not while a dialog, picker or menu is up. It
-  comes to the front only when Codeyard is in use already.
+  comes to the front only when Codeyard is in use already. An image or a very large file is shown in a view each editor group has
+  one of, so another one in its place ends a `--wait` like closing it.
 
 ## Surviving a dropped connection
 

@@ -92,8 +92,9 @@ impl Workbench {
             if !matches!(asked.stage, Stage::Opening(_) | Stage::Shown) {
                 continue;
             }
-            let editor = self.editor_of_host(&asked.file.path, cx);
-            let unsaved = editor.map(|e| e.read(cx)).filter(|e| e.is_dirty()).map(|e| (e.content_bytes(), e.disk_hash()));
+            // The tab may be on the connection before this one.
+            let editor = self.all_editors().into_iter().find(|e| e.read(cx).path == asked.file.path && e.read(cx).on_same_machine(&self.remote.host));
+            let unsaved = editor.as_ref().map(|e| e.read(cx)).filter(|e| e.is_dirty()).map(|e| (e.content_bytes(), e.disk_hash()));
             let asked = &mut self.remote.opens.asked[i];
             (asked.stage, asked.unsaved) = (Stage::Waiting, unsaved);
         }
@@ -203,8 +204,27 @@ impl Workbench {
         let asked = &mut self.remote.opens.asked[i];
         let Some((bytes, base_hash)) = asked.unsaved.take() else { return };
         let path = asked.file.path.clone();
-        if let Some(editor) = self.editor_of_host(&path, cx).filter(|e| !e.read(cx).is_dirty()) {
+        self.forget_changes(&path);
+        // Also over what a backup brought back: that one is older.
+        if let Some(editor) = self.editor_of_host(&path, cx) {
             editor.update(cx, |e, cx| e.apply_backup(&bytes, base_hash, cx));
+        }
+    }
+
+    /// Several commands may wait for `path`: its changes come back once.
+    fn forget_changes(&mut self, path: &str) {
+        self.remote.opens.asked.iter_mut().filter(|a| a.file.path == path).for_each(|a| a.unsaved = None);
+    }
+
+    /// A tab of `path` that a reload left in place (no folder is open, or changes could not be backed up) goes on with the new
+    /// connection: with the old one it could not be saved.
+    fn take_over_tab(&mut self, path: &str, cx: &mut Context<Self>) {
+        let host = self.remote.host.clone();
+        for editor in self.all_editors() {
+            if editor.read(cx).path == path && editor.read(cx).on_same_machine(&host) && !editor.read(cx).uses_host(&host) {
+                editor.update(cx, |e, _| e.move_to_host(host.clone()));
+                self.forget_changes(path);
+            }
         }
     }
 
@@ -225,13 +245,14 @@ impl Workbench {
             self.tabs.open_error = None;
         }
         self.tabs.pending_reveal = file.goto.map(|(line, column)| (file.path.clone(), line, column.saturating_sub(1), 0));
+        self.take_over_tab(&file.path, cx);
         self.open_file_on(self.remote.host.clone(), file.path, window, cx);
         self.come_forward(window, cx);
         true
     }
 
     fn editor_of_host(&self, path: &str, cx: &App) -> Option<Entity<EditorView>> {
-        self.all_editors().into_iter().find(|e| e.read(cx).path == path && e.read(cx).on_same_machine(&self.remote.host))
+        self.all_editors().into_iter().find(|e| e.read(cx).path == path && e.read(cx).uses_host(&self.remote.host))
     }
 
     /// Whether a tab, a view or an editor window shows `path` of this window's host.

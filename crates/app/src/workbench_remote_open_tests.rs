@@ -55,10 +55,9 @@ fn printed(wb: &Entity<Workbench>, term: &Entity<TerminalView>, cx: &mut gpui::V
     until(wb, cx, want, |cx| shown(term, cx).lines().any(|l| l.trim_end().ends_with(want)));
 }
 
-/// How many commands of this fixture wait.
+/// How many commands wait for a file of this fixture, which they were given by its whole path.
 fn waits(sshd: &crate::test_sshd::Sshd) -> usize {
-    let pattern = format!("^{}/remote/agent-.*[.]bin/codeyard|^codeyard --wait", sshd.dir.display());
-    let out = std::process::Command::new("pgrep").arg("-f").arg(pattern).output().unwrap();
+    let out = std::process::Command::new("pgrep").arg("-f").arg(format!("^codeyard --wait {}/", sshd.dir.display())).output().unwrap();
     String::from_utf8_lossy(&out.stdout).lines().count()
 }
 
@@ -122,7 +121,8 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
         wb.detach_terminal(window, cx);
     });
     let trusted = |cx: &mut gpui::VisualTestContext| wb.read_with(cx, |wb, cx| [&f.dir, &elsewhere].map(|d| wb.is_trusted_root(&d.to_string_lossy(), cx)));
-    let before = trusted(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().workspace_trust = true);
+    assert_eq!(trusted(cx), [false, false]);
     // From a script: a shell in the C locale takes no Turkish letters from the keyboard.
     std::fs::write(f.dir.join("ask"), "codeyard '../başka yer/ığ ü.rs:2:3'\n").unwrap();
     let path = elsewhere.join("ığ ü.rs").to_string_lossy().into_owned();
@@ -141,7 +141,7 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     let ed = opened(&wb, cx, &path);
     assert_eq!(ed.read_with(cx, |e, _| e.cursor_position()), (2, 3));
     printed(&wb, &term, cx, "ended-0");
-    assert_eq!(trusted(cx), before);
+    assert_eq!(trusted(cx), [false, false]);
     assert_eq!(wb.read_with(cx, |wb, cx| wb.root(cx)), Some(f.dir.to_string_lossy().into_owned()));
 
     // A file that does not exist yet is made when it is saved.
@@ -206,11 +206,12 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     let outside = outside.to_string_lossy().into_owned();
     let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
     let term = f.terminal(&wb, cx);
-    type_line(&term, cx, "(codeyard --wait in.txt; echo in-$?) & (codeyard --wait ../outside.txt; echo out-$?) & wait");
     let inside = f.path("in.txt");
+    type_line(&term, cx, &format!("(codeyard --wait {inside}; echo in-$?) & (codeyard --wait {outside}; echo out-$?) & wait"));
     opened(&wb, cx, &inside);
     opened(&wb, cx, &outside);
 
+    let before = wb.read_with(cx, |wb, _| wb.remote.host.clone());
     reload(&wb, cx);
     opened(&wb, cx, &inside);
     opened(&wb, cx, &outside);
@@ -223,6 +224,16 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     });
     opened(&wb, cx, &inside);
     opened(&wb, cx, &outside);
+    // A window without a folder keeps its tabs through a reload, on the connection of before.
+    let ed = editor(&wb, cx, &inside).unwrap();
+    ed.update(cx, |e, cx| {
+        e.move_to_host(before);
+        e.replace_all_text_for_test("typed meanwhile\n", cx);
+    });
+    wb.update_in(cx, |wb, window, cx| wb.listen_opens(true, window, cx));
+    assert_eq!(opened(&wb, cx, &inside), ed);
+    write(&wb, &ed, cx, "saved after it\n");
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "saved after it\n");
     // Another folder: what was not saved comes along, and no other tab pushes the file out.
     let ed = editor(&wb, cx, &inside).unwrap();
     ed.update(cx, |e, cx| e.replace_all_text_for_test("half a message\n", cx));
@@ -274,6 +285,9 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     opened(&wb, cx, &late);
     printed(&wb, &term, cx, "in-0");
     until(&wb, cx, "nothing left", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().is_empty()));
+    // The window goes before the server: it would keep the test waiting with a day of attempts.
+    drop((ed, term));
+    quit_over_ssh(wb, cx);
 }
 
 /// The terminals are kept for the next start, so Git is still there; its editor must fail, or it would commit what it finds.

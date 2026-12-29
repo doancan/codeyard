@@ -351,6 +351,11 @@ impl EditorView {
         self.uses_host(host) || (self.host.is_remote() == host.is_remote() && (!host.is_remote() || self.host.label() == host.label()))
     }
 
+    /// Its connection was replaced by another one to the same machine.
+    pub fn move_to_host(&mut self, host: Arc<dyn Host>) {
+        self.host = host;
+    }
+
     /// The watcher reported that the file changed externally.
     pub fn on_disk_change(&mut self, kind: proto::ChangeKind, cx: &mut Context<Self>) {
         if kind == proto::ChangeKind::Removed {
@@ -522,7 +527,13 @@ impl EditorView {
                 .filter(|(_, hash)| *hash != known)
                 .and_then(|(bytes, _)| crate::encoding::decode(&bytes, fallback))
                 .map(|(text, _)| text);
-            (if make { host.write_new(&path, data) } else { host.write(&path, data, expect) }, replaced)
+            // Made empty first, which every file system does without overwriting (NFS has no such rename, which `write_new` needs).
+            let result = if make {
+                host.create_file(&path).and_then(|()| host.write(&path, data, Some(proto::content_hash(b""))))
+            } else {
+                host.write(&path, data, expect)
+            };
+            (result, replaced)
         });
         cx.spawn(async move |this, cx| {
             let (result, replaced) = task.await;
