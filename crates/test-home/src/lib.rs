@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// it was started by a test.
 pub const MARK: &str = "CODEYARD_TEST_HOME";
 
+/// Toolchains and downloaded crates, not a user's settings: without them no test could build anything offline.
+const TOOLCHAIN_FOLDERS: [(&str, &str); 2] = [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")];
+
 /// Codeyard's own settings and state. The system looks their folders up without asking the environment on Windows.
 const OWN_FOLDERS: [&str; 2] = ["CODEYARD_CONFIG_DIR", "CODEYARD_STATE_DIR"];
 
@@ -60,8 +63,7 @@ pub fn isolate_now() {
     let given = std::env::var_os(MARK).map(PathBuf::from).filter(|home| is_scratch_home(home));
     let home = given.map_or_else(create, Ok).unwrap_or_else(|e| panic!("no scratch home for the tests: {e}"));
     let mut vars: Vec<(&str, PathBuf)> = vec![(MARK, home.clone()), ("HISTFILE", null_file().into())];
-    // Toolchains and downloaded crates, not a user's settings: without them no test could build anything offline.
-    for (var, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+    for (var, folder) in TOOLCHAIN_FOLDERS {
         if let Some(real) = home_of_environment().map(|h| h.join(folder)).filter(|d| std::env::var_os(var).is_none() && d.is_dir()) {
             vars.push((var, real));
         }
@@ -94,20 +96,26 @@ fn null_file() -> &'static str {
     if cfg!(windows) { "NUL" } else { "/dev/null" }
 }
 
-/// `HOME`, `HISTFILE` and the mark for the sessions of a test's `sshd`, which sets the home of the user database otherwise.
-/// Lines for its configuration file.
+/// `HOME`, `HISTFILE`, the mark and the toolchain folders for the sessions of a test's `sshd`, which sets the home of the user
+/// database otherwise. Lines for its configuration file.
 pub fn sshd_config() -> String {
     let home = home().display();
-    format!("SetEnv \"HOME={home}\" \"{MARK}={home}\" HISTFILE=/dev/null\nPermitUserRC no\n")
+    let toolchain: String =
+        TOOLCHAIN_FOLDERS.iter().filter_map(|(var, _)| std::env::var_os(var).map(|folder| format!(" \"{var}={}\"", Path::new(&folder).display()))).collect();
+    format!("SetEnv \"HOME={home}\" \"{MARK}={home}\" HISTFILE=/dev/null{toolchain}\nPermitUserRC no\n")
 }
 
 /// The line of `authorized_keys` for `public_key`. `sshd` starts every command in the home of the user database, whatever
 /// `HOME` says; this goes to the scratch home first, runs `before` (shell commands without double quotes, may be empty) and
-/// then the command that was asked for, with the user's shell as `sshd` would.
+/// then the command that was asked for, with the user's shell as `sshd` would. The user's start files are not read, so what
+/// rustup's one does for `PATH` is done here.
 pub fn authorized_key(public_key: &str, before: &str) -> String {
     let before = if before.is_empty() { String::new() } else { format!("{before}; ") };
     // In `command="…"` only `\"` is an escape.
-    format!(r#"command="cd \"$HOME\" && {before}exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {}"#, public_key.trim_end()) + "\n"
+    format!(
+        r#"command="cd \"$HOME\" && PATH=\"${{CARGO_HOME:+$CARGO_HOME/bin:}}$PATH\"; {before}exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {}"#,
+        public_key.trim_end()
+    ) + "\n"
 }
 
 /// The scratch home of this test process.
@@ -139,10 +147,11 @@ fn path_of(base: &Path, pid: u32) -> PathBuf {
     base.join(format!("{PREFIX}{pid}"))
 }
 
-/// Whether `create` made `home`, in this process or the one that started it.
+/// Whether `create` made `home`, in the process that started this one. By its name and owner: where it is says nothing, a program in
+/// a Windows terminal has another `TEMP` than its test.
 fn is_scratch_home(home: &Path) -> bool {
     let named = home.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PREFIX));
-    named && os::base().is_ok_and(|base| home.parent() == Some(&base)) && std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir() && os::is_ours(&m))
+    named && std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir() && os::is_ours(&m))
 }
 
 extern "C" fn remove_own() {
@@ -212,7 +221,8 @@ mod os {
     pub(super) fn make_private(home: &Path) -> io::Result<()> {
         std::fs::create_dir(home)?;
         std::fs::create_dir_all(home.join("AppData").join("Roaming"))?;
-        std::fs::create_dir_all(home.join("AppData").join("Local"))
+        // `TEMP` of the programs in a terminal: the registry has it relative to `USERPROFILE`.
+        std::fs::create_dir_all(home.join("AppData").join("Local").join("Temp"))
     }
 
     pub(super) fn is_ours(_: &Metadata) -> bool {
@@ -277,9 +287,23 @@ mod tests {
         assert!(!Path::new(&homes[0]).exists(), "removed when that process ended");
     }
 
+    /// A terminal on Windows gets `TEMP` from the registry, relative to the scratch home, so a test binary started in it finds the
+    /// home of its test outside its own temporary folder.
+    #[test]
+    fn a_scratch_home_is_known_wherever_the_temporary_folder_is() {
+        let elsewhere = home().join(format!("{PREFIX}1"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let given = elsewhere.to_str().unwrap();
+        assert_eq!(homes_of_another(&elsewhere, &elsewhere), [given, "/dev/null", given]);
+        assert!(elsewhere.is_dir(), "it belongs to the process that made it");
+    }
+
     #[test]
     fn a_public_key_gets_a_command_that_leaves_the_real_home() {
         let line = authorized_key("ssh-ed25519 AAAA me\n", "echo hello");
-        assert_eq!(line, "command=\"cd \\\"$HOME\\\" && echo hello; exec \\\"${SHELL:-/bin/sh}\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"\" ssh-ed25519 AAAA me\n");
+        assert_eq!(
+            line,
+            "command=\"cd \\\"$HOME\\\" && PATH=\\\"${CARGO_HOME:+$CARGO_HOME/bin:}$PATH\\\"; echo hello; exec \\\"${SHELL:-/bin/sh}\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"\" ssh-ed25519 AAAA me\n"
+        );
     }
 }
