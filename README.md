@@ -69,6 +69,8 @@ read-only view.
 - **The editor you expect.** Multiple cursors, folding, split views, minimap, snippets, Emmet, EditorConfig, more than 20 languages with
   tree-sitter highlighting, language servers (LSP), a Run and Debug view (DAP), a Testing view, a terminal with shell integration and
   profiles, tasks and problems, themes with enforced WCAG AA contrast.
+- **A terminal for coding agents.** Claude Code and Codex get Shift+Enter, pictures (Kitty graphics) and pasted screenshots, also over SSH;
+  tabs show which agent works or waits for you, and buttons step through your own messages and commands and back to the end.
 - **Search by structure.** Find and rewrite code by its syntax tree, not its text: patterns are code with `$X` and `$$$X`
   placeholders (ast-grep style), for Rust, TypeScript, JavaScript, Python, Go and more, over local and SSH folders.
 - **Git inside.** Source control with a one-click Sync button, branch graph (hover a commit for what it changed; squash and reorder the commits you have not pushed), line-level staging, image diffs, timeline and local history (secret files are never copied), blame, a three-way merge editor, GitHub pull requests.
