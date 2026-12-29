@@ -11,6 +11,9 @@
 #![deny(clippy::unwrap_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod bindings;
 mod convert;
 mod engine;

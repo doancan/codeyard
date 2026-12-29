@@ -49,8 +49,11 @@ matter most are:
   stays in Restricted Mode (shown in the status bar) until it is trusted; Workspace: Manage Workspace Trust… lists and
   removes what was trusted.
 - Until a folder is trusted: project settings cannot change `terminal.shell`, `lsp.servers` or schema associations, language
-  servers do not start, schema downloads are limited to SchemaStore and `git status` runs with `core.fsmonitor` off
-  (details: [architecture](docs/architecture.md#workspace-trust-in-one-place)).
+  servers do not start, schema downloads are limited to SchemaStore, and the Git commands Codeyard runs itself accept only
+  settings known to be harmless from the repository, so that they start no program on this computer that it brings or names
+  (`core.fsmonitor`, hooks, filters, its submodules' too). Two things are not covered: commands you type in a terminal, and a
+  remote whose address leads back to this computer: `ssh`, when your keys open it, or a git server you run. A push there runs
+  the hooks of the repository it names, as on any other server (details: [architecture](docs/architecture.md#workspace-trust-in-one-place)).
 - Extensions: code extensions are WebAssembly components run by `codeyard-exthost`, one process per active extension, never
   in the app. Before it loads any code the process locks itself down with the OS sandbox: on macOS a deny-default Seatbelt
   profile; on Linux landlock (required), a seccomp filter and, where user namespaces allow, an empty network namespace. It may only

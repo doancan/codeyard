@@ -401,9 +401,7 @@ impl Workbench {
                 let from = plan.fetch_url.clone().unwrap_or_else(|| pull.remote.name.clone());
                 let (title, branch) = (pull.title(), plan.branch.clone());
                 this.git_task(&crate::i18n::tf("Checking out {}…", &[&title]), cx, move |h| {
-                    // `-B`: an existing branch is reset to the request's tip; git refuses if a dirty tree conflicts.
-                    crate::git::git_ok(h, &root, &["fetch", "--quiet", "--", &from, &plan.r#ref])?;
-                    crate::git::git_ok(h, &root, &["checkout", "-q", "-B", &branch, "FETCH_HEAD"])?;
+                    crate::git::checkout_fetched(h, &root, &from, &plan.r#ref, &branch)?;
                     Ok(crate::i18n::tf("Checked out {} as {}", &[&title, &branch]))
                 });
             })

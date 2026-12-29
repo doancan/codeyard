@@ -33,6 +33,7 @@ jobs:
           YARD_ROOT_KEYS: ${{ vars.YARD_ROOT_KEYS }}
           YARD_THRESHOLD: ${{ vars.YARD_THRESHOLD }}
         run: |
-          set -- 
+          set -o pipefail # a check that fails must not pass because `tee` did not
+          set --
           for k in $(echo "$YARD_ROOT_KEYS" | tr ',' ' '); do set -- "$@" --root-key "$k"; done
           target/release/cyx yard check "$YARD_URL" "$@" --threshold "${YARD_THRESHOLD:-2}" | tee -a "$GITHUB_STEP_SUMMARY"

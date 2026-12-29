@@ -95,15 +95,18 @@ fn try_start(name: &str) -> Result<Sshd, String> {
     if !keygen(&dir.join("host_key")) || !keygen(&dir.join("user_key")) {
         return Err("ssh-keygen failed".into());
     }
-    std::fs::copy(dir.join("user_key.pub"), dir.join("authorized_keys")).map_err(io("copy authorized_keys"))?;
+    let public = std::fs::read_to_string(dir.join("user_key.pub")).map_err(io("read user_key.pub"))?;
+    // Every server of a test has its own folder of deleted files.
+    let deleted = format!("export CODEYARD_DELETED_DIR='{}/deleted'", dir.display());
+    std::fs::write(dir.join("authorized_keys"), test_home::authorized_key(&public, &deleted)).map_err(io("write authorized_keys"))?;
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(io("pick a port"))?.port();
     let d = dir.display();
     std::fs::write(
         dir.join("sshd_config"),
         format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\nAuthorizedKeysFile {d}/authorized_keys\n\
-             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n\
-             SetEnv CODEYARD_DELETED_DIR={d}/deleted\n"
+             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n{}",
+            test_home::sshd_config()
         ),
     )
     .map_err(io("write sshd_config"))?;
@@ -176,10 +179,9 @@ impl Sshd {
         let key = self.dir.join(format!("{alias}_key"));
         assert!(keygen(&key), "ssh-keygen for {alias}");
         let public = std::fs::read_to_string(key.with_file_name(format!("{alias}_key.pub"))).expect("the alias's public key");
-        // In `command="…"` only `\"` is an escape; sshd runs it with the user's shell, `$SSH_ORIGINAL_COMMAND` holding the command.
-        let forced = format!(r#"command="printf '%s\n' '{greeting}'; exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {public}"#);
+        let forced = test_home::authorized_key(&public, &format!(r"printf '%s\n' '{greeting}'"));
         let mut keys = std::fs::OpenOptions::new().append(true).open(self.dir.join("authorized_keys")).expect("authorized_keys");
-        writeln!(keys, "{}", forced.trim_end()).expect("authorized_keys");
+        write!(keys, "{forced}").expect("authorized_keys");
         let user = std::env::var("USER").unwrap_or_default();
         let d = self.dir.display();
         let mut f = std::fs::OpenOptions::new().append(true).open(self.dir.join("ssh_config")).expect("ssh_config");
@@ -278,4 +280,17 @@ pub(crate) fn agents_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut above = exe.ancestors().skip(1).take(6);
     above.clone().find(|d| d.join("codeyard-agent").is_file()).or_else(|| above.nth(1)).map(Path::to_path_buf)
+}
+
+/// `sshd` takes the home folder from the user database and starts there, whatever the environment of the test says.
+#[cfg(unix)]
+#[test]
+fn a_session_of_the_test_server_never_sees_the_real_home() {
+    let Some(sshd) = start("home") else { return };
+    sshd.add_noisy_alias("codeyard-home-noisy", "hello");
+    let home = test_home::home().display().to_string();
+    let ask = r#"printf '%s\n' "$HOME" "$PWD" "$HISTFILE""#;
+    let expected = format!("{home}\n{home}\n/dev/null\n");
+    assert_eq!(sshd.run(ask), Some(expected.clone()));
+    assert_eq!(sshd.run_as("codeyard-home-noisy", ask), Some(format!("hello\n{expected}")));
 }

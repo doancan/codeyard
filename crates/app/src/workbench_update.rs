@@ -301,17 +301,21 @@ struct Promise {
     remote: bool,
     /// The tabs come back (`window.restoreSession`).
     files: bool,
-    /// Unsaved edits come back too (`window.restoreSession` and `files.hotExit`).
+    /// Unsaved edits come back (`files.hotExit`), also without the other tabs.
     unsaved: bool,
 }
 
 impl Promise {
     fn paragraphs(self) -> Vec<String> {
         let mut text = t("Codeyard will reopen your windows.").to_string();
-        if self.unsaved {
-            text = format!("{text} {}", t("Your open files and unsaved changes come back after the restart."));
-        } else if self.files {
-            text = format!("{text} {}", t("Your open files come back after the restart."));
+        let back = match (self.files, self.unsaved) {
+            (true, true) => Some(t("Your open files and unsaved changes come back after the restart.")),
+            (true, false) => Some(t("Your open files come back after the restart.")),
+            (false, true) => Some(t("Your unsaved changes come back after the restart.")),
+            (false, false) => None,
+        };
+        if let Some(back) = back {
+            text = format!("{text} {back}");
         }
         let mut paragraphs = vec![text];
         if self.remote {
@@ -591,7 +595,7 @@ impl Workbench {
                 let promised = (self.persist.data_dir.is_some() && !folders.is_empty()).then_some(Promise {
                     remote: folders.iter().any(|f| f.host.is_some()),
                     files: s.restore_session,
-                    unsaved: s.restore_session && s.hot_exit,
+                    unsaved: s.hot_exit,
                 });
                 paragraphs.extend(promised.into_iter().flat_map(Promise::paragraphs).map(SharedString::from));
                 Some(DialogModel {
@@ -1427,6 +1431,7 @@ mod tests {
         assert_eq!(said(false, false, false), ["Codeyard will reopen your windows."]);
         assert_eq!(said(false, true, false), ["Codeyard will reopen your windows. Your open files come back after the restart."]);
         assert_eq!(said(false, true, true), ["Codeyard will reopen your windows. Your open files and unsaved changes come back after the restart."]);
+        assert_eq!(said(false, false, true), ["Codeyard will reopen your windows. Your unsaved changes come back after the restart."]);
         assert_eq!(said(true, false, false), ["Codeyard will reopen your windows.", "Windows on a server reconnect, which can ask for a password."]);
         let _tr = crate::i18n::LangGuard::set("tr");
         let tr = said(true, true, true);

@@ -601,6 +601,12 @@ pub struct EditorView {
     /// The mouse is dragging a column selection.
     column_drag: bool,
     saving: bool,
+    /// A save was asked for while `saving`: what was typed since is written when that write ends.
+    save_again: bool,
+    /// Saves still running their code actions and formatter, before their write.
+    preparing_saves: usize,
+    /// Told whether the text is on disk once no save is under way (`save_and_wait`).
+    save_waiters: Vec<futures::channel::oneshot::Sender<bool>>,
     conflict: bool,
     /// When `conflict` was raised: a Cmd+S right after it is not a decision to overwrite.
     conflict_at: Option<std::time::Instant>,
@@ -1099,6 +1105,9 @@ impl EditorView {
             column: None,
             column_drag: false,
             saving: false,
+            save_again: false,
+            preparing_saves: 0,
+            save_waiters: Vec::new(),
             conflict: false,
             conflict_at: None,
             deleted_on_disk: false,
@@ -1405,13 +1414,7 @@ impl EditorView {
         let ix = line.saturating_sub(1).min(self.buffer.len_lines().saturating_sub(1));
         let start = self.buffer.line_to_char(ix) + column.min(self.buffer.line_len_chars(ix));
         let end = (start + len).min(self.buffer.line_to_char(ix) + self.buffer.line_len_chars(ix));
-        self.buffer.set_selection(start..end, false);
-        self.unfold_at_cursors();
-        let row = self.row_of_char(start);
-        self.scroll.scroll_to_item_strict(row, ScrollStrategy::Center);
-        window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
-        cx.notify();
+        self.show_selected(start..end, window, cx);
     }
 
     pub fn selected_text(&self) -> Option<String> {

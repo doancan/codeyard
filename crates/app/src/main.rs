@@ -10,6 +10,9 @@
 // Tests build one-range inputs on purpose (`vec![0..5]` as "a single range").
 #![cfg_attr(test, allow(clippy::single_range_in_vec_init))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod access;
 mod agent_accounts;
 mod agent_limits;
@@ -258,6 +261,8 @@ mod search_doc;
 mod search_editor;
 #[cfg(test)]
 mod search_editor_tests;
+#[cfg(test)]
+mod search_multiline_tests;
 mod sections;
 mod settings;
 #[cfg(test)]
@@ -433,6 +438,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", input::FieldRight, Some("TextField")),
         KeyBinding::new("up", input::FieldUp, Some("TextField && code_input")),
         KeyBinding::new("down", input::FieldDown, Some("TextField && code_input")),
+        KeyBinding::new("up", input::FieldUp, Some("TextField && query_input")),
+        KeyBinding::new("down", input::FieldDown, Some("TextField && query_input")),
         KeyBinding::new("shift-left", input::FieldSelectLeft, Some("TextField && code_input")),
         KeyBinding::new("shift-right", input::FieldSelectRight, Some("TextField && code_input")),
         KeyBinding::new("shift-up", input::FieldSelectUp, Some("TextField && code_input")),

@@ -196,8 +196,31 @@ impl ScmPanel {
             move |h, root| {
                 for rel in &conflicted {
                     let abs = format!("{}/{rel}", root.trim_end_matches('/'));
-                    let still = h.read(&abs).is_ok_and(|(d, _)| !crate::conflict::find(&buffer::Rope::from_str(&String::from_utf8_lossy(&d))).is_empty());
-                    if still {
+                    // Only a file has markers. A submodule is a folder, and of a link git keeps where it leads.
+                    let read = match h.lstat(&abs) {
+                        Ok(meta) if meta.kind != proto::Kind::File => continue,
+                        Ok(_) => h.read(&abs),
+                        Err(e) => Err(e),
+                    };
+                    let text = match read {
+                        Ok((text, _)) => text,
+                        // Deleting the file is a way to resolve the conflict.
+                        Err(host::HostError::Op(proto::Error::NotFound(_))) => continue,
+                        Err(host::HostError::Op(proto::Error::TooLarge { limit, .. })) => {
+                            return Err(crate::i18n::tf(
+                                "{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.",
+                                &[&ui::file_name(rel), &(limit >> 20)],
+                            ));
+                        }
+                        Err(e) => {
+                            let why = e.to_string();
+                            return Err(crate::i18n::tf(
+                                "{0} was not staged: it could not be checked for merge conflict markers. {1}",
+                                &[&ui::file_name(rel), &why],
+                            ));
+                        }
+                    };
+                    if !crate::conflict::find(&buffer::Rope::from_str(&String::from_utf8_lossy(&text))).is_empty() {
                         return Err(crate::i18n::tf(
                             "{} still has merge conflict markers. Resolve them (Accept Current / Incoming / Both) and save first.",
                             &[&ui::file_name(rel)],
@@ -300,12 +323,48 @@ impl ScmPanel {
         self.confirm_discard_in(repo, changes, window, cx);
     }
 
-    /// Amend the last commit: staged changes are added; if the box is empty the message stays the same.
-    pub fn commit_amend(&mut self, cx: &mut Context<Self>) {
+    /// Amend the last commit: staged changes are added; if the box is empty the message stays the same. A commit that others may
+    /// have is asked about first: amending it changes its hash, and the branch then has to be force-pushed.
+    pub fn commit_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(target) = self.target(None) else { return };
+        let (host, root) = (self.host.clone(), target.root.clone());
+        let tip = cx.background_executor().spawn(async move { git::tip(host.as_ref(), &root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let tip = tip.await;
+            this.update_in(cx, |this, window, cx| {
+                let (head, shared) = match tip {
+                    Ok(tip) => tip,
+                    Err(why) => return this.refuse(target.id.map(|id| id.key), why, cx),
+                };
+                if !shared {
+                    return this.run_amend(target, head, cx);
+                }
+                let answer = crate::questions::git(
+                    crate::i18n::t("Amend a commit that is already pushed?"),
+                    crate::i18n::t("Amending replaces the commit with a new one. The branch then differs from the remote, and updating it takes a force push."),
+                    crate::i18n::t("Amend"),
+                )
+                .ask(window, cx);
+                cx.spawn(async move |this, cx| {
+                    if answer.await == Some(0) {
+                        this.update(cx, |this, cx| this.run_amend(target, head, cx)).ok();
+                    }
+                })
+                .detach();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `expect`: the commit to replace; nothing happens when the branch is no longer there.
+    fn run_amend(&mut self, target: Target, expect: String, cx: &mut Context<Self>) {
         let message = self.message.read(cx).text().trim().to_string();
         let sent = self.status.as_ref().map(|s| (s.root.clone(), message.clone()));
-        self.run_then(
+        self.run_in(
+            target,
             move |h, root| {
+                git::head_is(h, root, &expect)?;
                 git::commit(h, root, &message, git::CommitOptions { amend: true, ..Default::default() })
                     .map(|summary| crate::i18n::tf("Amended {}", &[&summary]))
             },
@@ -326,17 +385,19 @@ impl ScmPanel {
     pub fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(target) = self.target(None) else { return };
         let (host, root) = (self.host.clone(), target.root.clone());
-        let count = cx.background_executor().spawn(async move { git::undoing(host.as_ref(), &root).ok() });
+        let count = cx.background_executor().spawn(async move { git::undoing(host.as_ref(), &root) });
         let multi = self.repos.len() > 1;
         cx.spawn_in(window, async move |this, cx| {
             let leaving = count.await;
             this.update_in(cx, |this, window, cx| {
-                let question = leaving
-                    .as_ref()
-                    .filter(|l| l.pushed > 0)
-                    .and_then(|l| l.upstream.as_deref())
-                    .map(|up| crate::questions::undo_pushed(up, multi.then_some(target.root.as_str())));
-                let expect = leaving.map(|l| l.head);
+                let leaving = match leaving {
+                    Ok(leaving) => leaving,
+                    // Without the count nobody knows what would be undone.
+                    Err(why) => return this.refuse(target.id.map(|id| id.key), why, cx),
+                };
+                let pushed_to = leaving.upstream.as_deref().filter(|_| leaving.pushed > 0);
+                let question = pushed_to.map(|up| crate::questions::undo_pushed(up, multi.then_some(target.root.as_str())));
+                let expect = leaving.head;
                 let Some(question) = question else { return this.run_undo(target, expect, cx) };
                 let answer = question.ask(window, cx);
                 cx.spawn(async move |this, cx| {
@@ -351,18 +412,15 @@ impl ScmPanel {
         .detach();
     }
 
-    fn run_undo(&mut self, target: Target, expect: Option<String>, cx: &mut Context<Self>) {
+    fn run_undo(&mut self, target: Target, expect: String, cx: &mut Context<Self>) {
         // The message comes from the background job; it is written to the box only on success.
         let message = Arc::new(std::sync::Mutex::new(String::new()));
         let out = message.clone();
         self.run_in(
             target,
             move |h, root| {
-                if let Some(head) = &expect {
-                    git::head_is(h, root, head)?;
-                }
-                let was = git::short_head(h, root);
-                let m = git::undo_last_commit(h, root)?;
+                let was = git::short_head(h, root)?;
+                let m = git::undo_last_commit(h, root, &expect)?;
                 let summary = crate::i18n::tf("Undid commit “{0}” (the branch was at {1})", &[&m.lines().next().unwrap_or(""), &was]);
                 *out.lock().unwrap_or_else(|e| e.into_inner()) = m;
                 Ok(summary)

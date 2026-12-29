@@ -71,6 +71,7 @@ impl EditorView {
         if (self.lsp.is_none() && ext_format.is_none()) || (kinds.is_empty() && !format_on_save) {
             return self.write_to_disk(force, cx);
         }
+        self.preparing_saves += 1;
         cx.spawn(async move |this, cx| {
             for kind in kinds {
                 let Ok(Some((client, params, version))) =
@@ -92,9 +93,36 @@ impl EditorView {
             if format_on_save {
                 super::save_format_glue::format_for_save(&this, mode, ext_format, cx).await;
             }
-            this.update(cx, |e, cx| e.write_to_disk(force, cx)).ok();
+            this.update(cx, |e, cx| {
+                e.preparing_saves -= 1;
+                e.write_to_disk(force, cx);
+                e.answer_save_waiters();
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// `save_now`; the answer comes once every save under way has ended, and says whether all of the text is on disk (not
+    /// when the save failed, found a conflict, or more was typed since).
+    pub fn save_and_wait(&mut self, cx: &mut Context<Self>) -> futures::channel::oneshot::Receiver<bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.save_waiters.push(tx);
+        self.save_now(cx);
+        // A save that was refused at once has no end to wait for.
+        self.answer_save_waiters();
+        rx
+    }
+
+    fn answer_save_waiters(&mut self) {
+        if self.saving || self.preparing_saves > 0 {
+            return;
+        }
+        let on_disk = !self.is_dirty();
+        for waiter in self.save_waiters.drain(..) {
+            // The one who asked may be gone.
+            let _ = waiter.send(on_disk);
+        }
     }
 
     /// `textDocument/codeAction` request (whole document) for a single action kind to run on save.
@@ -224,6 +252,11 @@ impl EditorView {
 
     pub fn version(&self) -> u64 {
         self.buffer.version()
+    }
+
+    /// Epoch and version: which text this is, also after the document was read again (versions then count from the start).
+    pub fn revision(&self) -> (u64, u64) {
+        (self.epoch, self.buffer.version())
     }
 
     /// The document's exact state: buffer epoch, undo version and a hash of its text.
@@ -357,6 +390,7 @@ impl EditorView {
             return; // our own save
         }
         self.deleted_on_disk = false;
+        let known = self.disk_hash;
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -366,6 +400,10 @@ impl EditorView {
             this.update(cx, |this, cx| {
                 if loaded.hash == this.disk_hash || this.saving {
                     return; // same content (our own save, or only the timestamp changed)
+                }
+                // Saved or loaded since: what was read may be older than that.
+                if this.disk_hash != known {
+                    return this.on_disk_change(kind, cx);
                 }
                 if this.is_dirty() {
                     this.flag_conflict(); // let the user decide
@@ -457,6 +495,7 @@ impl EditorView {
 
     pub(super) fn write_to_disk(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.saving {
+            self.save_again = true;
             return;
         }
         let s = cx.global::<Settings>();
@@ -521,6 +560,7 @@ impl EditorView {
             let (result, replaced) = task.await;
             this.update(cx, |this, cx| {
                 this.saving = false;
+                let save_again = std::mem::take(&mut this.save_again) && result.is_ok();
                 match result {
                     Ok(hash) => {
                         if let Some(text) = replaced {
@@ -542,6 +582,10 @@ impl EditorView {
                         cx.emit(EditorEvent::SaveFailed(e));
                     }
                 }
+                if save_again && this.is_dirty() {
+                    this.write_to_disk(false, cx);
+                }
+                this.answer_save_waiters();
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
             })
@@ -609,7 +653,9 @@ impl EditorView {
         self.write_to_disk(force, cx);
     }
 
+    /// Text typed after this was asked for is kept: then nothing is loaded.
     fn reload_as(&mut self, forced: Option<Encoding>, cx: &mut Context<Self>) {
+        let asked_for = self.revision();
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -618,6 +664,11 @@ impl EditorView {
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
+                    // Saved or loaded meanwhile: what was read may be older than that.
+                    Ok(_) if this.revision() != asked_for && !this.is_dirty() => return this.reload_as(forced, cx),
+                    Ok(_) if this.revision() != asked_for => {
+                        this.error = Some(crate::i18n::t("Save or revert your changes first: reopening reads the file again").into());
+                    }
                     Ok(Loaded { mut buffer, hash, syntax, encoding, rules }) => {
                         if syntax.is_some() {
                             buffer.track_edits();

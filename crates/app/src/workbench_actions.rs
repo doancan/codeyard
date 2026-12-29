@@ -370,7 +370,7 @@ impl Workbench {
                 cx.notify();
             }))
             .on_action(cx.listener(Self::manage_language_services))
-            .on_action(cx.listener(|this, _: &GitCommitAmend, _, cx| this.with_scm(cx, |s, cx| s.commit_amend(cx))))
+            .on_action(cx.listener(|this, _: &GitCommitAmend, window, cx| this.with_scm(cx, |s, cx| s.commit_amend(window, cx))))
             .on_action(cx.listener(|this, _: &GitUndoLastCommit, window, cx| this.with_scm(cx, |s, cx| s.undo_last_commit(window, cx))))
             .on_action(cx.listener(|this, _: &GitStash, _, cx| this.with_scm(cx, |s, cx| s.stash(false, cx))))
             .on_action(cx.listener(|this, _: &GitStashIncludeUntracked, _, cx| this.with_scm(cx, |s, cx| s.stash(true, cx))))

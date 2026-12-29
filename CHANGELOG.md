@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: step to the previous or next command, or to your previous or next message to Claude Code, with small buttons at the lower right or with ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), and back to the end, with the number of lines that came meanwhile. They replace *Jump to Bottom*, which was white on white in light themes.
 - Terminal: dead keys and input methods. Accented letters (`â` in "kâğıt", `é`), Japanese and Chinese are composed at the cursor and sent once; Esc gives them up. Dictation and the character picker work too.
 - Terminal: text can be struck through and underlined with a double, curly, dotted or dashed line, in the color the program asks for.
+- Find in Files and Replace in Files find text that spans lines: press ⇧↵ in the search field, paste several lines, or use `\n` in a
+  regular expression. A line break matches LF and CRLF files alike, a result shows it as "↵", and opening the result selects the whole
+  match. The replacement field takes several lines too. Queries without a line break still match line by line.
 
 ### Changed
 
@@ -28,8 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Closing a terminal, its window or Codeyard asks first while a coding agent works in it: `terminal.confirmOnClose` has the new value `agent`, now the default. A value you set stays; `never` asks nothing.
 - Pasting one line with its line break asks first in a shell without bracketed paste, such as the bash of macOS, where the break runs it at once (`terminal.warnMultilinePaste`).
 - While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it instead of to a Codeyard shortcut: F10 in htop, Ctrl+B in tmux, Ctrl+W and Ctrl+P in the shell on Windows and Linux. ⌘K clears the terminal at once on macOS. List a command in `terminal.commandsToSkipShell` to keep its shortcut there.
+- Extensions: `workspace.search` with a line break in the pattern reports matches that span lines; the range ends on the last one.
 - SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
 - SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.
+- CI: a pull request is tested on Linux, macOS and Windows before it is merged, and a release needs such a result for exactly its sources.
+- The Linux agent's size budget is 1792 KB (was 1664 KB): new features on SSH hosts took it over the old one.
 
 ### Fixed
 
@@ -43,6 +49,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Claude Code hook in the user guide's example works with current versions, whose hooks have no terminal of their own.
 - Text pasted into a terminal can no longer run commands through a hidden Ctrl+C or another control character. They are now removed for shells with bracketed paste too, where zsh ran the lines behind a Ctrl+C at once (`terminal.sanitizePaste`: `off` keeps them).
 - Closing a terminal hangs it up, as closing a terminal window does, instead of killing its shell: the shell saves its history and ends its background jobs. What is still there after two seconds is ended by force, without anyone waiting for it. This holds on SSH hosts and for closing a window too; on Windows the console is closed first. The program in front ends too when Codeyard quits or crashes meanwhile.
+- Undoing everything in a file with a very long undo history no longer marks it as saved while its text differs from the disk.
+- macOS and Linux: saving a file keeps its group. When the system refuses that, the save still works and nobody gets more access.
+- Restricted Mode: the Git commands Codeyard runs accept only settings known to be harmless from an untrusted repository, so
+  they start no program on this computer that it brings or names. Before, only the status refresh was covered, and not for
+  every filter: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, its submodules'
+  filters ran too, and a push to a path ran the hooks there. One way is left: a push to an address that leads back to this
+  computer (`ssh`, or a git server you run) runs the hooks of the repository there.
+- Git: when a command is refused, takes too long or loses its connection, Codeyard stops with the error instead of taking it for
+  "no". Undo Last Commit could then delete the branch, Unstage could stage the file as deleted, and Stash, Amend, Push, Reset and
+  Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone, and a conflicted file that cannot be
+  read is not staged as resolved (above 32 MB, stage it with `git add` in the terminal). When something ended Git itself, the message says so instead of being empty.
+- Git: a branch and a tag of the same name are no longer mixed up. Delete Branch counted the tag's commits, called the branch
+  fully merged and deleted the only name of commits nobody else had; merge, rebase, pull from, compare, detached checkout and
+  a new branch from another one took the tag, and pull and force push could use the wrong name of the branch or refuse.
+- Git: the Graph, Undo Last Commit, Reset, copying the changes as a patch and rewriting commits work in a repository with a file
+  or folder called `HEAD` (or `head`, where the disk does not tell them apart).
+- *Git: Commit (Amend)* asks before it changes a commit that is already on a remote, like the Amend button, and Delete Branch
+  deletes nothing when the number of commits that would be lost cannot be counted or has changed since you were asked.
+- Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a
+  `file://` address are refused. With any other setting, a rewritten address (`url.*.insteadOf`) too,
+  Git is paused, and the message names the setting. Commits are signed only when your own settings say so. Trust the folder to
+  use them.
+- Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
+  file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
+- Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.
+- A slow reload of a file that changed on disk no longer replaces text that was typed or saved while it was being read.
+- Quitting right after a file was reloaded from disk and edited again backs up the new text instead of taking an earlier backup for it.
+- With `window.restoreSession` off, unsaved changes that quitting kept (`files.hotExit`) come back when the folder is opened, and a
+  start on the Welcome page names the folders that have some. Before, they were hidden and the next edit replaced them.
+- Saving a project no longer replaces a `projects.jsonc` that cannot be read (a typing mistake, no permission): the file stays as it
+  is and the reason is shown. Comments and entries written by hand are kept when a project is saved.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.

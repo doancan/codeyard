@@ -1,0 +1,11 @@
+[package]
+name = "test-home"
+description = "Test-only: gives a test process a scratch home folder before it starts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libc = "0.2.191"

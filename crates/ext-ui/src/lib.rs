@@ -5,6 +5,9 @@
 //!
 //! Design: docs/plugin-architecture.md §5.3.
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod access;
 pub mod code_completion;
 mod diff;

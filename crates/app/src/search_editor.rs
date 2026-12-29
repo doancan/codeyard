@@ -16,7 +16,8 @@ use proto::Response;
 
 use crate::input::{FieldEvent, TextField};
 use crate::replace_apply::Report;
-use crate::replace_plan::{Plan, Selection, Tri};
+use crate::replace_plan::{Plan, Selection, Stopper, Tri};
+use crate::search::lines::{Extent, mixes_line_ends, named_breaks, on_one_row};
 use crate::search_doc::{self, Row, RunState, SearchDoc, SearchSpec, Stale};
 use crate::ui::{self, c, icon, layout, palette, text};
 
@@ -29,7 +30,7 @@ const DIFF_CHARS: usize = 160;
 
 pub enum SearchEditorEvent {
     /// Go to a match: absolute path, 1-based line, 0-based column, length (characters).
-    Open { path: String, line: u32, column: u32, len: u32 },
+    Open { path: String, line: u32, column: u32, len: Extent },
     /// Run the search again (the workbench checks the host and folder first).
     Rerun,
     /// Make a replacement preview from the current results.
@@ -46,7 +47,7 @@ pub enum SearchEditorEvent {
 
 /// Work in progress that blocks starting another.
 pub enum Busy {
-    Previewing,
+    Previewing(Stopper),
     /// The flag stops the remaining files.
     Applying(Arc<AtomicBool>),
     Undoing(Arc<AtomicBool>),
@@ -94,7 +95,7 @@ pub struct SearchEditor {
     running: Option<(Vec<u32>, Task<()>)>,
     context_task: Option<Task<()>>,
     pub busy: Option<Busy>,
-    message: Option<(SharedString, bool)>,
+    pub(crate) message: Option<(SharedString, bool)>,
     report: Option<Report>,
     can_undo: bool,
     /// After the next run, make a preview with this selection.
@@ -113,15 +114,18 @@ impl Focusable for SearchEditor {
 impl SearchEditor {
     pub fn new(doc: SearchDoc, host: Arc<dyn Host>, cx: &mut Context<Self>) -> Self {
         let spec = doc.spec.clone();
-        let field = |placeholder: &'static str, value: &str, cx: &mut Context<Self>| {
-            let f = cx.new(|cx| TextField::new(crate::i18n::t(placeholder), cx));
+        let field = |placeholder: &'static str, value: &str, query: bool, cx: &mut Context<Self>| {
+            let f = cx.new(|cx| {
+                let f = TextField::new(crate::i18n::t(placeholder), cx);
+                if query { f.query_input() } else { f }
+            });
             f.update(cx, |f, cx| f.set_text(value, cx));
             f
         };
-        let query = field(crate::i18n::tr("Search"), &spec.pattern, cx);
-        let include = field(crate::i18n::tr("Files to include (e.g. *.rs, src/**)"), &spec.include, cx);
-        let exclude = field(crate::i18n::tr("Files to exclude"), &spec.exclude, cx);
-        let replace = field(crate::i18n::tr("Replace"), &spec.replacement, cx);
+        let query = field(crate::i18n::tr("Search"), &spec.pattern, true, cx);
+        let include = field(crate::i18n::tr("Files to include (e.g. *.rs, src/**)"), &spec.include, false, cx);
+        let exclude = field(crate::i18n::tr("Files to exclude"), &spec.exclude, false, cx);
+        let replace = field(crate::i18n::tr("Replace"), &spec.replacement, true, cx);
         let mut subs = Vec::new();
         for f in [&query, &include, &exclude] {
             subs.push(cx.subscribe(f, |_, _, ev: &FieldEvent, cx| {
@@ -173,7 +177,7 @@ impl SearchEditor {
 
     /// Tab title: the query.
     pub fn title(&self) -> String {
-        let q: String = self.doc.spec.pattern.chars().take(30).collect();
+        let q: String = on_one_row(&self.doc.spec.pattern).chars().take(30).collect();
         crate::i18n::tf("Search: {}", &[&q])
     }
 
@@ -403,10 +407,11 @@ impl SearchEditor {
                 for (fi, lines) in files {
                     let count = this.doc.files.get(fi).map_or(0, |f| f.matches.len());
                     for mi in 0..count {
-                        let Some(line) = this.doc.files.get(fi).and_then(|f| f.matches.get(mi)).map(|m| m.line as usize) else { continue };
+                        let Some(m) = this.doc.files.get(fi).and_then(|f| f.matches.get(mi)) else { continue };
+                        let (line, last) = (m.line as usize, m.last_line() as usize);
                         let from = line.saturating_sub(1 + n);
                         let before = lines.get(from..line.saturating_sub(1)).map(<[String]>::to_vec).unwrap_or_default();
-                        let after = lines.get(line..(line + n).min(lines.len())).map(<[String]>::to_vec).unwrap_or_default();
+                        let after = lines.get(last..(last + n).min(lines.len())).map(<[String]>::to_vec).unwrap_or_default();
                         this.doc.set_context(fi, mi, before, after);
                     }
                 }
@@ -549,7 +554,7 @@ impl SearchEditor {
             Some(Row::Context(f, m, line)) => {
                 if let Some(path) = self.doc.files.get(f).map(|x| x.path.clone()) {
                     let _ = m;
-                    cx.emit(SearchEditorEvent::Open { path, line, column: 0, len: 0 });
+                    cx.emit(SearchEditorEvent::Open { path, line, column: 0, len: 0.into() });
                 }
             }
             None => {}
@@ -568,16 +573,20 @@ impl SearchEditor {
     fn open_match(&mut self, f: usize, m: usize, cx: &mut Context<Self>) {
         let Some((path, dm)) = self.doc.files.get(f).and_then(|x| Some((x.path.clone(), x.matches.get(m)?))) else { return };
         let len = dm.ranges.first().and_then(|(a, b)| dm.preview.get(*a as usize..*b as usize)).map_or(0, |s| s.chars().count() as u32);
-        cx.emit(SearchEditorEvent::Open { path, line: dm.line, column: dm.column, len });
+        cx.emit(SearchEditorEvent::Open { path, line: dm.line, column: dm.column, len: Extent::of(self.ran_query(cx), len) });
     }
 
     fn open_change(&mut self, f: usize, ch: usize, cx: &mut Context<Self>) {
         let Some(plan) = &self.plan else { return };
         let Some(file) = plan.files.get(f) else { return };
         let Some(change) = file.changes.get(ch) else { return };
-        let (old, _, range, _) = file.line_diff(ch, &[]);
-        let column = old.get(..range.start).map_or(0, |s| s.chars().count() as u32);
-        cx.emit(SearchEditorEvent::Open { path: file.path.clone(), line: change.line, column, len: change.old.chars().count() as u32 });
+        let len = Extent::of(self.ran_query(cx), change.old.chars().count() as u32);
+        cx.emit(SearchEditorEvent::Open { path: file.path.clone(), line: change.line, column: file.column(change), len });
+    }
+
+    /// The query the shown results ran with (for one folder; which one does not matter to its matches).
+    fn ran_query(&self, cx: &App) -> Option<proto::SearchQuery> {
+        self.doc.spec.query(&self.doc.provenance.root, cx.global::<crate::settings::Settings>().search_smart_case, &[], 1)
     }
 
     /// F4 / ⇧F4: the next or previous match, opened.
@@ -711,9 +720,11 @@ impl SearchEditor {
                     let s = sel.map_or(&[][..], |s| s.file(f));
                     let Some(file) = plan.files.get(f) else { return (String::new(), None) };
                     let (old, new, _, _) = file.line_diff(ch, s);
+                    let mixed = mixes_line_ends([&old, &new]);
+                    let shown = |line: &str| named_breaks(line.trim(), &[], mixed).0;
                     let on = s.get(ch).copied().unwrap_or(false);
                     (
-                        crate::i18n::tf("Line {0}: {1} → {2}", &[&file.changes.get(ch).map_or(0, |c| c.line), &old.trim(), &new.trim()]),
+                        crate::i18n::tf("Line {0}: {1} → {2}", &[&file.changes.get(ch).map_or(0, |c| c.line), &shown(&old), &shown(&new)]),
                         Some((if on { crate::i18n::t("selected") } else { crate::i18n::t("not selected") }).to_string()),
                     )
                 }
@@ -731,7 +742,7 @@ impl SearchEditor {
             }
             Some(Row::Match(f, m)) => {
                 let Some(dm) = self.doc.files.get(f).and_then(|x| x.matches.get(m)) else { return (String::new(), None) };
-                (crate::i18n::tf("Line {0}: {1}", &[&dm.line, &dm.preview.trim()]), None)
+                (crate::i18n::tf("Line {0}: {1}", &[&dm.line, &on_one_row(dm.preview.trim())]), None)
             }
             Some(Row::Context(f, m, line)) => {
                 (crate::i18n::tf("Line {0}: {1}", &[&line, &self.doc.context_text(f, m, line).trim()]), Some(crate::i18n::t("context").into()))
@@ -766,6 +777,9 @@ impl SearchEditor {
             RunState::NotRun => {}
             RunState::Running => out.push((crate::i18n::t("Searching…").into(), false)),
             RunState::Complete => out.push((found(), false)),
+            RunState::Truncated if doc.gave_up(cx.global::<crate::settings::Settings>().search_max_results) => {
+                out.push((crate::i18n::tf("{0}. This pattern takes too long in some files, so the results are incomplete.", &[&found()]), true))
+            }
             RunState::Truncated => {
                 out.push((crate::i18n::tf("{0}. The search stopped at the result limit, so the results are incomplete.", &[&found()]), true))
             }
@@ -940,6 +954,13 @@ pub struct AccessView {
     pub query_focused: bool,
 }
 
+/// `window_around` with the line breaks shown (see `named_breaks`).
+fn one_row_around(line: &str, range: std::ops::Range<usize>, name_crlf: bool) -> (String, std::ops::Range<usize>) {
+    let (text, range) = window_around(line, range);
+    let (text, ranges) = named_breaks(&text, std::slice::from_ref(&range), name_crlf);
+    (text, ranges.into_iter().next().unwrap_or(range))
+}
+
 /// Keep `range` of `line` visible within about `DIFF_CHARS` characters: trims around it and adds "…".
 pub(crate) fn window_around(line: &str, range: std::ops::Range<usize>) -> (String, std::ops::Range<usize>) {
     let range = range.start.min(line.len())..range.end.min(line.len());
@@ -962,6 +983,7 @@ impl Render for SearchEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *palette(cx);
         let busy = self.busy.is_some();
+        let previewing = matches!(self.busy, Some(Busy::Previewing(_)));
         let has_plan = self.plan.is_some();
         let status = self.status_lines(cx);
         let field_box = |id: &'static str, focused: bool, child: gpui::AnyElement| ui::input_box(id, &p, p.bg, focused).child(child);
@@ -1051,6 +1073,7 @@ impl Render for SearchEditor {
                                         .child(toggle("se-regex", ".*", self.regex, crate::i18n::t("Regular expression"), cx, |s| s.regex = !s.regex))
                                         .into_any_element(),
                                 )
+                                .when(self.query.read(cx).has_lines(), ui::grow_with_lines)
                                 .relative()
                                 .child(self.painted.probe(AccessFrame::Query))
                                 .flex_1(),
@@ -1090,23 +1113,35 @@ impl Render for SearchEditor {
                             .flex_wrap()
                             .items_center()
                             .gap(px(theme::SPACE[3]))
-                            .child(field_box("se-replace-box", r_focus, self.replace.clone().into_any_element()).flex_1().min_w(px(160.)))
+                            .child(
+                                field_box("se-replace-box", r_focus, self.replace.clone().into_any_element())
+                                    .when(self.replace.read(cx).has_lines(), ui::grow_with_lines)
+                                    .flex_1()
+                                    .min_w(px(160.)),
+                            )
                             .child(toggle("se-preserve", "AB", self.preserve_case, crate::i18n::t("Preserve case when replacing"), cx, |s| {
                                 s.preserve_case = !s.preserve_case
                             }))
                             .child(
-                                button("se-preview", crate::i18n::t("Preview Replace").into(), !busy && !running && !self.doc.files.is_empty(), false)
-                                    .tooltip(|_, cx| {
-                                        cx.new(|_| {
-                                            crate::workbench::Tooltip(crate::i18n::t("Show every change before anything is written (↵ in the field)").into())
-                                        })
-                                        .into()
+                                button(
+                                    "se-preview",
+                                    (if previewing { crate::i18n::t("Stop") } else { crate::i18n::t("Preview Replace") }).into(),
+                                    previewing || (!busy && !running && !self.doc.files.is_empty()),
+                                    false,
+                                )
+                                .tooltip(|_, cx| {
+                                    cx.new(|_| {
+                                        crate::workbench::Tooltip(crate::i18n::t("Show every change before anything is written (↵ in the field)").into())
                                     })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.busy.is_none() && !this.is_running() {
-                                            cx.emit(SearchEditorEvent::Preview);
-                                        }
-                                    })),
+                                    .into()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if matches!(this.busy, Some(Busy::Previewing(_))) {
+                                        cx.emit(SearchEditorEvent::Cancel);
+                                    } else if this.busy.is_none() && !this.is_running() {
+                                        cx.emit(SearchEditorEvent::Preview);
+                                    }
+                                })),
                             ),
                     )
                     .child(
@@ -1333,8 +1368,8 @@ impl SearchEditor {
                     let Some(file) = plan.files.get(f) else { return base.into_any_element() };
                     let s = sel.map_or(&[][..], |s| s.file(f));
                     let on = s.get(ch).copied().unwrap_or(false);
-                    let (old, _, range, _) = file.line_diff(ch, s);
-                    let (text, r) = window_around(&old, range);
+                    let (old, new, range, _) = file.line_diff(ch, s);
+                    let (text, r) = one_row_around(&old, range, mixes_line_ends([&old, &new]));
                     let hl = HighlightStyle {
                         background_color: Some(c(p.diff_removed).into()),
                         strikethrough: on.then(|| gpui::StrikethroughStyle { thickness: px(1.), color: Some(c(p.text).into()) }),
@@ -1356,8 +1391,8 @@ impl SearchEditor {
                     let Some(file) = plan.files.get(f) else { return base.into_any_element() };
                     let s = sel.map_or(&[][..], |s| s.file(f));
                     let on = s.get(ch).copied().unwrap_or(false);
-                    let (_, new, _, range) = file.line_diff(ch, s);
-                    let (text, r) = window_around(&new, range);
+                    let (old, new, _, range) = file.line_diff(ch, s);
+                    let (text, r) = one_row_around(&new, range, mixes_line_ends([&old, &new]));
                     let hl = HighlightStyle { background_color: Some(c(if on { p.diff_added } else { p.surface_hover }).into()), ..Default::default() };
                     base.child(div().w(px(16. + 16. + 44. + theme::SPACE[3] * 2.)))
                         .child(div().flex_none().text_color(c(if on { p.success } else { p.text_muted })).child(if on { "+" } else { "=" }))

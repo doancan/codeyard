@@ -13,6 +13,7 @@ crates/
   buffer/   rope buffer, edits, undo, cursors and selections; no UI dependency
   proto/    agent protocol: request/response types, frame codec, VERSION
   agent/    remote binary: file system, search, watch, pty, child processes, big-file index, daemon
+  test-home/ test-only: gives a test process, and all it starts, a scratch home folder
   host/     `Host` trait: LocalHost (agent in a thread) and RemoteHost (system ssh); askpass bridge,
             file transfer, ~/.ssh/config editing
   syntax/   tree-sitter grammars and highlight queries
@@ -300,7 +301,7 @@ not its descendants. The guard costs one process that reads one line per spawn, 
 before the first window. It runs the app binary, which branches off before any app or GPUI set-up. Measured on macOS
 with a debug build, it uses a 4.7 MB physical footprint and 11.7 MB resident, mostly the binary's shared pages. The same
 mode of the much smaller agent binary uses 1.5 MB, so a dedicated helper is the way to shrink it if that matters. The agent binary has the same `--process-guard` mode (4 KB of the static Linux agent: 1620 → 1624 KB, budget
-1664 KB). The protocol is unchanged: the guard lives on the owner's side of the connection.
+1792 KB). The protocol is unchanged: the guard lives on the owner's side of the connection.
 
 **Closing a terminal (`agent::pty_end`).** The same order while the app runs: SIGHUP and SIGCONT to the shell and to the
 program in front, then SIGKILL after 2 s for what is left. A thread waits, never the request or the session's end; a process
@@ -358,7 +359,7 @@ tokens and rules apply.
   exits 10 minutes after its last session.
 - **Protocol:** version 16 added `PtyToken`, `PtyAttach` and `PtyList`; version 17 adds `KeepFor`, and version 18 `RealPaths`
   for the extension broker (docs/plugin-architecture.md §6.2). The static Linux agent
-  stays within its budget (1664 KB).
+  stays within its budget (1792 KB).
 
 On Windows the terminal daemon listens on a named pipe instead of a socket (`agent/src/daemon_windows.rs`), with the
 same sessions, tokens and rules:
@@ -394,7 +395,7 @@ An untrusted folder (anything not opened before the trust gate existed and not t
 | project `terminal.allowClipboardWrite`, `terminal.sanitizePaste`, `terminal.warnMultilinePaste`, `ports.localBind` | ignored | ignored too (user settings only) |
 | language servers | **not started**; one notice per folder says how to turn them on; trusting starts them at once | start on opening a file |
 | `$schema` URLs and schema `$ref`s | downloaded only from SchemaStore (cached copies still work); a network-share path (`//host/share`, `file://host/…`) is never opened, since Windows would log in to that host | any `http(s)` address |
-| `git status` (every 4 s) | `core.fsmonitor` turned off; a repository whose own config names a program (`filter.*.clean/smudge/process`, diff and merge drivers, `core.sshCommand`, `core.hooksPath`, credential helpers, …: `git::program_settings`, which runs nothing) gets no git at all, and the notice names the keys | as in a terminal |
+| every Git command (`git::exec`, `git/gate.rs`) | `core.fsmonitor`, hooks (`.git/hooks` and `core.hooksPath`), every transport but `https`, `http`, `ssh` and `git`, automatic cleanup (`gc.auto`, `maintenance.auto`) and going on into submodules turned off; commits and tags are signed only when the user's own settings say so. From the repository's own scopes (local and worktree) and its `.lfsconfig` only settings known to be harmless are accepted, by name and where it matters by value (the list is `is_harmless` in `git/programs.rs`); any other key, an included file and settings that cannot be read pause git, and the notice names the reason. So does a git directory, or a link in it, among the files git changes, a `core.worktree` that is not a submodule's, a path of the git directory with control characters, bytes that are not UTF-8 or white space at its end, and a repository Git does not open (`git/layout.rs`). The answers to these questions are used again only for the commands one action runs one after the other, up to the first that can change files (`gate::Action`). Commands that change files ask the same of every repository found on the disk below the top (up to 300,000 files, ignored ones included; a folder that cannot be listed pauses them); add, commit and unstage ask it of the submodules in the index only. Going on with a rebase, cherry-pick or revert is refused when its state files name a command or a merge strategy. **Limit:** an address can lead back to this computer (`ssh` when the user's keys open it, or a git server that runs here); a push there runs the hooks of the repository it names. `Workbench::tell_git_trust` hands the gate the trust records and open folders; a linked worktree follows its repository, and a folder nothing is known about is untrusted | as in a terminal |
 | `git show` / `blame` | `--no-textconv` always (raw bytes are also what hunk staging needs) | same |
 
 `security.workspaceTrust.enabled` (user settings only) turns the whole gate off. Folders recorded in the recent list when the
@@ -453,7 +454,7 @@ Measured by `scripts/memcheck.sh` (macOS `footprint`, 1280×800 @2x; the screen 
 | 10k lines, plain text | 95 MB |
 | 10k lines, syntax highlighting | 130 MB |
 | remote agent daemon, idle | 8 MB |
-| agent binary (Linux musl) | 1664 KB |
+| agent binary (Linux musl) | 1792 KB |
 
 The app binary has no size budget: it grows with features, and users feel time and memory, not bytes. Its size is
 printed by `scripts/memcheck.sh` for the record. The agent keeps its budget because it is copied to every server.

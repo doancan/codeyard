@@ -327,7 +327,11 @@ pub const CATALOG: &[Entry] = &[
         Kind::Choice(&["welcome", "continue", "blank"]),
     ),
     e("window.stopRuntimeOnQuit", crate::i18n::tr("Stop Codeyard Runtime and its containers when quitting on Linux"), Kind::Bool),
-    e("window.restoreSession", crate::i18n::tr("Bring a folder's tabs and unsaved changes back when you open it"), Kind::Bool),
+    e(
+        "window.restoreSession",
+        crate::i18n::tr("Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)"),
+        Kind::Bool,
+    ),
     e("ports.autoForward", crate::i18n::tr("Forward ports opened on SSH hosts"), Kind::Bool),
     e("ports.localBind", crate::i18n::tr("Where forwarded ports listen: this computer only, or every network interface"), Kind::Choice(&["loopback", "all"])),
     e("lsp.enabled", crate::i18n::tr("Start language servers"), Kind::Bool),

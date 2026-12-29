@@ -527,7 +527,6 @@ Delete branch {}?	{} dalı silinsin mi?
 The branch is fully merged into the current branch.	Dal, geçerli dalla tamamen birleştirilmiş.
 {0} commit{1} only exist on this branch and will be lost (the reflog keeps them for a while).	{0} commit yalnızca bu dalda var ve kaybolacak (reflog onları bir süre saklar).
 Could not read the runtime sign-in preference.	Konteyner motorunun oturum açılışı tercihi okunamadı.
-Could not tell whether it is merged ({}): git will refuse if commits would be lost.	Birleştirilip birleştirilmediği anlaşılamadı ({}): commit kaybolacaksa git silmeyi reddeder.
 Remove remote {}?	{} uzak deposu kaldırılsın mı?
 Only the connection is removed; the remote repository itself is untouched.	Yalnızca bağlantı kaldırılır; uzak depoya dokunulmaz.
 Abort the merge?	Birleştirme iptal edilsin mi?
@@ -539,7 +538,6 @@ Discard changes in {} files?	{} dosyadaki değişiklikler atılsın mı?
 Untracked files will be deleted. This can't be undone.	İzlenmeyen dosyalar silinecek. Bu işlem geri alınamaz.
 This can't be undone.	Bu işlem geri alınamaz.
 Hard reset to {}?	{} noktasına hard reset yapılsın mı?
-Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	Ondan sonraki commit'ler bu daldan çıkar ve commit edilmemiş her değişiklik kaybolur. Bu işlem geri alınamaz.
 App: Quit	Uygulama: Çık
 
 # ---- Source Control panel: rows, buttons, messages ----
@@ -578,6 +576,8 @@ Close details	Ayrıntıları kapat
 Copy the full hash	Tam özeti kopyala
 Loading…	Yükleniyor…
 Could not read the commit: {}	Commit okunamadı: {}
+{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.	{0} stage'e alınmadı: {1} MB'tan büyük dosyalarda birleştirme çakışma işaretlerine bakılmaz. Çakışmayı çözdükten sonra dosyayı terminalde `git add` ile stage'e alın.
+{0} was not staged: it could not be checked for merge conflict markers. {1}	{0} stage'e alınmadı: birleştirme çakışma işaretleri kalıp kalmadığına bakılamadı. {1}
 {} still has merge conflict markers. Resolve them (Accept Current / Incoming / Both) and save first.	{} içinde hâlâ birleştirme çakışma işaretleri var. Önce bunları çözün (Geçerli / Gelen / İkisini de Kabul Et) ve kaydedin.
 No changes to discard	Atılacak değişiklik yok
 Amended {}	Düzeltildi: {}
@@ -1173,7 +1173,7 @@ Replace all (⌥⌘↵)	Tümünü değiştir (⌥⌘↵)
 
 # ---- Large file and log views ----
 “{}” is not in the dictionary. Quick Fix shows suggestions.	“{}” sözlükte yok. Hızlı Düzeltme önerileri gösterir.
-Find in file (searched on the host)	Dosyada bul (sunucuda aranır)
+Find in file, line by line (searched on the host)	Dosyada satır satır bul (sunucuda aranır)
 {0} lines · {1}	{0} satır · {1}
 Indexing lines…	Satırlar dizinleniyor…
 {0} lines · {1} MB · read-only	{0} satır · {1} MB · salt okunur
@@ -1301,7 +1301,7 @@ Stop a search after this many matches	Bir aramayı bu kadar eşleşmeden sonra d
 Font size of the terminal	Terminalin yazı tipi boyutu
 Shell for new terminals (empty: login shell)	Yeni terminaller için kabuk (boş: oturum açma kabuğu)
 What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)	Başlangıçta ne açılır: welcome (başlangıç sayfası), continue (kaldığınız yer, SSH sunucuları dahil) ya da blank (boş pencere)
-Bring a folder's tabs and unsaved changes back when you open it	Bir klasörü açtığınızda sekmelerini ve kaydedilmemiş değişikliklerini geri getir
+Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	Bir klasörü açtığınızda sekmelerini geri getir (kaydedilmemiş değişiklikler her durumda geri gelir: files.hotExit)
 Forward ports opened on SSH hosts	SSH sunucularında açılan bağlantı noktalarını yönlendir
 Start language servers	Dil sunucularını başlat
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	.http isteklerinin nereden gönderileceği: çalışma alanı sunucusu (SSH ile bağlıyken sunucu) ya da bu bilgisayar
@@ -1329,6 +1329,25 @@ Ask before running tasks, tests or the debugger of an untrusted folder	Güvenilm
 Color theme of the whole window and the editor	Tüm pencerenin ve düzenleyicinin renk teması
 {} · Color theme (opens the theme picker)	{} · Renk teması (tema seçiciyi açar)
 Every setting, with comments	Her ayar, yorumlarıyla
+Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	Proje kaydedilmedi: {0} okunamadı ({1}). Dosyayı düzeltip projeyi yeniden kaydedin.
+the connection to the host was lost	sunucuyla bağlantı koptu
+Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	Git bu klasörde duraklatıldı: {}. Git'i burada kullanmak için klasöre güvenin: durum çubuğundaki Kısıtlı Mod'a tıklayın veya “Çalışma Alanı: Bu Klasöre Güven” komutunu çalıştırın.
+its Git settings are not all known to be harmless: {}	Git ayarlarının hepsinin zararsız olduğu bilinmiyor: {}
+its Git settings include another file, which can change while Git runs: {}	Git ayarları, Git çalışırken değişebilecek başka bir dosyayı içeriyor: {}
+its Git settings could not be read: {}	Git ayarları okunamadı: {}
+its Git settings name another folder for its files: {}	Git ayarları, dosyaları için başka bir klasör gösteriyor: {}
+its {0} has settings that are not known to be harmless: {1}	{0} dosyasında zararsız olduğu bilinmeyen ayarlar var: {1}
+its {0} could not be read: {1}	{0} dosyası okunamadı: {1}
+its Git folder is among its own files, which Git changes while it runs: {}	Git klasörü, Git'in çalışırken değiştirdiği kendi dosyalarının arasında: {}
+the list is too long	liste çok uzun
+the list is not complete	liste eksik
+{0} could not be read: {1}	{0} okunamadı: {1}
+its name is not UTF-8	adı UTF-8 değil
+its list of files is too long to look for submodules	dosya listesi alt modül aramak için çok uzun
+it has more than {} files, ignored ones included, to look through for other repositories	başka depolar için bakılacak, yok sayılanlar dahil {} dosyadan fazlası var
+it has more than {} other repositories inside	içinde {} depodan fazlası var
+the operation in progress can run a command or a merge program of its own: {}	süren işlem kendi komutunu veya birleştirme programını çalıştırabilir: {}
+it is not a list	bir liste değil
 Could not write {0}: {1}	{0} yazılamadı: {1}
 auto	otomatik
 
@@ -1869,10 +1888,17 @@ just now	az önce
 {} year ago|{} years ago	{} yıl önce
 # ---- git.rs explanations and errors ----
 git is not installed on this host	git bu sunucuda kurulu değil
-git {} failed	git {} başarısız oldu
+Git was stopped before it finished (the system or another program ended it).	Git bitmeden durduruldu (sistem ya da başka bir program sonlandırdı).
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	Git bu sunucuda kim olduğunuzu bilmiyor. Terminalde şunları çalıştırın: {0} ve {1}
-git commit failed	git commit başarısız oldu
+Git failed without a message (exit code {}).	Git bir ileti vermeden başarısız oldu (çıkış kodu {}).
 There is no commit to undo	Geri alınacak commit yok
+Could not tell whether {0} is merged: {1}	{0} birleştirilmiş mi, anlaşılamadı: {1}
+The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	Son commit'ten önceki commit bu sığ klonda yok; bu yüzden son commit geri alınamaz.
+The file check failed	Dosya denetimi başarısız oldu
+There is no commit to amend	Değiştirilecek commit yok
+its Git folder could not be read: {}	Git klasörü okunamadı: {}
+the path of its Git folder has characters that can be misread	Git klasörünün yolunda yanlış okunabilecek karakterler var
+{} changed in the meantime: nothing was deleted.	{} bu arada değişti: hiçbir şey silinmedi.
 There are no local changes to stash	Stash'lenecek yerel değişiklik yok
 git blame gave no answer	git blame yanıt vermedi
 A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase	Zaten bir rebase sürüyor: Git: Rebase'e Devam Et ya da Git: Rebase'i İptal Et komutunu kullanın
@@ -2001,6 +2027,8 @@ Update installed	Güncelleme kuruldu
 Update installed. Restart Codeyard to finish.	Güncelleme kuruldu. Bitirmek için Codeyard'ı yeniden başlatın.
 Restart Codeyard to finish.	Bitirmek için Codeyard'ı yeniden başlatın.
 Your open files and unsaved changes come back after the restart.	Açık dosyalarınız ve kaydedilmemiş değişiklikleriniz yeniden başlatmadan sonra geri gelir.
+Your unsaved changes come back after the restart.	Kaydedilmemiş değişiklikleriniz yeniden başlatmadan sonra geri gelir.
+Unsaved changes are kept for {}. They come back when you open the folder.	Kaydedilmemiş değişiklikler saklanıyor: {}. Klasörü açtığınızda geri gelirler.
 Your open files come back after the restart.	Açık dosyalarınız yeniden başlatmadan sonra geri gelir.
 Codeyard will reopen your windows.	Codeyard pencerelerinizi yeniden açacak.
 Windows on a server reconnect, which can ask for a password.	Sunucudaki pencereler yeniden bağlanır; bu sırada parola istenebilir.
@@ -2632,7 +2660,6 @@ Tests: {0} passed, {1} failed	Testler: {0} geçti, {1} başarısız
 {0}/{1} passed	{0}/{1} geçti
 {} failed	{} başarısız
 {} skipped	{} atlandı
-Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	Git bu klasörde duraklatıldı: deposunun ayarları program çalıştırıyor ({}). Git'i burada kullanmak için klasöre güvenin.
 {} is a symbolic link; write the path it points to, so the upload can be confirmed	{} bir sembolik bağlantı; yüklemenin onaylanabilmesi için gösterdiği yolu yazın
 This image is {0} × {1} pixels, too large to preview.	Bu görüntü {0} × {1} piksel; önizlemek için çok büyük.
 Modules	Modüller
@@ -3156,6 +3183,9 @@ Could not reserve a temporary Git reference.	Geçici Git referansı ayrılamadı
 Apply {0} {1}	Uygula: {1} {0}
 in {} file|in {} files	{} dosyada
 Binary file: not changed.	İkili dosya: değiştirilmedi.
+Searching this file takes too long with this pattern: not changed.	Bu kalıpla bu dosyada arama çok uzun sürüyor: değiştirilmedi.
+{0} (incomplete: this pattern takes too long in some files)	{0} (eksik: bu kalıp bazı dosyalarda çok uzun sürüyor)
+{0}. This pattern takes too long in some files, so the results are incomplete.	{0}. Bu kalıp bazı dosyalarda çok uzun sürüyor, bu yüzden sonuçlar eksik.
 Changed {0} in {1}	{1} içinde {0} yapıldı
 Close Preview	Önizlemeyi Kapat
 Context: {} line|Context: {} lines	Bağlam: {} satır
@@ -3175,6 +3205,7 @@ Nothing to replace: the files no longer contain matches.	Değiştirilecek bir ş
 Open in a Search Editor tab	Arama Düzenleyicisi sekmesinde aç
 Open this search's folder on its host to run it again.	Yeniden çalıştırmak için bu aramanın klasörünü kendi makinesinde açın.
 Preview Replace	Değiştirmeyi Önizle
+Preview stopped.	Önizleme durduruldu.
 Replacement preview	Değiştirme önizlemesi
 Rerun	Yeniden Çalıştır
 Restored from the last session, only the first {} results were kept: they may be out of date. Rerun to refresh.	Son oturumdan geri yüklendi, yalnızca ilk {} sonuç saklandı: güncel olmayabilir. Yenilemek için yeniden çalıştırın.

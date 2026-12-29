@@ -81,7 +81,7 @@ fn web_preview_wildcard_host_keeps_host_and_origin_validation() {
 fn web_preview_ipv6_url_and_authentication() {
     let _serial = serial();
     if TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).is_err() {
-        eprintln!("IPv6 loopback is unavailable on this machine");
+        eprintln!("SKIPPED: IPv6 loopback is unavailable on this machine");
         return;
     }
     let config = Config { host: std::net::Ipv6Addr::LOCALHOST.into(), ..Config::default() };

@@ -294,6 +294,8 @@ mod imp {
                 Ok(())
             });
         }
+        #[cfg(debug_assertions)]
+        crate::home_guard::check(&cmd)?;
         let child = cmd.spawn()?;
         // `setsid` made the shell the leader of its own session and process group.
         crate::guard::pty_started(child.id());
