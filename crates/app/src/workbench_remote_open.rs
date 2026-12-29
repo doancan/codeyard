@@ -22,6 +22,8 @@ struct Asked {
     open: u64,
     file: FileToOpen,
     stage: Stage,
+    /// Unsaved changes of a tab that went away with its folder or connection, and the hash of the file they were made to.
+    unsaved: Option<(Vec<u8>, u64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +47,17 @@ impl Opens {
     pub(super) fn is_opening(&self, path: &str) -> bool {
         self.asked.iter().any(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path)
     }
+
+    pub(super) fn waits_for(&self, path: &str) -> bool {
+        self.asked.iter().any(|a| a.file.wait && !matches!(a.stage, Stage::Over(_)) && a.file.path == path)
+    }
+
+    /// Reading `path` failed with the connection, not because of the file: it is tried again on the next one.
+    pub(super) fn connection_lost(&mut self, path: &str) {
+        for asked in self.asked.iter_mut().filter(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path) {
+            asked.stage = Stage::Waiting;
+        }
+    }
 }
 
 /// Checked again here: a server decides nothing about what this window shows as a file's name.
@@ -58,7 +71,7 @@ impl Workbench {
         if !same_session {
             self.remote.opens = Opens::default();
         }
-        self.reopen_asked();
+        self.reopen_asked(cx);
         let Some(rx) = self.remote.host.open_requests() else { return };
         self.remote.opens.events = Some(cx.spawn_in(window, async move |this, cx| {
             use futures::StreamExt;
@@ -71,12 +84,18 @@ impl Workbench {
         }));
     }
 
-    /// The tabs went away with their folder or connection, not because the user closed them: what is waited for opens again.
-    pub(super) fn reopen_asked(&mut self) {
-        for asked in &mut self.remote.opens.asked {
-            if matches!(asked.stage, Stage::Opening(_) | Stage::Shown) {
-                asked.stage = Stage::Waiting;
+    /// The tabs are about to go away with their folder or connection, not because the user closes them: what is waited for opens
+    /// again, with the changes that were not saved. A backup may bring those back too, but only to the folder they were made in.
+    pub(super) fn reopen_asked(&mut self, cx: &App) {
+        for i in 0..self.remote.opens.asked.len() {
+            let asked = &self.remote.opens.asked[i];
+            if !matches!(asked.stage, Stage::Opening(_) | Stage::Shown) {
+                continue;
             }
+            let editor = self.editor_of_host(&asked.file.path, cx);
+            let unsaved = editor.map(|e| e.read(cx)).filter(|e| e.is_dirty()).map(|e| (e.content_bytes(), e.disk_hash()));
+            let asked = &mut self.remote.opens.asked[i];
+            (asked.stage, asked.unsaved) = (Stage::Waiting, unsaved);
         }
     }
 
@@ -89,7 +108,7 @@ impl Workbench {
         }
     }
 
-    fn on_open_event(&mut self, event: OpenEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_open_event(&mut self, event: OpenEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             OpenEvent::Asked { open, file, .. } => {
                 match self.remote.opens.asked.iter().find(|a| a.open == open).map(|a| a.stage) {
@@ -99,7 +118,7 @@ impl Workbench {
                     Some(Stage::Waiting | Stage::Opening(_)) => {}
                     None => {
                         let stage = if is_openable(&file.path) { Stage::Waiting } else { Stage::Over(OpenState::NotOpened) };
-                        self.remote.opens.asked.push(Asked { open, file, stage });
+                        self.remote.opens.asked.push(Asked { open, file, stage, unsaved: None });
                         if let Stage::Over(state) = stage {
                             self.remote.host.answer_open(open, state);
                         }
@@ -138,6 +157,14 @@ impl Workbench {
     /// See what became of the files, then open the next one. Also called as soon as a file was read: a tab the user closes at
     /// once was there.
     pub(super) fn step_opens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_at_asked(cx);
+        if self.open_next_asked(window, cx) {
+            // One that has a tab already is there at once.
+            self.look_at_asked(cx);
+        }
+    }
+
+    fn look_at_asked(&mut self, cx: &mut Context<Self>) {
         // Saved tabs are being read: whether a file has one is not known yet.
         if self.persist.restores_running > 0 {
             return;
@@ -161,20 +188,36 @@ impl Workbench {
             };
             let open = asked.open;
             self.remote.opens.asked[i].stage = next;
+            if shown {
+                self.bring_back_changes(i, cx);
+            }
             match next {
                 Stage::Shown => self.remote.host.answer_open(open, OpenState::Opened),
                 Stage::Over(state) => self.remote.host.answer_open(open, state),
                 Stage::Waiting | Stage::Opening(_) => {}
             }
         }
-        // One at a time: a group reads one file at once.
-        let asked = &mut self.remote.opens.asked;
-        if asked.iter().any(|a| matches!(a.stage, Stage::Opening(_))) || !matches!(self.remote.conn, Conn::Connected { .. }) {
-            return;
+    }
+
+    fn bring_back_changes(&mut self, i: usize, cx: &mut Context<Self>) {
+        let asked = &mut self.remote.opens.asked[i];
+        let Some((bytes, base_hash)) = asked.unsaved.take() else { return };
+        let path = asked.file.path.clone();
+        if let Some(editor) = self.editor_of_host(&path, cx).filter(|e| !e.read(cx).is_dirty()) {
+            editor.update(cx, |e, cx| e.apply_backup(&bytes, base_hash, cx));
         }
-        let Some(next) = asked.iter().position(|a| matches!(a.stage, Stage::Waiting)) else { return };
+    }
+
+    /// One at a time: a group reads one file at once. Whether one was begun.
+    fn open_next_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let asked = &mut self.remote.opens.asked;
+        let busy = self.persist.restores_running > 0 || asked.iter().any(|a| matches!(a.stage, Stage::Opening(_)));
+        if busy || !matches!(self.remote.conn, Conn::Connected { .. }) {
+            return false;
+        }
+        let Some(next) = asked.iter().position(|a| matches!(a.stage, Stage::Waiting)) else { return false };
         if self.asks_something() {
-            return;
+            return false;
         }
         self.remote.opens.asked[next].stage = Stage::Opening(std::time::Instant::now());
         let file = self.remote.opens.asked[next].file.clone();
@@ -184,17 +227,16 @@ impl Workbench {
         self.tabs.pending_reveal = file.goto.map(|(line, column)| (file.path.clone(), line, column.saturating_sub(1), 0));
         self.open_file_on(self.remote.host.clone(), file.path, window, cx);
         self.come_forward(window, cx);
-        // One that has a tab already is there at once.
-        self.step_opens(window, cx);
+        true
+    }
+
+    fn editor_of_host(&self, path: &str, cx: &App) -> Option<Entity<EditorView>> {
+        self.all_editors().into_iter().find(|e| e.read(cx).path == path && e.read(cx).on_same_machine(&self.remote.host))
     }
 
     /// Whether a tab, a view or an editor window shows `path` of this window's host.
     fn shows_file_of_host(&self, path: &str, cx: &App) -> bool {
-        let editor = self.all_editors().iter().any(|e| {
-            let e = e.read(cx);
-            e.path == path && e.uses_host(&self.remote.host)
-        });
-        editor || self.tab_groups().any(|g| g.large.as_ref().is_some_and(|v| v.read(cx).path == path))
+        self.editor_of_host(path, cx).is_some() || self.tab_groups().any(|g| g.large.as_ref().is_some_and(|v| v.read(cx).path == path))
     }
 
     fn tab_groups(&self) -> impl Iterator<Item = &groups_glue::Group> {

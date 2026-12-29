@@ -2011,10 +2011,10 @@ impl Workbench {
         self.persist.pending_restore_workspace = None;
         self.persist.backed_up.clear();
         self.return_all_editor_terminals();
+        self.reopen_asked(cx);
         self.close_editor_windows(cx);
         self.close_view_windows(cx);
         self.tabs = Default::default();
-        self.reopen_asked();
         self.tabs.active = None;
         self.tabs.open_error = None;
         self.tabs.opening = None;

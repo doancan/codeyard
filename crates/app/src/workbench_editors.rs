@@ -58,7 +58,7 @@ impl Workbench {
             self.record_nav(cx);
         }
         // If open in another group or window, the same document shows in this group too (no second copy is loaded).
-        if !self.tabs.editors.iter().any(|e| e.read(cx).path == path)
+        if !self.tabs.editors.iter().any(|e| e.read(cx).path == path && e.read(cx).on_same_machine(&host))
             && let Some(ed) = self
                 .tabs
                 .groups
@@ -74,7 +74,7 @@ impl Workbench {
             self.enforce_editor_limit(window, cx);
             return;
         }
-        if let Some(ix) = self.tabs.editors.iter().position(|e| e.read(cx).path == path) {
+        if let Some(ix) = self.tabs.editors.iter().position(|e| e.read(cx).path == path && e.read(cx).on_same_machine(&host)) {
             if !preview {
                 self.tabs.editors[ix].update(cx, |e, _| e.preview = false);
             }
@@ -168,6 +168,9 @@ impl Workbench {
                         this.open_large(path, window, cx);
                     }
                     Err(e) => {
+                        if matches!(e, editor::OpenError::Host(host::HostError::Disconnected(_))) {
+                            this.remote.opens.connection_lost(&path);
+                        }
                         this.tabs.open_error = Some((path, e.to_string().into()));
                         // The previous editor leaves the focus tree while the error is visible.
                         // Keep tab shortcuts and commands routed to the workbench.
@@ -204,7 +207,8 @@ impl Workbench {
                 LimitTab {
                     rank: self.nav.recent_files.iter().position(|p| *p == e.path).unwrap_or(usize::MAX),
                     dirty: e.is_dirty(),
-                    pinned: e.pinned,
+                    // The user closes what a command waits for.
+                    pinned: e.pinned || self.remote.opens.waits_for(&e.path),
                     preview: e.preview,
                 }
             })

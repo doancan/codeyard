@@ -354,15 +354,14 @@ impl EditorView {
     /// The watcher reported that the file changed externally.
     pub fn on_disk_change(&mut self, kind: proto::ChangeKind, cx: &mut Context<Self>) {
         if kind == proto::ChangeKind::Removed {
-            // A file that was never there is not missed.
-            (self.new_file, self.deleted_on_disk) = (self.new_file && self.deleted_on_disk, true);
+            self.deleted_on_disk = true;
             cx.notify();
             return;
         }
         if self.saving {
             return; // our own save
         }
-        self.deleted_on_disk = false;
+        (self.deleted_on_disk, self.new_file) = (false, false);
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -510,6 +509,8 @@ impl EditorView {
         let line_ending = self.buffer.line_ending();
         // A file known to be deleted is saved back as new; otherwise the agent refuses to recreate a vanished file.
         let expect = (!force && !self.deleted_on_disk).then_some(self.disk_hash);
+        // Another program may have made the file since.
+        let make = self.new_file && !force;
         let (known, fallback) = (self.disk_hash, cx.global::<Settings>().fallback_encoding);
         let host = self.host.clone();
         let path = self.path.clone();
@@ -521,7 +522,7 @@ impl EditorView {
                 .filter(|(_, hash)| *hash != known)
                 .and_then(|(bytes, _)| crate::encoding::decode(&bytes, fallback))
                 .map(|(text, _)| text);
-            (host.write(&path, data, expect), replaced)
+            (if make { host.write_new(&path, data) } else { host.write(&path, data, expect) }, replaced)
         });
         cx.spawn(async move |this, cx| {
             let (result, replaced) = task.await;
@@ -536,13 +537,13 @@ impl EditorView {
                         this.saved_version = version;
                         this.saved_line_ending = line_ending;
                         this.conflict = false;
-                        this.deleted_on_disk = false;
+                        (this.deleted_on_disk, this.new_file) = (false, false);
                         if let Some(c) = this.lsp.as_ref().filter(|c| c.wants_save()) {
                             c.notify("textDocument/didSave", serde_json::json!({ "textDocument": { "uri": crate::lsp::path_to_uri(&this.path) } }));
                         }
                         cx.emit(EditorEvent::Saved);
                     }
-                    Err(HostError::Op(proto::Error::Conflict { .. })) => this.flag_conflict(),
+                    Err(HostError::Op(proto::Error::Conflict { .. } | proto::Error::AlreadyExists(_))) => this.flag_conflict(),
                     Err(e) => {
                         this.error = Some(crate::i18n::tf("Could not save: {}", &[&e]).into());
                         cx.emit(EditorEvent::SaveFailed(e));

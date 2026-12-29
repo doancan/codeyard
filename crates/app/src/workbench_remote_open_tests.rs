@@ -123,11 +123,14 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     });
     let trusted = |cx: &mut gpui::VisualTestContext| wb.read_with(cx, |wb, cx| [&f.dir, &elsewhere].map(|d| wb.is_trusted_root(&d.to_string_lossy(), cx)));
     let before = trusted(cx);
-    wb.update_in(cx, |wb, window, cx| wb.show_input(InputPurpose::FilterLog { path: String::new() }, "Question", "", "", window, cx));
     // From a script: a shell in the C locale takes no Turkish letters from the keyboard.
     std::fs::write(f.dir.join("ask"), "codeyard '../başka yer/ığ ü.rs:2:3'\n").unwrap();
-    type_line(&term, cx, "sh ./ask; echo ended-$?");
     let path = elsewhere.join("ığ ü.rs").to_string_lossy().into_owned();
+    // This computer has a file of that name too, and it is in front: another file.
+    wb.update_in(cx, |wb, window, cx| wb.open_file_on(wb.remote.local_host.clone(), path.clone(), window, cx));
+    until(&wb, cx, "the local file", |cx| wb.read_with(cx, |wb, _| wb.tabs.editors.len() == 1));
+    wb.update_in(cx, |wb, window, cx| wb.show_input(InputPurpose::FilterLog { path: String::new() }, "Question", "", "", window, cx));
+    type_line(&term, cx, "sh ./ask; echo ended-$?");
     until(&wb, cx, "the request", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 1));
     for _ in 0..10 {
         cx.executor().advance_clock(std::time::Duration::from_millis(300));
@@ -149,6 +152,17 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     assert_eq!(std::fs::read_to_string(f.dir.join("yeni.txt")).unwrap(), "içerik\n");
     close(&wb, cx, &f.path("yeni.txt"));
     printed(&wb, &term, cx, "new-0");
+
+    // One that another program makes meanwhile is not overwritten.
+    type_line(&term, cx, "codeyard race.txt");
+    let ed = opened(&wb, cx, &f.path("race.txt"));
+    std::fs::write(f.dir.join("race.txt"), "theirs\n").unwrap();
+    ed.update(cx, |e, cx| {
+        e.replace_all_text_for_test("mine\n", cx);
+        e.save_now(cx);
+    });
+    until(&wb, cx, "the conflict", |cx| ed.read_with(cx, |e, _| e.status_for_test().as_deref() == Some("conflict")));
+    assert_eq!(std::fs::read_to_string(f.dir.join("race.txt")).unwrap(), "theirs\n");
 }
 
 #[gpui::test]
@@ -209,6 +223,26 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     });
     opened(&wb, cx, &inside);
     opened(&wb, cx, &outside);
+    // Another folder: what was not saved comes along, and no other tab pushes the file out.
+    let ed = editor(&wb, cx, &inside).unwrap();
+    ed.update(cx, |e, cx| e.replace_all_text_for_test("half a message\n", cx));
+    let deeper = f.dir.join("deeper");
+    std::fs::create_dir_all(&deeper).unwrap();
+    wb.update(cx, |wb, cx| wb.replace_root(deeper.to_string_lossy().into_owned(), cx));
+    opened(&wb, cx, &outside);
+    until(&wb, cx, "the unsaved text", |cx| editor(&wb, cx, &inside).is_some_and(|e| e.read_with(cx, |e, _| e.is_dirty() && e.text() == "half a message\n")));
+    let ed = editor(&wb, cx, &inside).unwrap();
+    write(&wb, &ed, cx, "in\n");
+    cx.update(|_, cx| {
+        let settings = cx.global_mut::<Settings>();
+        (settings.editor_limit_enabled, settings.editor_limit) = (true, 1);
+    });
+    for name in ["x.txt", "y.txt"] {
+        std::fs::write(f.dir.join(name), "").unwrap();
+        wb.update_in(cx, |wb, window, cx| wb.open_file_on(wb.remote.host.clone(), f.path(name), window, cx));
+        opened(&wb, cx, &f.path(name));
+    }
+    assert!(editor(&wb, cx, &f.path("x.txt")).is_none(), "the limit is on");
     let term = wb.read_with(cx, |wb, _| wb.terminals[0].clone());
     for _ in 0..10 {
         cx.executor().advance_clock(std::time::Duration::from_millis(300));
@@ -221,6 +255,8 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     // Not through the clock from here: the window would never come to rest among so many attempts.
     keep_through_a_drop(&wb, cx, crate::terminal_session::MAX_SESSION_MINUTES);
     let status = wb.read_with(cx, |wb, _| wb.remote.host.status_events());
+    let late = f.path("late.txt");
+    std::fs::write(&late, "late\n").unwrap();
     f.sshd.stop_server();
     let dropped = status.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
     assert!(matches!(dropped, host::ConnStatus::Reconnecting { .. }), "{dropped:?}");
@@ -228,9 +264,14 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     wb.update_in(cx, |wb, window, cx| {
         wb.step_opens(window, cx);
         assert_eq!(wb.remote.opens.asked_for_test(), [format!("{inside} Over(Closed)")]);
+        // Asked for just before the drop: reading it fails with the connection, which says nothing about the file.
+        let file = proto::FileToOpen { path: late.clone(), goto: None, wait: true };
+        wb.on_open_event(host::OpenEvent::Asked { open: 1, pty: 1, file }, window, cx);
+        assert!(wb.remote.opens.asked_for_test()[1].contains("Opening"));
     });
     assert_eq!(waits(&f.sshd), 1, "it cannot know yet");
     f.sshd.restart_server();
+    opened(&wb, cx, &late);
     printed(&wb, &term, cx, "in-0");
     until(&wb, cx, "nothing left", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 0));
 }

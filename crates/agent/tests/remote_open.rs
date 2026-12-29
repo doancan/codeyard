@@ -272,6 +272,13 @@ fn zsh_finds_the_command_after_a_zlogin_that_resets_path() {
     path_after_startup("zlogin", "/bin/zsh", &[(".zlogin", RESET)]);
 }
 
+/// Options that change what an array and a pattern are.
+#[test]
+fn zsh_keeps_the_users_path_under_other_options() {
+    path_after_startup("zsh-ksh", "/bin/zsh", &[(".zshrc", &format!("{RESET}setopt ksh_arrays glob_subst\n"))]);
+    path_after_startup("zsh-sh", "/bin/zsh", &[(".zlogin", &format!("{RESET}emulate sh\n"))]);
+}
+
 #[test]
 fn bash_finds_the_command_after_a_profile_that_resets_path() {
     path_after_startup("bash", "/bin/bash", &[(".bash_profile", RESET)]);
