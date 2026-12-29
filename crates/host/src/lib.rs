@@ -24,8 +24,6 @@ mod terminals;
 pub mod transfer;
 
 use handshake::handshake;
-#[cfg(test)]
-use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
 pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
 use reconnect::{Reconnect, reader_loop};
@@ -1498,3 +1496,5 @@ mod exec_cancel_tests;
 mod reconnect_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+test_home::isolate!();

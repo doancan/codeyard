@@ -12,5 +12,6 @@ ext-manifest = { version = "0.25.0", path = "../ext-manifest" }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }
 codeyard-extension = { version = "0.25.0", path = "../ext-sdk" }
 wit-parser = "0.261.0"

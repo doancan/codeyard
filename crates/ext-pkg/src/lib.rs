@@ -8,6 +8,9 @@
 //!
 //! Design: docs/plugin-architecture.md §4, §8.
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod component;
 pub mod rules;
 mod tar;

@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// it was started by a test.
 pub const MARK: &str = "CODEYARD_TEST_HOME";
 
+/// Codeyard's own settings and state. The system looks their folders up without asking the environment on Windows.
+const OWN_FOLDERS: [&str; 2] = ["CODEYARD_CONFIG_DIR", "CODEYARD_STATE_DIR"];
+
 /// What would lead a shell or a tool back to the user's own files.
 const LEADS_HOME: [&str; 11] = [
     "ZDOTDIR",
@@ -67,6 +70,8 @@ pub fn isolate_now() {
         vars.push(("USERPROFILE", home.clone()));
         vars.push(("APPDATA", home.join("AppData").join("Roaming")));
         vars.push(("LOCALAPPDATA", home.join("AppData").join("Local")));
+        // An opt-in test asks for empty ones by name (`windows_project_tests`).
+        vars.extend(OWN_FOLDERS.iter().filter(|var| std::env::var_os(var).is_none()).map(|var| (*var, home.join(var))));
     }
     if cfg!(unix) || std::env::var_os("HOME").is_some() {
         vars.push(("HOME", home));
@@ -74,6 +79,9 @@ pub fn isolate_now() {
     // SAFETY: called before `main` (see `isolate!`): no other thread exists that could read the environment.
     unsafe {
         LEADS_HOME.iter().for_each(|var| std::env::remove_var(var));
+        if !cfg!(windows) {
+            OWN_FOLDERS.iter().for_each(|var| std::env::remove_var(var));
+        }
         vars.iter().for_each(|(var, value)| std::env::set_var(var, value));
     }
 }

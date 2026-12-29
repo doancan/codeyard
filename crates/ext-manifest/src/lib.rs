@@ -4,6 +4,9 @@
 //!
 //! Design: docs/plugin-architecture.md §4–§6.
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod allow;
 pub mod calls;
 pub mod core_commands;

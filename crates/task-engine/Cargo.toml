@@ -12,3 +12,6 @@ publish = false
 fancy-regex = "0.19.2"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 theme = { version = "0.25.0", path = "../theme" }
+
+[dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }

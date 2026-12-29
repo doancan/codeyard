@@ -10,6 +10,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};

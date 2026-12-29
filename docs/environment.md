@@ -99,7 +99,6 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_TEST_IMAGE_CACHE` | `scripts/test-runtime-buildkit-system-ca.sh`: a folder copied to the disposable store's `images` before the engine starts. |
 | `CODEYARD_TEST_PANEL_KEYCHAIN` | In the macOS Networks panel test, use `1` for the localhost certificate or `codeyard.local` for the alias certificate. Leave unset to skip Keychain changes. |
 | `CODEYARD_TEST_DOCKER_CONTEXT` | `scripts/test-runtime-domain-trust.py`: Docker context for the disposable Debian and Fedora containers (default: the current one). |
-| `CODEYARD_TEST_LOGIN_HOME` | Isolated home for the ignored `containers_panel_sets_runtime_start_at_login` test; `HOME` must equal it and `XDG_CONFIG_HOME` must be its `config` subfolder. |
 | `CODEYARD_TEST_USB_PORT` | Linux: the `/sys/bus/usb/devices` port of a disposable USB peripheral for the ignored `usb_page_attaches_and_releases_a_test_peripheral` test. |
 | `CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION` | Verified release version that the app in the DMG and the portable `codeyard` executable must report. Required when verifying a notarized release. |
 | `CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS` | Private output path shared by the notarization and package verification scripts. Required when verifying a notarized release. The witness contains the accepted Apple submission ID and hashes of the two submitted portable executables. |
