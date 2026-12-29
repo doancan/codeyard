@@ -82,6 +82,22 @@ impl TerminalView {
         Some(text)
     }
 
+    /// The keyboard goes to another part of the window. On macOS what is being composed is written as it stands, as other apps do
+    /// it. The other systems go on composing in the next field, so here it only goes away.
+    pub(super) fn leave_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cfg!(target_os = "macos") {
+            self.composing.cancel();
+            return;
+        }
+        let Some(text) = self.end_composing(cx) else { return };
+        // It was no key that ended it.
+        self.composing.ended_now = false;
+        self.insert_text(&text, window, cx);
+        // Otherwise the next field would get it once more. Outside this update: the system may call back.
+        #[cfg(all(target_os = "macos", not(test)))]
+        cx.spawn(async |_, _| discard_marked_text()).detach();
+    }
+
     fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.send_held(cx);
         let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
@@ -162,6 +178,18 @@ impl EntityInputHandler for TerminalView {
     }
 }
 
+/// Tells the input method that its text is done with.
+#[cfg(all(target_os = "macos", not(test)))]
+fn discard_marked_text() {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    // SAFETY: documented AppKit methods without arguments, on the main thread (gpui's foreground); `currentInputContext` may be
+    // nil, and a message to nil does nothing.
+    unsafe {
+        let context: *mut AnyObject = msg_send![class!(NSTextInputContext), currentInputContext];
+        let _: () = msg_send![context, discardMarkedText];
+    }
+}
+
 /// The text as it is drawn while it is being composed.
 fn shape(text: &str, color: u32, window: &Window) -> gpui::ShapedLine {
     let style = window.text_style();
@@ -184,7 +212,6 @@ impl TerminalElement {
         let handle = self.view.read(cx).focus_handle.clone();
         window.handle_input(&handle, gpui::ElementInputHandler::new(bounds, self.view.clone()), cx);
         if !self.focused {
-            self.view.update(cx, |view, _| view.composing.cancel());
             return false;
         }
         let view = self.view.read(cx);
