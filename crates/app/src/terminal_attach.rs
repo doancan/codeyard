@@ -10,8 +10,10 @@ use super::*;
 
 /// The most output one turn of the pump parses before the window gets to draw.
 const TURN_BYTES: usize = 256 * 1024;
-/// The first slice of a turn. Each one after it is twice as long, while there is time.
+/// The first slice of a turn. Each one after it is twice as long, up to `MOST_SLICE`, while there is time.
 const FIRST_SLICE: usize = 1024;
+/// A slice cannot be interrupted, and output that was cheap so far says nothing about what follows.
+const MOST_SLICE: usize = 8 * 1024;
 /// The least time the window has between two turns.
 const LEAST_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
 /// The least time between two turns while output keeps coming (a little under a 60 Hz frame).
@@ -265,7 +267,7 @@ impl TerminalView {
             if started.elapsed() >= time {
                 break;
             }
-            slice *= 2;
+            slice = (slice * 2).min(MOST_SLICE);
         }
         done
     }
