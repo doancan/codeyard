@@ -430,6 +430,23 @@ fn a_deleted_picked_repository_is_let_go_of(cx: &mut TestAppContext) {
     assert!(scm.read_with(cx, |s, _| s.repos.iter().all(|r| r.id.worktree != s_(&f.nested))));
 }
 
+/// The same when the search of the workspace notices it before the refresh of the picked repository does: another repository is
+/// shown, Source Control does not stay empty.
+#[gpui::test]
+fn a_picked_repository_the_search_misses_gives_way_to_the_first_one(cx: &mut TestAppContext) {
+    let f = fixture("search-first");
+    let (wb, scm, cx) = open(cx, &f.w, 3);
+    let n = key(&scm, cx, &f.nested);
+    wb.update(cx, |wb, cx| {
+        wb.select_repository(n, cx);
+    });
+    wait_ticking(cx, "nested selected", |cx| selected_root(&wb, cx) == Some(s(&f.nested)));
+    std::fs::remove_dir_all(f.nested.join(".git")).unwrap();
+    wb.update(cx, |wb, cx| wb.discover_repos(cx));
+    wait_ticking(cx, "let go", |cx| scm.read_with(cx, |s, _| s.repos.len() == 2));
+    wait_ticking(cx, "first repository", |cx| selected_root(&wb, cx) == Some(s(&f.alpha)));
+}
+
 /// The graph on screen is the one of the repository whose first commit is `want`, with nothing of the other one.
 fn shows(s: &ScmPanel, want: &str, other: &str) -> bool {
     let subjects = s.graph_subjects();
