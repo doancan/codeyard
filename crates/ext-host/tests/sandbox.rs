@@ -3,6 +3,8 @@
 //! still work. On Windows the same probes run in an AppContainer, by hand on physical hardware
 //! (scripts/check-exthost-sandbox-windows.ps1).
 
+test_home::isolate!();
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;

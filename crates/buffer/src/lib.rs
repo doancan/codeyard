@@ -4,6 +4,9 @@
 //! respects grapheme cluster boundaries. Internally the line ending is always `\n`;
 //! the file's original format (CRLF, BOM) is written back on save.
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::ops::Range;
 
 pub use ropey::Rope;

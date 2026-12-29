@@ -19,6 +19,8 @@ scene_no=0
 memcheck_first_run=0
 cp crates/app/testdata/big.rs "$TMP/big.txt"
 . scripts/perf/footprint.sh
+. scripts/scratch-home.sh
+make_scratch_home "$TMP/home"
 
 fail=0
 check() { # name budget measured unit
@@ -41,7 +43,7 @@ measure() { # name budget args...
   if [ "$memcheck_first_run" = 0 ]; then
     printf '{"update.check":"manual"}\n' > "$CODEYARD_CONFIG_DIR/settings.jsonc"
   fi
-  "$APP" "$@" >/dev/null 2>&1 &
+  env "${scratch_home[@]}" "$APP" "$@" >/dev/null 2>&1 &
   local pid=$!
   check "$name" "$budget" "$(settled_mb $pid)"
   kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
@@ -74,7 +76,7 @@ memcheck_first_run=1 measure "first-run update question" 95
 
 # Measure an owned idle daemon. Looking up an arbitrary process can select another
 # test's or the user's persistent daemon, then kill it during cleanup.
-./target/release/codeyard-agent --daemon "$TMP/agent.sock" >/dev/null 2>&1 &
+env "${scratch_home[@]}" ./target/release/codeyard-agent --daemon "$TMP/agent.sock" >/dev/null 2>&1 &
 agent=$!
 check "remote agent daemon (idle)" 8 "$(settled_mb "$agent")"
 kill "$agent" 2>/dev/null || true; wait "$agent" 2>/dev/null || true

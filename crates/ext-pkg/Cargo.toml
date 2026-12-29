@@ -20,5 +20,6 @@ sha2 = "0.11.1"
 wasmparser = { version = "0.261.0", default-features = false, features = ["std", "validate", "component-model", "features"] }
 
 [dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }
 wit-component = { version = "0.261.0", features = ["dummy-module"] }
 wit-parser = "0.261.0"

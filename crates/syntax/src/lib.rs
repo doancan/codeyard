@@ -1,6 +1,9 @@
 //! Syntax highlighting: tree-sitter, incremental. Only the visible byte range
 //! is queried; language queries compile on first use (an unused language costs no memory).
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::cell::RefCell;
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicU64, Ordering};

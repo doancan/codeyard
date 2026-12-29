@@ -63,6 +63,7 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_ASKPASS_ATTEMPT` | Internal: the attempt to reconnect an `ssh` was started for, so that a question counts for that attempt only. |
 | `CODEYARD_ASKPASS_EXE`, `CODEYARD_ASKPASS_SOCK` | Internal: the executable `ssh` runs as `SSH_ASKPASS` and the socket it answers on. Tests point the first at a test binary. |
 | `CODEYARD_FUZZ_FULL` | Set to any value to make `fuzz_parsers_tests.rs` try every opener and shape at 100,000 characters (by default the largest size is 40,000 and only the nesting openers reach it). |
+| `CODEYARD_TEST_HOME` | Set by the tests themselves (`crates/test-home`) to their scratch home folder. A debug build of the agent that has it refuses to start a program with the home of the user database. |
 | `CODEYARD_QA_DIR`, `CODEYARD_QA_TMP` | Base folders for test scratch files. |
 | `CODEYARD_QA_SEEDS`, `CODEYARD_QA_SEED_BASE` | Number of random sessions and the first seed of `qa_random_new_commands_many_seeds`. |
 | `CODEYARD_BUFFER_FUZZ_SEEDS` | Number of random editing sessions of the buffer's fuzz test (default 200); raise it for a long run. |
@@ -98,7 +99,6 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_TEST_IMAGE_CACHE` | `scripts/test-runtime-buildkit-system-ca.sh`: a folder copied to the disposable store's `images` before the engine starts. |
 | `CODEYARD_TEST_PANEL_KEYCHAIN` | In the macOS Networks panel test, use `1` for the localhost certificate or `codeyard.local` for the alias certificate. Leave unset to skip Keychain changes. |
 | `CODEYARD_TEST_DOCKER_CONTEXT` | `scripts/test-runtime-domain-trust.py`: Docker context for the disposable Debian and Fedora containers (default: the current one). |
-| `CODEYARD_TEST_LOGIN_HOME` | Isolated home for the ignored `containers_panel_sets_runtime_start_at_login` test; `HOME` must equal it and `XDG_CONFIG_HOME` must be its `config` subfolder. |
 | `CODEYARD_TEST_USB_PORT` | Linux: the `/sys/bus/usb/devices` port of a disposable USB peripheral for the ignored `usb_page_attaches_and_releases_a_test_peripheral` test. |
 | `CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION` | Verified release version that the app in the DMG and the portable `codeyard` executable must report. Required when verifying a notarized release. |
 | `CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS` | Private output path shared by the notarization and package verification scripts. Required when verifying a notarized release. The witness contains the accepted Apple submission ID and hashes of the two submitted portable executables. |

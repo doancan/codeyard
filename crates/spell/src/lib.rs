@@ -3,6 +3,9 @@
 //! The English dictionary (SCOWL, MIT/BSD) ships with the app; other languages are downloaded on request and cached
 //! ([`install`]). Several dictionaries work together (a word is correct if any accepts it).
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};

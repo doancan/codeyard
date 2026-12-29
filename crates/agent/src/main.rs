@@ -3,6 +3,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 fn main() {
     let arg = std::env::args().nth(1);
     match arg.as_deref() {
