@@ -2,6 +2,8 @@
 //! window its terminals belong to, wherever they are shown, and asks again after a reconnect or Reload Window; until it says
 //! that nobody waits any more, the window remembers what became of each file. Like `codeyard FILE` on this computer
 //! (`cli_open`), a file is opened as a tab whatever folder is open, and one that is waited for ends the wait when no tab shows it.
+//! A file opens, and takes the keyboard, only for the terminal the user is in (`workbench_open_gate`); one of another terminal
+//! waits for them to go there.
 
 use super::*;
 
@@ -10,9 +12,14 @@ use proto::{FileToOpen, OpenState};
 
 use crate::cli_open::{WAIT_FOR_TAB, WAIT_POLL};
 
+#[path = "workbench_open_gate.rs"]
+mod gate;
+use gate::{FILES_A_MINUTE, Gate, Turn};
+
 #[derive(Default)]
 pub(super) struct Opens {
     asked: Vec<Asked>,
+    gate: Gate,
     events: Option<gpui::Task<()>>,
     /// Looks after `asked` while there is something in it.
     watch: Option<gpui::Task<()>>,
@@ -20,15 +27,19 @@ pub(super) struct Opens {
 
 struct Asked {
     open: u64,
+    /// The terminal.
+    pty: u32,
     file: FileToOpen,
     stage: Stage,
+    /// It was open, or about to be, when its folder or connection went away: it comes back as the other tabs do.
+    was_open: bool,
     /// Unsaved changes of a tab that went away with its folder or connection, and the hash of the file they were made to.
     unsaved: Option<(Vec<u8>, u64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Stage {
-    /// For its turn, a dialog that is up, or the tabs that come back after a reload.
+    /// For its turn, the user to go to its terminal, a dialog that is up, or the tabs that come back after a reload.
     Waiting,
     Opening(std::time::Instant),
     Shown,
@@ -55,7 +66,7 @@ impl Opens {
     /// Reading `path` failed with the connection, not because of the file: it is tried again on the next one.
     pub(super) fn connection_lost(&mut self, path: &str) {
         for asked in self.asked.iter_mut().filter(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path) {
-            asked.stage = Stage::Waiting;
+            (asked.stage, asked.was_open) = (Stage::Waiting, true);
         }
     }
 }
@@ -72,6 +83,8 @@ impl Workbench {
             self.remote.opens = Opens::default();
         }
         self.reopen_asked(cx);
+        // The terminals get new ids.
+        self.remote.opens.gate = Gate::default();
         let Some(rx) = self.remote.host.open_requests() else { return };
         self.remote.opens.events = Some(cx.spawn_in(window, async move |this, cx| {
             use futures::StreamExt;
@@ -96,7 +109,7 @@ impl Workbench {
             let editor = self.all_editors().into_iter().find(|e| e.read(cx).path == asked.file.path && e.read(cx).on_same_machine(&self.remote.host));
             let unsaved = editor.as_ref().map(|e| e.read(cx)).filter(|e| e.is_dirty()).map(|e| (e.content_bytes(), e.disk_hash()));
             let asked = &mut self.remote.opens.asked[i];
-            (asked.stage, asked.unsaved) = (Stage::Waiting, unsaved);
+            (asked.stage, asked.unsaved, asked.was_open) = (Stage::Waiting, unsaved, true);
         }
     }
 
@@ -111,15 +124,19 @@ impl Workbench {
 
     pub(super) fn on_open_event(&mut self, event: OpenEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            OpenEvent::Asked { open, file, .. } => {
-                match self.remote.opens.asked.iter().find(|a| a.open == open).map(|a| a.stage) {
+            OpenEvent::Asked { open, pty, file } => {
+                let known = self.remote.opens.asked.iter_mut().find(|a| a.open == open);
+                match known.map(|a| {
+                    a.pty = pty;
+                    a.stage
+                }) {
                     // Asked again: the server may not have heard the answer.
                     Some(Stage::Over(state)) => self.remote.host.answer_open(open, state),
                     Some(Stage::Shown) => self.remote.host.answer_open(open, OpenState::Opened),
                     Some(Stage::Waiting | Stage::Opening(_)) => {}
                     None => {
                         let stage = if is_openable(&file.path) { Stage::Waiting } else { Stage::Over(OpenState::NotOpened) };
-                        self.remote.opens.asked.push(Asked { open, file, stage, unsaved: None });
+                        self.remote.opens.asked.push(Asked { open, pty, file, stage, was_open: false, unsaved: None });
                         if let Stage::Over(state) = stage {
                             self.remote.host.answer_open(open, state);
                         }
@@ -188,8 +205,11 @@ impl Workbench {
                     Progress::Displaced => Stage::Waiting,
                 },
             };
-            let open = asked.open;
+            let (open, pty) = (asked.open, asked.pty);
             self.remote.opens.asked[i].stage = next;
+            if matches!(next, Stage::Over(OpenState::Closed)) {
+                self.remote.opens.gate.user_is_at(pty, std::time::Instant::now());
+            }
             match next {
                 Stage::Shown => self.remote.host.answer_open(open, OpenState::Opened),
                 Stage::Over(state) => self.remote.host.answer_open(open, state),
@@ -232,15 +252,14 @@ impl Workbench {
 
     /// One at a time: a group reads one file at once. Whether one was begun.
     fn open_next_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let asked = &mut self.remote.opens.asked;
-        let busy = self.persist.restores_running > 0 || asked.iter().any(|a| matches!(a.stage, Stage::Opening(_)));
+        let busy = self.persist.restores_running > 0 || self.remote.opens.asked.iter().any(|a| matches!(a.stage, Stage::Opening(_)));
         if busy || !matches!(self.remote.conn, Conn::Connected { .. }) {
             return false;
         }
-        let Some(next) = asked.iter().position(|a| matches!(a.stage, Stage::Waiting)) else { return false };
         if self.asks_something() {
             return false;
         }
+        let Some(next) = self.next_to_open(window, cx) else { return false };
         self.remote.opens.asked[next].stage = Stage::Opening(std::time::Instant::now());
         let file = self.remote.opens.asked[next].file.clone();
         if self.tabs.open_error.as_ref().is_some_and(|(path, _)| *path == file.path) {
@@ -251,6 +270,68 @@ impl Workbench {
         self.open_file_on(self.remote.host.clone(), file.path, window, cx);
         self.come_forward(window, cx);
         true
+    }
+
+    /// The first file whose turn it is; the ones over the limit are refused on the way.
+    fn next_to_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+        for i in 0..self.remote.opens.asked.len() {
+            let asked = &self.remote.opens.asked[i];
+            let (open, pty) = (asked.open, asked.pty);
+            if !matches!(asked.stage, Stage::Waiting) {
+                continue;
+            }
+            if asked.was_open {
+                return Some(i);
+            }
+            // A terminal that is still coming back after a restart has no view to go to yet.
+            let Some(term) = self.terminal_of_host(pty, cx) else { continue };
+            let now = std::time::Instant::now();
+            if self.user_is_in(&term, window, cx) {
+                self.remote.opens.gate.user_is_at(pty, now);
+            }
+            let name = file_name(&self.remote.opens.asked[i].file.path);
+            let title = term.read(cx).title.to_string();
+            match self.remote.opens.gate.turn(pty, now) {
+                Turn::Open => return Some(i),
+                Turn::Wait { tell } => {
+                    if tell {
+                        self.rail_attention(&term, Some(crate::i18n::tf("wants to open {}", &[&name])), cx);
+                        let text =
+                            crate::i18n::tf("A command in the terminal “{0}” wants to open {1}. It opens when you go to that terminal.", &[&title, &name]);
+                        self.notify(NoticeSource::Terminal, Notice::Info(text.into()));
+                        cx.notify();
+                    }
+                }
+                Turn::Refuse { tell } => {
+                    self.remote.opens.asked[i].stage = Stage::Over(OpenState::NotOpened);
+                    self.remote.host.answer_open(open, OpenState::NotOpened);
+                    if tell {
+                        let text = crate::i18n::tf(
+                            "The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.",
+                            &[&title, &FILES_A_MINUTE.to_string()],
+                        );
+                        self.notify(NoticeSource::Terminal, Notice::Info(text.into()));
+                        cx.notify();
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn terminal_of_host(&self, pty: u32, cx: &App) -> Option<Entity<TerminalView>> {
+        let here = |t: &Entity<TerminalView>| t.read(cx).pty_handle().is_some_and(|(host, id)| id == pty && Arc::ptr_eq(&host, &self.remote.host));
+        self.all_terminals().into_iter().find(here)
+    }
+
+    /// Whether `term` has the keyboard in the window in front. With another program in front, this project's own window counts:
+    /// opening a file there takes nothing from that program.
+    fn user_is_in(&self, term: &Entity<TerminalView>, window: &Window, cx: &mut Context<Self>) -> bool {
+        let handle = term.focus_handle(cx);
+        match cx.active_window().filter(|front| *front != window.window_handle()) {
+            Some(front) => front.update(cx, |_, window, _| handle.is_focused(window)).unwrap_or(false),
+            None => handle.is_focused(window),
+        }
     }
 
     fn editor_of_host(&self, path: &str, cx: &App) -> Option<Entity<EditorView>> {
@@ -286,18 +367,20 @@ impl Workbench {
             || self.update.dialog != update_glue::Dialog::Closed
     }
 
-    /// Show this project, when the user is in Codeyard and not answering a question in another project. Codeyard does not
-    /// come in front of another program: the command may run long after it was typed.
+    /// The terminal is in a window of its own, in front: the file opens in the project's window, which comes in front of it.
+    /// Never in front of another project, another program or an answer the user is giving.
     fn come_forward(&self, window: &Window, cx: &mut Context<Self>) {
         let own = window.window_handle();
-        let Some(front) = cx.active_window().filter(|w| *w != own) else { return };
-        let ours = self.chrome.detached.iter().any(|d| *d.window == front) || self.chrome.editor_windows.iter().any(|d| *d.window == front);
-        let quiet_project = || front.downcast::<Workbench>().and_then(|w| w.read(cx).ok()).is_some_and(|wb| !wb.asks_something());
-        if ours || quiet_project() {
+        let Some(front) = cx.active_window() else { return };
+        if self.chrome.detached.iter().any(|d| *d.window == front) {
             let id = own.window_id();
             cx.defer(move |cx| project_rail::show_project(id, cx));
         }
     }
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
 /// Where a file is that was asked for and is not shown yet.

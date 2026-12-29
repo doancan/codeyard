@@ -7,6 +7,8 @@
 
 #![cfg(unix)]
 
+test_home::isolate!();
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -46,14 +48,16 @@ fn start() -> Option<Fixture> {
     if !keygen(&dir.join("host_key"), "") || !keygen(&dir.join("user_key"), PASSPHRASE) {
         return None;
     }
-    std::fs::copy(dir.join("user_key.pub"), dir.join("authorized_keys")).ok()?;
+    let public = std::fs::read_to_string(dir.join("user_key.pub")).ok()?;
+    std::fs::write(dir.join("authorized_keys"), test_home::authorized_key(&public, "")).ok()?;
     let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
     let d = dir.display();
     std::fs::write(
         dir.join("sshd_config"),
         format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\nAuthorizedKeysFile {d}/authorized_keys\n\
-             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\n"
+             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\n{}",
+            test_home::sshd_config()
         ),
     )
     .ok()?;

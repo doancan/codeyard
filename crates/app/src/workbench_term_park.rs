@@ -125,7 +125,7 @@ impl Workbench {
     }
 
     /// Every terminal of this window that runs a shell or waits for one, wherever it is.
-    pub(super) fn all_terminals(&self) -> Vec<Entity<TerminalView>> {
+    pub(in crate::workbench) fn all_terminals(&self) -> Vec<Entity<TerminalView>> {
         let grouped = std::iter::once(&self.tabs.current).chain(self.tabs.groups.values()).flat_map(|g| g.terminals.iter());
         self.terminals.iter().chain(grouped).chain(self.chrome.detached.iter().map(|d| &d.term)).cloned().collect()
     }

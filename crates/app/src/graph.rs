@@ -295,44 +295,46 @@ pub fn log(host: &dyn Host, root: &str, limit: usize, scope: Scope) -> Result<Ve
         // "index on …" parent; the Stashes section lists them), notes, replaced and rewritten-away refs to the history.
         args.splice(1..1, ["--branches", "--tags", "--remotes", "HEAD"]);
     }
+    // A file can be called HEAD, and git then asks which is meant.
+    args.push("--");
     let out = crate::git::exec(host, root, &args, None)?;
     if !out.ok() {
-        let err = out.stderr_str();
         // No commits at all: not an error, an empty graph.
-        if err.contains("does not have any commits") || err.contains("bad default revision") || out.code == Some(128) && err.contains("HEAD") {
+        if crate::git::head(host, root)?.is_none() {
             return Ok(Vec::new());
         }
-        return Err(if err.is_empty() { "git log failed".into() } else { err });
+        return Err(crate::git::failure_text(&out));
     }
     Ok(parse_graph_log(&out.stdout_str()))
 }
 
 /// Commits the upstream has and the checked-out branch does not (`HEAD..@{upstream}`): what a pull would bring in. Empty without
 /// an upstream or a HEAD; the graph then simply draws nothing as incoming.
-pub fn incoming(host: &dyn Host, root: &str, limit: usize) -> std::collections::HashSet<String> {
+pub fn incoming(host: &dyn Host, root: &str, limit: usize) -> Result<std::collections::HashSet<String>, String> {
+    between(host, root, limit, "HEAD..@{upstream}")
+}
+
+fn between(host: &dyn Host, root: &str, limit: usize, range: &str) -> Result<std::collections::HashSet<String>, String> {
     // The graph shows `limit` commits at most, so a branch far behind its upstream does not read the rest.
-    let n = format!("-n{limit}");
-    match crate::git::exec(host, root, &["rev-list", &n, "HEAD..@{upstream}"], None) {
-        Ok(out) if out.ok() => out.stdout_str().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
-        _ => Default::default(),
+    let out = crate::git::exec(host, root, &["rev-list", &format!("-n{limit}"), range], None)?;
+    if out.ok() {
+        return Ok(out.stdout_str().lines().map(str::to_string).collect());
     }
+    // Git has one exit code for every failure: ask for the two reasons that are none.
+    if crate::git::head(host, root)?.is_none() || !crate::git::has_upstream(host, root)? { Ok(Default::default()) } else { Err(crate::git::failure_text(&out)) }
 }
 
 /// Commits the checked-out branch has and its upstream does not (`@{upstream}..HEAD`): what a push would send. Empty without an
 /// upstream (every commit would be "unpushed" then, which says nothing), or without a HEAD.
-pub fn outgoing(host: &dyn Host, root: &str, limit: usize) -> std::collections::HashSet<String> {
-    let n = format!("-n{limit}");
-    match crate::git::exec(host, root, &["rev-list", &n, "@{upstream}..HEAD"], None) {
-        Ok(out) if out.ok() => out.stdout_str().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
-        _ => Default::default(),
-    }
+pub fn outgoing(host: &dyn Host, root: &str, limit: usize) -> Result<std::collections::HashSet<String>, String> {
+    between(host, root, limit, "@{upstream}..HEAD")
 }
 
 /// Files a commit changed: (status letter, path, old path).
 pub fn changed_files(host: &dyn Host, root: &str, hash: &str) -> Result<Vec<(char, String, Option<String>)>, String> {
     let out = crate::git::exec(host, root, &["-c", "core.quotepath=off", "show", "--name-status", "--format=", "-M", "--first-parent", hash], None)?;
     if !out.ok() {
-        return Err(out.stderr_str());
+        return Err(crate::git::failure_text(&out));
     }
     Ok(parse_name_status(&out.stdout_str()))
 }
@@ -434,14 +436,13 @@ impl Signature {
 }
 
 /// The signature of `hash`. Checking costs a few milliseconds, so it is read for one commit at a time.
-pub fn commit_signature(host: &dyn Host, root: &str, hash: &str) -> Signature {
-    let carries = crate::git::git_ok(host, root, &["cat-file", "commit", hash])
-        .map(|raw| raw.split("\n\n").next().unwrap_or("").lines().any(|l| l.starts_with("gpgsig ") || l.starts_with("gpgsig-sha256 ")))
-        .unwrap_or(false);
+pub fn commit_signature(host: &dyn Host, root: &str, hash: &str) -> Result<Signature, String> {
+    let raw = crate::git::git_ok(host, root, &["cat-file", "commit", hash])?;
+    let carries = raw.split("\n\n").next().unwrap_or("").lines().any(|l| l.starts_with("gpgsig ") || l.starts_with("gpgsig-sha256 "));
     if !carries {
-        return Signature::Unsigned;
+        return Ok(Signature::Unsigned);
     }
-    crate::git::git_ok(host, root, &["show", "-s", "--format=%G?%x1f%GS", hash]).map_or(Signature::Unverifiable, |out| Signature::parse(&out, true))
+    Ok(crate::git::git_ok(host, root, &["show", "-s", "--format=%G?%x1f%GS", hash]).map_or(Signature::Unverifiable, |out| Signature::parse(&out, true)))
 }
 
 impl CommitDetail {
@@ -497,7 +498,7 @@ pub fn parse_changes(out: &str) -> Vec<FileChange> {
 pub fn commit_detail(host: &dyn Host, root: &str, hash: &str) -> Result<CommitDetail, String> {
     let head = crate::git::git_ok(host, root, &["show", "-s", "--date=format:%Y-%m-%d %H:%M", "--format=%an%x1f%ae%x1f%ad%x1f%P%x1f%B", hash])?;
     let mut d = parse_detail_head(&head, hash);
-    d.signature = commit_signature(host, root, hash);
+    d.signature = commit_signature(host, root, hash)?;
     d.files =
         parse_changes(&crate::git::git_ok(host, root, &["-c", "core.quotepath=off", "show", "--raw", "--numstat", "--format=", "-M", "--first-parent", hash])?);
     Ok(d)
@@ -542,7 +543,7 @@ impl ResetMode {
 pub fn run_op(host: &dyn Host, root: &str, hash: &str, op: &CommitOp) -> Result<String, String> {
     // A cherry-pick or revert that fails is aborted below: that must never be the user's own, still waiting for its conflicts.
     if matches!(op, CommitOp::CherryPick | CommitOp::Revert)
-        && let Some(label) = crate::git::blocking_operation(host, root)
+        && let Some(label) = crate::git::blocking_operation(host, root)?
     {
         return Err(crate::git::finish_first(label));
     }
@@ -558,35 +559,50 @@ pub fn run_op(host: &dyn Host, root: &str, hash: &str, op: &CommitOp) -> Result<
         }
         CommitOp::CherryPick => {
             let mut args = vec!["cherry-pick"];
-            args.extend(mainline_args(host, root, hash));
+            args.extend(mainline_args(host, root, hash)?);
             args.push(hash);
-            git(&args).map(|_| crate::i18n::tf("Cherry-picked {}", &[&short])).map_err(|e| {
-                let _ = git(&["cherry-pick", "--abort"]);
-                crate::i18n::tf("Cherry-pick stopped and was undone: {}", &[&e.lines().next().unwrap_or("conflict")])
-            })
+            match undone_on_failure(host, root, &args)? {
+                None => Ok(crate::i18n::tf("Cherry-picked {}", &[&short])),
+                Some(why) => Err(crate::i18n::tf("Cherry-pick stopped and was undone: {}", &[&why])),
+            }
         }
         CommitOp::Revert => {
             let mut args = vec!["revert", "--no-edit"];
-            args.extend(mainline_args(host, root, hash));
+            args.extend(mainline_args(host, root, hash)?);
             args.push(hash);
-            git(&args).map(|_| crate::i18n::tf("Reverted {}", &[&short])).map_err(|e| {
-                let _ = git(&["revert", "--abort"]);
-                crate::i18n::tf("Revert stopped and was undone: {}", &[&e.lines().next().unwrap_or("conflict")])
-            })
+            match undone_on_failure(host, root, &args)? {
+                None => Ok(crate::i18n::tf("Reverted {}", &[&short])),
+                Some(why) => Err(crate::i18n::tf("Revert stopped and was undone: {}", &[&why])),
+            }
         }
         CommitOp::Reset(mode) => {
             // The old tip is named, so the commits that left the branch can be found again (`git reset <hash>`).
-            let was = crate::git::short_head(host, root);
+            let was = crate::git::short_head(host, root)?;
             git(&["reset", mode.flag(), hash]).map(|_| crate::i18n::tf("Reset to {0} ({1}); the branch was at {2}", &[&short, &&mode.flag()[2..], &was]))
         }
     }
 }
 
+/// Runs a cherry-pick or a revert, and takes back one that stopped: `Some` says why. `Err`: it is not known what git did, or it
+/// did not start.
+fn undone_on_failure(host: &dyn Host, root: &str, args: &[&str]) -> Result<Option<String>, String> {
+    let out = crate::git::exec(host, root, args, None)?;
+    if out.ok() {
+        return Ok(None);
+    }
+    let why = crate::git::failure_text(&out).lines().next().unwrap_or_default().to_string();
+    // Git refuses to begin when it would overwrite changes: nothing waits then.
+    if crate::git::blocking_operation(host, root)?.is_some() {
+        crate::git::git_ok(host, root, &[args[0], "--abort"])?;
+    }
+    Ok(Some(why))
+}
+
 /// A merge commit can only be cherry-picked or reverted relative to one parent; the first parent (the branch that was merged
 /// into) is the usual mainline. Ordinary commits need no flag.
-fn mainline_args(host: &dyn Host, root: &str, hash: &str) -> Vec<&'static str> {
-    let parents = crate::git::git_ok(host, root, &["rev-list", "--parents", "-n", "1", hash]).map(|o| o.split_whitespace().count().saturating_sub(1));
-    if parents.is_ok_and(|n| n > 1) { vec!["-m", "1"] } else { Vec::new() }
+fn mainline_args(host: &dyn Host, root: &str, hash: &str) -> Result<Vec<&'static str>, String> {
+    let parents = crate::git::git_ok(host, root, &["rev-list", "--parents", "-n", "1", hash])?.split_whitespace().count().saturating_sub(1);
+    Ok(if parents > 1 { vec!["-m", "1"] } else { Vec::new() })
 }
 
 #[cfg(test)]

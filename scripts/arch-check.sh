@@ -32,6 +32,19 @@ n=$(awk '/^pub struct Workbench( |<|\{)/{f=1} f{c++} f&&/^}/{print c; exit}' cra
 case "$n" in ''|*[!0-9]*) echo "FAIL Workbench struct: 'pub struct Workbench {' ... '}' not found in crates/app/src/workbench.rs"; fail=1 ;; *)
   if [ "$n" -gt 80 ]; then echo "FAIL Workbench struct $n lines (limit 80): put the new field in a state group"; fail=1; else echo "ok   Workbench struct: $n / 80"; fi ;;
 esac
+# No test has the developer's own home (the test-home crate): every test binary of a crate that starts programs says so, and
+# so does every fixture with an `sshd`, which would look the home up in the user database.
+bare=""
+isolated() { grep -rq '^ *\(test_home::\)\{0,1\}isolate!();' "$1"; }
+for crate in $(grep -rlE --include='*.rs' '^[^/]*std::process::(Command|\{[^}]*Command)' crates | grep -v -e /testdata/ -e /guests/ | cut -d/ -f1-2 | sort -u); do
+  isolated "$crate/src" || { grep -rq '#\[cfg(test)\]' "$crate/src" && bare="$bare $crate/src"; }
+  for f in "$crate"/tests/*.rs; do [ ! -f "$f" ] || isolated "$f" || bare="$bare $f"; done
+done
+for f in $(grep -rlF --include='*.rs' '\nHostKey ' crates); do
+  { grep -q 'test_home::sshd_config()' "$f" && grep -q 'test_home::authorized_key(' "$f"; } || bare="$bare $f"
+done
+if [ -n "$bare" ]; then echo "FAIL a test could use the real home folder (add test_home::isolate!(), for sshd test_home::sshd_config() and authorized_key()):$bare"; fail=1
+else echo "ok   tests have a scratch home"; fi
 # No WebAssembly runtime or JIT in the app process (docs/plugin-architecture.md §2): wasmtime and Cranelift live only in
 # codeyard-exthost.
 if tree=$(cargo tree -p app -e normal --prefix none 2>/dev/null); then

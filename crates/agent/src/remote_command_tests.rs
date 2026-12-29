@@ -3,7 +3,8 @@ use std::os::unix::fs::PermissionsExt;
 use super::*;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("codeyard-command-{name}-{}", std::process::id()));
+    // Gone with this test process.
+    let dir = test_home::home().join(format!("command-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(dir).unwrap()

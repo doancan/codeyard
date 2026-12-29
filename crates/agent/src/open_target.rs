@@ -44,6 +44,15 @@ pub fn split_goto(target: &str) -> (&str, Option<(usize, usize)>) {
     (path, goto)
 }
 
+/// The file that `target` names, seen from `cwd`, and the position in it. A trailing `:LINE[:COLUMN]` is a position, unless a
+/// file has that whole name; with `explicit` (`-g`) it is one even then.
+pub fn named<'a>(target: &'a str, explicit: bool, cwd: &Path) -> (&'a str, Option<(usize, usize)>) {
+    if !explicit && std::fs::symlink_metadata(cwd.join(target)).is_ok() {
+        return (target, None);
+    }
+    split_goto(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

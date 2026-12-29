@@ -3,7 +3,8 @@
 
 use host::Host;
 
-use super::{git, git_ok, plain_name, remote_url, remotes};
+use super::branch::{plain_remote_branch, remote_branch_ref};
+use super::{git, git_ok, plain_name, remote_url, remotes, short_ref};
 
 /// A branch with what the picker shows next to its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,7 +26,7 @@ pub struct BranchInfo {
 
 /// Local and remote branches, most recently committed to first.
 pub fn branch_infos(host: &dyn Host, root: &str) -> Result<Vec<BranchInfo>, String> {
-    let format = "--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:unix)%09%(subject)";
+    let format = "--format=%(refname)%09%(HEAD)%09%(upstream)%09%(upstream:track)%09%(committerdate:unix)%09%(subject)";
     let out = git_ok(host, root, &["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"])?;
     Ok(parse_branch_infos(&out))
 }
@@ -46,9 +47,7 @@ pub fn parse_branch_infos(out: &str) -> Vec<BranchInfo> {
         } else {
             continue;
         };
-        // On a remote branch only the part after the remote's name could pose as an option.
-        let branch_part = if remote { name.split_once('/').map_or(name, |(_, b)| b) } else { name };
-        if plain_name(name).is_err() || branch_part.starts_with('-') {
+        if plain_name(name).is_err() || remote && !plain_remote_branch(name) {
             continue;
         }
         let (ahead, behind, gone) = parse_track(track);
@@ -56,7 +55,7 @@ pub fn parse_branch_infos(out: &str) -> Vec<BranchInfo> {
             name: name.to_string(),
             remote,
             current: head == "*",
-            upstream: Some(upstream).filter(|u| !u.is_empty()).map(str::to_string),
+            upstream: Some(upstream).filter(|u| !u.is_empty()).map(|u| short_ref(u).to_string()),
             ahead,
             behind,
             gone,
@@ -98,17 +97,17 @@ pub(crate) fn default_remote(host: &dyn Host, root: &str) -> Result<String, Stri
     Ok(remote)
 }
 
-/// Check out a branch, tag or commit without moving a branch along (detached HEAD).
+/// Check out a branch, tag (both by their full name) or commit without moving a branch along (detached HEAD).
 pub fn checkout_detached(host: &dyn Host, root: &str, rev: &str) -> Result<(), String> {
     plain_name(rev)?;
-    git_ok(host, root, &["checkout", "-q", "--detach", rev]).map(|_| ())
+    git_ok(host, root, &["checkout", "-q", "--detach", rev, "--"]).map(|_| ())
 }
 
-/// New branch `name` that starts at `start` (a branch, tag or commit) and becomes the current one.
+/// New branch `name` that starts at `start` (the full name of a branch or tag, or a commit) and becomes the current one.
 pub fn create_branch_from(host: &dyn Host, root: &str, name: &str, start: &str) -> Result<(), String> {
     plain_name(name)?;
     plain_name(start)?;
-    git_ok(host, root, &["checkout", "-q", "-b", name, start]).map(|_| ())
+    git_ok(host, root, &["checkout", "-q", "-b", name, start, "--"]).map(|_| ())
 }
 
 /// "origin/feature/x" -> ("origin", "feature/x"), using the remotes that exist (their names can hold a slash too).
@@ -134,8 +133,7 @@ pub fn delete_remote_branch(host: &dyn Host, root: &str, full: &str) -> Result<(
 
 /// The current branch follows `upstream` (`origin/main`) from now on.
 pub fn set_upstream(host: &dyn Host, root: &str, upstream: &str) -> Result<(), String> {
-    plain_name(upstream)?;
-    git_ok(host, root, &["branch", &format!("--set-upstream-to={upstream}")]).map(|_| ())
+    git_ok(host, root, &["branch", &format!("--set-upstream-to={}", remote_branch_ref(upstream)?)]).map(|_| ())
 }
 
 /// Rename a remote; git also moves its remote-tracking branches and the branches' upstream settings.

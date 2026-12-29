@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+test_home::isolate!();
+
 use host::{Host, ProcEvent};
 use std::time::Duration;
 

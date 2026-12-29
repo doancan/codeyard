@@ -47,8 +47,16 @@ fn write(wb: &Entity<Workbench>, ed: &Entity<EditorView>, cx: &mut gpui::VisualT
     until(wb, cx, "the file saved", |cx| ed.read_with(cx, |e, _| !e.is_dirty()));
 }
 
+/// The user types `line` in the terminal.
 fn type_line(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext, line: &str) {
+    go_to(term, cx);
     term.update(cx, |t, _| t.send(&format!("{line}\n")));
+}
+
+/// The user clicks into the terminal.
+fn go_to(term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext) {
+    let term = term.clone();
+    cx.update(|window, cx| window.focus(&term.focus_handle(cx)));
 }
 
 fn printed(wb: &Entity<Workbench>, term: &Entity<TerminalView>, cx: &mut gpui::VisualTestContext, want: &str) {
@@ -80,11 +88,11 @@ impl Fixture {
         self.dir.join(name).to_string_lossy().into_owned()
     }
 
-    /// A terminal in the project's folder. Its shell starts in the home folder of whoever runs the tests, where nothing may be
-    /// written: it ends when it cannot leave it.
+    /// A terminal in the project's folder, with the keyboard. It ends when it cannot go there, before a command runs elsewhere.
     fn terminal(&self, wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> Entity<TerminalView> {
         let term = kept_terminal(wb, cx);
         run_line(&term, cx, &format!("cd '{}' || exit; echo in-$((40+2))", self.dir.display()), "in-42");
+        go_to(&term, cx);
         term
     }
 
@@ -123,6 +131,18 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     let trusted = |cx: &mut gpui::VisualTestContext| wb.read_with(cx, |wb, cx| [&f.dir, &elsewhere].map(|d| wb.is_trusted_root(&d.to_string_lossy(), cx)));
     cx.update(|_, cx| cx.global_mut::<Settings>().workspace_trust = true);
     assert_eq!(trusted(cx), [false, false]);
+    // The user types in the terminal's own window.
+    let own_window = wb.read_with(cx, |wb, _| wb.chrome.detached[0].window);
+    let front = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            own_window.update(cx, |_, window, cx| {
+                window.activate_window();
+                window.focus(&term.focus_handle(cx));
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
     // From a script: a shell in the C locale takes no Turkish letters from the keyboard.
     std::fs::write(f.dir.join("ask"), "codeyard '../başka yer/ığ ü.rs:2:3'\n").unwrap();
     let path = elsewhere.join("ığ ü.rs").to_string_lossy().into_owned();
@@ -130,6 +150,7 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     wb.update_in(cx, |wb, window, cx| wb.open_file_on(wb.remote.local_host.clone(), path.clone(), window, cx));
     until(&wb, cx, "the local file", |cx| wb.read_with(cx, |wb, _| wb.tabs.editors.len() == 1));
     wb.update_in(cx, |wb, window, cx| wb.show_input(InputPurpose::FilterLog { path: String::new() }, "Question", "", "", window, cx));
+    front(cx);
     type_line(&term, cx, "sh ./ask; echo ended-$?");
     until(&wb, cx, "the request", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 1));
     for _ in 0..10 {
@@ -138,6 +159,7 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     }
     assert!(editor(&wb, cx, &path).is_none() && wb.read_with(cx, |wb, _| wb.overlay.is_some()), "the question first");
     wb.update_in(cx, |wb, window, cx| wb.close_overlay(window, cx));
+    front(cx);
     let ed = opened(&wb, cx, &path);
     assert_eq!(ed.read_with(cx, |e, _| e.cursor_position()), (2, 3));
     printed(&wb, &term, cx, "ended-0");
@@ -152,6 +174,13 @@ fn a_file_named_in_an_ssh_terminal_opens_in_its_window(cx: &mut gpui::TestAppCon
     assert_eq!(std::fs::read_to_string(f.dir.join("yeni.txt")).unwrap(), "içerik\n");
     close(&wb, cx, &f.path("yeni.txt"));
     printed(&wb, &term, cx, "new-0");
+
+    // A save that made the file and got no further: the next one goes on.
+    type_line(&term, cx, "codeyard half.txt");
+    let ed = opened(&wb, cx, &f.path("half.txt"));
+    std::fs::write(f.dir.join("half.txt"), "").unwrap();
+    write(&wb, &ed, cx, "whole\n");
+    assert_eq!(std::fs::read_to_string(f.dir.join("half.txt")).unwrap(), "whole\n");
 
     // One that another program makes meanwhile is not overwritten.
     type_line(&term, cx, "codeyard race.txt");
@@ -208,6 +237,8 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     let term = f.terminal(&wb, cx);
     let inside = f.path("in.txt");
     type_line(&term, cx, &format!("(codeyard --wait {inside}; echo in-$?) & (codeyard --wait {outside}; echo out-$?) & wait"));
+    until(&wb, cx, "both requests", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 2));
+    go_to(&term, cx);
     opened(&wb, cx, &inside);
     opened(&wb, cx, &outside);
 
@@ -289,7 +320,9 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
         assert_eq!(wb.remote.opens.asked_for_test(), [format!("{inside} Over(Closed)")]);
         // Asked for just before the drop: reading it fails with the connection, which says nothing about the file.
         let file = proto::FileToOpen { path: late.clone(), goto: None, wait: true };
-        wb.on_open_event(host::OpenEvent::Asked { open: 1, pty: 1, file }, window, cx);
+        let (_, pty) = term.read(cx).pty_handle().unwrap();
+        window.focus(&term.focus_handle(cx));
+        wb.on_open_event(host::OpenEvent::Asked { open: 1, pty, file }, window, cx);
         assert!(wb.remote.opens.asked_for_test()[1].contains("Opening"));
     });
     assert_eq!(waits(&f.sshd), 1, "it cannot know yet");
@@ -317,4 +350,46 @@ fn quitting_the_app_fails_a_commit_that_waits(cx: &mut gpui::TestAppContext) {
     crate::qa_integration_tests::wait_secs(cx, 30, "git to end", |_| std::fs::read_to_string(f.dir.join("status")).is_ok_and(|s| s.ends_with('\n')));
     assert_eq!(std::fs::read_to_string(f.dir.join("status")).unwrap(), "1\n");
     assert_eq!(f.last_message(), "");
+}
+
+/// A file opens for the terminal the user is in. A program in another terminal, or in a loop, gets neither the keyboard nor
+/// a pile of tabs.
+#[gpui::test]
+fn a_file_waits_until_the_user_goes_to_its_terminal(cx: &mut gpui::TestAppContext) {
+    let Some(f) = Fixture::start("remote-gate") else { return };
+    let (wb, cx) = ssh_window(cx, &f.home, &f.dir.to_string_lossy());
+    let term = f.terminal(&wb, cx);
+    for name in ["mine.txt", "theirs.txt"] {
+        std::fs::write(f.dir.join(name), "").unwrap();
+    }
+    wb.update_in(cx, |wb, window, cx| wb.open_file_on(wb.remote.host.clone(), f.path("mine.txt"), window, cx));
+    let mine = opened(&wb, cx, &f.path("mine.txt"));
+    let typing_in_mine = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| mine.focus_handle(cx).contains_focused(window, cx));
+    let notices = |cx: &mut gpui::VisualTestContext, words: &str| {
+        wb.read_with(cx, |wb, _| wb.notice_history_with_detail()).iter().filter(|(_, text, _)| text.contains(words)).count()
+    };
+    assert!(typing_in_mine(cx));
+    // The line runs while the user is in the editor.
+    term.update(cx, |t, _| t.send("codeyard theirs.txt; echo theirs-$?\n"));
+    until(&wb, cx, "the message", |cx| notices(cx, "wants to open theirs.txt") == 1);
+    for _ in 0..10 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    assert!(typing_in_mine(cx) && editor(&wb, cx, &f.path("theirs.txt")).is_none());
+    assert_eq!(notices(cx, "wants to open"), 1, "said once");
+    go_to(&term, cx);
+    let theirs = opened(&wb, cx, &f.path("theirs.txt"));
+    assert!(cx.update(|window, cx| theirs.focus_handle(cx).contains_focused(window, cx)));
+    printed(&wb, &term, cx, "theirs-0");
+
+    type_line(&term, cx, "n=0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do codeyard loop$i.txt 2>/dev/null || n=$((n+1)); done; echo refused-$n");
+    until(&wb, cx, "the loop's end", |cx| {
+        go_to(&term, cx);
+        shown(&term, cx).contains("refused-5")
+    });
+    let loop_tabs = wb.read_with(cx, |wb, cx| wb.all_editors().iter().filter(|e| e.read(cx).path.contains("loop")).count());
+    assert_eq!((loop_tabs, notices(cx, "asks for many files")), (9, 1), "with theirs.txt ten in a minute");
+    drop((term, mine, theirs));
+    quit_over_ssh(wb, cx);
 }

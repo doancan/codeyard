@@ -292,8 +292,8 @@ pub(super) struct PersistState {
     pub(super) backup_task: Option<gpui::Task<()>>,
     /// Keeps a late background backup write from replacing a newer one.
     pub(super) backup_order: super::session_glue::BlobOrder,
-    /// Path -> backed-up version.
-    pub(super) backed_up: std::collections::HashMap<String, u64>,
+    /// Path -> the revision (`EditorView::revision`) in its backup.
+    pub(super) backed_up: std::collections::HashMap<String, (u64, u64)>,
     /// Servers whose Local History question is open (one question per server at a time).
     pub(super) history_asking: std::collections::HashSet<String>,
     pub(super) state: Option<State>,

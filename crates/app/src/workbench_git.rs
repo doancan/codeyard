@@ -901,7 +901,10 @@ impl Workbench {
                     // --- git-refs ---
                     op => super::refs_glue::title_for(op),
                 };
-                let items = entries.iter().map(|(n, d)| PickItem { label: n.clone().into(), detail: d.clone().map(Into::into), keys: None }).collect();
+                let items = entries
+                    .iter()
+                    .map(|(n, d)| PickItem { label: super::refs_glue::label_for(op, n).to_string().into(), detail: d.clone().map(Into::into), keys: None })
+                    .collect();
                 let names = entries.into_iter().map(|(n, _)| n).collect();
                 let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], &title, "", None, cx));
                 this.show_overlay(picker, OverlayKind::BranchOp { host: source_host, root, op, names }, window, cx);
@@ -971,24 +974,26 @@ impl Workbench {
                         if !this.git_context_matches(&source_host, &root) {
                             return;
                         }
-                        // If counting fails, never force delete: let git decide with its own check (-d).
-                        let (detail, force) = match unmerged {
-                            Ok(0) => (crate::i18n::t("The branch is fully merged into the current branch.").to_string(), true),
-                            Ok(n) => (
-                                crate::i18n::tf(
-                                    "{0} commit{1} only exist on this branch and will be lost (the reflog keeps them for a while).",
-                                    &[&n, &if n == 1 { "" } else { "s" }],
-                                ),
-                                true,
-                            ),
-                            Err(e) => (
-                                crate::i18n::tf("Could not tell whether it is merged ({}): git will refuse if commits would be lost.", &[&first_line(&e)]),
-                                false,
+                        let lost = match unmerged {
+                            Ok(lost) => lost,
+                            // Without the count nobody knows what would be lost.
+                            Err(e) => {
+                                let why = crate::i18n::tf("Could not tell whether {0} is merged: {1}", &[&name, &first_line(&e)]);
+                                this.notify(NoticeSource::App, Notice::Error(why.into()));
+                                cx.notify();
+                                return;
+                            }
+                        };
+                        let detail = match lost {
+                            0 => crate::i18n::t("The branch is fully merged into the current branch.").to_string(),
+                            n => crate::i18n::tf(
+                                "{0} commit{1} only exist on this branch and will be lost (the reflog keeps them for a while).",
+                                &[&n, &if n == 1 { "" } else { "s" }],
                             ),
                         };
                         this.confirm_git(window, &crate::i18n::tf("Delete branch {}?", &[&name]), &detail, crate::i18n::t("Delete"), cx, move |this, cx| {
                             this.git_task(&crate::i18n::tf("Deleting {}…", &[&name]), cx, move |h| {
-                                git::delete_branch(h, &root, &name, force).map(|_| crate::i18n::tf("Deleted {}", &[&name]))
+                                git::delete_branch(h, &root, &name, lost).map(|_| crate::i18n::tf("Deleted {}", &[&name]))
                             });
                         });
                     })

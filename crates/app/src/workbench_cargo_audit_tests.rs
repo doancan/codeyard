@@ -18,7 +18,7 @@ fn problem(line: u32, message: &str) -> Diagnostic {
 
 fn audit_tool_and_database_present() -> bool {
     let tool = std::process::Command::new("cargo").args(["audit", "--version"]).output().is_ok_and(|o| o.status.success());
-    let database = std::env::var_os("HOME").is_some_and(|home| std::path::Path::new(&home).join(".cargo/advisory-db/crates").is_dir());
+    let database = std::env::var_os("CARGO_HOME").is_some_and(|home| std::path::Path::new(&home).join("advisory-db/crates").is_dir());
     tool && database
 }
 

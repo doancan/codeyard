@@ -3,6 +3,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+test_home::isolate!();
+
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::os::unix::fs::PermissionsExt;

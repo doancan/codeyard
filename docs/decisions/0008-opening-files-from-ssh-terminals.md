@@ -26,6 +26,11 @@ connection may drop, or the window may reload, while Git waits for a commit mess
   in: without it terminals get no command and no variables.
 - **Anything but a closed tab is a failure** (non-zero exit): the app quit, the session ended, the file could not be opened. Git
   then aborts instead of committing what it finds.
+- **Only the terminal the user is in opens files.** A file that opens takes the keyboard, so what the user types next goes into it.
+  A request from the terminal with the focus (or one the user left, or whose waited file they closed, within two seconds:
+  `git rebase` starts one editor after another) opens at once. Any other waits: its terminal and project are marked, one message
+  says so, and it opens when the user goes there. No request brings another project or Codeyard itself to the front. A terminal
+  gets at most ten files a minute; the command fails for more, and one message says so.
 - **`GIT_EDITOR` is a wrapper**, unless the user has set it. Git asks `GIT_EDITOR` before anything else, so the wrapper looks for the
   user's own choice in Git's order (`git help var`): `core.editor`, `VISUAL` (not on a dumb terminal), `EDITOR`. Only
   without one the file opens in Codeyard, and in `vi` when no window can be asked.
@@ -36,7 +41,7 @@ connection may drop, or the window may reload, while Git waits for a commit mess
 
 - Any program of the same user can read the token (from the environment of its own terminal, and on most systems of others') and
   ask for a file to be shown. That is all it can do: it opens a tab with a file of that server, grants no trust, runs nothing, and
-  waits while a dialog is up. At most 32 requests of a session are kept. Another user of the server cannot reach the socket.
+  waits while a dialog is up or the user is elsewhere. At most 32 requests of a session are kept. Another user of the server cannot reach the socket.
 - `sudo` and a further `ssh` do not pass the variables on, so there the command is missing or says why. In `tmux` it works
   as long as the terminal that started the server is open.
 - Folders, `--diff` and standard input are refused with a message.

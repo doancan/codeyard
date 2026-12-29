@@ -86,14 +86,14 @@ mod tests {
         run(&["reset", "-q", "--hard", "HEAD~1"]).unwrap();
         // Again: rerere resolves it.
         let (stopped, reused) = merge_with_reused(&host, &root, "other").unwrap();
-        assert!(stopped && has_unmerged(&host, &root));
+        assert!(stopped && has_unmerged(&host, &root).unwrap());
         assert_eq!(reused, [Reused { path: "f.txt".into(), staged: false }]);
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "both\n");
         merge_abort(&host, &root).unwrap();
         // With autoUpdate the file is staged as well: nothing unmerged, but the merge is still waiting.
         run(&["config", "rerere.autoUpdate", "true"]).unwrap();
         let (stopped, reused) = merge_with_reused(&host, &root, "other").unwrap();
-        assert!(stopped && merge_in_progress(&host, &root) && !has_unmerged(&host, &root));
+        assert!(stopped && merge_in_progress(&host, &root).unwrap() && !has_unmerged(&host, &root).unwrap());
         assert_eq!(reused, [Reused { path: "f.txt".into(), staged: true }]);
         merge_abort(&host, &root).unwrap();
         let _ = std::fs::remove_dir_all(&dir);

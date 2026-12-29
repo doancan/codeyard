@@ -176,8 +176,7 @@ fn file_in(cwd: &Path, asked: &Target) -> Result<FileToOpen, String> {
     if asked.name.chars().any(char::is_control) || cwd.to_string_lossy().chars().any(char::is_control) {
         return Err(format!("a name with control characters cannot be opened: {:?}", asked.name));
     }
-    let whole = !asked.goto && std::fs::symlink_metadata(cwd.join(&asked.name)).is_ok();
-    let (name, goto) = if whole { (asked.name.as_str(), None) } else { open_target::split_goto(&asked.name) };
+    let (name, goto) = open_target::named(&asked.name, asked.goto, cwd);
     let path = open_target::absolute(name, cwd);
     let at = Path::new(&path);
     match std::fs::metadata(at) {

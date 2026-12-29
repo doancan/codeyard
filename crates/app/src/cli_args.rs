@@ -1,6 +1,6 @@
 //! Startup arguments and command-line help.
 
-use agent::open_target::split_goto;
+use agent::open_target::{named, split_goto};
 
 use crate::update_restart;
 
@@ -135,6 +135,14 @@ fn parse_args_from(argv: impl Iterator<Item = String>, dev: bool) -> Args {
             _ if a.starts_with('-') && a.len() > 1 => args.unknown.push(a),
             _ => args.path = Some(a),
         }
+    }
+    // `FILE:LINE` without `-g`, as in a terminal on a server. A link and a folder on another machine are taken as they are.
+    if args.goto.is_none()
+        && args.connect.is_none()
+        && let Some(path) = args.path.take()
+    {
+        let (name, goto) = if path.starts_with("codeyard://") { (path.as_str(), None) } else { named(&path, false, std::path::Path::new("")) };
+        (args.path, args.goto) = (Some(name.to_string()), goto);
     }
     args
 }
@@ -293,6 +301,22 @@ mod args_tests {
         let args = parse(false, &["-g", "a.rs:9:2", "--theme", "dark"]);
         assert_eq!((args.path.as_deref(), args.goto), (Some("a.rs"), Some((9, 2))));
         assert_eq!(parse(false, &["--goto", "a.rs"]).path.as_deref(), Some("a.rs"));
+    }
+
+    #[test]
+    fn a_position_needs_no_option_unless_a_file_has_that_name() {
+        let at = |argv: &[&str]| {
+            let args = parse(false, argv);
+            (args.path.unwrap_or_default(), args.goto)
+        };
+        let odd = crate::test_tmp::root().join("odd:12").to_string_lossy().into_owned();
+        std::fs::write(&odd, "").unwrap();
+        assert_eq!(at(&["no-such.rs:12"]), ("no-such.rs".into(), Some((12, 1))));
+        assert_eq!(at(&["--wait", "no-such.rs:12:3"]), ("no-such.rs".into(), Some((12, 3))));
+        assert_eq!(at(&[&odd]), (odd.clone(), None), "a file of that whole name is meant");
+        assert_eq!(at(&["-g", &odd]), (odd.trim_end_matches(":12").into(), Some((12, 1))), "unless -g says otherwise");
+        assert_eq!(at(&["--connect", "box", "/srv/a:12"]), ("/srv/a:12".into(), None));
+        assert_eq!(at(&["codeyard://ext/x:12"]), ("codeyard://ext/x:12".into(), None));
     }
 
     #[test]

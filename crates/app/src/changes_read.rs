@@ -55,16 +55,17 @@ fn unreadable(error: &HostError) -> Skip {
 /// A file's two texts as the page shows them (`HEAD` and the index, or the index and the working file; `orig` is the path
 /// in `HEAD`), or why it shows its header only.
 pub(crate) fn read_texts(host: &dyn Host, root: &str, rel: &str, orig: &str, staged: bool) -> Result<Texts, Skip> {
+    let committed = |rev: &str, path: &str| git::show_checked(host, root, rev, path).map_err(Skip::Unreadable);
     if staged {
         let (head, index) = (format!("HEAD:{orig}"), format!(":{rel}"));
         if object_sizes(host, root, &[&head, &index]).into_iter().any(over_cap) {
             return Err(Skip::TooLarge);
         }
-        return Ok((git::show(host, root, "HEAD", orig), git::show(host, root, "", rel)));
+        return Ok((committed("HEAD", orig)?, committed("", rel)?));
     }
     if over_cap(object_sizes(host, root, &[&format!(":{rel}")])[0]) {
         return Err(Skip::TooLarge);
     }
     let disk = working_text(host, root, rel)?;
-    Ok((git::show(host, root, "", rel), disk))
+    Ok((committed("", rel)?, disk))
 }

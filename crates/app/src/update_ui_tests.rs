@@ -1614,8 +1614,9 @@ fn session_case(cx: &mut TestAppContext, restore: bool, hot: bool, tab: bool, ed
     assert_eq!((!tabs.is_empty(), edit_back), (tab, edit), "{n}: {tabs:?}");
     // The dialog promised exactly that.
     assert!(said.contains("Codeyard will reopen your windows."), "{n}: {said}");
-    assert_eq!(said.contains("Your open files and unsaved changes come back"), edit, "{n}: {said}");
-    assert_eq!(said.contains("Your open files come back"), tab && !edit, "{n}: {said}");
+    assert_eq!(said.contains("Your open files and unsaved changes come back"), restore && edit, "{n}: {said}");
+    assert_eq!(said.contains("Your open files come back"), restore && !edit, "{n}: {said}");
+    assert_eq!(said.contains("Your unsaved changes come back"), !restore && edit, "{n}: {said}");
 }
 
 #[gpui::test]
@@ -1629,8 +1630,8 @@ fn with_hot_exit_off_the_tabs_come_back_and_the_dialog_does_not_mention_unsaved_
 }
 
 #[gpui::test]
-fn without_session_restore_only_the_folder_comes_back_and_the_dialog_says_only_that(cx: &mut TestAppContext) {
-    session_case(cx, false, true, false, false);
+fn without_session_restore_the_unsaved_edits_come_back_and_the_dialog_says_only_that(cx: &mut TestAppContext) {
+    session_case(cx, false, true, true, true);
 }
 
 #[gpui::test]

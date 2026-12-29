@@ -354,6 +354,77 @@ fn keeps_permissions_and_symlink() {
     assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
 }
 
+/// A group of this user that files made in `dir` do not get by themselves; `None` when the user is in one group only.
+#[cfg(unix)]
+fn another_group(dir: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let probe = dir.join("probe");
+    fs::write(&probe, "").unwrap();
+    let default = fs::metadata(&probe).unwrap().gid();
+    let mut groups = [0 as libc::gid_t; 64];
+    // SAFETY: the pointer and the length describe one live array of `gid_t`.
+    let count = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
+    let groups = &groups[..usize::try_from(count).unwrap_or(0)];
+    groups.iter().copied().find(|gid| *gid != default && std::os::unix::fs::chown(&probe, None, Some(*gid)).is_ok())
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_group_and_the_mode_bits_that_depend_on_it() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let d = tmpdir("group");
+    let Some(gid) = another_group(&d) else { return };
+    let p = d.join("shared.sh");
+    fs::write(&p, "v1").unwrap();
+    chown(&p, None, Some(gid)).unwrap();
+    // Set-group-ID last: changing the group clears it.
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o2770)).unwrap();
+    let before = fs::metadata(&p).unwrap();
+    write(&p, b"v2", None).unwrap();
+    let after = fs::metadata(&p).unwrap();
+    assert_eq!(fs::read(&p).unwrap(), b"v2");
+    assert_ne!(after.ino(), before.ino(), "still replaced atomically");
+    assert_eq!((after.uid(), after.gid(), after.mode() & 0o7777), (before.uid(), gid, 0o2770));
+}
+
+/// The group cannot be given (the user left it, or root made the file): the save still works and gives nobody more access.
+#[cfg(unix)]
+#[test]
+fn a_refused_group_change_neither_fails_the_save_nor_widens_access() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let d = tmpdir("group-refused");
+    let Some(gid) = another_group(&d) else { return };
+    let refuse = |_: &fs::File, _: u32| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    let p = d.join("shared.txt");
+    let make = |mode: u32| {
+        let _ = fs::remove_file(&p);
+        fs::write(&p, "v1 is longer").unwrap();
+        chown(&p, None, Some(gid)).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+        fs::metadata(&p).unwrap()
+    };
+    // Written in place: same file, same group, same mode.
+    let before = make(0o660);
+    write_with(&p, b"v2", None, refuse).unwrap();
+    let after = fs::metadata(&p).unwrap();
+    assert_eq!(fs::read(&p).unwrap(), b"v2");
+    assert_eq!((after.ino(), after.gid(), after.mode()), (before.ino(), gid, before.mode()));
+    // SAFETY: geteuid takes no arguments, touches no memory and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root may write any file in place
+    }
+    // Not writable in place, so replaced: neither the new group nor everyone else gets more than before.
+    for (mode, narrowed) in [(0o470, 0o400), (0o404, 0o400), (0o2475, 0o455)] {
+        make(mode);
+        write_with(&p, b"v3", None, refuse).unwrap();
+        let after = fs::metadata(&p).unwrap();
+        assert_ne!(after.gid(), gid);
+        assert_eq!((fs::read(&p).unwrap(), after.mode() & 0o7777), (b"v3".to_vec(), narrowed), "from {mode:o}");
+    }
+    let left: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().ends_with(".tmp")).collect();
+    assert!(left.is_empty(), "no temporary file stays: {left:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn hard_link_written_in_place() {

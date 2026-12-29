@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use host::Host;
 
+use super::facts::{ask, located, revision, setting};
 use super::{failure_text, git, git_ok, git_stdin};
 use crate::ui::Palette;
 
@@ -200,67 +201,40 @@ fn parse_branch(head: &str, st: &mut Status) {
     }
 }
 
-/// Repository settings that make git run a program: filter drivers (`git status` runs a clean filter on stale files),
-/// diff and merge drivers, and the programs fetch, push, commit and rebase start. Matched against the lowercased names
-/// `git config` prints (`core.fsmonitor` is handled separately: it is overridden, since `true` is the built-in daemon).
-const PROGRAM_KEYS: &str = r"^(filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|askpass|gitproxy|editor|pager|hookspath)|sequence\.editor|credential\..*helper|gpg\.(.+\.)?program|uploadpack\.packobjectshook|extensions\.worktreeconfig)$";
-
-/// The repository's own settings (its `.git/config` and what that includes) that name a program. Reading them runs
-/// nothing. An error means they could not be read, which callers treat like a match.
-pub fn program_settings(host: &dyn Host, dir: &str) -> Result<Vec<String>, String> {
-    let out = git(host, dir, &["config", "--local", "--includes", "--name-only", "--get-regexp", PROGRAM_KEYS])?;
-    match out.code {
-        Some(0) => Ok(out.stdout_str().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()),
-        // Nothing matched.
-        Some(1) => Ok(Vec::new()),
-        _ => Err(failure_text(&out)),
-    }
-}
-
 /// Status if the folder is inside a git repository; `None` otherwise.
-/// `trusted == false`: the folder's author is not trusted. A repository's `core.fsmonitor` can run a command every time `git status`
-/// runs (on open and every 4 seconds), so it is disabled in untrusted folders (the built-in watcher is unaffected). A repository
-/// whose settings name any other program (a filter driver runs on `status` itself) gets no git at all until it is trusted: the
-/// error says why, and without a status the editors show no blame or change marks either.
+/// `trusted == false`: the folder's author is not trusted, and from here on no git command in it runs a program the repository
+/// names (`gate`): its `core.fsmonitor`, which `git status` runs on open and every 4 seconds, and its hooks are turned off. A
+/// repository whose settings name any other program (a filter driver runs on `status` itself) gets no git at all until it is
+/// trusted: the error says why, and without a status the editors show no blame or change marks either.
 pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<Status>, String> {
-    let top = git(host, dir, &["rev-parse", "--show-toplevel", "--show-prefix", "--absolute-git-dir"])?;
-    if !top.ok() {
-        return Ok(None); // not a repository
-    }
-    if !trusted {
-        let found = program_settings(host, dir).unwrap_or_else(|e| vec![e]);
-        if !found.is_empty() {
-            let shown: Vec<&str> = found.iter().map(String::as_str).take(3).collect();
-            return Err(crate::i18n::tf(
-                "Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.",
-                &[&shown.join(", ")],
-            ));
-        }
-    }
+    let _action = super::gate::Action::begin();
+    super::gate::set_trusted(host, dir, trusted);
+    let Some(text) = located(host, dir)? else { return Ok(None) };
     // The root is derived from the opened path: --show-toplevel resolves symlinks
     // (/tmp → /private/tmp), which would not match the paths in the tree.
-    let text = top.stdout_str();
-    let mut lines = text.lines();
-    let toplevel = lines.next().unwrap_or_default().trim().to_string();
-    let prefix = lines.next().unwrap_or_default().trim().trim_end_matches('/');
-    let git_dir = lines.next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+    let mut lines = text.split('\n');
+    let git_dir = lines.next().map(str::to_string).filter(|l| !l.is_empty());
+    let toplevel = lines.next().unwrap_or_default().to_string();
+    let prefix = lines.next().unwrap_or_default().trim_end_matches('/');
     let dir = dir.trim_end_matches('/');
-    let root = if prefix.is_empty() { dir.to_string() } else { dir.strip_suffix(&format!("/{prefix}")).map(str::to_string).unwrap_or(toplevel) };
+    let root =
+        if prefix.is_empty() { dir.to_string() } else { dir.strip_suffix(&format!("/{prefix}")).map(str::to_string).unwrap_or_else(|| toplevel.clone()) };
+    super::gate::set_repository(host, dir, [&root, &toplevel], git_dir.as_deref());
     // --no-optional-locks: status must not rewrite the index; otherwise the watched
     // .git/index changes and triggers a new refresh (loop).
-    let mut args = vec!["--no-optional-locks"];
-    if !trusted {
-        args.extend(["-c", "core.fsmonitor=false"]);
-    }
-    args.extend(["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"]);
-    let out = git_ok(host, &root, &args)?;
-    let mut st = parse_status(&root, out.as_bytes());
-    st.op = git_dir.as_deref().map_or_else(Default::default, |dir| crate::repos::OpState::read(host, dir));
+    let (out, op) = std::thread::scope(|s| {
+        // Side by side: over a connection each question is a round trip.
+        let op = git_dir.as_deref().map(|dir| s.spawn(move || crate::repos::OpState::read(host, dir)));
+        let out = git_ok(host, &root, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"]);
+        (out, op.map(|op| op.join().unwrap_or_else(|_| Err(crate::i18n::t("The file check failed").into()))))
+    });
+    let mut st = parse_status(&root, out?.as_bytes());
+    st.op = op.transpose()?.unwrap_or_default();
     st.git_dir = git_dir;
     // One process for HEAD and all refs. Exit code 1 only means "no refs yet" (a repository without commits).
-    let refs = git(host, &root, &["show-ref", "--head"]).ok().filter(|o| o.ok() || o.code == Some(1)).map(|o| o.stdout_str()).unwrap_or_default();
+    let refs = ask(host, &root, &["show-ref", "--head"], 1)?.unwrap_or_default();
     (st.head, st.refs_stamp) = parse_show_ref(&refs);
-    st.diff_algorithm = super::configured_diff_algorithm(host, &root);
+    st.diff_algorithm = super::configured_diff_algorithm(host, &root)?;
     Ok(Some(st))
 }
 
@@ -271,15 +245,6 @@ pub fn parse_show_ref(out: &str) -> (Option<String>, u64) {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     out.hash(&mut hasher);
     (head, hasher.finish())
-}
-
-/// Content at a revision: `rev` is "HEAD" or "" (index). `None` if the file is not there.
-pub fn show(host: &dyn Host, root: &str, rev: &str, rel: &str) -> Option<String> {
-    let spec = format!("{rev}:{rel}");
-    // `--no-textconv`: `.gitattributes` + `diff.<driver>.textconv` can run a command and yield converted text instead of the raw content.
-    let out = git(host, root, &["show", "--no-textconv", &spec]).ok()?;
-    // The editor does not put the BOM into the text: line 0 must not always look different in the comparison.
-    out.ok().then(|| String::from_utf8_lossy(&out.stdout).trim_start_matches('\u{feff}').replace("\r\n", "\n"))
 }
 
 /// The size in bytes of each object `specs` name (`rev:path`, or `:path` for the index), `None` for one that is not there, from one
@@ -323,35 +288,35 @@ pub fn path_status(host: &dyn Host, root: &str, rel: &str) -> Result<Option<Chan
     Ok(change)
 }
 
-/// Like [`show`], but a failure of git is not the same as "not there": `Ok(None)` is a file that does not exist in that revision (it was
+/// Content at a revision: `rev` is a commit, or "" for the index. `Ok(None)` is a file that does not exist in that revision (it was
 /// added or deleted there, or the revision has no parent) and `Err` is why it could not be read (a damaged repository, a lock, no
 /// permission). A comparison must not show an empty side for the second kind.
 ///
 /// What failed is decided by the exit codes of plumbing commands, never by git's words: they are translated, so a German or Turkish
 /// git would otherwise turn "not there" into an error.
 pub fn show_checked(host: &dyn Host, root: &str, rev: &str, rel: &str) -> Result<Option<String>, String> {
+    // The editor does not put the BOM into the text: line 0 must not always look different in the comparison.
     Ok(show_bytes_checked(host, root, rev, rel)?.map(|bytes| String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').replace("\r\n", "\n")))
 }
 
 /// [`show_checked`] without reading the content as text: the bytes of a file at `rev` (`""` is the index), for images and other
 /// binary files.
 pub fn show_bytes_checked(host: &dyn Host, root: &str, rev: &str, rel: &str) -> Result<Option<Vec<u8>>, String> {
-    let spec = format!("{rev}:{rel}");
-    let out = git(host, root, &["show", "--no-textconv", &spec])?;
+    // `--no-textconv`: `.gitattributes` + `diff.<driver>.textconv` can run a command and yield converted text instead of the raw content.
+    let out = git(host, root, &["show", "--no-textconv", &format!("{rev}:{rel}")])?;
     if out.ok() {
         return Ok(Some(out.stdout));
     }
-    let why = || failure_text(&out).lines().next().unwrap_or_default().to_string();
-    let succeeds = |args: &[&str]| git(host, root, args).map(|o| o.ok());
-    if !succeeds(&["rev-parse", "--git-dir"])? {
-        return Err(why());
-    }
-    if !succeeds(&["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])? {
-        return Ok(None);
-    }
-    // The revision is there. Is the path in its tree? An entry whose object cannot be read is a damaged repository, not an absent file.
-    let listed = git(host, root, &["ls-tree", "-z", rev, "--", rel])?;
-    if listed.ok() && listed.stdout.is_empty() { Ok(None) } else { Err(why()) }
+    let listed = if rev.is_empty() {
+        // A conflicted file has other versions only (stages 1 to 3).
+        git_ok(host, root, &[LITERAL_PATHSPECS, "ls-files", "-s", "--", rel])?.lines().any(|line| line.split_whitespace().nth(2) == Some("0"))
+    } else if revision(host, root, &format!("{rev}^{{commit}}"))?.is_some() {
+        !git_ok(host, root, &["ls-tree", "-z", rev, "--", rel])?.is_empty()
+    } else {
+        false
+    };
+    // An entry whose object cannot be read is a damaged repository, not an absent file.
+    if listed { Err(failure_text(&out).lines().next().unwrap_or_default().to_string()) } else { Ok(None) }
 }
 
 /// Whether `hash` is the oldest commit a shallow clone has: its parent exists upstream but is not here, so "the file before this
@@ -396,6 +361,7 @@ fn batches<T>(items: &[T], name_len: impl Fn(&T) -> usize) -> impl Iterator<Item
 }
 
 pub fn stage(host: &dyn Host, root: &str, paths: &[String]) -> Result<(), String> {
+    let _action = super::gate::Action::begin();
     for group in batches(paths, String::len) {
         let mut args = vec![LITERAL_PATHSPECS, "add", "-A", "--"];
         args.extend(group.iter().map(String::as_str));
@@ -405,11 +371,9 @@ pub fn stage(host: &dyn Host, root: &str, paths: &[String]) -> Result<(), String
 }
 
 pub fn unstage(host: &dyn Host, root: &str, paths: &[String]) -> Result<(), String> {
-    // Before the first commit there is no HEAD: `rm --cached` is needed.
-    let has_head = git(host, root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok_and(|o| o.ok());
     for group in batches(paths, String::len) {
-        let mut args =
-            if has_head { vec![LITERAL_PATHSPECS, "reset", "-q", "HEAD", "--"] } else { vec![LITERAL_PATHSPECS, "rm", "-q", "--cached", "-r", "--"] };
+        // `HEAD` is not named: before the first commit there is none, and git then takes the files out of the index.
+        let mut args = vec![LITERAL_PATHSPECS, "reset", "-q", "--"];
         args.extend(group.iter().map(String::as_str));
         git_ok(host, root, &args)?;
     }
@@ -432,10 +396,9 @@ pub fn discard(host: &dyn Host, root: &str, changes: &[Change]) -> Result<(), St
 }
 
 /// Identity commits in this repository are made with: (name, email). `None` if not set.
-pub fn identity(host: &dyn Host, root: &str) -> (Option<String>, Option<String>) {
-    let get =
-        |key: &str| git(host, root, &["config", "--get", key]).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_string()).filter(|v| !v.is_empty());
-    (get("user.name"), get("user.email"))
+pub fn identity(host: &dyn Host, root: &str) -> Result<(Option<String>, Option<String>), String> {
+    let get = |key: &str| Ok::<_, String>(setting(host, root, key)?.filter(|value| !value.is_empty()));
+    Ok((get("user.name")?, get("user.email")?))
 }
 
 /// Turn git's error message into guidance for the user (what to do if the identity is missing).
@@ -465,6 +428,7 @@ pub struct CommitOptions {
 
 /// The message goes through stdin (`-F -`): no quoting or line-ending trouble.
 pub fn commit(host: &dyn Host, root: &str, message: &str, opts: CommitOptions) -> Result<String, String> {
+    let _action = super::gate::Action::begin();
     let mut args = vec!["commit", "-q"];
     let keep_message = (opts.amend || opts.prepared) && message.trim().is_empty();
     args.extend(if keep_message { ["--no-edit"].as_slice() } else { ["-F", "-"].as_slice() });
@@ -476,24 +440,11 @@ pub fn commit(host: &dyn Host, root: &str, message: &str, opts: CommitOptions) -
     let stdin = (!keep_message).then(|| message.as_bytes().to_vec());
     let out = super::exec(host, root, &args, stdin)?;
     if out.ok() {
+        // The commit is made: without this answer only its name is missing from the message.
         Ok(git_ok(host, root, &["log", "-1", "--format=%h %s"]).unwrap_or_default().trim().to_string())
     } else {
-        let msg = [out.stderr_str(), out.stdout_str().trim().to_string()].into_iter().find(|s| !s.is_empty());
-        Err(explain_commit_error(&msg.unwrap_or_else(|| crate::i18n::t("git commit failed").into())))
+        Err(explain_commit_error(&failure_text(&out)))
     }
-}
-
-/// Undo the last commit: changes stay staged, and the message is returned (so it can be written back into the box).
-/// On the first commit there is no `HEAD~1`: the branch ref is deleted (VS Code does the same).
-pub fn undo_last_commit(host: &dyn Host, root: &str) -> Result<String, String> {
-    let message = git_ok(host, root, &["log", "-1", "--format=%B"]).map_err(|_| crate::i18n::t("There is no commit to undo").to_string())?;
-    let has_parent = git(host, root, &["rev-parse", "--verify", "-q", "HEAD~1"]).is_ok_and(|o| o.ok());
-    if has_parent {
-        git_ok(host, root, &["reset", "-q", "--soft", "HEAD~1"])?;
-    } else {
-        git_ok(host, root, &["update-ref", "-d", "HEAD"])?;
-    }
-    Ok(message.trim_end().to_string())
 }
 
 #[cfg(test)]
@@ -678,7 +629,7 @@ mod tests {
         let d = dir.to_string_lossy().into_owned();
         // Local setting: read independently of the global setting.
         assert!(run(&["config", "user.name", "Ada Lovelace"]) && run(&["config", "user.email", "ada@example.com"]));
-        assert_eq!(identity(&host, &d), (Some("Ada Lovelace".into()), Some("ada@example.com".into())));
+        assert_eq!(identity(&host, &d).unwrap(), (Some("Ada Lovelace".into()), Some("ada@example.com".into())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -708,7 +659,7 @@ mod tests {
         run(&["config", "--unset", "filter.x.clean"]).unwrap();
         run(&["config", "core.fsmonitor", "true"]).unwrap();
         assert!(status_for(&host, &d, false).unwrap().is_some());
-        assert!(program_settings(&host, &d).unwrap().is_empty());
+        assert!(super::super::programs::settings(&host, &d).unwrap().reasons.is_empty());
     }
 
     /// A repository can name a program in `core.fsmonitor` that `git status` runs; in an untrusted folder it must not run.

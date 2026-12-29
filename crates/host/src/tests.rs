@@ -1,3 +1,5 @@
+test_home::isolate!();
+
 use super::*;
 
 #[test]

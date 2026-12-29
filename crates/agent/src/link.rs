@@ -33,7 +33,7 @@ struct LinkState {
     generation: u64,
     backlog: Vec<(u32, Vec<u8>)>,
     /// Per terminal: bytes it has written so far (its output sequence number) and bytes cut from its backlog since a
-    /// client last attached to it (`take_counts`).
+    /// client last attached to it (`send_attached`).
     counts: HashMap<u32, (u64, u64)>,
     exits: Vec<(u32, Option<i32>)>,
     changes: Vec<(String, proto::ChangeKind)>,
@@ -50,7 +50,10 @@ impl Link {
     /// A response (id ≠ 0) or an event (id 0). Events are buffered while disconnected.
     /// Borrowed response frames share the codec used for replay and daemon handshakes.
     pub(crate) fn send(&self, id: u32, body: Response) -> io::Result<()> {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.send_locked(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()), id, body)
+    }
+
+    fn send_locked(&self, st: &mut LinkState, id: u32, body: Response) -> io::Result<()> {
         if let Response::PtyOutput { pty, data } = &body {
             st.counts.entry(*pty).or_default().0 += data.len() as u64;
         }
@@ -71,12 +74,12 @@ impl Link {
                     if id != 0 {
                         let note = Response::Error(Error::Other(format!("the answer is too large to send ({e})")));
                         if proto::write_frame(w, &Frame { id, body: &note }).is_err() {
-                            self.disconnect(&mut st);
+                            self.disconnect(st);
                         }
                     }
                     return Ok(());
                 }
-                Err(_) => self.disconnect(&mut st), // connection dropped
+                Err(_) => self.disconnect(st), // connection dropped
             }
         }
         match body {
@@ -194,14 +197,14 @@ impl Link {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).writer.is_some()
     }
 
-    /// A terminal's output sequence number (bytes written so far) and the bytes cut from its backlog since the last
-    /// call: a client that attaches to the terminal again shows that gap.
-    pub(crate) fn take_counts(&self, pty: u32) -> (u64, u64) {
+    /// The answer to a client that attaches to terminal `pty` again: its output sequence number (bytes written so far) and
+    /// the bytes cut from its backlog since the last such answer, a gap the client shows. Counted and sent in one step: output
+    /// that went between the two would be ahead of the answer without being in its number.
+    pub(crate) fn send_attached(&self, id: u32, pty: u32) -> io::Result<()> {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = st.counts.entry(pty).or_default();
-        let counts = *entry;
-        entry.1 = 0;
-        counts
+        let (sequence, cut) = st.counts.entry(pty).or_default();
+        let (sequence, dropped) = (*sequence, std::mem::take(cut));
+        self.send_locked(&mut st, id, Response::PtyAttached { pty, sequence, dropped })
     }
 }
 
@@ -224,6 +227,47 @@ mod tests {
         let started = Instant::now();
         link.wait_for_receipts_within(pty, LIMIT);
         started.elapsed() >= LIMIT
+    }
+
+    /// What a connection was sent.
+    #[derive(Clone, Default)]
+    struct Sent(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A client places the output after the answer by the number in it: the number is exactly what was sent before the answer,
+    /// also while the terminal prints.
+    #[test]
+    fn the_answer_to_an_attach_counts_all_output_sent_before_it() {
+        let (link, sent) = (Link::default(), Sent::default());
+        link.attach(Box::new(sent.clone()), None).unwrap();
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                threads.spawn(|| (0..20_000).for_each(|_| link.send(0, Response::PtyOutput { pty: 1, data: b"x".to_vec() }).unwrap()));
+            }
+            (1..=5_000).for_each(|id| link.send_attached(id, 1).unwrap());
+        });
+        let sent = sent.0.lock().unwrap();
+        let (mut frames, mut output, mut answers) = (&sent[..], 0, 0);
+        while let Some(frame) = proto::read_frame::<Response>(&mut frames).unwrap() {
+            match frame.body {
+                Response::PtyOutput { data, .. } => output += data.len() as u64,
+                Response::PtyAttached { sequence, .. } => {
+                    assert_eq!(sequence, output, "answer {}", frame.id);
+                    answers += 1;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!((output, answers), (80_000, 5_000));
     }
 
     /// The far end of a dead connection gives no receipts, yet nothing says that it is gone: the program goes on.
