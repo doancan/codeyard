@@ -94,6 +94,33 @@ fn the_messages_to_an_agent_are_stepped_through(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn no_step_leads_to_an_erased_row(cx: &mut TestAppContext) {
+    for (erase, left) in [("\x1b[2J\x1b[H", 1), ("\x1b[?2026h\x1b[2J\x1b[H\x1b[?2026l", 1), ("\x1bc", 0)] {
+        let (term, cx) = agent(cx);
+        message(&term, cx, "first", 40);
+        message(&term, cx, "second", 2);
+        let count = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.marks.steps.messages.len());
+        assert_eq!(count(cx), 2);
+        feed(&term, cx, erase);
+        assert_eq!(count(cx), left, "{erase:?}");
+        if left == 1 {
+            let rows = step(&term, cx, true);
+            assert!(rows.iter().take(4).any(|row| row == "> first"), "{erase:?}: {rows:?}");
+        }
+        // The next one is known again.
+        step(&term, cx, false);
+        feed(&term, cx, &input(""));
+        message(&term, cx, "third", 40);
+        let rows = step(&term, cx, true);
+        assert!(rows.iter().take(4).any(|row| row == "> third"), "{erase:?}: {rows:?}");
+    }
+    // Before anything has left the screen a reset takes everything along too.
+    let (term, cx) = setup(cx);
+    feed(&term, cx, "\x1b]133;A\x07$ \x1b]133;B\x07reset\r\n\x1b]133;C\x07\x1bc");
+    assert_eq!(term.read_with(cx, |t, _| (t.visible_marks_for_test(), t.can_step(true))), (Vec::new(), false));
+}
+
+#[gpui::test]
 fn only_what_was_sent_is_a_message(cx: &mut TestAppContext) {
     let (term, cx) = agent(cx);
     let count = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.marks.steps.messages.len());

@@ -51,6 +51,12 @@ impl Steps {
         self.draft = self.draft.filter(|draft| !gone(draft.line));
         self.left_end = self.left_end.filter(|line| !gone(*line));
     }
+
+    /// The rows from `line` on were erased: what was typed there is drawn again somewhere else, or not at all.
+    pub fn forget_from(&mut self, line: i64) {
+        self.messages.retain(|message| *message < line);
+        self.draft = self.draft.filter(|draft| draft.line < line);
+    }
 }
 
 impl TerminalView {

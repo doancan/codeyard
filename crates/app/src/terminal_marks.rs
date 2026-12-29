@@ -222,6 +222,7 @@ impl TerminalView {
             OscEvent::CutEnd => {}
             OscEvent::Keyboard(request) => self.on_keyboard_request(request),
             OscEvent::Reset => {
+                self.forget_marks();
                 self.keyboard = Default::default();
                 self.follow_theme(false);
                 self.status.clear(None);
