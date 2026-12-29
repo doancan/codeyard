@@ -56,7 +56,8 @@ enum Seam {
     /// The first shell of a new view.
     Start,
     /// The shell taken back; its output starts here in all it has written.
-    TakenBack(u64),
+    /// The first `replayed` bytes are from before the connection.
+    TakenBack { from: u64, replayed: u64 },
     /// Another shell: the one before ended with the session on the server.
     NewShell,
     /// Only the end of the shell is left.
@@ -253,7 +254,7 @@ impl TerminalView {
         }
         this.update(cx, |t, _| match turn.seam {
             Seam::Start | Seam::Ended => {}
-            Seam::TakenBack(from) => t.note_gap(from),
+            Seam::TakenBack { from, .. } => t.note_gap(from),
             Seam::NewShell => t.note_new_shell(),
         })
         .ok();
@@ -271,6 +272,7 @@ impl TerminalView {
             }
             PtyEvent::Exit(_) => true,
         });
+        let mut replayed = if let Seam::TakenBack { replayed, .. } = turn.seam { replayed } else { 0 };
         // How long until a synchronized update that has not ended is applied anyway (`Terminal::release_expired_sync`).
         let mut sync_left: Option<std::time::Duration> = None;
         loop {
@@ -300,7 +302,10 @@ impl TerminalView {
                     if !output.is_empty() {
                         backlog.consumed(output.len());
                         t.note_output();
-                        t.feed(&output);
+                        let old = output.len().min(usize::try_from(replayed).unwrap_or(usize::MAX));
+                        replayed -= old as u64;
+                        t.feed_replayed(&output[..old], cx);
+                        t.feed(&output[old..]);
                     }
                     if let Some(code) = exit {
                         t.source_ended(turn.number, code, cx);
@@ -377,7 +382,7 @@ impl TerminalView {
     /// Go on with the shell taken back on `host`: the same screen, history and modes, then its output from where the last
     /// connection left off. What is missing in between is said.
     pub(crate) fn resume(&mut self, host: Arc<dyn Host>, back: host::TakenBack, cx: &mut Context<Self>) {
-        let host::TakenBack { pty, from, dropped } = back;
+        let host::TakenBack { pty, from, replayed, dropped } = back;
         self.host = host;
         if std::mem::take(&mut self.source.fresh) {
             self.note_reattached(from, dropped);
@@ -386,7 +391,7 @@ impl TerminalView {
         self.exit = None;
         self.restore_lost_modes();
         self.host.pty_resize(pty.id, self.size.cols as u16, self.size.rows as u16);
-        let turn = self.source.next(Seam::TakenBack(from));
+        let turn = self.source.next(Seam::TakenBack { from, replayed });
         cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         cx.notify();
     }
@@ -429,6 +434,18 @@ impl TerminalView {
         }
     }
 
+    /// Output from before this connection. It changes what is shown and the modes, but nothing it asks is answered now: the
+    /// program has long stopped waiting, and would take the answer as typed.
+    pub(super) fn feed_replayed(&mut self, data: &[u8], cx: &mut Context<Self>) {
+        if data.is_empty() {
+            return;
+        }
+        self.replaying = true;
+        self.feed(data);
+        self.drain_events(cx);
+        self.replaying = false;
+    }
+
     #[cfg(test)]
     pub(super) fn lose_output_for_test(&mut self, bytes: u64) {
         let seen = self.source.seen.load(Ordering::Relaxed);
@@ -441,6 +458,7 @@ impl TerminalView {
         self.marks.started = None;
         self.feed(LEAVE_PROGRAM);
         self.keyboard = Default::default();
+        self.follow_theme(false);
     }
 
     /// Say that another shell follows.
@@ -484,12 +502,12 @@ impl TerminalView {
     /// A terminal taken back from the terminal daemon: `pty` already receives its events (output buffered while no
     /// window was attached comes first). A dimmed line says it was reconnected, and how much output was lost meanwhile.
     pub fn reattached(host: Arc<dyn Host>, back: host::TakenBack, saved: &crate::terminal_session::SavedTerminal, cx: &mut Context<Self>) -> Self {
-        let host::TakenBack { pty, dropped, from } = back;
+        let host::TakenBack { pty, dropped, from, replayed } = back;
         let mut view = Self::saved_view(host, saved, cx);
         view.pty = Some(pty.id);
         view.note_reattached(from, dropped);
         view.host.pty_resize(pty.id, view.size.cols as u16, view.size.rows as u16);
-        let turn = view.source.next(Seam::TakenBack(from));
+        let turn = view.source.next(Seam::TakenBack { from, replayed });
         cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         view
     }

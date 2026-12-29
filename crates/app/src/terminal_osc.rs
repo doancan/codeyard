@@ -35,10 +35,34 @@ pub enum OscEvent {
     Keyboard(KeyboardRequest),
     /// `ESC c`: a full reset.
     Reset,
+    /// A question the parser has no answer for.
+    Ask(Query),
+    /// `CSI ? 2031 h` / `l`: the program wants to hear when the theme turns light or dark.
+    FollowTheme(bool),
     /// The OSC got too long: the parser must leave it here (CAN) and see nothing more of it.
     CutStart,
     /// The end of what the parser must not see.
     CutEnd,
+}
+
+/// What a program asks the terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Query {
+    /// XTVERSION, `CSI > q`: name and version.
+    Version,
+    /// `CSI 16 t`: a cell in pixels.
+    CellSize,
+    /// `CSI ? 996 n`: light or dark.
+    Theme,
+    /// `CSI ? 2031 $ p`: whether changes of the theme are told.
+    FollowsTheme,
+}
+
+impl OscEvent {
+    /// The parser would answer it too, and wrongly: it does not know the mode.
+    pub fn is_ours_alone(&self) -> bool {
+        matches!(self, OscEvent::Ask(Query::FollowsTheme))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,8 +183,19 @@ impl Scanner {
 
     /// The CSI in `payload` that ends with `last`.
     fn finish_csi(&mut self, last: u8) -> Option<OscEvent> {
-        if self.overflow || last != b'u' {
+        if self.overflow {
             return None;
+        }
+        match (self.payload.as_slice(), last) {
+            (b">" | b">0", b'q') => return Some(OscEvent::Ask(Query::Version)),
+            (b"16", b't') => return Some(OscEvent::Ask(Query::CellSize)),
+            (b"?996", b'n') => return Some(OscEvent::Ask(Query::Theme)),
+            (b"?2031$", b'p') => return Some(OscEvent::Ask(Query::FollowsTheme)),
+            ([b'?', modes @ ..], b'h' | b'l') if modes.split(|b| *b == b';').any(|mode| mode == b"2031") => {
+                return Some(OscEvent::FollowTheme(last == b'h'));
+            }
+            (_, b'u') => {}
+            _ => return None,
         }
         let (marker, rest) = self.payload.split_first()?;
         let mut numbers = std::str::from_utf8(rest).ok()?.split(';').map(|n| if n.is_empty() { Some(None) } else { n.parse::<u16>().ok().map(Some) });

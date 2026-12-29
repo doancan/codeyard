@@ -193,7 +193,12 @@ impl TerminalView {
             OscEvent::CutStart => self.advance_marked(b"\x18"),
             OscEvent::CutEnd => {}
             OscEvent::Keyboard(request) => self.on_keyboard_request(request),
-            OscEvent::Reset => self.keyboard = Default::default(),
+            OscEvent::Reset => {
+                self.keyboard = Default::default();
+                self.follow_theme(false);
+            }
+            OscEvent::Ask(query) => self.on_query(query),
+            OscEvent::FollowTheme(follow) => self.follow_theme(follow),
             OscEvent::Cwd(path) => self.note_cwd(path),
             OscEvent::Notify { title, body } => {
                 // Explicit signals only. A quiet TUI may still be running a tool.

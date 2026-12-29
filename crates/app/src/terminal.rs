@@ -44,6 +44,8 @@ actions!(
     ]
 );
 
+#[path = "terminal_answers.rs"]
+mod answers;
 #[path = "terminal_attach.rs"]
 mod attach;
 #[path = "terminal_clear.rs"]
@@ -317,6 +319,9 @@ pub struct TerminalView {
     keyboard: crate::terminal_keyboard::KeyboardModes,
     /// Keys whose press the program got and that are still down.
     keys_down: Vec<String>,
+    told: answers::Told,
+    /// Output from before this connection is being shown: what it asked was answered then, or by nobody (`feed_replayed`).
+    replaying: bool,
     focus_handle: FocusHandle,
 }
 
@@ -392,6 +397,7 @@ impl TerminalView {
     fn blank(host: Arc<dyn Host>, cwd: Option<String>, color: Option<String>, cx: &mut Context<Self>) -> Self {
         let size = TermSize { cols: 100, rows: 24 };
         let events = Listener::default();
+        cx.observe_global::<crate::ui::ActiveTheme>(Self::theme_changed).detach();
         // Scrollback from settings (default 2,000; 10,000 × 200 columns can reach ~45 MB).
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         let config = Config { scrolling_history: scrollback, ..Config::default() };
@@ -442,6 +448,8 @@ impl TerminalView {
             marks: Default::default(),
             keyboard: Default::default(),
             keys_down: Vec::new(),
+            told: answers::Told::new(cx),
+            replaying: false,
             focus_handle: cx.focus_handle(),
             size_lead: None,
         }
@@ -456,7 +464,12 @@ impl TerminalView {
         let mut at = 0;
         for (end, ev) in self.osc.scan(data) {
             if !std::mem::replace(&mut self.osc_cut, ev == crate::terminal_osc::OscEvent::CutStart) {
-                self.advance_marked(&data[at..end]);
+                if ev.is_ours_alone() {
+                    self.advance_marked(&data[at..end - 1]);
+                    self.advance_marked(b"\x18");
+                } else {
+                    self.advance_marked(&data[at..end]);
+                }
             }
             at = end;
             self.on_osc(ev);
@@ -528,6 +541,8 @@ impl TerminalView {
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
         for ev in events {
             match ev {
+                TermEvent::PtyWrite(_) | TermEvent::ColorRequest(..) | TermEvent::TextAreaSizeRequest(_) | TermEvent::ClipboardStore(..) if self.replaying => {}
+                TermEvent::TextAreaSizeRequest(format) => self.write(format(self.pixel_size()).into_bytes()),
                 // The terminal is answering a query (like the cursor position): write it back to the shell.
                 TermEvent::PtyWrite(s) => self.write(s.into_bytes()),
                 TermEvent::ColorRequest(index, format) => {
@@ -1230,6 +1245,7 @@ impl Render for TerminalView {
             self.term.set_options(Config { scrolling_history: scrollback, ..Config::default() });
             self.forget_find_match();
         }
+        self.watch_focus(window, cx);
         let focused = self.focus_handle.is_focused(window);
         let find_focused = self.find_has_focus(window, cx);
         let find_bar = self.find_bar(&p, find_focused, cx);

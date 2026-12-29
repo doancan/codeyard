@@ -158,7 +158,7 @@ impl Host for Link {
         }
         let (tx, events) = channel();
         self.server.started.lock().unwrap()[(pty - FIRST_PTY) as usize] = tx;
-        Ok(host::TakenBack { pty: host::Pty { id: pty, events }, dropped: 0, from: 0 })
+        Ok(host::TakenBack { pty: host::Pty { id: pty, events }, dropped: 0, from: 0, replayed: 0 })
     }
     fn pty_remains(&self, _: u32) -> Option<Vec<host::PtyEvent>> {
         (!self.server.lost.load(Ordering::SeqCst)).then(Vec::new)

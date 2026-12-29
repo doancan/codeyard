@@ -102,10 +102,8 @@ impl TerminalView {
 
     /// The program's request about the keyboard protocol, once everything before it has been applied.
     pub(super) fn on_keyboard_request(&mut self, request: KeyboardRequest) {
-        // What came before may wait for the end of a synchronized update, a change of screen among it.
-        if self.parser.sync_timeout().sync_timeout().is_some() {
-            self.parser.stop_sync(&mut self.term);
-        }
+        // A change of screen may be among it.
+        self.settle_output();
         let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
         if let Some(answer) = self.keyboard.apply(request, alternate) {
             self.events.send_event(TermEvent::PtyWrite(answer));
