@@ -299,3 +299,60 @@ fn a_clock_put_forward_does_not_age_the_entries_of_this_process() {
     clean(&p.folder, T + DAY * 365, DAY * 8).unwrap();
     assert!(!kept.exists());
 }
+
+/// What a cut-off cleaning left and nobody can remove (locked, or in use) is reported, and everything else still goes.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn a_leftover_that_cannot_be_removed_does_not_stop_the_cleaning() {
+    let p = Place::new("aside-stuck");
+    p.keep(&p.file("old", ""), T - DAY * 8).unwrap();
+    let stuck = ["purge-1-1-1", "purge-2-2-2"].map(|name| p.folder.join(name));
+    stuck.iter().for_each(|dir| fs::create_dir(dir).unwrap());
+    fs::write(stuck[0].join("file"), "").unwrap();
+    fs::write(stuck[1].join("file"), "").unwrap();
+    let locks = stuck.each_ref().map(|dir| Lock::new(&dir.join("file")));
+    // Never cut off by the first one, in whatever order the folder is read.
+    fs::create_dir_all(p.folder.join("purge-3-3-3/in")).unwrap();
+    let error = clean(&p.folder, T, Duration::MAX).unwrap_err().to_string();
+    assert_eq!(p.names(), ["purge-1-1-1", "purge-2-2-2"]);
+    assert_eq!(error.matches("purge-").count(), 1, "reported once: {error}");
+    drop(locks);
+    clean(&p.folder, T, Duration::MAX).unwrap();
+    assert_eq!(p.names(), Vec::<String>::new());
+}
+
+/// Keeps a file from being removed while it lives.
+#[cfg(target_os = "macos")]
+struct Lock(std::ffi::CString);
+
+#[cfg(target_os = "macos")]
+impl Lock {
+    fn new(file: &Path) -> Self {
+        let lock = Self(std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).unwrap());
+        lock.set(libc::UF_IMMUTABLE);
+        lock
+    }
+
+    fn set(&self, flags: libc::c_uint) {
+        // SAFETY: a string that ends in NUL and lives through the call.
+        assert_eq!(unsafe { libc::chflags(self.0.as_ptr(), flags) }, 0, "{}", io::Error::last_os_error());
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.set(0);
+    }
+}
+
+#[cfg(windows)]
+struct Lock(#[allow(dead_code, reason = "held, not read")] fs::File);
+
+#[cfg(windows)]
+impl Lock {
+    fn new(file: &Path) -> Self {
+        use std::os::windows::fs::OpenOptionsExt;
+        Self(fs::File::options().read(true).share_mode(0).open(file).unwrap())
+    }
+}

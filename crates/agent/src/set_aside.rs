@@ -85,6 +85,8 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
         Err(e) => return Err(map_err(folder, e)),
     };
     let mut kept = Vec::new();
+    // One that cannot be removed does not keep the others.
+    let mut first_error = None;
     for entry in dir.entries().map_err(|e| map_err(folder, e))? {
         let Ok(entry) = entry else { continue };
         let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
@@ -94,7 +96,9 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
         let path = folder.join(&name);
         if name.strip_prefix(PURGE).and_then(stamp).is_some() {
             // Left by a cleaning that was cut off.
-            retry_while_busy(|| remove_in(&dir, &path)).map_err(|e| map_err(&path, e))?;
+            if let Err(e) = retry_while_busy(|| remove_in(&dir, &path)) {
+                first_error = first_error.or(Some(map_err(&path, e)));
+            }
         } else if let Some(stamp) = stamp(&name) {
             kept.push((stamp, name, size(&path)));
         }
@@ -102,7 +106,6 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
     kept.sort();
     // One that is over the limit alone is not counted: it goes itself instead of pushing out all the others.
     let mut total = kept.iter().map(|(_, _, size)| *size).filter(|size| *size <= MAX_BYTES).fold(0u64, u64::saturating_add);
-    let mut first_error = None;
     for ((at, process), name, size) in kept {
         let age = now.saturating_sub(at).min(if process == u64::from(std::process::id()) { running } else { Duration::MAX });
         let restored = age > GRACE && fs::read_dir(folder.join(&name)).is_ok_and(|mut inside| inside.next().is_none());
@@ -119,7 +122,6 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
         match removed {
             Ok(()) if size <= MAX_BYTES => total = total.saturating_sub(size),
             Ok(()) => {}
-            // One that cannot be removed does not keep the others.
             Err(e) => first_error = first_error.or(Some(map_err(&folder.join(name), e))),
         }
     }
