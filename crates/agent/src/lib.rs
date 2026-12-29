@@ -104,7 +104,7 @@ pub fn handle(req: Request) -> Response {
 mod link;
 #[cfg(test)]
 use link::Link;
-use link::{Out, send};
+use link::{Attached, Out, send};
 
 /// How often a shell that closed its terminal and still runs is looked at.
 const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
@@ -198,13 +198,12 @@ impl Session {
         self.procs.locked().clear();
     }
 
-    /// Attach a connection to this session and run the request loop. When it returns
+    /// Run the request loop of the connection that was attached to this session as `generation`. When it returns
     /// the connection is over (not the session itself).
-    fn run(&self, input: &mut impl Read, output: Box<dyn Write + Send>, hello: Option<Frame<Response>>, first: Option<Frame<Request>>) -> io::Result<()> {
-        let generation = self.out.attach(output, hello)?;
+    fn run(&self, input: &mut impl Read, generation: u64, first: Option<Frame<Request>>) -> io::Result<()> {
         let result = (|| -> io::Result<()> {
             if let Some(Frame { id, body }) = first {
-                self.dispatch(id, body)?;
+                self.dispatch(generation, id, body)?;
             }
             while let Some(Frame { id, body }) = proto::read_frame::<Request>(input)? {
                 // A newer connection took the session over: this one may no longer type into its terminals.
@@ -216,7 +215,7 @@ impl Session {
                     self.out.receipt(generation, *pty);
                     continue;
                 }
-                self.dispatch(id, body)?;
+                self.dispatch(generation, id, body)?;
             }
             Ok(())
         })();
@@ -235,14 +234,19 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static) -> io::Resul
     let mut input = BufReader::new(input);
     let session = Session::default();
     // The first frame must be the handshake.
-    let result = match proto::read_frame::<Request>(&mut input)? {
-        None => Ok(()),
+    let (hello, first) = match proto::read_frame::<Request>(&mut input)? {
+        None => return Ok(()),
         Some(Frame { id, body: Request::Hello { client_version, .. } }) => {
-            let hello = Frame { id, body: hello(client_version, false).unwrap_or_else(Response::Error) };
-            session.run(&mut input, Box::new(output), Some(hello), None)
+            (Some(Frame { id, body: hello(client_version, false).unwrap_or_else(Response::Error) }), None)
         }
         // A client without a handshake: the first request goes through the normal path too.
-        Some(first) => session.run(&mut input, Box::new(output), None, Some(first)),
+        first => (None, first),
+    };
+    let result = match session.out.attach(Box::new(output), hello) {
+        Ok(Attached::Generation(generation)) => session.run(&mut input, generation, first),
+        // Only its one connection ends this session.
+        Ok(Attached::Ending(_)) => Ok(()),
+        Err(e) => Err(e),
     };
     session.shutdown();
     result
@@ -296,7 +300,8 @@ impl Session {
         }
     }
 
-    fn dispatch(&self, id: u32, body: Request) -> io::Result<()> {
+    /// A request that came on connection `generation`.
+    fn dispatch(&self, generation: u64, id: u32, body: Request) -> io::Result<()> {
         // id 0: the client is not waiting for a response.
         let reply = |body: Response| if id == 0 { Ok(()) } else { send(&self.out, id, body) };
         match body {
@@ -463,7 +468,9 @@ impl Session {
             Request::Ping => reply(Response::Done),
             // Deliberate leave: terminals, processes and watching close right away; the loop ends.
             Request::Bye => {
-                self.shutdown();
+                if self.out.end(generation) {
+                    self.shutdown();
+                }
                 Err(io::Error::from(io::ErrorKind::ConnectionAborted))
             }
             // File operations run on the pool: responses are matched by id, so order doesn't matter (the client waits on each call).
