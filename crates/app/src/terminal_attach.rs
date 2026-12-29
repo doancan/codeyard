@@ -39,6 +39,10 @@ fn output_turn(first: PtyEvent, next: impl FnMut() -> Option<PtyEvent>) -> (Vec<
     (output, None)
 }
 
+fn slice_after(slice: usize) -> usize {
+    (slice * 2).min(MOST_SLICE)
+}
+
 /// Where a terminal's output comes from. Normally one shell on one connection for its whole life; when its window connects
 /// again (Reload Window), the same view goes on with the same shell on the new connection.
 #[derive(Default)]
@@ -267,7 +271,7 @@ impl TerminalView {
             if started.elapsed() >= time {
                 break;
             }
-            slice = (slice * 2).min(MOST_SLICE);
+            slice = slice_after(slice);
         }
         done
     }
@@ -619,6 +623,12 @@ mod tests {
         });
         whole.update(cx, |t, _| t.feed(output.as_bytes()));
         assert_eq!(whole.read_with(cx, |t, _| t.state_for_test()), sliced.read_with(cx, |t, _| t.state_for_test()));
+    }
+
+    #[test]
+    fn slices_grow_to_a_limit() {
+        let slices: Vec<usize> = std::iter::successors(Some(FIRST_SLICE), |&slice| Some(slice_after(slice))).take(6).collect();
+        assert_eq!(slices, [1024, 2048, 4096, 8192, 8192, 8192]);
     }
 
     #[test]
