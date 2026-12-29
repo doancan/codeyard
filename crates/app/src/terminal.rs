@@ -75,6 +75,8 @@ mod quick_fixes;
 mod sticky;
 #[cfg(test)]
 pub(crate) use sticky::sticky_bounds_for_test;
+#[path = "terminal_titles.rs"]
+mod titles;
 #[path = "terminal_typed.rs"]
 mod typed;
 
@@ -165,10 +167,6 @@ pub struct Launch {
 
 /// Upper bound (bytes) on terminal output not yet parsed.
 const MAX_BACKLOG: usize = 32 * 1024 * 1024;
-/// Longest title taken from a program, in bytes.
-const MAX_TITLE: usize = 1024;
-/// The window hears of a changed title at most this often.
-const TITLE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Pending-output counter between the bridge thread and the UI: a chunk over the limit is dropped (see `admit`).
 pub(crate) struct OutputBacklog {
@@ -264,6 +262,7 @@ pub struct TerminalView {
     /// title (a spinner) would otherwise rebuild the whole window for every frame of it.
     title_told: std::time::Instant,
     title_waiting: bool,
+    program_titles: titles::ProgramTitles,
     /// Program and arguments it was started with (`None`: the user's shell), kept so a restart can start the same.
     launched: (Option<String>, Option<Vec<String>>),
     /// The agent it was saved with, kept for the next save while no Agents panel runs it (`terminal_revival.rs`).
@@ -409,7 +408,7 @@ impl TerminalView {
         let config = Config { scrolling_history: scrollback, ..Config::default() };
         let term = Term::new(config, &size, events.clone());
         TerminalView {
-            title: "terminal".into(),
+            title: crate::terminal_naming::name(&crate::terminal_naming::Facts { folder: cwd.as_deref(), ..Default::default() }).into(),
             cwd,
             host,
             pty: None,
@@ -417,8 +416,9 @@ impl TerminalView {
             starting: false,
             pending_input: Vec::new(),
             title_locked: false,
-            title_told: std::time::Instant::now() - TITLE_EVERY,
+            title_told: std::time::Instant::now() - titles::TITLE_EVERY,
             title_waiting: false,
+            program_titles: Default::default(),
             launched: (None, None),
             agent: None,
             has_shell: false,
@@ -516,34 +516,12 @@ impl TerminalView {
         left
     }
 
-    /// A title from the program: nothing happens when it is the same, and the window is told at most every `TITLE_EVERY`
-    /// (the first change at once, a quicker one after the pause).
-    fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
-        let title: SharedString = if title.len() > MAX_TITLE { title[..title.floor_char_boundary(MAX_TITLE)].to_string().into() } else { title };
-        if self.title == title {
-            return;
-        }
-        self.title = title;
-        if self.title_told.elapsed() >= TITLE_EVERY {
-            self.title_told = std::time::Instant::now();
-            cx.emit(TerminalEvent::TitleChanged);
-        } else if !std::mem::replace(&mut self.title_waiting, true) {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TITLE_EVERY).await;
-                this.update(cx, |t, cx| {
-                    t.title_waiting = false;
-                    t.title_told = std::time::Instant::now();
-                    cx.emit(TerminalEvent::TitleChanged);
-                })
-                .ok();
-            })
-            .detach();
-        }
-    }
-
     fn drain_events(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.marks.activity_changed) {
             cx.emit(TerminalEvent::ActivityChanged);
+            if !self.title_locked && self.marks.started.is_some() {
+                self.name_after_a_while(cx);
+            }
         }
         self.report_marks(cx);
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
@@ -558,9 +536,8 @@ impl TerminalView {
                         self.write(format(rgb).into_bytes());
                     }
                 }
-                TermEvent::Title(_) | TermEvent::ResetTitle if self.title_locked => {}
-                TermEvent::Title(t) => self.set_title(t.into(), cx),
-                TermEvent::ResetTitle => self.set_title("terminal".into(), cx),
+                TermEvent::Title(title) => self.on_program_title(Some(title)),
+                TermEvent::ResetTitle => self.on_program_title(None),
                 // OSC 52: as the setting says; by default right after a copy in the program (terminal_mouse.rs).
                 ev @ TermEvent::ClipboardStore(..) => {
                     let allowed = self.takes_clipboard_write(&cx.global::<crate::settings::Settings>().terminal_allow_clipboard_write);
@@ -572,6 +549,7 @@ impl TerminalView {
                 _ => {}
             }
         }
+        self.update_name(cx);
         // Always said: the flag on the terminal and the project shows whatever `terminal.notifications` says about notices.
         if std::mem::take(&mut self.marks.turn_complete)
             && cx.global::<crate::settings::Settings>().terminal_notifications

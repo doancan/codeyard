@@ -2802,6 +2802,8 @@ and switch to another tab before the delay ends.
 sleep 5 && printf '\033]777;notify;Codeyard;agent-turn-complete\007'
 ```
 
+A terminal is named after what runs in it: the coding agent with its topic, the title a program sets, a command that has run
+for more than a second, else the folder. The name you give it, or its profile's, stays.
 A terminal's tab menu can rename it, give it a colour or kill it. *Terminal: Kill All Terminals* closes every terminal,
 *Terminal: Kill Other Terminals* every one but the active terminal.
 

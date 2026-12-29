@@ -242,6 +242,10 @@ impl Workbench {
             let tab = div()
                 .id(SharedString::from(format!("tab-terminal-{}-{ix}", key.id)))
                 .debug_selector(move || format!("tab-terminal-{}-{ix}", key.id))
+                .tooltip({
+                    let tip = title.clone();
+                    move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()
+                })
                 .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
                 .drag_over::<DraggedTerminalTab>(move |s, _, _, _| s.border_l_2().border_color(c(accent)))
                 .relative()

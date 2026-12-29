@@ -140,8 +140,13 @@ impl TerminalView {
     /// The program in front is a coding agent, by the command line it was started with. Surer than `runs_agent_here`: a title
     /// can name an agent and be another program's.
     pub(crate) fn runs_agent_program(&self) -> bool {
-        let program = self.running_command().and_then(program_of).or(self.launched.0.as_deref());
-        program.is_some_and(|program| program.rsplit(['/', '\\']).next().is_some_and(is_agent))
+        self.agent_program().is_some()
+    }
+
+    /// Its name, as people know it.
+    pub(super) fn agent_program(&self) -> Option<&'static str> {
+        let program = self.running_command().and_then(program_of).or(self.launched.0.as_deref())?;
+        agent_name(program.rsplit(['/', '\\']).next()?)
     }
 }
 
@@ -152,9 +157,17 @@ pub(super) fn program_of(line: &str) -> Option<&str> {
 
 /// `claude`, `codex` (with `.exe` or `.cmd` on Windows).
 pub(crate) fn is_agent(word: &str) -> bool {
+    agent_name(word).is_some()
+}
+
+fn agent_name(word: &str) -> Option<&'static str> {
     let word = word.to_ascii_lowercase();
     let stem = word.strip_suffix(".exe").or_else(|| word.strip_suffix(".cmd")).unwrap_or(&word);
-    stem == "claude" || stem == "codex"
+    match stem {
+        "claude" => Some("Claude Code"),
+        "codex" => Some("Codex"),
+        _ => None,
+    }
 }
 
 /// How many lines `data` may have scrolled a terminal of `screen_lines`: one per line feed, plus a screen for scroll

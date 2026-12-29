@@ -296,6 +296,7 @@ mod terminal_fixes;
 mod terminal_history;
 mod terminal_image_paste;
 mod terminal_keyboard;
+mod terminal_naming;
 mod terminal_osc;
 mod terminal_paste;
 mod terminal_profiles;

@@ -229,6 +229,7 @@ impl TerminalView {
             OscEvent::PromptEnd => self.on_prompt_end(),
             OscEvent::CommandStart => {
                 self.judge_bells();
+                self.settle_titles();
                 self.marks.keyboard_before = Some(self.keyboard.clone());
                 if self.marks.prompt != PromptState::Unknown {
                     self.marks.prompt = PromptState::Running;
@@ -249,6 +250,7 @@ impl TerminalView {
             }
             // Only a command seen starting has an end (bash reports one after every prompt).
             OscEvent::CommandEnd(code) => {
+                self.settle_titles();
                 // A program that crashed leaves its keyboard mode on, and the shell would get escape codes for keys.
                 if let Some(keyboard) = self.marks.keyboard_before.take() {
                     self.keyboard = keyboard;
