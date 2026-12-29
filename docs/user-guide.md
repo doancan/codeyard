@@ -2750,7 +2750,9 @@ private temporary file on the remote host and pastes its path, so programs runni
 limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.
 
 **Accents and input methods.** Dead keys, input methods (Japanese, Chinese and others), dictation and the character picker write
-into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. A letter you hold down repeats.
+into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. On macOS it is written as it stands
+when the keyboard goes to another part of the window; on Windows and Linux it goes along to the next text field. A letter you
+hold down repeats.
 
 **Selecting and copying.** Drag to select, double-click for a word, triple-click for a line. The selection stays on its
 text while a program such as Claude Code or Codex redraws or adds lines below it. While Claude Code or Codex runs, a
@@ -2775,8 +2777,11 @@ Message*, step through the commands of a shell and through the messages you sent
 scrolled up, buttons at the lower right do the same and go back to the end; they say how many new lines have come below. At the
 end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
 what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
-agent that says nothing has none. Claude Code's fullscreen view keeps its text to itself. After you scroll up in it, the button
-for the end presses its own key for that (Ctrl+End).
+agent that says nothing has none. That needs Claude Code's classic view, where its text goes into the terminal's history:
+`/tui default` in Claude Code switches to it. The fullscreen view keeps its text to itself, so there is nothing to step to; after
+you scroll up in it, the button for the end presses its own key for that (Ctrl+End). In tmux there are no steps either, for
+commands or messages: it shows a screen of its own and keeps the history (its copy mode scrolls it). The steps stay when an SSH
+connection drops and comes back and after *Reload Window*. After a restart of Codeyard they begin anew, like the history.
 
 **Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
 first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click
