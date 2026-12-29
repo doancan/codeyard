@@ -363,11 +363,133 @@ fn neighbour_lines_are_the_unchanged_lines_around_a_change() {
     assert_eq!(f.neighbour_line(0, -1), Some((1, "ça".into())));
     assert_eq!(f.neighbour_line(0, 2), Some((4, "d".into())));
     let f = disk(b"a\nb\nc\nd\n", &pat("b\\nc", true, "X"));
-    assert_eq!(f.changes.len(), 0, "the search is line by line, so a multi-line pattern finds nothing");
+    assert_eq!((f.neighbour_line(0, -1), f.neighbour_line(0, 1)), (Some((1, "a".into())), Some((4, "d".into()))));
     // A long line is cut.
     let long = format!("{}\nx\n", "é".repeat(500));
     let f = disk(long.as_bytes(), &pat("x", false, "y"));
     let (n, text) = f.neighbour_line(0, -1).unwrap();
     assert_eq!(n, 1);
     assert!(text.ends_with('…') && text.len() < long.len());
+}
+
+/// The files a query that spans lines is tried on: the same lines with LF, CRLF and mixed line ends.
+fn line_end_variants(lf: &str) -> [String; 3] {
+    let mixed = lf.split_inclusive('\n').enumerate().map(|(i, l)| if i % 2 == 0 { l.replace('\n', "\r\n") } else { l.to_string() }).collect();
+    [lf.to_string(), lf.replace('\n', "\r\n"), mixed]
+}
+
+#[test]
+fn a_query_that_spans_lines_replaces_what_the_search_finds() {
+    let queries = [
+        query("foo\nbar", false, true, false),
+        query(r"foo\s*\n\s*bar", true, true, false),
+        query("FOO\nBAR", false, false, true),
+        query(r"\n", true, true, false),
+        query(r"[^\n]+\n", true, true, false),
+        query(r"o$\n^b", true, true, false),
+        query(r"\s+", true, true, false),
+        query("foo", false, true, false),
+    ];
+    for text in line_end_variants("foo\nbar\nfoo\nbar x\n\nğfoo\nbarş\nfoo\nbar") {
+        for q in &queries {
+            let matcher = agent::search::Matcher::new(q).unwrap();
+            let rows = agent::search::search_bytes(&matcher, text.as_bytes(), usize::MAX, &Budget::new(None));
+            let searched: Vec<u32> = rows.iter().flat_map(|m| m.ranges.iter().map(|_| m.line)).collect();
+            let plan = disk(text.as_bytes(), &Pattern::new(q, "-", false).unwrap());
+            assert_eq!(plan.changes.iter().map(|c| c.line).collect::<Vec<_>>(), searched, "{:?} in {text:?}", q.pattern);
+            assert!(!searched.is_empty());
+        }
+    }
+}
+
+#[test]
+fn replacements_across_lines_take_the_line_ending_of_the_file() {
+    let [lf, crlf, mixed] = line_end_variants("a\nfoo\nbar\nz");
+    let p = pat("foo\nbar", false, "one\ntwo\nthree");
+    assert_eq!(out(&disk(lf.as_bytes(), &p)), b"a\none\ntwo\nthree\nz");
+    assert_eq!(out(&disk(crlf.as_bytes(), &p)), b"a\r\none\r\ntwo\r\nthree\r\nz");
+    // Mixed: what is written takes the first line ending of the file, what is not touched keeps its own.
+    assert_eq!(mixed, "a\r\nfoo\nbar\r\nz");
+    assert_eq!(out(&disk(mixed.as_bytes(), &p)), b"a\r\none\r\ntwo\r\nthree\r\nz");
+    assert_eq!(out(&disk(b"a\nfoo\r\nbar\r\nz", &p)), b"a\none\ntwo\nthree\r\nz");
+    // Joining lines takes the whole line break away.
+    assert_eq!(out(&disk(crlf.as_bytes(), &pat(r"\n", true, " "))), b"a foo bar z");
+    // An open editor's text has LF ends; the change is in its characters.
+    let source = Source::Buffer { text: "ş\nfoo\nbar".into(), epoch: 1, version: 1, encoding: Encoding::Utf8 };
+    let f = FilePlan::build("/w/f".into(), source, &pat("foo\nbar", false, "x"), Encoding::Utf8, usize::MAX);
+    assert_eq!(f.buffer_edits(&all(&f)), [(2..9, "x".to_string())]);
+}
+
+#[test]
+fn groups_and_case_work_across_lines() {
+    let p = pat(r"(\w+),\n\s*(\w+)", true, r"$2,\n$1");
+    assert_eq!(out(&disk("ali,\r\n  şule;\r\n".as_bytes(), &p)), "şule,\r\nali;\r\n".as_bytes());
+    // A group holds no stray `\r`.
+    let p = pat(r"([^x]*)\nend", true, "[$1]");
+    assert_eq!(out(&disk(b"a\r\nb\r\nend", &p)), b"[a\r\nb]");
+    let p = Pattern::new(&query("old\nname", false, false, false), "new\nword", true).unwrap();
+    assert_eq!(out(&disk(b"OLD\nNAME old\nname", &p)), b"NEW\nWORD new\nword");
+}
+
+#[test]
+fn a_change_that_spans_lines_shows_them_all_and_a_huge_one_is_cut() {
+    let f = disk(b"1\r\n  foo\r\nbar();\r\n4\r\n", &pat("foo\nbar", false, "baz"));
+    let (old, new, r_old, r_new) = f.line_diff(0, &[true]);
+    assert_eq!((old.as_str(), new.as_str()), ("  foo\r\nbar();", "  baz();"));
+    assert_eq!((&old[r_old], &new[r_new]), ("foo\r\nbar", "baz"));
+    assert_eq!((f.changes[0].line, f.neighbour_line(0, 1)), (2, Some((4, "4".into()))));
+    let huge = format!("a{}z", "ş\n".repeat(100_000));
+    let f = disk(huge.as_bytes(), &pat(r"a(?s:(.*))z\n?", true, "$1$1"));
+    for on in [true, false] {
+        let (old, new, r_old, r_new) = f.line_diff(0, &[on]);
+        assert!(old.len() <= DIFF_TEXT + 8 && new.len() <= DIFF_TEXT + 8, "{} {}", old.len(), new.len());
+        assert!(old.ends_with('…') && new.ends_with('…'));
+        assert!(!old[r_old].is_empty() && !new[r_new].is_empty());
+    }
+}
+
+/// Changes that join lines one after the other: every row shows the one line that is written.
+#[test]
+fn a_row_shows_the_line_that_changes_on_other_lines_join_to_it() {
+    let f = disk(b"x\na,\n  b,\n  c\ny\n", &pat(r",\n\s*", true, "; "));
+    assert_eq!(out(&f), b"x\na; b; c\ny\n");
+    for change in 0..2 {
+        let (old, new, r_old, r_new) = f.line_diff(change, &[true, true]);
+        assert_eq!((old.as_str(), new.as_str()), ("a,\n  b,\n  c", "a; b; c"), "change {change}");
+        assert_eq!((&old[r_old], &new[r_new]), (",\n  ", "; "));
+    }
+    assert_eq!(f.line_diff(1, &[false, true]).1, "a,\n  b; c", "an unselected one keeps its break");
+    // A change that ends with the line break, one that starts with it, and CRLF.
+    let f = disk(b"a,\r\nb,\r\nc\r\n", &pat(",\n", false, ";"));
+    assert_eq!(f.line_diff(1, &[true, true]).1, "a;b;c");
+    let f = disk(b"a\r\n+b\r\n+c\r\n", &pat("\n+", false, "-"));
+    assert_eq!((f.line_diff(0, &[true, true]).1, f.line_diff(1, &[true, true]).1), ("a-b-c".into(), "a-b-c".into()));
+    // However many lines are joined, a row stays bounded.
+    let f = disk("ab,\n".repeat(5_000).as_bytes(), &pat(",\n", false, ";"));
+    let (old, new, r_old, r_new) = f.line_diff(2_500, &all(&f));
+    assert!(old.len() <= 2 * DIFF_WINDOW + 16 && new.len() <= 2 * DIFF_WINDOW + 16, "{} {}", old.len(), new.len());
+    assert!(old.starts_with('…') && old.ends_with('…'));
+    assert_eq!((&old[r_old], &new[r_new]), (",\n", ";"));
+}
+
+/// Stop ends the whole plan, and no file is blamed for it.
+#[test]
+fn a_stopped_plan_is_not_made() {
+    for pattern in ["a\nb", "a"] {
+        let p = pat(pattern, false, "x");
+        let sources = || vec![("/w/f".to_string(), Ok(Source::Disk { bytes: b"a\nb".to_vec(), hash: 1 }))];
+        let build = || Plan::build("h".into(), "/w".into(), 1, sources(), &p, Encoding::Utf8, &LIMITS);
+        assert_eq!(build().unwrap().files[0].changes.len(), 1);
+        drop(p.stopper());
+        assert_eq!(build().err(), Some(PlanError::Stopped), "{pattern:?}");
+    }
+}
+
+/// A plan never leaves out changes without saying so.
+#[test]
+fn a_file_that_takes_too_long_is_refused_whole() {
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let changes = |pattern: &str| find_changes("a\nb", &pat(pattern, false, "x"), "\n", 9, &Budget::new(Some(&cancelled))).map(|c| c.len());
+    assert_eq!(changes("a\nb"), None);
+    assert_eq!(changes("a"), Some(1), "line by line there is nothing to give up on");
 }

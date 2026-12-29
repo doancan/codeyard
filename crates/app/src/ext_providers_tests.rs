@@ -167,6 +167,26 @@ fn notice(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |wb, _| wb.notice_for_test()).map(|(_, t)| t).unwrap_or_default()
 }
 
+/// Clear the notice and the probe's last answer before a command, so that what is seen next is that command's.
+fn forget_outcome(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |wb, _| {
+        wb.clear_notice_for_test();
+        wb.forget_extension_answer_for_test("you.probe");
+    });
+}
+
+/// Wait for the probe's answer. Each command's answer is delivered on its own and only the last one is kept, so a command
+/// issued while another still owes its answer can have its own replaced by the older one.
+fn wait_answer(cx: &mut VisualTestContext, wb: &Entity<Workbench>, what: &str, want: impl Fn(&str) -> bool) {
+    wait_for(cx, what, |cx| wb.read_with(cx, |wb, _| wb.extension_answer_for_test("you.probe")).is_some_and(|a| want(&a)));
+}
+
+/// The probe's `notice` command: it shows its message and then answers that nothing was chosen.
+fn wait_notice_command(cx: &mut VisualTestContext, wb: &Entity<Workbench>, what: &str) {
+    wait_for(cx, what, |cx| notice(wb, cx).contains("you.probe: Pick"));
+    wait_answer(cx, wb, what, |a| a == "chosen []");
+}
+
 fn text(ed: &Entity<EditorView>, cx: &mut VisualTestContext) -> String {
     ed.read_with(cx, |e, _| e.text())
 }
@@ -194,38 +214,39 @@ fn extension_commands_run_from_menus_keys_and_status_items(cx: &mut TestAppConte
     assert_eq!(menu(&wb, cx, MenuLocation::EditorContext), [("Probe: Notice".to_string(), true), ("Probe: Echo".to_string(), true)]);
 
     // The menu entry's first use starts the extension.
-    wb.update_in(cx, |wb, _, _| wb.clear_notice_for_test());
+    forget_outcome(&wb, cx);
     wb.update_in(cx, |wb, window, cx| wb.run_extension_menu_for_test(MenuLocation::EditorContext, "Probe: Notice", None, window, cx));
-    wait_for(cx, "the menu's command", |cx| notice(&wb, cx).contains("you.probe: Pick"));
+    wait_notice_command(cx, &wb, "the menu's command");
     assert!(running(&wb, cx));
     // A file-tree entry gets the file as its argument; the probe echoes it back without an error.
     let file = dir.join("a.toml").to_string_lossy().into_owned();
-    wb.update_in(cx, |wb, _, _| wb.clear_notice_for_test());
+    forget_outcome(&wb, cx);
     wb.update_in(cx, |wb, window, cx| wb.run_extension_menu_for_test(MenuLocation::FileTree, "Probe: Echo", Some(&file), window, cx));
-    settle(cx, 300);
+    wait_answer(cx, &wb, "the file-tree command", |a| a.contains("a.toml"));
     assert!(!notice(&wb, cx).contains("you.probe:"), "{}", notice(&wb, cx));
 
     // The key binding: the key is bound, and pressing it runs the command.
-    wb.update_in(cx, |wb, _, _| wb.clear_notice_for_test());
+    forget_outcome(&wb, cx);
     cx.simulate_keystrokes("ctrl-alt-f9");
-    wait_for(cx, "the key binding's command", |cx| notice(&wb, cx).contains("you.probe: Pick"));
+    wait_notice_command(cx, &wb, "the key binding's command");
 
     // The palette.
-    wb.update_in(cx, |wb, _, _| wb.clear_notice_for_test());
+    forget_outcome(&wb, cx);
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Probe: Notice", window, cx));
-    wait_for(cx, "the palette's command", |cx| notice(&wb, cx).contains("you.probe: Pick"));
+    wait_notice_command(cx, &wb, "the palette's command");
 
     // A status item: shown once set, runs its command on click, and an undeclared one is refused (by the exthost, with
     // the app's rule) to the extension.
+    forget_outcome(&wb, cx);
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Probe: Status", window, cx));
     wait_for(cx, "the status item", |cx| wb.read_with(cx, |wb, _| wb.extension_status_for_test()) == [("you.probe".to_string(), "Probe ready".to_string())]);
-    wb.update_in(cx, |wb, _, _| wb.clear_notice_for_test());
+    wait_answer(cx, &wb, "the status command", |a| a == "Ok(())");
+    forget_outcome(&wb, cx);
     wb.update_in(cx, |wb, window, cx| wb.click_extension_status_for_test("Probe ready", window, cx));
-    wait_for(cx, "the status item's command", |cx| notice(&wb, cx).contains("you.probe: Pick"));
+    wait_notice_command(cx, &wb, "the status item's command");
+    forget_outcome(&wb, cx);
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Probe: Undeclared Status", window, cx));
-    wait_for(cx, "the refusal", |cx| {
-        wb.read_with(cx, |wb, _| wb.extension_answer_for_test("you.probe")).is_some_and(|a| a.contains("other") && a.contains("is not declared"))
-    });
+    wait_answer(cx, &wb, "the refusal", |a| a.contains("other") && a.contains("is not declared"));
     assert_eq!(wb.read_with(cx, |wb, _| wb.extension_status_for_test()).len(), 1);
     wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("Probe: Remove Status", window, cx));
     wait_for(cx, "the status item to go", |cx| wb.read_with(cx, |wb, _| wb.extension_status_for_test()).is_empty());

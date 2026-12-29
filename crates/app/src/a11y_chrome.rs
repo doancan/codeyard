@@ -219,16 +219,10 @@ impl Workbench {
         true
     }
 
-    /// The caption's Close button: what the system close does (`main.rs`): wait for an install, close after a hot-exit
-    /// backup, or ask about unsaved changes.
+    /// The caption's Close button: what the system close does (`main.rs`).
     fn request_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hold_close_for_install(window, cx) {
-            return;
-        }
-        if self.prepare_quit(cx) {
+        if self.may_close_window(window, cx) {
             window.remove_window();
-        } else {
-            self.confirm_close(window, cx);
         }
     }
 }

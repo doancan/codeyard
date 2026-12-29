@@ -6,20 +6,19 @@
 //! Windows uses the Shell's Recycle Bin, including Explorer restore/undo information.
 
 use std::io;
-use std::path::Path;
-#[cfg(not(windows))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 mod windows;
 
-/// Move to the platform's recoverable trash. Errors leave permanent deletion to the UI's separate confirmation.
-pub fn move_to_trash(path: &Path) -> io::Result<()> {
+/// Move to the platform's recoverable trash and say where it is there (`None`: the Recycle Bin, which does not tell). Errors
+/// leave permanent deletion to the UI's separate confirmation.
+pub fn move_to_trash(path: &Path) -> io::Result<Option<PathBuf>> {
     path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, crate::i18n::t("no file name")))?;
     #[cfg(windows)]
-    return windows::recycle(path);
+    return windows::recycle(path).map(|()| None);
     #[cfg(not(windows))]
-    move_to_directory_trash(path).map(|_| ())
+    move_to_directory_trash(path).map(Some)
 }
 
 #[cfg(not(windows))]
@@ -28,26 +27,58 @@ fn move_to_directory_trash(path: &Path) -> io::Result<PathBuf> {
     let files = if cfg!(target_os = "macos") { dir.clone() } else { dir.join("files") };
     std::fs::create_dir_all(&files)?;
     let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, crate::i18n::t("no file name")))?;
-    let dest = unique(&files, &name.to_string_lossy());
-    // XDG: write the info file first (it reserves the name); undone if the move fails, so no ghost stays in the trash.
-    #[cfg(not(target_os = "macos"))]
-    let info_file = {
-        let info = dir.join("info");
-        std::fs::create_dir_all(&info)?;
-        let stem = dest.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let body = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", encode_path(path), deletion_date());
-        let f = info.join(format!("{stem}.trashinfo"));
-        std::fs::write(&f, body)?;
-        f
-    };
-    match std::fs::rename(path, &dest) {
-        Ok(()) => Ok(dest),
-        Err(e) => {
-            #[cfg(not(target_os = "macos"))]
+    // The name can be taken between the choice and the move, and what is there may not even be visible (macOS keeps other
+    // programs from listing the Trash): the move itself refuses a taken name, and the next one is tried.
+    for dest in names(&files, &name.to_string_lossy()).filter(|p| std::fs::symlink_metadata(p).is_err()).take(MAX_NAMES) {
+        // XDG: write the info file first (it reserves the name); undone if the move fails, so no ghost stays in the trash.
+        #[cfg(not(target_os = "macos"))]
+        let info_file = match write_info(&dir, path, &dest) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            written => written?,
+        };
+        let moved = host::rename_exclusive(path, &dest);
+        #[cfg(not(target_os = "macos"))]
+        if moved.is_err() {
             let _ = std::fs::remove_file(&info_file);
-            Err(e)
+        }
+        match moved {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
         }
     }
+    Err(io::Error::from(io::ErrorKind::AlreadyExists))
+}
+
+/// How many names are tried in the trash.
+#[cfg(not(windows))]
+const MAX_NAMES: usize = 10_000;
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn write_info(trash: &Path, path: &Path, dest: &Path) -> io::Result<PathBuf> {
+    use std::io::Write as _;
+    let file = info_of(trash, dest);
+    std::fs::create_dir_all(trash.join("info"))?;
+    let body = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", encode_path(path), deletion_date());
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&file)?.write_all(body.as_bytes())?;
+    Ok(file)
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn info_of(trash: &Path, dest: &Path) -> PathBuf {
+    trash.join("info").join(format!("{}.trashinfo", dest.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// `dest` was moved back out of the trash: drop what the trash still says about it.
+pub fn forget(dest: &Path) {
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    if let Ok(dir) = trash_dir()
+        && dest.parent() == Some(dir.join("files").as_path())
+    {
+        let _ = std::fs::remove_file(info_of(&dir, dest));
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    let _ = dest;
 }
 
 #[cfg(all(test, not(windows)))]
@@ -66,18 +97,15 @@ fn trash_dir() -> io::Result<PathBuf> {
     Ok(data.join("Trash"))
 }
 
-/// If something with the same name is already in the trash, "name 2.ext", "name 3.ext"…
+/// The names something can have in the trash: its own, then "name 2.ext", "name 3.ext"…
 #[cfg(not(windows))]
-fn unique(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if std::fs::symlink_metadata(&first).is_err() {
-        return first;
-    }
+fn names(dir: &Path, name: &str) -> impl Iterator<Item = PathBuf> {
     let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
-        _ => (name, String::new()),
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
     };
-    (2..).map(|n| dir.join(format!("{stem} {n}{ext}"))).find(|p| std::fs::symlink_metadata(p).is_err()).unwrap_or(first)
+    let dir = dir.to_path_buf();
+    std::iter::once(dir.join(name)).chain((2..).map(move |n: usize| dir.join(format!("{stem} {n}{ext}"))))
 }
 
 /// `.trashinfo` path: percent-encoded as in RFC 3986 (slashes remain).

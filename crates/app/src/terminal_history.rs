@@ -176,9 +176,9 @@ mod tests {
         let cd = |dir| cd_command(dir, Family::Posix);
         assert_eq!(cd("/home/a/proj").as_deref(), Some("cd /home/a/proj"));
         assert_eq!(cd("/home/a/my dir").as_deref(), Some("cd '/home/a/my dir'"));
-        assert_eq!(cd("/tmp/it's $HOME").as_deref(), Some("cd '/tmp/it'\\''s $HOME'"));
+        assert_eq!(cd("/tmp/it's $HOME").as_deref(), Some(r#"cd '/tmp/it'"'"'s $HOME'"#));
         assert_eq!(cd("/home/ayşe/İş ğü").as_deref(), Some("cd '/home/ayşe/İş ğü'"));
-        assert_eq!(cd("C:/Users/O'Brien/Belgeler").as_deref(), Some("cd 'C:/Users/O'\\''Brien/Belgeler'"), "bash on Windows reads it");
+        assert_eq!(cd("C:/Users/O'Brien/Belgeler").as_deref(), Some(r#"cd 'C:/Users/O'"'"'Brien/Belgeler'"#), "bash on Windows reads it");
         assert_eq!(cd("d:/"), Some("cd d:/".into()));
         assert_eq!(cd("/a\\b"), None, "fish reads a backslash in quotes as an escape");
         assert_eq!(cd("/a\nb"), None);
@@ -252,7 +252,14 @@ mod tests {
                     chars.next();
                     while chars.next().is_some_and(|c| !c.is_ascii_alphabetic()) {}
                 }
-                '\x1b' if chars.peek() == Some(&']') => while chars.next().is_some_and(|c| c != '\x07') {},
+                // A title ends with BEL from the system's console host, with ESC \ from the bundled one.
+                '\x1b' if chars.peek() == Some(&']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' || (c == '\x1b' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
                 '\r' | '\n' => out.push('\n'),
                 c if c.is_control() => {}
                 c => out.push(c),
@@ -280,7 +287,7 @@ mod tests {
         assert_eq!(ps("/home/a/it's").as_deref(), Some("Set-Location -LiteralPath '/home/a/it''s'"));
         assert_eq!(ps("//server/share/O'Brien").as_deref(), Some("Set-Location -LiteralPath '//server/share/O''Brien'"));
         assert_eq!(ps("/a\\b").as_deref(), Some("Set-Location -LiteralPath '/a\\b'"));
-        assert_eq!(cd_command("//server/share/O'Brien", Family::Posix).as_deref(), Some("cd '//server/share/O'\\''Brien'"));
+        assert_eq!(cd_command("//server/share/O'Brien", Family::Posix).as_deref(), Some(r#"cd '//server/share/O'"'"'Brien'"#));
         assert_eq!(Family::of(Some("/usr/bin/pwsh"), false), Family::PowerShell);
         assert_eq!(Family::of(Some("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"), true), Family::PowerShell);
         assert_eq!(Family::of(Some("/bin/zsh"), false), Family::Posix);

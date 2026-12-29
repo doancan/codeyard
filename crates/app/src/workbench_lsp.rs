@@ -693,6 +693,7 @@ impl Workbench {
                     }
                     // Closed files changed on disk: the servers must not keep their old state.
                     this.notify_files_changed(&written);
+                    written.iter().for_each(|path| this.note_file_written(path, cx));
                     this.refresh_git(300, cx);
                 })
                 .ok();

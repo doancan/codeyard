@@ -5,6 +5,8 @@
 //! Matching is on stable fragments of OpenSSH's messages, case-insensitive, and on the *whole* text: ssh prints a banner
 //! or warnings before the real error, and a verbose configuration prints debug lines after it.
 
+use crate::HostError;
+
 /// The kinds of failure that have a different answer for the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
@@ -54,6 +56,25 @@ impl Problem {
     pub fn transient(self) -> bool {
         matches!(self, Problem::TimedOut | Problem::Unreachable | Problem::Dropped | Problem::Refused | Problem::TooManySessions | Problem::StaleControl)
     }
+}
+
+/// Whether trying to reconnect with this error should end: ssh said that the user has to do something first (a changed host key,
+/// a refused login), or the attempt put a question to the user (`asked`) and came to nothing all the same (cancelled, or nobody
+/// there to answer): it must not be asked again every few seconds.
+pub(crate) fn needs_the_user(error: &HostError, asked: bool) -> bool {
+    asked
+        || matches!(error, HostError::Op(proto::Error::VersionMismatch { .. }))
+        || matches!(
+            classify(&error.to_string()),
+            Problem::HostKeyChanged
+                | Problem::HostKeyUnknown
+                | Problem::AuthRefused
+                | Problem::TooManyAuthFailures
+                | Problem::KeyPermissions
+                | Problem::KeyPassphrase
+                | Problem::NoCommonAlgorithm
+                | Problem::BadConfig
+        )
 }
 
 /// Sorts ssh's error output. Specific causes are tested before general ones ("Permission denied" also ends a
@@ -196,5 +217,22 @@ mod tests {
     fn only_what_can_pass_by_itself_is_transient() {
         assert!(Problem::TimedOut.transient() && Problem::Dropped.transient() && Problem::StaleControl.transient());
         assert!(!Problem::AuthRefused.transient() && !Problem::HostKeyChanged.transient() && !Problem::BadConfig.transient());
+    }
+
+    #[test]
+    fn reconnecting_ends_where_only_the_user_can_help() {
+        let says = |stderr: &str, asked| needs_the_user(&HostError::Disconnected(stderr.into()), asked);
+        for stderr in ["WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", "Host key verification failed.", "ayse@db: Permission denied (publickey,password)."]
+        {
+            assert!(says(stderr, false) && says(stderr, true), "{stderr}");
+        }
+        for stderr in ["ssh: Could not resolve hostname db", "connect to host db port 22: Network is unreachable", "Connection timed out", "Connection refused"]
+        {
+            assert!(!says(stderr, false), "{stderr}");
+        }
+        // Nobody answered the password dialog: the attempt ran out of time.
+        for stderr in ["the agent did not answer within 30 seconds", "Connection closed by 10.0.0.5 port 22"] {
+            assert!(!says(stderr, false) && says(stderr, true), "{stderr}");
+        }
     }
 }

@@ -41,9 +41,25 @@ fn file_and_extension_questions() {
         Some(0),
     );
     assert_eq!(delete_entry("Delete?", "x", "Delete", false).level, PromptLevel::Critical);
-    let q = delete_permanently("a.txt", "the volume has no Trash");
+    let q = delete_permanently("a.txt", "the volume has no Trash", false);
     check(&q, PromptLevel::Warning, "Delete “a.txt” permanently?", &["Delete Permanently", "Cancel"], 1, Some(0));
     assert!(q.detail.unwrap().contains("the volume has no Trash"));
+    for (lang, one, many) in [
+        ("en", "Delete “ğ.txt” permanently?", "Permanently delete 13 items?"),
+        ("tr", "“ğ.txt” kalıcı olarak silinsin mi?", "13 öğe kalıcı olarak silinsin mi?"),
+    ] {
+        let _lang = crate::i18n::LangGuard::set(lang);
+        let buttons = if lang == "tr" { ["İptal", "Kalıcı Olarak Sil"] } else { ["Cancel", "Delete Permanently"] };
+        // Cancel comes first, so neither Return nor Escape deletes.
+        let q = undo_for_good(&["/p/ğ.txt".into()], "another disk");
+        check(&q, PromptLevel::Warning, one, &buttons, 0, None);
+        assert!(q.detail.unwrap().contains("(another disk)"));
+        let paths: Vec<String> = (1..=13).map(|n| format!("/p/{n}")).collect();
+        let q = undo_for_good(&paths, "another disk");
+        check(&q, PromptLevel::Warning, many, &buttons, 0, None);
+        let detail = q.detail.unwrap();
+        assert!(detail.contains("\n/p/12\n") && !detail.contains("/p/13"), "{detail}");
+    }
     check(&forget_recent("proj", "host:/p", "gone"), PromptLevel::Warning, "“proj” can't be opened", &["Remove from Recent", "Keep"], 1, Some(0));
     check(&open_link("https://example.com"), PromptLevel::Info, "Open this link in your browser?", &["Open", "Cancel"], 1, Some(0));
 }
@@ -103,10 +119,10 @@ fn source_control_and_editor_questions() {
     assert!(q.acts(Some(1)));
     assert!(q.detail.unwrap().starts_with("Repository: /repo"));
     assert_eq!(discard(&["a", "b"], true, None).title, "Discard changes in 2 files?");
-    check(&hard_reset("1a2b3c4", None, None), PromptLevel::Warning, "Hard reset to 1a2b3c4?", &["Reset", "Cancel"], 1, Some(0));
     // Counted: what leaves, what exists nowhere else, what Sync brings back.
     let leaving = crate::git::Leaving { head: "h".into(), count: 3, upstream: Some("origin/main".into()), pushed: 1, only_here: 2 };
-    let q = hard_reset("1a2b3c4", None, Some(&leaving));
+    let q = hard_reset("1a2b3c4", None, &leaving);
+    check(&q, PromptLevel::Warning, "Hard reset to 1a2b3c4?", &["Reset", "Cancel"], 1, Some(0));
     assert_eq!(
         q.detail.as_deref(),
         Some(
@@ -115,7 +131,7 @@ fn source_control_and_editor_questions() {
     );
     let quiet = crate::git::Leaving { head: "h".into(), count: 1, upstream: None, pushed: 0, only_here: 0 };
     assert_eq!(
-        hard_reset("1a2b3c4", Some("/r"), Some(&quiet)).detail.as_deref(),
+        hard_reset("1a2b3c4", Some("/r"), &quiet).detail.as_deref(),
         Some("Repository: /r\n1 commit leaves this branch.\nEvery uncommitted change is lost. This can't be undone.")
     );
     check(&undo_pushed("origin/main", None), PromptLevel::Warning, "Undo a commit that is already on origin/main?", &["Undo Commit", "Cancel"], 1, Some(0));

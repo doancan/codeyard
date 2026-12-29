@@ -55,8 +55,8 @@ impl Workbench {
             let remotes = crate::git::remotes(host.as_ref(), &root)?;
             let name = pick_remote(&remotes).ok_or_else(|| crate::i18n::t("This repository has no remote.").to_string())?.to_string();
             let url = crate::git::resolved_remote_url(host.as_ref(), &root, &name)?;
-            crate::git::git_ok(host.as_ref(), &root, &["ls-files", "--error-unmatch", "--", &rel])
-                .map_err(|_| crate::i18n::t("The file is not tracked by Git.").to_string())?;
+            crate::git::ask(host.as_ref(), &root, &["ls-files", "--error-unmatch", "--", &rel], 1)?
+                .ok_or_else(|| crate::i18n::t("The file is not tracked by Git.").to_string())?;
             let sha = crate::git::git_ok(host.as_ref(), &root, &["rev-parse", "HEAD"])?.trim().to_string();
             Ok::<_, String>((url, sha, rel))
         });

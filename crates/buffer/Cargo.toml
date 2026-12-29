@@ -12,3 +12,6 @@ publish = false
 # with CR are converted when read).
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
 unicode-segmentation = "1.13.3"
+
+[dev-dependencies]
+test-home = { version = "0.26.0", path = "../test-home" }

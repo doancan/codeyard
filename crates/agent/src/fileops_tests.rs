@@ -177,11 +177,11 @@ fn cleanup_removes_readonly_staging_without_touching_the_source() {
     let mut permissions = fs::metadata(f.path("staging")).unwrap().permissions();
     permissions.set_readonly(true);
     fs::set_permissions(f.path("staging"), permissions).unwrap();
-    remove_stage(&f.path("staging")).unwrap();
+    remove_tree(&f.path("staging")).unwrap();
     assert!(!f.path("staging").exists());
     assert_eq!(fs::read_to_string(f.path("source/file")).unwrap(), "keep");
     assert!(fs::metadata(f.path("source/file")).unwrap().permissions().readonly());
-    remove_stage(&f.path("source")).unwrap();
+    remove_tree(&f.path("source")).unwrap();
 }
 
 #[cfg(windows)]
@@ -196,7 +196,7 @@ fn cleanup_of_a_directory_link_preserves_its_target() {
         Err(error) if error.raw_os_error() == Some(1314) => return,
         result => result.unwrap(),
     }
-    remove_stage(&f.path("link")).unwrap();
+    remove_tree(&f.path("link")).unwrap();
     assert!(fs::symlink_metadata(f.path("link")).is_err());
     assert_eq!(fs::read_to_string(f.path("source/file")).unwrap(), "keep");
 }

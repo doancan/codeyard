@@ -14,6 +14,9 @@
 //! and a `root.next.json` naming it; the root key holders sign that file offline (`cyx yard sign root`), and
 //! [`promote`] checks their signatures against the root keys in `yard.json` before it goes live.
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod db;
 pub mod http;
 pub mod names;

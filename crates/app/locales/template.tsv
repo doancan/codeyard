@@ -18,6 +18,7 @@
 A .git folder is never deleted by a refactoring.	
 A command failed with code {}	
 A command finished	
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	
 A command is running	
 A commit could not be made while rewriting ({}). Nothing was changed.	
 A compatible Node.js runtime could not be used on this host. Install Node.js 22.22.2 or newer with npm, then retry.	
@@ -133,6 +134,7 @@ Agents: Mark Account as Limited
 Agents: New Session	
 Agents: Resume Session…	
 Agents: Session Actions…	
+Alias of `window.startup`, kept for settings imported from another editor.	
 All	
 All Branches	
 All Changes	
@@ -189,15 +191,17 @@ Apr
 As Terminal: System Notifications says	
 Ask before .http requests and schema downloads leave this computer: never, remote (the first request to each new host per session) or always. Your own settings only; a folder cannot change it	
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	
-Ask before closing a terminal	
+Ask before a delete that can be undone (files.enableTrash)	
+Ask before closing a terminal, and before closing the window or quitting while a coding agent runs	
 Ask before moving a file or folder by dragging it in the explorer	
-Ask before moving a file to the Trash	
 Ask before pasting several lines into the terminal	
 Ask before running tasks, tests or the debugger of an untrusted folder	
 Ask whether to trust a folder when it opens: once, every time, or never	
 Asking Cargo…	
 Asking the source control provider…	
 Assistant response	
+Associate JSON files with a schema (URL or path relative to the workspace). Ignored in untrusted folders.	
+Associate YAML files with a schema. Ignored in untrusted folders.	
 At most {} extra folders fit in one workspace.	
 Attach	
 Attach device…	
@@ -258,7 +262,7 @@ Breakpoints are active.
 Breakpoints are deactivated: the program runs past them.	
 Breaks when the value is written; for this debug session only.	
 Brightness	
-Bring a folder's tabs and unsaved changes back when you open it	
+Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	
 Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	
 Build and Open	
 Build failed: {}	
@@ -317,6 +321,7 @@ Cargo did not answer within 30 seconds
 Cargo did not report a Rust test executable	
 Cargo did not report a program to profile	
 Cargo did not report an executable to debug	
+Cargo features Run, Debug, the tasks and rust-analyzer build with, besides a target's required features; rust-analyzer gets those some package declares, unless your `rust-analyzer.cargo.features` says otherwise. *Rust: Select Features…* sets it.	
 Cargo features to build with	
 Cargo features: {}	
 Cargo metadata has no packages	
@@ -463,12 +468,15 @@ Close window
 Close without saving	
 Close {}?	
 Closing a terminal ends the programs running in it.	
+Closing the window ends their work.	
 Closing the window loses everything since the last save.	
 Code	
+Code actions to run on save before formatting, e.g. `{ "source.organizeImports": "explicit" }`; each gives up after 2 s.	
 Codeyard Runtime is missing from this build.	
 Codeyard already has Full Disk Access.	
 Codeyard can check for updates daily. You can change this in Settings.	
 Codeyard can't replace itself in {}: your account can't write there. Download the new version and drag it in yourself.	
+Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	
 Codeyard can't update itself on this system. Download the new version yourself.	
 Codeyard could not start the new version: {}. The update is installed; open Codeyard again to use it.	
 Codeyard couldn't reach the update server. Check your internet connection and try again.	
@@ -504,6 +512,7 @@ Color theme
 Color theme of the whole window and the editor	
 Color theme: {}	
 Colorful icons by language and tool, folders marked by purpose (the default)	
+Colour theme; `auto` follows the system light/dark setting. Picked with the theme picker (⌘K ⌘T).	
 Column where lines wrap with wordWrapColumn or bounded	
 Column {0}: {1}	
 Columns	
@@ -513,6 +522,7 @@ Command Palette…
 Command palette	
 Command to keep, e.g. claude	
 Command: {}	
+Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.	
 Comment added to {}.	
 Comment on {} (Markdown)	
 Comments ({})	
@@ -531,7 +541,6 @@ Commit on GitHub
 Commit or stash your changes first	
 Commit {}	
 Commits	
-Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	
 Commits are signed with SSH (gpg.format ssh), but no key is set: set user.signingkey to your public key file, or turn commit.gpgsign off.	
 Commits as {0} <{1}>	
 Commits can only be rewritten on a branch, and HEAD is detached.	
@@ -777,6 +786,8 @@ Could not save files before debugging: {}
 Could not save the Antigravity account: {}	
 Could not save the open folders of the Explorer; they will not be restored next time.	
 Could not save the pasted image in {0}: {1}	
+Could not save the picture in {0}: {1}	
+Could not save the picture: {}	
 Could not save the recent terminal commands: {}	
 Could not save the report: {}	
 Could not save the theme: {}	
@@ -810,7 +821,7 @@ Could not switch the Antigravity account: {}
 Could not switch to {0}: {1}	
 Could not take back the change in {}: it was edited since. Undo it in the editor.	
 Could not take back {0}: {1}. Check it before going on.	
-Could not tell whether it is merged ({}): git will refuse if commits would be lost.	
+Could not tell whether {0} is merged: {1}	
 Could not write {0}: {1}	
 Could not write {}.	
 Could not write {}: {}	
@@ -818,6 +829,7 @@ Couldn't check for updates
 Couldn't download the update	
 Coverage	
 Coverage report over 32 MB not read: {}	
+Coverage reports *Test: Toggle Coverage* reads, relative to the folder: LCOV (`SF`/`DA`) or Go's `-coverprofile`. `*`, `?` and `**` match; entries outside the folder are ignored. Reports over 32 MB are not read. Nothing is run to make them, except by *Test: Run All Tests with Coverage*.	
 Coverage was written to {}, which testing.coverageFiles does not include.	
 Create	
 Create Branch Here…	
@@ -943,9 +955,11 @@ Delete which branch?
 Delete which group? Its projects go back to their hosts.	
 Delete which tag on the remote?	
 Delete which tag?	
+Delete {0} item on {1}?|Delete {0} items on {1}?	
 Delete {}	
 Delete {} MiB of local BuildKit cache?	
 Delete “{0}” from {1}?	
+Delete “{0}” on {1}?	
 Delete “{}” permanently?	
 Deleted	
 Deleted tag {0} on {1}	
@@ -977,6 +991,7 @@ Developer: Restart Language Servers
 Development	
 Diagnostic copied	
 Diagnostics copied. Nothing was sent anywhere: paste them where you want to share them.	
+Dictionaries used together; install more with *Spelling: Install Dictionary…*.	
 Diff view side by side (off: inline)	
 Disable	
 Disable All Breakpoints	
@@ -1050,10 +1065,12 @@ Downloading works with a connected SSH host: connect first (⌃R).
 Downloads folder unavailable	
 Download…	
 Drag projects here	
+Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels)	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
 Draw a coloured line on the top edge of a tab that has unsaved changes	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
+Draw vertical rulers at these columns, e.g. `[80, 120]`.	
 Drop	
 Drop Stash…	
 Drop folders here to open projects.	
@@ -1268,6 +1285,7 @@ Extension id, like publisher.name or publisher.name@1.2.0
 Extension in development not loaded: {}	
 Extension in development: it reloads when you save a file in its folder	
 Extension not loaded: {}	
+Extension registries besides the public one, e.g. a company's own `yard`: a short `name`, its `https://` address, the hex public keys that sign its `root.json` and how many of them must (default: all). User settings only.	
 Extensions	
 Extensions are turned off for this session (--no-extensions).	
 Extensions are turned off for this session (--no-extensions). Start Codeyard without it to load them.	
@@ -1341,7 +1359,9 @@ File: Save Workspace As…
 File: Save a Copy to This Computer…	
 File: Save with Encoding…	
 File: Toggle Auto Save	
+File: Undo File Operation	
 Files	
+Files Local History does not copy, added to the built-in list: `.env` and `.env.*` (not `.env.example` or `.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` and `*.tfstate`. A pattern without `/` matches a file or folder name, one with `/` a run of folders and the file at its end (`config/*.secret.yaml`). Case is ignored. Copies that already exist of a file that matches are deleted the next time it is saved. Only your own settings file counts; a folder's setting is ignored.	
 Files are still unsaved. Resolve editor errors, then start debugging again.	
 Files of {0} that are missing or changed: {1}. Reinstall it.	
 Files to exclude	
@@ -1369,7 +1389,7 @@ Find All References
 Find in Files	
 Find in Folder…	
 Find in Terminal	
-Find in file (searched on the host)	
+Find in file, line by line (searched on the host)	
 Find in files	
 Find in selection (⌥⌘L)	
 Find the program using the port	
@@ -1398,6 +1418,7 @@ Following latest logs
 Font size of the editor	
 Font size of the terminal	
 Force Push	
+Force a language mode for matching files, e.g. `{ "*.tpl": "html" }`.	
 Force-push {0} to {1}?	
 Format Document	
 Format Selection	
@@ -1428,10 +1449,12 @@ Git Sync
 Git could not sign in to {}. Set up credentials (credential helper, SSH key or `gh auth login`) and try again	
 Git does not trust this folder because another user owns it. If you trust it, run: git config --global --add safe.directory {}	
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
+Git failed without a message (exit code {}).	
 Git identity is not set on this host: commits will be refused. Set user.name and user.email (git config --global …).	
-Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	
+Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	
 Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	
 Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	
+Git was stopped before it finished (the system or another program ended it).	
 Git: Abort Cherry-pick or Revert	
 Git: Abort Merge	
 Git: Abort Rebase	
@@ -1522,6 +1545,8 @@ Go to File…
 Go to Implementations	
 Go to Line/Column (⌃G)	
 Go to Line…	
+Go to Next Command or Message	
+Go to Previous Command or Message	
 Go to Project…	
 Go to Recent Directory…	
 Go to References	
@@ -1571,6 +1596,7 @@ HTTPS port
 HTTPS trust added	
 HTTPS trust removed	
 Hard reset to {}?	
+Has a question for you	
 Has unsaved changes the language server has not seen: save or revert it first.	
 Has unsaved changes: save or revert it first.	
 Header	
@@ -1597,6 +1623,7 @@ Hide Merge Commits
 Hide Others	
 Hide Panel (⌘J)	
 Hide hidden folders	
+Hide matching paths from the explorer and from file lists, e.g. `["**/node_modules"]`.	
 Hide registry status	
 High risk: this extension can read private data and send it elsewhere.	
 High risk: this extension can run programs as you.	
@@ -1605,6 +1632,7 @@ Highlight the line with the cursor
 Highlight the matching bracket	
 History is collected while monitoring is active. CPU can exceed 100% across cores. Rates need two samples; counter resets show no rate.	
 History of {}	
+Hold Shift or Alt to select text	
 Hold Shift or ⌥ to select text	
 Homepage: {}	
 Host and client id of your {} server, such as git.example.com 3f2a9c	
@@ -1706,13 +1734,16 @@ Invalid image pull response
 Invalid pattern	
 Invalid string	
 It brings its own programs, built for each platform. They run on the computer that holds the workspace (this one, or the SSH server) with your rights.	
+It can't be kept for undo ({}). Deleting it permanently can't be undone.	
 It can't be moved to the Trash ({}). Deleting it permanently can't be undone.	
 It connects only to the servers you allow here, such as the one in its “{}” setting.	
+It could not be moved to the folder of deleted files, so it is deleted for good.	
 It declares no permissions.	
 It does not exist (it may have been moved or deleted).	
 It holds a Git repository (.git), which a refactoring never deletes.	
 It holds too many files to check what would be deleted.	
 It is a folder, not a file.	
+It is deleted from {} at once and can't be restored.	
 It may send requests to {0} over HTTPS, with whatever it can read or store, such as a token you give it. Remove it on the extension's page in Extensions.	
 It may sign in to your account on {0} with the OAuth application you registered there (client id {1}, redirect URI {2}). Codeyard signs its requests to {0} with that account; the extension never sees the token. Remove it on the extension's page in Extensions.	
 It wants to read the text you copied, here or in other apps.	
@@ -1733,7 +1764,6 @@ JavaScript debugger installed: F5 now works for Node.
 JavaScript debugging needs Microsoft's js-debug adapter: run “Debug: Install JavaScript Debugger” (a one-time download, MIT licensed), or install an editor that ships it (its copy is used).	
 JavaScript tests can be run here, not debugged: add a launch configuration for the runner.	
 Jul	
-Jump to Bottom	
 Jump to Cursor	
 Jump to Cursor moves a paused program: start debugging and pause it first.	
 Jump to latest and follow	
@@ -1744,6 +1774,7 @@ Keep Local History of files on servers
 Keep Local History of files on {} on this computer?	
 Keep Waiting	
 Keep a copy of a file on every save (Local History)	
+Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	
 Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	
 Keep unsaved changes across restarts	
 Key binding: {0} runs {1}	
@@ -1765,12 +1796,14 @@ Kill All Terminals
 Kill Terminal	
 Killed by the memory limit	
 Label	
+Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range.	
 Labels	
 Language	
 Language & Region	
 Language Mode	
 Language Server Progress	
 Language Services	
+Language Settings…	
 Language mode for this file	
 Language of Uppercase / Lowercase / Title Case: auto (Turkish rules when the text has ı İ ş ğ), tr (i ↔ İ, ı ↔ I) or en	
 Language of the menus, command palette, Welcome screen, status bar, Source Control, Explorer, Settings page chrome, file operations and Git prompts (the user guide lists exactly what is translated; the rest stays English): auto (the system language) or a language code, en or tr. Your own settings only; a folder cannot change it	
@@ -1781,6 +1814,7 @@ Language servers
 Language servers are off in “{}” until you trust it: they can run the project's build scripts. Run “Workspace: Trust This Folder”.	
 Language service setup failed: {}. Check the log and connection, then retry.	
 Language services are ready with Node.js {}.	
+Language to configure	
 Language: {0} ({1})	
 Languages: Manage Language Services	
 Last trap	
@@ -1934,6 +1968,7 @@ Minified
 Minimize	
 Minimize window	
 Minimum root disk (GiB)	
+Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection)	
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	
 Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.	
 Missing value for Cargo option {}	
@@ -1963,7 +1998,6 @@ Move Terminal Left
 Move Terminal Right	
 Move Terminal into Editor Area	
 Move Up	
-Move deleted local files to the Trash	
 Move this project to…	
 Move to Group	
 Move to Trash	
@@ -1974,6 +2008,7 @@ Move which host group up?
 Move “{0}” into “{1}”?	
 Move “{}” to the Trash?	
 Moved {}	
+Moved “{0}” back to {1}.	
 Moving {0} would conflict with {1}: nothing was changed	
 Name	
 Name of the copy (it starts with the settings, keybindings and snippets in use)	
@@ -1988,6 +2023,7 @@ Name of the new profile (empty settings, keybindings and snippets)
 Name of the new theme (it joins the theme list)	
 Name of the stash (shown in the stash list)	
 Name with an extension: the extension picks the language (scratch.md, notes.json…)	
+Names and paths *Compare: Folders…* leaves out on both sides (gitignore syntax).	
 Names can't contain / or be . or ..	
 Names only	
 Native program (C, C++, Rust, Swift)	
@@ -2221,10 +2257,12 @@ Not in a git repository
 Not installed; open setup instructions	
 Not loaded	
 Not now	
+Not pasted: {0}. The shell in this terminal can't open that path.	
 Not paused	
 Not pushed yet. Sync sends it.	
 Not saved: {0} (U+{1}) cannot be written in {2}. Remove it, or save a copy as UTF-8.	
 Not saved: {0} cannot be written in {1}.	
+Not sent: {0}. A terminal on {1} takes only pictures; drop other files on the Explorer to upload them.	
 Not started	
 Not valid Base64: left unchanged	
 Not valid URL encoding: left unchanged	
@@ -2412,6 +2450,7 @@ Output
 Output of {}	
 Output: Clear	
 Outside the open folders: {}	
+Override single colour roles; an entry in `[Theme Name]` applies to that theme only.	
 Overview	
 Overwrite	
 PDF exceeds 20 MB.	
@@ -2425,6 +2464,7 @@ Partially connected
 Passphrase	
 Password	
 Paste	
+Paste as Image	
 Paste {} line into the terminal?|Paste {} lines into the terminal?	
 Pasted image saved as {0}.	
 Pasting a URL over selected Markdown text makes it a link	
@@ -2452,6 +2492,7 @@ Permalink copied.
 Permalink copied. The file has changes that are not committed, so the link shows the committed version.	
 Permanently delete {0} item on {1}?|Permanently delete {0} items on {1}?	
 Permanently delete {0} item? It cannot be undone and is not moved to the trash: {1}|Permanently delete {0} items? They cannot be undone and are not moved to the trash: {1}	
+Permanently delete {} item?|Permanently delete {} items?	
 Permanently delete “{0}” on {1}?	
 Permanently deletes the file; it is not moved to the trash.	
 Permanently deletes the folder and everything in it; it is not moved to the trash.	
@@ -2467,8 +2508,12 @@ Pick a stash to pop
 Pick a stash to show	
 Pick lines to stage them, or use a change's button	
 Pick lines to unstage them, or use a change's button	
+Picture	
+Picture upload	
+Picture, {0} by {1} pixels	
 Pin	
 Pin session	
+Pin the command whose output you are reading while its prompt is above the view	
 Pin the enclosing function or class line while scrolling	
 Pin to the top	
 Pinned	
@@ -2503,6 +2548,7 @@ Ports: Stop Forwarding Port…
 Ports: Toggle Automatic Forwarding	
 Ports: {}	
 Preferences: Apply Rust Setup…	
+Preferences: Configure Language Settings…	
 Preferences: Configure User Snippets	
 Preferences: Import Settings and Shortcuts from Another Editor	
 Preferences: Keyboard Shortcuts	
@@ -2524,6 +2570,7 @@ Preview Replace
 Preview URL copied.	
 Preview of {}	
 Preview port (0: choose a free port automatically)	
+Preview stopped.	
 Preview {}	
 Previous Match	
 Previous Problem	
@@ -2554,6 +2601,9 @@ Profile “{0}” is now “{1}”.
 Profile “{}” deleted.	
 Profile “{}” is active.	
 Profile: {}	
+Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`.	
+Profiles for terminals on Windows, like `terminal.profiles.macos`.	
+Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file.	
 Profiles: Create…	
 Profiles: Delete…	
 Profiles: Duplicate Current…	
@@ -2564,6 +2614,7 @@ Progress
 Project display name	
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
 Project name	
+Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	
 Project settings that start programs	
 Projects	
 Projects in this list, including custom groups: {}	
@@ -2665,9 +2716,11 @@ Quick fix
 Quick fixes	
 Quick fixes are available for the last command: Terminal: Show Quick Fixes	
 Quiet gray outlines with a colored glyph for each kind of file	
+Quit	
 Quit Anyway	
 Quit Codeyard	
 Quit without saving	
+Quitting ends their work.	
 Quitting loses everything since the last save.	
 Quitting now can leave the installation unfinished. It takes a few seconds.	
 README	
@@ -2711,7 +2764,7 @@ Reconnect All on {}
 Reconnect to this container using Docker on your Mac.	
 Reconnect to {}	
 Reconnected to terminal session	
-Reconnected, but the server session had expired: terminals were closed.	
+Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.	
 Reconnected. Terminals kept running.	
 Reconnecting to {0} (attempt {1})	
 Reconnecting to {}… (attempt {})	
@@ -2811,6 +2864,7 @@ Removed worktree {}
 Removed {0} from “{1}”	
 Removed {} from “{}”.	
 Removed “{0}” by editing the file (cargo remove: {1}). Save the file to keep it.	
+Removed “{}” again.	
 Removed “{}” from ~/.ssh/config	
 Removed “{}”. Save the file to keep it.	
 Removing {}…	
@@ -2831,6 +2885,7 @@ Rename {0} to {1}
 Renamed	
 Renamed remote {0} to {1}	
 Renamed {0} to {1}	
+Renamed “{0}” back to “{1}”.	
 Renamed: unstage it as a whole	
 Rename…	
 Renaming {}…	
@@ -2849,6 +2904,7 @@ Replace in this file
 Replace the text with {}	
 Replace {0} match in 1 file with “{1}”?|Replace {0} matches in 1 file with “{1}”?	
 Replace {0} match in {1} files with “{2}”?|Replace {0} matches in {1} files with “{2}”?	
+Replace, configure or turn off (`null`) the language server of a language. `settings` is what the server reads as its configuration (dotted keys are nested objects; a change reaches a running server without a restart), `initializationOptions` is sent when it starts; without `command` the default server is used. Keys: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` and `toml` have no default and are opt-in. Ignored in untrusted folders.	
 Replaced {0}; could not change {1}	
 Replaced {}	
 Replaced {} match|Replaced {} matches	
@@ -2902,6 +2958,7 @@ Restore window
 Restored from the last session, only the first {} results were kept: they may be out of date. Rerun to refresh.	
 Restored from the last session: the results may be out of date. Rerun to refresh.	
 Restored {} file: {}|Restored {} files: {}	
+Restored “{}”.	
 Restricted Mode	
 Restricted Mode keeps these off until you trust it:	
 Restricted Mode: tasks, debugging, and the project's terminal shell and language servers are switched off until you trust this folder. Click to manage trust.	
@@ -3054,6 +3111,7 @@ Saved without formatting: {}
 Saved {} (edit the colors in that file)	
 Saved · {}	
 Saving files before debugging…	
+Saving {0} picture…|Saving {0} pictures…	
 Saving…	
 Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	
 Scan Again	
@@ -3064,7 +3122,9 @@ Scan image
 Schema cache cleared. Schemas are downloaded again when needed.	
 Schemas: Clear Download Cache	
 Scroll to Bottom	
+Scroll to Bottom: {} new line|Scroll to Bottom: {} new lines	
 Scroll to Top	
+Scroll to command: {}	
 Search	
 Search (⇧⌘F)	
 Search Commits	
@@ -3096,6 +3156,7 @@ Search: Structural Replace…
 Search: Structural Search…	
 Search: Undo Last Replace	
 Search: {}	
+Searching this file takes too long with this pattern: not changed.	
 Searching…	
 Secondary Side Bar	
 Secondary side bar: {}	
@@ -3136,6 +3197,7 @@ Send
 Send Request	
 Send a request first.	
 Send this request?	
+Sending {0} picture to {1}…|Sending {0} pictures to {1}…	
 Sending {} {}…	
 Sep	
 Separate entries with commas.	
@@ -3161,6 +3223,7 @@ Setting upstream of {}…
 Setting: {}	
 Settings	
 Settings Profile	
+Settings for {} files only	
 Settings profile “{}”. Click to switch profiles.	
 Settings reset. The old file is kept as {}	
 Settings…	
@@ -3216,6 +3279,7 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
+Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	
 Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	
@@ -3255,6 +3319,7 @@ Signing the commit failed: the SSH key that user.signingkey names cannot be read
 Signing with an SSH key needs OpenSSH 8.2 or newer (ssh-keygen -Y sign). Update OpenSSH, or turn commit.gpgsign off.	
 Skip This Version	
 Skip Those Files	
+Skip matching paths in Find in Files.	
 Small single-color file icons; folders show only their arrow	
 Snippets	
 Snippets for {}	
@@ -3348,6 +3413,7 @@ Stashes
 Stashing…	
 Status	
 Status bar	
+Status bar entries left out of the bar; set by right-clicking the bar (or *View: Choose Status Bar Items…*) and cleared by *View: Show All Status Bar Items*. Built-in ids: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; an extension's entry is hidden by its id, `publisher.name.item`.	
 Step Into	
 Step Into (F11)	
 Step Out	
@@ -3444,6 +3510,7 @@ Terminal icon
 Terminal row height, as a multiple of the font size	
 Terminal session could not be restored: {}	
 Terminal {0} of {1}	
+Terminal: Cancel Picture Upload	
 Terminal: Change Color…	
 Terminal: Change Icon…	
 Terminal: Clear	
@@ -3453,8 +3520,8 @@ Terminal: Configure Terminal Settings
 Terminal: Copy Last Command Output	
 Terminal: Focus Next Terminal	
 Terminal: Focus Previous Terminal	
-Terminal: Go to Next Command	
-Terminal: Go to Previous Command	
+Terminal: Go to Next Command or Message	
+Terminal: Go to Previous Command or Message	
 Terminal: Go to Recent Directory…	
 Terminal: Kill All Terminals	
 Terminal: Kill Other Terminals	
@@ -3466,6 +3533,7 @@ Terminal: Move Terminal into New Window
 Terminal: Move Terminals Back to Panel	
 Terminal: New	
 Terminal: New Terminal with Profile…	
+Terminal: Paste as Image	
 Terminal: Remove Saved Command…	
 Terminal: Rename…	
 Terminal: Reset Terminal	
@@ -3482,6 +3550,7 @@ Terminal: Show Quick Fixes
 Terminal: Split	
 Terminal: Toggle	
 Terminals	
+Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	
 Test Connection	
 Test Results	
 Test a connection	
@@ -3528,6 +3597,7 @@ The checked-out commit changed while you were asked. Nothing was pushed: try aga
 The chosen commits are not one run of this branch.	
 The classic set with the widest coverage of file names	
 The clipboard has no text.	
+The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	
 The commit stays on {}: the next Sync brings it back. To remove it there too, push with force after undoing (Git: Push (Force)…).	
 The complete file list is available in Output.	
 The connection closed before it finished.	
@@ -3542,6 +3612,7 @@ The connection to {} dropped while the data was being exchanged.
 The connection to {} dropped. Reconnecting…	
 The connection to {} was lost during the scan, so the result is partial. Scan again once it is back.	
 The connection was cut. Try again; if it keeps happening, check the network.	
+The connection was lost while the picture was sent	
 The connection was lost; the results are incomplete.	
 The copies are removed from this computer. Git history and the files themselves are not touched. This can't be undone.	
 The crash report is on the clipboard. Nothing was sent.	
@@ -3571,6 +3642,7 @@ The file changed meanwhile. Try again.
 The file changed on disk while you were editing. Nothing was saved.	
 The file changed on disk; resolve the conflict first.	
 The file changed since this diff was shown. It has been reloaded: pick the lines again.	
+The file check failed	
 The file could not be read.	
 The file is empty.	
 The file is not open any more.	
@@ -3595,9 +3667,11 @@ The forward was not changed: {}. Back on {}
 The full report is in the crash reports folder and stays on this computer. Help: Report Issue… opens a new issue with the version filled in.	
 The graph does not show the current branch's latest commit. Reload it and try again.	
 The host name was not found. Check its spelling, your network and your VPN.	
+The host returned an unexpected path for the picture	
 The host stopped responding. Installation files were retained because a process may still be running. Reconnect and inspect the destination before retrying.	
 The input “{0}” is of type “{1}”, which would run a command; use promptString or pickString.	
 The input “{}” would run an editor command; use promptString or pickString.	
+The items are deleted from {} at once and can't be restored.	
 The jump host or proxy command failed. Check ProxyJump and ProxyCommand for this host.	
 The key needs its passphrase. Add it to the agent with ssh-add.	
 The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	
@@ -3606,7 +3680,10 @@ The language server sent a documentation link that is not a web page or a local 
 The language server's refactoring is too large to review ({0} files, {1} changes; the limit is {2} files and {3} changes). Nothing was changed.	
 The last background fetch failed: {}	
 The last command exited with code {}	
+The last delete was permanent and can't be undone.	
+The last file operation can't be undone: its result could not be recorded.	
 The last session ended without closing normally, and no crash report explains why.	
+The last upload or copy from outside can't be undone.	
 The list holds up to {} groups.	
 The list holds up to {} projects; close one first.	
 The local port is busy	
@@ -3623,9 +3700,11 @@ The operation took too long and was stopped.
 The operation was interrupted.	
 The other editor's settings.json could not be read	
 The output image is no longer in the local store.	
+The pasted path is on this computer; what runs inside {0} can't open it. Connect with Remote: Connect to Host or Switch Workspace… to paste pictures there.	
 The patch is too large.	
 The patch was not applied: {}	
 The pattern does not parse: {0} (line {1}, column {2})	
+The picture has too many pixels	
 The preLaunchTask “{0}” did not succeed ({1}), so debugging was not started. Check its terminal, then start debugging again.	
 The problem matcher of “{}” skipped a line it could not read (too long, or the pattern took too long). Problems from that task may be missing.	
 The profile “{}” cannot be read now. The default profile is active until it can.	
@@ -3652,6 +3731,7 @@ The repeated string would be too long
 The request failed.	
 The response could not be saved (curl write error).	
 The response is larger than {} and was not downloaded.	
+The rest was not reached; undo again to go on.	
 The result would be too large.	
 The result would not parse in {0} file: {1}|The result would not parse in {0} files: {1}	
 The rewritten commits would end with different files. Nothing was changed.	
@@ -3679,9 +3759,11 @@ The server wants credentials that were not given: try again and enter them when 
 The server's edit is for version {0} of this file, the editor has version {1}.	
 The server's host key changed. If you did not reinstall it, do not connect; otherwise remove the old key with: ssh-keygen -R {}	
 The server's runnable cannot be run or debugged here.	
+The session on the server had ended: this is a new shell	
 The settings file is not {} any more (another profile?). Nothing was written.	
 The settings folder is gone. Nothing was changed.	
 The shared connection was stale. Try again.	
+The shell ended while the connection was away: its exit code is not known, and output may be missing	
 The shell has exited	
 The shell may run each line as soon as it arrives.	
 The signature{} does not match the commit	
@@ -3689,6 +3771,7 @@ The source and the target are on different disks.
 The state database was damaged ({0}). It was moved to {1} and a new one was started; recent folders and open tabs were forgotten.	
 The state database {0} is damaged ({1}) and could not be moved aside. {2} Tabs, recent folders and backups will not be remembered this session.	
 The string is not closed	
+The system did not let it be taken out of the Trash: {}	
 The system does not allow this: the item may be protected, locked or sandboxed.	
 The system reported an error: {}.	
 The tag disappears from the remote repository for everyone. Your local copy is kept.	
@@ -3696,6 +3779,7 @@ The task file has an invalid “{}”.
 The task file is not valid JSON.	
 The task file is too large or has too many tasks.	
 The terminal could not move to a new window: {}	
+The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	
 The test runner stopped without reporting this test. See Test Results for build or runner errors.	
 The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	
 The text is not a patch.	
@@ -3740,12 +3824,15 @@ There is no agent session in this project to mark.
 There is no breakpoint on this line (F9 adds one).	
 There is no commit above to swap with	
 There is no commit below to swap with	
+There is no commit to amend	
 There is no commit to undo	
 There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	
+There is no file operation to undo.	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
 There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
 There is no open file to run.	
+There is no picture on the clipboard.	
 There is no profile named “{}”.	
 There is no refactoring to undo.	
 There is no replacement to undo.	
@@ -3869,6 +3956,7 @@ Try again.
 Try again; copy the details if it keeps happening.	
 Tuesday	
 Turn on Do Not Disturb	
+Turn on files.enableTrash to make deletes undoable.	
 Two tasks are called “{}”.	
 Type > for commands	
 Type a commit message first	
@@ -3897,14 +3985,19 @@ Unclosed quote in container arguments.
 Uncommitted changes	
 Underline misspelled words in prose files and in code comments	
 Undid commit “{0}” (the branch was at {1})	
+Undid the last file operation for {} item.|Undid the last file operation for {} items.	
 Undo	
 Undo Commit	
 Undo Last Commit	
 Undo Replace	
 Undo a commit that is already on {}?	
+Undo can't bring items back from the Recycle Bin. Restore them there.	
 Undo conflict: {} changed after the replacement and was left as it is.	
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	
 Undo is not available here: the refactoring was made in another folder or connection.	
 Undo is not available here: the replacement was made in another folder or connection.	
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	
 Unexpected text after the closing quote	
 Unexpected “{}”	
 Unfold	
@@ -3921,6 +4014,7 @@ Unknown outcome, check before retrying: {0} ({1})
 Unknown theme '{0}'. Available: {1}	
 Unpin	
 Unpin session	
+Unsaved changes are kept for {}. They come back when you open the folder.	
 Unsaved changes stay open in their tabs; saving recreates the file.	
 Unstage	
 Unstage All Changes	
@@ -4085,7 +4179,11 @@ WSL Targets
 WSL distribution	
 Wait for the file operation to finish, or cancel it from the status bar.	
 Waiting for enough samples to draw history…	
+Waiting for the connection to this terminal's shell.	
 Waiting for usage	
+Waiting for you	
+Waiting for you to sign in	
+Waiting for your permission	
 Warning	
 Watch	
 Web Preview	
@@ -4105,6 +4203,7 @@ What opens at start: welcome (the start page), continue (where you left off, SSH
 What runs after a commit: nothing, push or sync. Your own settings only; a folder cannot change it	
 What runs the tests: cargo (cargo test), nextest (cargo-nextest) or auto (nextest when it is installed)	
 What the log file records: error, warn, info or debug (debug is for bug reports). Your own settings only	
+What was removed is kept in {} for up to 7 days.	
 What you can do	
 When	
 When a file, diff or page opens while the panel is maximized: shrink the panel to half, give it back its size, or move the terminal into a tab	
@@ -4115,9 +4214,13 @@ Whenever the project is out of sight
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	
 Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)	
 Where forwarded ports listen: this computer only, or every network interface	
+Which files the explorer lists under another file when `explorer.fileNesting.enabled` is on, added to the built-in rules. The key is a file name or a pattern with one `*`; the value is a comma-separated list of names (or a list of texts) in the same folder, where `${capture}` stands for the text the `*` matched, e.g. `{ "*.c": "${capture}.h" }`. An entry replaces the built-in rule with the same key; `false` removes it. A file is nested under one parent only (the first matching rule wins). Names are case-sensitive.	
+Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`.	
 While Codeyard Is in the Background	
+While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read.	
 Whitespace	
 Whitespace differences are shown. Click to ignore trailing whitespace	
+Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language.	
 Whole word	
 Whole word (⌥W)	
 Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here	
@@ -4133,6 +4236,7 @@ Without one, F5 finds a configuration from the project (Cargo, Go, or the open P
 Word Wrap	
 Work	
 Workbench	
+Working	
 Working directory	
 Working…	
 Workspace	
@@ -4171,6 +4275,7 @@ Your open files and unsaved changes come back after the restart.
 Your open files come back after the restart.	
 Your public key (~/.ssh/id_ed25519.pub; created if you have none) is added to the server's authorized_keys, so later connections need no password. You may be asked for the server's password once.	
 Your uncommitted changes would be overwritten by the switch. They go into a stash first; Git: Pop Latest Stash brings them back.	
+Your unsaved changes come back after the restart.	
 Zoom	
 Zoom In	
 Zoom Out	
@@ -4189,6 +4294,7 @@ a string is not closed
 a theme must be a JSON object	
 about {0} MB · {1}	
 active	
+active file	
 added	
 animated PNG, first frame shown	
 animated, {} frame|animated, {} frames	
@@ -4314,10 +4420,8 @@ function
 function breakpoint	
 function name, e.g. main or app::run	
 git blame gave no answer	
-git commit failed	
 git failed	
 git is not installed on this host	
-git {} failed	
 goes to an address whose host cannot be read reliably	
 goes to {}, which you have not sent anything to in this session	
 goto	
@@ -4336,12 +4440,25 @@ invalid “{}”
 it appeared after the scan	
 it changed after the scan	
 it could not be compared	
+it has more than {} files, ignored ones included, to look through for other repositories	
+it has more than {} other repositories inside	
 it is a file on one side and a folder or link on the other	
+it is not a list	
 it is not a regular file or folder	
 it used {0} MB of memory, over the limit of {1} MB, and was stopped	
+its Git folder could not be read: {}	
+its Git folder is among its own files, which Git changes while it runs: {}	
+its Git settings are not all known to be harmless: {}	
+its Git settings could not be read: {}	
+its Git settings include another file, which can change while Git runs: {}	
+its Git settings name another folder for its files: {}	
+its list of files is too long to look for submodules	
 its name differs from another entry only in letter case	
+its name is not UTF-8	
 its pattern must capture at least file, line (or location) and message	
 its structure could not be read safely	
+its {0} could not be read: {1}	
+its {0} has settings that are not known to be harmless: {1}	
 join needs a string separator, got {}	
 just now	
 keymap preset “{0}” is not installed (installed: {1})	
@@ -4489,6 +4606,7 @@ the GitHub token contains characters that cannot be sent
 the archive does not contain js-debug/src/dapDebugServer.js	
 the checksum does not match: the download is incomplete or was altered	
 the connection to the host is down; following resumes when it is back	
+the connection to the host was lost	
 the connection was lost	
 the conversation could not be resumed; started a new shell	
 the debug adapter did not report that it is ready	
@@ -4518,7 +4636,11 @@ the keychain did not answer
 the keychain refused the account: {}	
 the launch file is not an object	
 the launch file is not valid JSON: {}	
+the list is not complete	
+the list is too long	
+the operation in progress can run a command or a merge program of its own: {}	
 the path is now a folder, not a file	
+the path of its Git folder has characters that can be misread	
 the pattern cannot be evaluated	
 the regular expression is invalid ({})	
 the repository may be private: sign in with `gh auth login` or set GITHUB_TOKEN	
@@ -4563,6 +4685,7 @@ unexpected output: {}
 unfolded	
 unknown command “{}”	
 unknown error	
+unknown language {}	
 unknown role: {}	
 unknown setting {}	
 unknown variable {}	
@@ -4582,6 +4705,7 @@ via the GitHub API
 via the gh CLI	
 via the public GitHub API (set GITHUB_TOKEN or use gh for private repositories and check results)	
 waiting for the connection to come back	
+wants to open {}	
 when {}	
 whole file	
 with subfolders	
@@ -4593,6 +4717,7 @@ yanked: {}
 your words	
 {0} (+{1} more)	
 {0} (from {1})	
+{0} (incomplete: this pattern takes too long in some files)	
 {0} (line {1}, column {2})	
 {0} (saved) ↔ {1} (editor)	
 {0} (stopped at {1})	
@@ -4619,6 +4744,7 @@ your words
 {0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.	
 {0} could not be read ({1})	
 {0} could not be read as a task list, so it was left unchanged.	
+{0} could not be read: {1}	
 {0} could not draw this view: {1}	
 {0} could not start: {1}	
 {0} errors, {1} warnings	
@@ -4664,6 +4790,8 @@ your words
 {0} says why: “{1}”	
 {0} stays stopped: the registry revoked the installed version ({1}) and has no other version to install	
 {0} was not installed from a registry, so it has no package for {1}; install the package built for {1}	
+{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.	
+{0} was not staged: it could not be checked for merge conflict markers. {1}	
 {0} was stopped: it needs {1}, which was stopped	
 {0} was stopped: the registry revoked this version ({1})	
 {0} was updated to version {1}.	
@@ -4693,6 +4821,7 @@ your words
 {0}. Choose another symbol at this level.	
 {0}. The search stopped at the result limit, so the results are incomplete.	
 {0}. The search was cancelled, so the results are incomplete.	
+{0}. This pattern takes too long in some files, so the results are incomplete.	
 {0}/{1} passed	
 {0}: a TOML array holds one kind of value, but this one has {1} and {2}	
 {0}: each entry needs {1} and {2}	
@@ -4719,6 +4848,7 @@ your words
 {0}: {1} — done	
 {0}: {1}. Fix the file, then try again.	
 {0}: {1}. Start the selected container engine and check Output.	
+{0}: “{1}” cannot be set for one language	
 {0}: “{1}” is not a name .env files can hold (letters, digits and _)	
 {0}{1} found	
 {1} has no feature named {0}	
@@ -4763,9 +4893,12 @@ your words
 {} cannot be rounded	
 {} cannot receive native programs	
 {} cannot run: codeyard-exthost is missing beside Codeyard.	
+{} changed in the meantime: nothing was deleted.	
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	
+{} coding agent is running in this terminal. Close it anyway?|{} coding agents are running in these terminals. Close them anyway?	
+{} coding agent is still running|{} coding agents are still running	
 {} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	
 {} command|{} commands	
@@ -4808,8 +4941,6 @@ your words
 {} gets pre-releases from now on.	
 {} gets releases only; the pre-release you have stays until a release passes it.	
 {} has more entries than compare.folders.maxFiles allows, so the result is partial.	
-{} has no Trash: it is deleted at once and can't be restored.	
-{} has no Trash: the items are deleted at once and can't be restored.	
 {} has no changes.	
 {} has no commits yet.	
 {} has no keys	
@@ -4869,11 +5000,13 @@ your words
 {} more entry that the comparison hides (ignored by .gitignore or the compare settings) goes too.|{} more entries that the comparison hides (ignored by .gitignore or the compare settings) go too.	
 {} more file is not shown here: open its diff from its header|{} more files are not shown here: open each one's diff from its header	
 {} more files. Double-click the commit to see them all.	
+{} more item was not undone; see Output.|{} more items were not undone; see Output.	
 {} more ports are not listed here	
 {} more terminal|{} more terminals	
 {} needs a file operation that is not selected.	
 {} needs you	
 {} nested file|{} nested files	
+{} new line|{} new lines	
 {} no longer exists, so it was not reopened.	
 {} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.|{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.	
 {} of {}	
@@ -4971,6 +5104,7 @@ your words
 “localhost” means {0}: for a service on your own computer set http.runOn to {1}.	
 “{0}” cannot be written in {1}: not changed.	
 “{0}” found more than {1} problems: only the first {1} are shown.	
+“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	
 “{0}” is not a valid regular expression ({1}). Escape special characters with a backslash.	
 “{0}” is now the default build task.	
 “{0}” is now the default test task.	
@@ -4982,14 +5116,18 @@ your words
 “{}” can't be opened	
 “{}” cannot be used in a key binding	
 “{}” has another spelling that is the same folder on macOS. Use the usual letter.	
+“{}” has changed since, so it stays.	
+“{}” has unsaved changes in a tab.	
 “{}” in Cargo.toml is not a table	
 “{}” is a built-in shortcut; an extension cannot change it	
 “{}” is a reserved name on Windows. Choose another.	
 “{}” is already a dependency here	
 “{}” is already the active profile.	
+“{}” is another file now, so it stays.	
 “{}” is back to its default keys	
 “{}” is called with the wrong number of arguments	
 “{}” is missing here	
+“{}” is no longer there.	
 “{}” is not a branch of a known remote	
 “{}” is not a crate name	
 “{}” is not a free local port	
@@ -5007,6 +5145,7 @@ your words
 “{}” is not supported	
 “{}” is not the command of an active extension	
 “{}” is still running in this terminal. Close it anyway?	
+“{}” is taken by something else now, which is never overwritten.	
 “{}” is the active profile. The default profile takes over, then the folder of “{}” with its settings, keybindings and snippets is deleted.	
 “{}” was not found in the file	
 “{}” was not found in ~/.ssh/config	

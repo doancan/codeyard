@@ -237,7 +237,8 @@ jobs:
   prebuilt:
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Up to 90 minutes for a full test run that is still going, then up to 45 for the prebuild.
+    timeout-minutes: 145
     permissions:
       actions: read
       contents: read
@@ -250,6 +251,22 @@ jobs:
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
         with:
           fetch-depth: 1
+      # A release needs a full run of ci.yml that succeeded for exactly this tree, on Linux, macOS and Windows. A run that failed, was
+      # cancelled, is missing or never tested one of the systems stops the tag here, also when the tag builds its own files.
+      - name: Require the tests of these sources on every system
+        if: github.ref_type == 'tag' || inputs.publish_rehearsal == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 -I scripts/ci-gate.py find "$(git rev-parse 'HEAD^{tree}')" --commit "$GITHUB_SHA" --wait-minutes 90 --most-days 35 || {
+            status=$?
+            # Any other status: GitHub did not answer, and the script said so.
+            if [ "$status" = 3 ]; then
+              echo "::error::The newest full CI run of the tree of $GITHUB_SHA did not pass, or there is none. Run the workflow 'ci' on this commit (or rerun its failed jobs), then rerun this job."
+            fi
+            exit "$status"
+          }
       - name: Find the prebuild run of these sources
         id: find
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
@@ -278,7 +295,6 @@ jobs:
             echo "Publishing the signed rehearsal of prebuild run $run"
             exit 0
           fi
-          # Exit status 3 (the full CI run of these sources failed) stops the release here.
           run=$(scripts/find-prebuilt.sh "${args[@]}")
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "Reusing the files built by prebuild run $run"; else echo "No prebuild run of these sources: building everything"; fi
@@ -629,11 +645,14 @@ jobs:
           $stage = Get-Item -LiteralPath "target/windows/$env:PACKAGE_NAME"
           $names = @('Codeyard.exe', 'cyx.exe', 'codeyard-exthost.exe')
           $entries = @(Get-ChildItem -LiteralPath $stage.FullName -Force)
-          if (($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries.Count -ne 4 -or
+          if (($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entries.Count -ne 6 -or
               @($entries.Where({ $_.Attributes -band [IO.FileAttributes]::ReparsePoint })).Count -ne 0 -or
               @($entries.Where({ $_.PSIsContainer -and $_.Name -ceq 'licenses' })).Count -ne 1) {
             throw 'Unexpected Windows staging contents.'
           }
+          # The console host is Microsoft's and keeps its signature: only its pinned content is accepted.
+          . ./scripts/windows-conpty.ps1
+          Assert-WindowsConPty $stage.FullName
           $files = foreach ($name in $names) {
             $entry = @($entries.Where({ -not $_.PSIsContainer -and $_.Name -ceq $name }))
             if ($entry.Count -ne 1) { throw "Missing signing input $name" }

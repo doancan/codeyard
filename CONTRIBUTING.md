@@ -82,8 +82,8 @@ in that order, and stops at the first failure. `--quick` skips the tests. `cargo
 message when missing (`cargo install cargo-deny cargo-audit --locked`); `--strict` makes that a failure. Details of each
 gate are in [docs/testing.md](docs/testing.md).
 
-CI enforces what it can on pull requests: formatting, clippy, the dependency and licence gates and a Windows build check
-are blocking; the tests run on every push to `develop` (the Linux ones gate a release, the macOS and Windows ones are advisory).
+The check `merge-ready` says whether a pull request may be merged: it needs formatting, clippy, the dependency and licence gates and
+every test on Linux, macOS and Windows. Open a draft while you work: it gets the quick checks only, and *Ready for review* starts the rest.
 The memory and size budgets are not run in CI: the numbers come from a Retina Mac (`scripts/check.sh --budgets`); if your change
 could add memory or binary size, run it there if you can and say so.
 Tag releases use Developer ID signing and Apple notarization in CI; see [release evidence](docs/releasing.md).

@@ -373,7 +373,7 @@ impl Render for Workbench {
         let all = open_all_windows(cx);
         crate::a11y_controls::Controls::retain(cx, &all);
         crate::editor_zoom::retain(cx, &all);
-        self.step_panel_anim(window);
+        self.step_panel_anim(window, cx.background_executor().now());
         self.sync_agent_project(cx);
         self.reveal_active_terminal_tab();
         self.open_clicked_banner(window, cx);
@@ -541,6 +541,7 @@ impl Render for Workbench {
                     this.end_tab_drag(ev.position, window, cx);
                 }
             }))
+            .child(editor::watch_text_drag())
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
@@ -1097,22 +1098,24 @@ mod resize_tests {
         };
 
         cx.dispatch_action(ToggleMaximizedPanel);
+        cx.executor().advance_clock(crate::workbench::panels_glue::PANEL_ANIM_FOR_TEST / 2);
         frame(cx);
         let growing = cx.debug_bounds("panel").unwrap();
         assert!(wb.read_with(cx, |wb, _| wb.chrome.panel_anim.is_some()), "an open panel animates");
-        assert!(growing.size.height >= own.size.height && growing.size.height < full, "it starts from its own size: {growing:?}");
+        assert!(growing.size.height > own.size.height && growing.size.height < full, "halfway from its own size to the whole area: {growing:?}");
         assert_eq!(growing.bottom(), own.bottom(), "it grows towards the top, its bottom stays");
-        std::thread::sleep(crate::workbench::panels_glue::PANEL_ANIM_FOR_TEST + std::time::Duration::from_millis(60));
+        cx.executor().advance_clock(crate::workbench::panels_glue::PANEL_ANIM_FOR_TEST);
         frame(cx);
         frame(cx);
         assert!(wb.read_with(cx, |wb, _| wb.chrome.panel_anim.is_none() && wb.chrome.panel_max));
         assert_eq!(cx.debug_bounds("panel").unwrap().size.height, full, "maximized: the whole area");
 
         cx.dispatch_action(ToggleMaximizedPanel);
+        cx.executor().advance_clock(crate::workbench::panels_glue::PANEL_ANIM_FOR_TEST / 2);
         frame(cx);
         let shrinking = cx.debug_bounds("panel").unwrap();
-        assert!(shrinking.size.height > own.size.height && shrinking.size.height <= full, "restore shrinks from the top: {shrinking:?}");
-        std::thread::sleep(crate::workbench::panels_glue::PANEL_ANIM_FOR_TEST + std::time::Duration::from_millis(60));
+        assert!(shrinking.size.height > own.size.height && shrinking.size.height < full, "restore shrinks from the top: {shrinking:?}");
+        cx.executor().advance_clock(crate::workbench::panels_glue::PANEL_ANIM_FOR_TEST);
         frame(cx);
         frame(cx);
         assert_eq!(cx.debug_bounds("panel").unwrap().size.height, own.size.height, "back to its own size");

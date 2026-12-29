@@ -58,10 +58,14 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_PERF_ON_TOP` | macOS: keep the first window above normal windows and on every Space, without activating the app, so a measured run is drawn while other windows would cover it; set by `scripts/perf/run.sh` and `scripts/memcheck.sh`. |
 | `CODEYARD_DO_DELAY_MS` | Delay before `--do "Command;Command"` runs its commands. |
 | `CODEYARD_DUMP_DOCK` | Print the Dock menu to stderr a few seconds after start; with a number, click that row. |
+| `CODEYARD_DELETED_DIR` | Where deleted files are kept for a while (default `~/.cache/codeyard/deleted`): on a server, read by the agent, deletes with `files.enableTrash`; there and on this computer also new files and copies taken back by an undo. |
 | `CODEYARD_DAEMON_GRACE`, `CODEYARD_DAEMON_IDLE` | Seconds the server-side agent daemon waits for a lost client and before exiting with no sessions (defaults 300 and 600). |
+| `CODEYARD_REMOTE_BIN`, `CODEYARD_REMOTE_SOCKET`, `CODEYARD_REMOTE_TOKEN` | Internal: set in the terminals on a server, for the `codeyard` command there: its folder (the integration scripts put it first on `PATH` again), the agent daemon's socket and the terminal's secret. |
 | `CODEYARD_SHELL_INTEGRATION`, `CODEYARD_USER_ZDOTDIR` | Internal: set in a terminal's shell when shell integration is on, and (for zsh) where the user's own startup files are, so the integration scripts read them first. A profile's `env` may set `CODEYARD_USER_ZDOTDIR`. |
+| `CODEYARD_ASKPASS_ATTEMPT` | Internal: the attempt to reconnect an `ssh` was started for, so that a question counts for that attempt only. |
 | `CODEYARD_ASKPASS_EXE`, `CODEYARD_ASKPASS_SOCK` | Internal: the executable `ssh` runs as `SSH_ASKPASS` and the socket it answers on. Tests point the first at a test binary. |
 | `CODEYARD_FUZZ_FULL` | Set to any value to make `fuzz_parsers_tests.rs` try every opener and shape at 100,000 characters (by default the largest size is 40,000 and only the nesting openers reach it). |
+| `CODEYARD_TEST_HOME` | Set by the tests themselves (`crates/test-home`) to their scratch home folder. A debug build of the agent that has it refuses to start a program with the home of the user database. |
 | `CODEYARD_QA_DIR`, `CODEYARD_QA_TMP` | Base folders for test scratch files. |
 | `CODEYARD_QA_SEEDS`, `CODEYARD_QA_SEED_BASE` | Number of random sessions and the first seed of `qa_random_new_commands_many_seeds`. |
 | `CODEYARD_BUFFER_FUZZ_SEEDS` | Number of random editing sessions of the buffer's fuzz test (default 200); raise it for a long run. |
@@ -72,7 +76,7 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_CYX` | Path of the `cyx` the app's template view test runs (`ext_template_views_tests.rs`); by default the one beside `codeyard-exthost` in `target/`. |
 | `CODEYARD_UPDATE_VIEW_SCHEMA` | Set to `1` for `cargo test -p ext-ui` to rewrite the TypeScript SDK's copy of the view format (`sdk/typescript/src/view-schema.ts`) and its shared test cases (`sdk/typescript/test/view-cases.json`) instead of failing when they are out of date. |
 | `CODEYARD_RELOAD_BENCH` | A folder for the ignored hot-reload measurement `cargo test -p app ext_dev_tests::reload_time -- --ignored`: `ext/` (an extension whose first command answers `ctx.state` "tally" + 1) and two builds of it, `a.wasm` and `b.wasm` (`crates/ext-host/testdata/reload-a.wasm` and `reload-b.wasm` are two such builds). `CODEYARD_RELOAD_BENCH_LOG=1` prints the extension's log after the runs. |
-| `CODEYARD_REQUIRE_TOOLS` | Same for tests that need an external tool (python3, node, clang, lldb-dap, debugpy, go, dlv, clangd; bash, the Git Bash that the file transfer tests use as the server on Windows): `1` for all of them, or a comma-separated list such as `python3,clang`. |
+| `CODEYARD_REQUIRE_TOOLS` | Same for tests that need an external tool (python3, node, clang, lldb-dap, debugpy, go, dlv, clangd, zsh, fish; bash, the Git Bash that the file transfer tests use as the server on Windows): `1` for all of them, or a comma-separated list such as `python3,clang`. |
 | `CODEYARD_FISH` | Path of a fish binary that is not on `PATH`, so the quoting and login-shell tests also run against fish. |
 | `CODEYARD_FUZZ_SECS` | Make the hostile-input (`fuzz_tests.rs`) tests of the extension crates keep going for this many seconds instead of a fixed number of rounds; set by `.github/workflows/fuzz.yml`. |
 | `CODEYARD_EXTHOST_SELFTEST` | Test hook: `1` lets `codeyard-exthost --sandbox-selftest` run, which enters the OS sandbox and tries to escape it (`crates/ext-host/tests/sandbox.rs`, `scripts/check-exthost-sandbox-windows.ps1`). |
@@ -97,7 +101,6 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_TEST_IMAGE_CACHE` | `scripts/test-runtime-buildkit-system-ca.sh`: a folder copied to the disposable store's `images` before the engine starts. |
 | `CODEYARD_TEST_PANEL_KEYCHAIN` | In the macOS Networks panel test, use `1` for the localhost certificate or `codeyard.local` for the alias certificate. Leave unset to skip Keychain changes. |
 | `CODEYARD_TEST_DOCKER_CONTEXT` | `scripts/test-runtime-domain-trust.py`: Docker context for the disposable Debian and Fedora containers (default: the current one). |
-| `CODEYARD_TEST_LOGIN_HOME` | Isolated home for the ignored `containers_panel_sets_runtime_start_at_login` test; `HOME` must equal it and `XDG_CONFIG_HOME` must be its `config` subfolder. |
 | `CODEYARD_TEST_USB_PORT` | Linux: the `/sys/bus/usb/devices` port of a disposable USB peripheral for the ignored `usb_page_attaches_and_releases_a_test_peripheral` test. |
 | `CODEYARD_MACOS_EXPECTED_APPLICATION_VERSION` | Verified release version that the app in the DMG and the portable `codeyard` executable must report. Required when verifying a notarized release. |
 | `CODEYARD_MACOS_PORTABLE_NOTARIZATION_WITNESS` | Private output path shared by the notarization and package verification scripts. Required when verifying a notarized release. The witness contains the accepted Apple submission ID and hashes of the two submitted portable executables. |

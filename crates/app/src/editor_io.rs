@@ -62,15 +62,16 @@ impl EditorView {
         let (kinds, format_on_save, mode) = {
             let s = cx.global::<Settings>();
             (
-                self.folder.as_ref().and_then(|f| f.code_actions_on_save.clone()).unwrap_or_else(|| s.code_actions_on_save.clone()),
-                self.scoped(|f| f.format_on_save, s.format_on_save),
-                self.format_on_save_mode(s.format_on_save_mode),
+                self.scoped(s, |o| o.code_actions_on_save.clone(), s.code_actions_on_save.clone()),
+                self.scoped(s, |o| o.format_on_save, s.format_on_save),
+                self.scoped(s, |o| o.format_on_save_mode, s.format_on_save_mode),
             )
         };
         let ext_format = self.ext.save_formatter.clone().filter(|_| format_on_save);
         if (self.lsp.is_none() && ext_format.is_none()) || (kinds.is_empty() && !format_on_save) {
             return self.write_to_disk(force, cx);
         }
+        self.preparing_saves += 1;
         cx.spawn(async move |this, cx| {
             for kind in kinds {
                 let Ok(Some((client, params, version))) =
@@ -92,9 +93,36 @@ impl EditorView {
             if format_on_save {
                 super::save_format_glue::format_for_save(&this, mode, ext_format, cx).await;
             }
-            this.update(cx, |e, cx| e.write_to_disk(force, cx)).ok();
+            this.update(cx, |e, cx| {
+                e.preparing_saves -= 1;
+                e.write_to_disk(force, cx);
+                e.answer_save_waiters();
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// `save_now`; the answer comes once every save under way has ended, and says whether all of the text is on disk (not
+    /// when the save failed, found a conflict, or more was typed since).
+    pub fn save_and_wait(&mut self, cx: &mut Context<Self>) -> futures::channel::oneshot::Receiver<bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.save_waiters.push(tx);
+        self.save_now(cx);
+        // A save that was refused at once has no end to wait for.
+        self.answer_save_waiters();
+        rx
+    }
+
+    fn answer_save_waiters(&mut self) {
+        if self.saving || self.preparing_saves > 0 {
+            return;
+        }
+        let on_disk = !self.is_dirty();
+        for waiter in self.save_waiters.drain(..) {
+            // The one who asked may be gone.
+            let _ = waiter.send(on_disk);
+        }
     }
 
     /// `textDocument/codeAction` request (whole document) for a single action kind to run on save.
@@ -226,6 +254,11 @@ impl EditorView {
         self.buffer.version()
     }
 
+    /// Epoch and version: which text this is, also after the document was read again (versions then count from the start).
+    pub fn revision(&self) -> (u64, u64) {
+        (self.epoch, self.buffer.version())
+    }
+
     /// The document's exact state: buffer epoch, undo version and a hash of its text.
     pub fn doc_identity(&self) -> super::DocIdentity {
         super::DocIdentity { epoch: self.epoch, version: self.buffer.version(), hash: proto::content_hash(self.buffer_text().as_bytes()) }
@@ -336,6 +369,11 @@ impl EditorView {
         self.deleted_on_disk = true;
     }
 
+    /// The file does not exist yet: saving makes it.
+    pub fn mark_new_file(&mut self) {
+        (self.deleted_on_disk, self.new_file) = (true, true);
+    }
+
     pub fn uses_host(&self, host: &Arc<dyn Host>) -> bool {
         std::ptr::addr_eq(Arc::as_ptr(&self.host), Arc::as_ptr(host))
     }
@@ -344,6 +382,11 @@ impl EditorView {
     /// connection (another window's).
     pub fn on_same_machine(&self, host: &Arc<dyn Host>) -> bool {
         self.uses_host(host) || (self.host.is_remote() == host.is_remote() && (!host.is_remote() || self.host.label() == host.label()))
+    }
+
+    /// Its connection was replaced by another one to the same machine.
+    pub fn move_to_host(&mut self, host: Arc<dyn Host>) {
+        self.host = host;
     }
 
     /// The watcher reported that the file changed externally.
@@ -357,6 +400,7 @@ impl EditorView {
             return; // our own save
         }
         self.deleted_on_disk = false;
+        let known = self.disk_hash;
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -364,8 +408,17 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let Ok(loaded) = task.await else { return };
             this.update(cx, |this, cx| {
+                // An empty file where this one is to be made holds nothing: a save of ours that got no further, for one.
+                if this.new_file && loaded.hash == proto::content_hash(b"") {
+                    return;
+                }
+                this.new_file = false;
                 if loaded.hash == this.disk_hash || this.saving {
                     return; // same content (our own save, or only the timestamp changed)
+                }
+                // Saved or loaded since: what was read may be older than that.
+                if this.disk_hash != known {
+                    return this.on_disk_change(kind, cx);
                 }
                 if this.is_dirty() {
                     this.flag_conflict(); // let the user decide
@@ -457,14 +510,15 @@ impl EditorView {
 
     pub(super) fn write_to_disk(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.saving {
+            self.save_again = true;
             return;
         }
         let s = cx.global::<Settings>();
         let ec = s.editorconfig;
-        let trim_end = self.scoped(|f| f.trim_final_newlines, s.trim_final_newlines);
+        let trim_end = self.scoped(s, |o| o.trim_final_newlines, s.trim_final_newlines);
         let (trim, final_nl) = (
-            ec.then_some(self.rules.trim_trailing_whitespace).flatten().unwrap_or(self.scoped(|f| f.trim_trailing_whitespace, s.trim_trailing_whitespace)),
-            ec.then_some(self.rules.insert_final_newline).flatten().unwrap_or(self.scoped(|f| f.insert_final_newline, s.insert_final_newline)),
+            ec.then_some(self.rules.trim_trailing_whitespace).flatten().unwrap_or(self.scoped(s, |o| o.trim_trailing_whitespace, s.trim_trailing_whitespace)),
+            ec.then_some(self.rules.insert_final_newline).flatten().unwrap_or(self.scoped(s, |o| o.insert_final_newline, s.insert_final_newline)),
         );
         if let Some(eol) = ec.then_some(self.rules.eol).flatten()
             && self.buffer.line_ending() != eol
@@ -504,6 +558,8 @@ impl EditorView {
         let line_ending = self.buffer.line_ending();
         // A file known to be deleted is saved back as new; otherwise the agent refuses to recreate a vanished file.
         let expect = (!force && !self.deleted_on_disk).then_some(self.disk_hash);
+        // Another program may have made the file since.
+        let make = self.new_file && !force;
         let (known, fallback) = (self.disk_hash, cx.global::<Settings>().fallback_encoding);
         let host = self.host.clone();
         let path = self.path.clone();
@@ -515,12 +571,24 @@ impl EditorView {
                 .filter(|(_, hash)| *hash != known)
                 .and_then(|(bytes, _)| crate::encoding::decode(&bytes, fallback))
                 .map(|(text, _)| text);
-            (host.write(&path, data, expect), replaced)
+            // Made empty first, which every file system does without overwriting (NFS has no such rename, which `write_new` needs).
+            // An empty file that is there already is taken as this one: an earlier save may have got no further, and nothing is
+            // lost in it. A file with text in it is a conflict.
+            let result = if make {
+                match host.create_file(&path) {
+                    Ok(()) | Err(HostError::Op(proto::Error::AlreadyExists(_))) => host.write(&path, data, Some(proto::content_hash(b""))),
+                    Err(e) => Err(e),
+                }
+            } else {
+                host.write(&path, data, expect)
+            };
+            (result, replaced)
         });
         cx.spawn(async move |this, cx| {
             let (result, replaced) = task.await;
             this.update(cx, |this, cx| {
                 this.saving = false;
+                let save_again = std::mem::take(&mut this.save_again) && result.is_ok();
                 match result {
                     Ok(hash) => {
                         if let Some(text) = replaced {
@@ -530,7 +598,7 @@ impl EditorView {
                         this.saved_version = version;
                         this.saved_line_ending = line_ending;
                         this.conflict = false;
-                        this.deleted_on_disk = false;
+                        (this.deleted_on_disk, this.new_file) = (false, false);
                         if let Some(c) = this.lsp.as_ref().filter(|c| c.wants_save()) {
                             c.notify("textDocument/didSave", serde_json::json!({ "textDocument": { "uri": crate::lsp::path_to_uri(&this.path) } }));
                         }
@@ -542,6 +610,10 @@ impl EditorView {
                         cx.emit(EditorEvent::SaveFailed(e));
                     }
                 }
+                if save_again && this.is_dirty() {
+                    this.write_to_disk(false, cx);
+                }
+                this.answer_save_waiters();
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
             })
@@ -609,7 +681,9 @@ impl EditorView {
         self.write_to_disk(force, cx);
     }
 
+    /// Text typed after this was asked for is kept: then nothing is loaded.
     fn reload_as(&mut self, forced: Option<Encoding>, cx: &mut Context<Self>) {
+        let asked_for = self.revision();
         let host = self.host.clone();
         let path = self.path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -618,6 +692,11 @@ impl EditorView {
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
+                    // Saved or loaded meanwhile: what was read may be older than that.
+                    Ok(_) if this.revision() != asked_for && !this.is_dirty() => return this.reload_as(forced, cx),
+                    Ok(_) if this.revision() != asked_for => {
+                        this.error = Some(crate::i18n::t("Save or revert your changes first: reopening reads the file again").into());
+                    }
                     Ok(Loaded { mut buffer, hash, syntax, encoding, rules }) => {
                         if syntax.is_some() {
                             buffer.track_edits();
@@ -631,7 +710,8 @@ impl EditorView {
                         this.encoding = encoding;
                         this.rules = rules;
                         this.apply_language_override();
-                        this.indent = indent_with_rules(&this.buffer, &this.rules, cx.global::<Settings>().editorconfig, this.indent_prefs(cx));
+                        this.indent =
+                            indent_with_rules(&this.buffer, &this.rules, cx.global::<Settings>().editorconfig, this.indent_prefs(cx.global::<Settings>()));
                         this.column = None;
                         this.column_drag = false;
                         this.reset_lsp_data();

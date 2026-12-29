@@ -166,7 +166,7 @@ fn a_flood_behind_a_stalled_terminal_is_capped_and_the_exit_is_kept() {
 fn osc_52_reaches_the_clipboard_only_when_allowed() {
     let events = Listener::default();
     let mut term = Term::new(Config::default(), &TermSize { cols: 80, rows: 24 }, events.clone());
-    let mut parser = Processor::<StdSyncHandler>::default();
+    let mut parser = Processor::<output::HoldsNothing>::default();
     parser.advance(&mut term, b"\x1b]52;c;Zm9v\x07");
     let queued = std::mem::take(&mut *events.0.borrow_mut());
     assert!(queued.iter().any(|e| matches!(e, TermEvent::ClipboardStore(..))), "the terminal reports the store request");
@@ -344,8 +344,26 @@ fn an_animated_title_tells_the_window_at_most_every_quarter_second(cx: &mut gpui
     assert_eq!(told.get(), 2, "the same title is not news");
 }
 
+/// What the late end of an update applies can push the view past the history like any other output, and drawing that panics.
+#[gpui::test]
+fn an_update_applied_after_its_time_limit_keeps_the_view_in_the_history(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
+    let view = cx.new(|cx| TerminalView::output_only(std::sync::Arc::new(host::local()), "t".into(), cx));
+    view.update(cx, |t, _| {
+        let rows = t.term.screen_lines();
+        t.feed("x\r\n".repeat(rows + 5).as_bytes());
+        t.term.scroll_display(Scroll::Delta(2));
+        t.feed(format!("\x1b[?2026h\x1b[2;{rows}r\x1b[{rows};1H{}", "\n".repeat(200)).as_bytes());
+        t.end_late_update(std::time::Instant::now() + std::time::Duration::from_millis(200));
+        t.feed(b"");
+        let grid = t.term.grid();
+        assert!(grid.display_offset() <= grid.history_size(), "{} of {}", grid.display_offset(), grid.history_size());
+        assert_eq!(t.term.renderable_content().display_iter.count(), rows * t.term.columns());
+    });
+}
+
 /// A program that begins a synchronized update and never ends it must not freeze the screen: after the time limit what it drew
-/// is applied, and until then the parser holds it back.
+/// is applied, and until then it is held back.
 #[gpui::test]
 fn a_synchronized_update_that_never_ends_is_shown_after_its_time_limit(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| cx.set_global(crate::settings::Settings::default()));
@@ -353,12 +371,14 @@ fn a_synchronized_update_that_never_ends_is_shown_after_its_time_limit(cx: &mut 
     view.update(cx, |t, _| {
         t.feed(b"\x1b[?2026hdrawn in a frame");
         assert!(!t.screen_text().contains("drawn in a frame"), "held back while the update is open");
-        let left = t.release_expired_sync().expect("an update is pending");
+        let left = t.updates.left(std::time::Instant::now()).expect("an update is pending");
         assert!(left <= std::time::Duration::from_millis(150), "{left:?}");
     });
     view.update(cx, |t, _| {
         let later = std::time::Instant::now() + std::time::Duration::from_millis(200);
-        assert_eq!(t.release_expired_sync_at(later), None, "nothing pending once it is applied");
+        t.end_late_update(later);
+        t.feed(b"");
+        assert_eq!(t.updates.left(later), None, "nothing pending once it is applied");
         assert!(t.screen_text().contains("drawn in a frame"));
     });
 }

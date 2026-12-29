@@ -5,6 +5,8 @@
 
 #![cfg(unix)]
 
+test_home::isolate!();
+
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

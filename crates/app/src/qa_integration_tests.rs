@@ -54,7 +54,14 @@ fn open(wb: &Entity<Workbench>, path: &Path, cx: &mut VisualTestContext) {
 }
 
 pub(crate) fn wait_secs(cx: &mut VisualTestContext, secs: u64, what: &str, done: impl FnMut(&mut VisualTestContext) -> bool) {
-    wait_secs_describing(cx, secs, what, |_| String::new(), done);
+    wait_secs_describing(cx, secs, what, connection_state, done);
+}
+
+/// For a window on a server, or on its way to one: how far its connection is. A test that waits for anything there can fail
+/// because of it.
+fn connection_state(cx: &mut VisualTestContext) -> String {
+    let wb = cx.update(|window, _| window.root::<Workbench>()).flatten();
+    wb.map_or(String::new(), |wb| wb.read_with(cx, |wb, _| wb.connection_report_for_test()))
 }
 
 /// Like [`wait_secs`], and a timeout also says what the application looked like then (`state`), so a failure on a busy machine
@@ -1554,7 +1561,7 @@ fn qa_multi_root_folder_settings_apply_per_file(cx: &mut TestAppContext) {
     wb.update_in(cx, |wb, window, cx| wb.add_workspace_folder_now(w.clone(), window, cx));
     wait_for(cx, "folder settings loaded", |cx| {
         cx.run_until_parked();
-        wb.read_with(cx, |wb, _| wb.folder_settings_for_test(&w)).is_some_and(|f| f.tab_size == Some(2))
+        wb.read_with(cx, |wb, _| wb.folder_settings_for_test(&w)).is_some_and(|f| f.plain.tab_size == Some(2))
     });
     let (a_path, w_path) = (crate::ui::local_path(&api.join("a.txt")), crate::ui::local_path(&web.join("w.txt")));
     wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(a_path.clone(), window, cx));
@@ -2172,6 +2179,21 @@ pub(crate) fn ssh_workbench<'a>(cx: &'a mut TestAppContext, dir: &Path) -> (Enti
     (wb, cx)
 }
 
+/// What a timeout says about the connection, from the first step to the listed ports.
+#[gpui::test]
+fn a_timeout_names_the_state_of_the_connection(cx: &mut TestAppContext) {
+    let Some(_sshd) = crate::test_sshd::start("connection-report") else { return };
+    let (wb, cx) = setup(cx);
+    assert_eq!(connection_state(cx), "", "a local window has nothing to say");
+    wb.update_in(cx, |wb, window, cx| wb.connect(crate::test_sshd::ALIAS.into(), window, cx));
+    assert_eq!(connection_state(cx), "connection connecting (probing the server)");
+    wait_secs(cx, 30, "connected", |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        wb.read_with(cx, |wb, _| wb.ports_ready())
+    });
+    assert_eq!(connection_state(cx), "connection connected (ports listed)");
+}
+
 /// Opens `file` over ssh and returns its editor.
 pub(crate) fn ssh_open_file(wb: &Entity<Workbench>, cx: &mut VisualTestContext, file: &Path) -> Entity<crate::editor::EditorView> {
     let path = crate::ui::canonical_for_test(file).to_string_lossy().into_owned();
@@ -2636,6 +2658,16 @@ fn lsp_inlay_hints_folding_links_prepare_rename_and_output(cx: &mut TestAppConte
         dir.join("moved.c").exists() && std::fs::read_to_string(dir.join("other.c")).is_ok_and(|t| t.starts_with("// imports updated"))
     });
     assert!(!dir.join("moveme.c").exists());
+    // Undo of the move asks the server too, the other way round.
+    wait_ticking(cx, "the move back", |cx| {
+        if !dir.join("moveme.c").exists() {
+            wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("File: Undo File Operation", window, cx));
+        }
+        std::fs::read_to_string(dir.join("other.c")).is_ok_and(|t| t.starts_with("// imports updated\n// imports updated"))
+    });
+    assert!(dir.join("moveme.c").exists() && !dir.join("moved.c").exists());
+    let asked = std::fs::read_to_string(&seen).unwrap();
+    assert_eq!(asked.matches("workspace/willRenameFiles").count(), 2, "{asked}");
     // Peek: definition card; Escape closes it.
     cx.simulate_keystrokes("alt-f12");
     wait_ticking(cx, "peek", |cx| ed.read_with(cx, |e, _| e.peek_for_test().is_some()));

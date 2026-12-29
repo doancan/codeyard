@@ -18,6 +18,9 @@
 //! temporary folder (removed on the next transaction); after it, the new set and an index that the next `load`
 //! rebuilds. The lock is never ahead of the store.
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod der;
 pub mod grants;
 pub mod instances;

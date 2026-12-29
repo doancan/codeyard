@@ -3,18 +3,30 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 pub mod bigfile;
 pub mod daemon;
 mod file_identity;
 mod fileops;
+mod fingerprint;
 pub mod guard;
 pub mod hashtree;
+#[cfg(all(unix, debug_assertions))]
+mod home_guard;
+mod line_breaks;
 mod new_file;
+pub mod open_target;
+mod opens;
 mod preview;
 pub mod proc;
 pub mod pty;
 mod reattach;
+#[cfg(unix)]
+pub mod remote_command;
 pub mod search;
+mod set_aside;
 mod shell_integration;
 pub mod watch;
 mod write_locks;
@@ -32,6 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
+pub use fileops::rename_exclusive;
 use proto::{DirEntry, Error, Frame, HostInfo, Kind, Meta, Request, Response, content_hash};
 
 /// `Mutex::lock` that ignores poisoning. The guarded state (tables of sessions, buffers) stays
@@ -52,7 +65,8 @@ pub fn handle(req: Request) -> Response {
         Request::ReadDir { path } => read_dir(&expand(&path)).map(Response::Entries),
         Request::Stat { path } => stat(&expand(&path)).map(Response::Stat),
         Request::Lstat { path } => {
-            fs::symlink_metadata(expand(&path)).map(|metadata| Response::Stat(file_meta(metadata))).map_err(|error| map_err(&expand(&path), error))
+            let path = expand(&path);
+            lstat(&path).map(Response::Stat).map_err(|error| map_err(&path, error))
         }
         Request::Read { path } => read(&expand(&path)),
         Request::ReadPreview { root, path } => preview::read(&expand(&root), &path),
@@ -61,8 +75,20 @@ pub fn handle(req: Request) -> Response {
         Request::CreateFile { path } => create_file(&expand(&path)).map(|_| Response::Done),
         Request::CreateDir { path } => create_dir(&expand(&path)).map(|_| Response::Done),
         Request::Rename { from, to } => rename(&expand(&from), &expand(&to)).map(|_| Response::Done),
-        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(|_| Response::Done),
+        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(Response::Fingerprint),
         Request::Delete { path } => delete(&expand(&path)).map(|_| Response::Done),
+        Request::Fingerprint { path } => fingerprint::of(&expand(&path)).map(Response::Fingerprint),
+        Request::DeleteUnchanged { path, fingerprint, for_good } => {
+            let home = home();
+            fingerprint::take_back(&expand(&path), fingerprint, for_good, &home, &set_aside::folder(&home), set_aside::now())
+                .map(|kept| kept.map_or(Response::Done, |to| Response::SetAside { path: to.to_string_lossy().into_owned() }))
+        }
+        Request::SetAside { path } => {
+            let home = home();
+            set_aside::keep(&expand(&path), &home, &set_aside::folder(&home), set_aside::now())
+                .map(|to| Response::SetAside { path: to.to_string_lossy().into_owned() })
+        }
+        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now(), set_aside::running()).map(|_| Response::Done),
         // Streaming requests are handled inside `serve`; here only one-shot responses.
         Request::Search(_)
         | Request::HashTree { .. }
@@ -85,6 +111,9 @@ pub fn handle(req: Request) -> Response {
         | Request::PtyAttach { .. }
         | Request::PtyList
         | Request::KeepFor { .. }
+        | Request::OpenFile { .. }
+        | Request::AcceptOpens
+        | Request::OpenAnswer { .. }
         | Request::LineIndex { .. }
         | Request::ReadLines { .. } => Err(Error::Unsupported("streaming request outside a session".into())),
         Request::ListFiles { root, limit } => list_files(&expand(&root), limit as usize).map(|(paths, truncated)| Response::Files { paths, truncated }),
@@ -98,10 +127,12 @@ pub fn handle(req: Request) -> Response {
 mod link;
 #[cfg(test)]
 use link::Link;
-use link::{Out, send};
+use link::{Attached, Out, send};
 
 /// How often a shell that closed its terminal and still runs is looked at.
 const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+/// How long the last output of a closed terminal may take to be read once its shell has ended.
+const LAST_OUTPUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A session: running searches, open terminals, watching. Locally (stdio) it
 /// ends together with the connection; in daemon mode it lives on after the connection drops.
@@ -111,6 +142,8 @@ pub struct Session {
     ptys: Arc<Mutex<HashMap<u32, pty::Pty>>>,
     /// Each terminal's secret, once a client asked for its token (`reattach`).
     secrets: Mutex<HashMap<u32, String>>,
+    /// Files that `codeyard` commands in the terminals asked for (`opens`).
+    opens: Arc<opens::Opens>,
     /// Seconds the daemon keeps this session after its connection ends (`KeepFor`; `u64::MAX`: the daemon's default).
     pub(crate) keep_for: AtomicU64,
     next_pty: AtomicU32,
@@ -163,6 +196,7 @@ impl Default for Session {
             cancels: Arc::default(),
             ptys: Arc::default(),
             secrets: Mutex::default(),
+            opens: Arc::default(),
             keep_for: AtomicU64::new(u64::MAX),
             next_pty: AtomicU32::new(1),
             procs: Arc::default(),
@@ -188,17 +222,18 @@ impl Session {
         for flag in self.cancels.locked().values() {
             flag.store(true, Ordering::Relaxed);
         }
-        self.ptys.locked().clear(); // Drop: kills the shells
+        self.opens.end();
+        self.ptys.locked().clear(); // Drop: ends the shells
         self.procs.locked().clear();
     }
 
-    /// Attach a connection to this session and run the request loop. When it returns
+    /// Run the request loop of the connection that was attached to this session as `generation`. When it returns
     /// the connection is over (not the session itself).
-    fn run(&self, input: &mut impl Read, output: Box<dyn Write + Send>, hello: Option<Frame<Response>>, first: Option<Frame<Request>>) -> io::Result<()> {
-        let generation = self.out.attach(output, hello)?;
+    fn run(&self, input: &mut impl Read, generation: u64, first: Option<Frame<Request>>) -> io::Result<()> {
+        self.opens.connected();
         let result = (|| -> io::Result<()> {
             if let Some(Frame { id, body }) = first {
-                self.dispatch(id, body)?;
+                self.dispatch(generation, id, body)?;
             }
             while let Some(Frame { id, body }) = proto::read_frame::<Request>(input)? {
                 // A newer connection took the session over: this one may no longer type into its terminals.
@@ -210,7 +245,7 @@ impl Session {
                     self.out.receipt(generation, *pty);
                     continue;
                 }
-                self.dispatch(id, body)?;
+                self.dispatch(generation, id, body)?;
             }
             Ok(())
         })();
@@ -229,16 +264,24 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static) -> io::Resul
     let mut input = BufReader::new(input);
     let session = Session::default();
     // The first frame must be the handshake.
-    let result = match proto::read_frame::<Request>(&mut input)? {
-        None => Ok(()),
+    let (hello, first) = match proto::read_frame::<Request>(&mut input)? {
+        None => return Ok(()),
         Some(Frame { id, body: Request::Hello { client_version, .. } }) => {
-            let hello = Frame { id, body: hello(client_version, false).unwrap_or_else(Response::Error) };
-            session.run(&mut input, Box::new(output), Some(hello), None)
+            (Some(Frame { id, body: hello(client_version, false).unwrap_or_else(Response::Error) }), None)
         }
         // A client without a handshake: the first request goes through the normal path too.
-        Some(first) => session.run(&mut input, Box::new(output), None, Some(first)),
+        first => (None, first),
+    };
+    let result = match session.out.attach(Box::new(output), hello) {
+        Ok(Attached::Generation(generation)) => session.run(&mut input, generation, first),
+        // Only its one connection ends this session.
+        Ok(Attached::Ending(_)) => Ok(()),
+        Err(e) => Err(e),
     };
     session.shutdown();
+    // The process may end with this call, and nobody would then end a shell that ignores the hang-up.
+    #[cfg(unix)]
+    pty::wait_for_endings();
     result
 }
 
@@ -246,21 +289,29 @@ impl Session {
     /// Opens a terminal and streams its output until the shell exits.
     fn spawn_pty(&self, id: u32, spec: pty::Spawn) -> io::Result<()> {
         let reply = |body: Response| if id == 0 { Ok(()) } else { send(&self.out, id, body) };
-        let spec = pty::Spawn { cwd: spec.cwd.map(|c| expand(&c).to_string_lossy().into_owned()), ..spec };
+        // Numbered before it starts: its first program may already ask for a file.
+        let pid = self.next_pty.fetch_add(1, Ordering::Relaxed);
+        let mut spec = pty::Spawn { cwd: spec.cwd.map(|c| expand(&c).to_string_lossy().into_owned()), ..spec };
+        let command = self.opens.environment(pid, &spec.env);
+        spec.env.extend(command);
         match pty::spawn_with(spec) {
-            Err(e) => reply(Response::Error(Error::Other(format!("terminal: {e}")))),
+            Err(e) => {
+                self.opens.forget(pid);
+                reply(Response::Error(Error::Other(format!("terminal: {e}"))))
+            }
             Ok((p, mut reader)) => {
-                let pid = self.next_pty.fetch_add(1, Ordering::Relaxed);
                 self.ptys.locked().insert(pid, p);
                 // Response first, then output: so output doesn't arrive before the client has registered the terminal.
                 reply(Response::PtySpawned { pty: pid })?;
-                let (out, ptys) = (self.out.clone(), self.ptys.clone());
+                let (out, ptys, opens) = (self.out.clone(), self.ptys.clone(), self.opens.clone());
                 std::thread::spawn(move || {
                     let mut buf = vec![0u8; 16 * 1024];
                     // Keep reading even if the connection drops: output goes to the buffer, the shell keeps running.
                     loop {
                         match reader.read(&mut buf) {
                             Ok(0) | Err(_) => break, // shell exited (EIO) or closed
+                            // Closed (`end_pty`): a job that outlived the shell (`nohup … &`) prints for no one.
+                            Ok(_) if !ptys.locked().contains_key(&pid) => return,
                             Ok(n) => {
                                 out.wait_for_receipts(pid);
                                 let _ = send(&out, 0, Response::PtyOutput { pty: pid, data: buf[..n].to_vec() });
@@ -271,7 +322,7 @@ impl Session {
                     // the table is free in between for the other terminals.
                     let code = loop {
                         let mut table = ptys.locked();
-                        let Some(shell) = table.get_mut(&pid) else { break None };
+                        let Some(shell) = table.get_mut(&pid) else { return };
                         match shell.try_wait() {
                             Ok(None) => {
                                 drop(table);
@@ -283,6 +334,7 @@ impl Session {
                             }
                         }
                     };
+                    opens.forget(pid);
                     let _ = send(&out, 0, Response::PtyExit { pty: pid, code });
                 });
                 Ok(())
@@ -290,7 +342,31 @@ impl Session {
         }
     }
 
-    fn dispatch(&self, id: u32, body: Request) -> io::Result<()> {
+    /// Closes terminal `pid`. Its reader tells how the shell ended, once it has read the last output. A job that goes on
+    /// without the shell can hold the terminal open for as long as it runs: then the end is told without waiting for it.
+    fn end_pty(&self, pid: u32) {
+        let Some(()) = self.ptys.locked().get_mut(&pid).map(pty::Pty::kill) else { return };
+        let (out, ptys) = (self.out.clone(), self.ptys.clone());
+        std::thread::spawn(move || {
+            let mut read_by = None;
+            loop {
+                std::thread::sleep(EXIT_POLL);
+                let mut table = ptys.locked();
+                let Some(shell) = table.get_mut(&pid) else { return };
+                let Some(code) = shell.try_wait().transpose() else { continue };
+                if std::time::Instant::now() < *read_by.get_or_insert_with(|| std::time::Instant::now() + LAST_OUTPUT) {
+                    continue;
+                }
+                table.remove(&pid);
+                drop(table);
+                let _ = send(&out, 0, Response::PtyExit { pty: pid, code: code.ok() });
+                return;
+            }
+        });
+    }
+
+    /// A request that came on connection `generation`.
+    fn dispatch(&self, generation: u64, id: u32, body: Request) -> io::Result<()> {
         // id 0: the client is not waiting for a response.
         let reply = |body: Response| if id == 0 { Ok(()) } else { send(&self.out, id, body) };
         match body {
@@ -301,7 +377,7 @@ impl Session {
                 self.pool.run(move || {
                     let result = fileops::copy_cancellable(&expand(&from), &expand(&to), &flag);
                     cancels.locked().remove(&id);
-                    let _ = send(&out, id, result.map_or_else(Response::Error, |()| Response::Done));
+                    let _ = send(&out, id, result.map_or_else(Response::Error, Response::Fingerprint));
                 });
                 Ok(())
             }
@@ -356,6 +432,14 @@ impl Session {
                 self.spawn_pty(id, pty::Spawn { cols, rows, cwd, shell, args, env, integration })
             }
             Request::PtyToken { .. } | Request::PtyAttach { .. } | Request::PtyList | Request::KeepFor { .. } => self.reattach_request(id, body),
+            Request::AcceptOpens => {
+                self.opens.accept(&self.out);
+                reply(Response::Done)
+            }
+            Request::OpenAnswer { open, state } => {
+                self.opens.answer(open, state, &self.out);
+                reply(Response::Done)
+            }
             Request::PtyStatus { pty: pid } => {
                 let status = self.ptys.locked().get(&pid).map(pty::Pty::status).unwrap_or_default();
                 reply(Response::PtyStatus { busy: status.busy, name: status.name, cwd: status.cwd })
@@ -389,9 +473,7 @@ impl Session {
                 reply(Response::Done)
             }
             Request::PtyKill { pty: pid } => {
-                if let Some(p) = self.ptys.locked().get_mut(&pid) {
-                    p.kill();
-                }
+                self.end_pty(pid);
                 reply(Response::Done)
             }
             Request::Exec { program, args, cwd, stdin } => {
@@ -457,7 +539,9 @@ impl Session {
             Request::Ping => reply(Response::Done),
             // Deliberate leave: terminals, processes and watching close right away; the loop ends.
             Request::Bye => {
-                self.shutdown();
+                if self.out.end(generation) {
+                    self.shutdown();
+                }
                 Err(io::Error::from(io::ErrorKind::ConnectionAborted))
             }
             // File operations run on the pool: responses are matched by id, so order doesn't matter (the client waits on each call).
@@ -665,6 +749,14 @@ fn stat(path: &Path) -> Result<Meta, Error> {
     Ok(file_meta(m))
 }
 
+fn lstat(path: &Path) -> io::Result<Meta> {
+    let meta = file_meta(fs::symlink_metadata(path)?);
+    // The creation time is left out: a move can change it (see `fingerprint::identity`).
+    #[cfg(windows)]
+    let meta = Meta { file_id: file_identity::entry(path)?, created_ms: 0, ..meta };
+    Ok(meta)
+}
+
 fn file_meta(m: fs::Metadata) -> Meta {
     let mtime_ms = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     let created_ms = m.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
@@ -678,7 +770,7 @@ fn file_id(m: &fs::Metadata) -> u64 {
     m.ino() ^ m.dev().rotate_left(32)
 }
 
-/// Windows has no stable file index in the standard library; the creation time stands in for it.
+/// The standard library has no stable file index for Windows; the creation time stands in for it. `lstat` asks for the index.
 #[cfg(not(unix))]
 fn file_id(_: &fs::Metadata) -> u64 {
     0
@@ -773,7 +865,8 @@ fn delete(path: &Path) -> Result<(), Error> {
     delete_guarded(path, &home())
 }
 
-fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
+/// Refuse what is never deleted: the root, the home directory and its parents (/home, /Users).
+fn protect(path: &Path, home: &Path) -> Result<fs::Metadata, Error> {
     let meta = fs::symlink_metadata(path).map_err(|e| map_err(path, e))?;
     if meta.file_type().is_symlink() {
         // Resolve only the parent: a dangling link has no canonical target, and
@@ -787,20 +880,24 @@ fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
         if is_home_entry || home_uses_link {
             return Err(Error::PermissionDenied(format!("{} (the home directory and its parents are never deleted)", path.display())));
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileTypeExt;
-            if meta.file_type().is_symlink_dir() {
-                return fs::remove_dir(path).map_err(|e| map_err(path, e));
-            }
-        }
-        return fs::remove_file(path).map_err(|e| map_err(path, e));
+        return Ok(meta);
     }
     let canon = fs::canonicalize(path).map_err(|e| map_err(path, e))?;
-    // The root, the home directory and its parents (/home, /Users) are never deleted.
     let home_dir = fs::canonicalize(home).unwrap_or_default();
     if canon.parent().is_none() || home_dir.starts_with(&canon) {
         return Err(Error::PermissionDenied(format!("{} (the root, the home directory and its parents are never deleted)", path.display())));
+    }
+    Ok(meta)
+}
+
+fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
+    let meta = protect(path, home)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return fs::remove_dir(path).map_err(|e| map_err(path, e));
+        }
     }
     let result = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
     result.map_err(|e| map_err(path, e))
@@ -808,9 +905,14 @@ fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Atomic save: temp file + fsync + rename. If ownership or a hard link
+/// Atomic save: temp file + fsync + rename. If ownership, the group or a hard link
 /// would be broken by rename, the file is written in place.
 fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Error> {
+    write_with(path, data, expect_hash, set_group)
+}
+
+/// `write` with the call that gives the new file its group, which the system may refuse.
+fn write_with(path: &Path, data: &[u8], expect_hash: Option<u64>, set_group: impl Fn(&fs::File, u32) -> io::Result<()>) -> Result<u64, Error> {
     // Update the file the symlink points to, not the symlink itself.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let target_lock = write_locks::for_path(&target).map_err(|error| map_err(path, error))?;
@@ -834,15 +936,10 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
         }
     }
 
-    if existing.as_ref().map(|metadata| must_write_in_place(&target, metadata)).transpose()?.unwrap_or(false) {
-        // Kept in memory so a failed write can put the original back; there is no room for a sibling copy in a directory we may not own.
-        let backup = match existing.as_ref().filter(|m| m.is_file()) {
-            Some(_) => Some(read_capped(&target)?.0),
-            None => None,
-        };
-        let mut f = fs::OpenOptions::new().write(true).open(&target).map_err(|e| map_err(path, e))?;
-        overwrite(&mut f, data, backup.as_deref(), |f, d| f.write_all(d)).map_err(|e| map_err(path, e))?;
-        return Ok(content_hash(data));
+    if let Some(m) = &existing
+        && must_write_in_place(&target, m)?
+    {
+        return write_in_place(path, &target, m, data);
     }
 
     let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -851,7 +948,8 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
     let short: String = name.chars().take(60).collect();
     let mut tmp = temp_path(dir, &short);
 
-    let result = (|| -> io::Result<()> {
+    // `false`: nothing was replaced, the file has to be written in place.
+    let result = (|| -> io::Result<bool> {
         // `create_new`: a pre-planted symlink is not followed and an existing file is not clobbered (the name is also made unpredictable;
         // on a collision a new name is tried). So that the hidden contents (0600) of an existing file can't be read by others while being written,
         // the temp file is opened for the owner only; the real permissions are applied after the data is written.
@@ -866,9 +964,17 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
                 Err(e) => return Err(e),
             }
         };
+        // The group first: changing it clears the set-ID bits, so the permissions come last.
+        let permissions = match &existing {
+            Some(m) if keep_group(&f, m, &set_group) => Some(m.permissions()),
+            // Writing in place keeps the group; a file its owner may not write is still replaced, as before.
+            Some(_) if fs::OpenOptions::new().write(true).open(&target).is_ok() => return Ok(false),
+            Some(m) => Some(permissions_without_group(m)),
+            None => None,
+        };
         f.write_all(data)?;
-        if let Some(m) = &existing {
-            f.set_permissions(m.permissions())?;
+        if let Some(permissions) = permissions {
+            f.set_permissions(permissions)?;
         }
         f.sync_all()?;
         fs::rename(&tmp, &target)?;
@@ -876,12 +982,24 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
         if let Ok(d) = fs::File::open(dir) {
             let _ = d.sync_all();
         }
-        Ok(())
+        Ok(true)
     })();
-    if let Err(e) = result {
+    if !matches!(result, Ok(true)) {
         let _ = fs::remove_file(&tmp);
-        return Err(map_err(path, e));
     }
+    match (result, &existing) {
+        (Err(e), _) => Err(map_err(path, e)),
+        (Ok(false), Some(m)) => write_in_place(path, &target, m, data),
+        (Ok(_), _) => Ok(content_hash(data)),
+    }
+}
+
+/// Save into the file itself, which keeps its owner, group and links. `path` is the name errors give.
+fn write_in_place(path: &Path, target: &Path, existing: &fs::Metadata, data: &[u8]) -> Result<u64, Error> {
+    // Kept in memory so a failed write can put the original back; there is no room for a sibling copy in a directory we may not own.
+    let backup = if existing.is_file() { Some(read_capped(target)?.0) } else { None };
+    let mut f = fs::OpenOptions::new().write(true).open(target).map_err(|e| map_err(path, e))?;
+    overwrite(&mut f, data, backup.as_deref(), |f, d| f.write_all(d)).map_err(|e| map_err(path, e))?;
     Ok(content_hash(data))
 }
 
@@ -917,6 +1035,44 @@ fn create_private(path: &Path, new_file: bool) -> io::Result<fs::File> {
 #[cfg(not(unix))]
 fn create_private(path: &Path, _new_file: bool) -> io::Result<fs::File> {
     fs::OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+#[cfg(unix)]
+fn set_group(file: &fs::File, gid: u32) -> io::Result<()> {
+    std::os::unix::fs::fchown(file, None, Some(gid))
+}
+
+#[cfg(not(unix))]
+fn set_group(_: &fs::File, _: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Give the new file the group of the one it replaces (a new file gets the user's own, or its folder's). `false`: not possible,
+/// as for a group the user is not in.
+#[cfg(unix)]
+fn keep_group(new: &fs::File, old: &fs::Metadata, set_group: impl Fn(&fs::File, u32) -> io::Result<()>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    new.metadata().is_ok_and(|m| m.gid() == old.gid()) || set_group(new, old.gid()).is_ok()
+}
+
+#[cfg(not(unix))]
+fn keep_group(_: &fs::File, _: &fs::Metadata, _: impl Fn(&fs::File, u32) -> io::Result<()>) -> bool {
+    true
+}
+
+/// The permissions of `old` for a file with another group. The new group gets no more than everyone had, and everyone (now
+/// also the old group's members) no more than the old group had; the set-group-ID bit goes.
+#[cfg(unix)]
+fn permissions_without_group(old: &fs::Metadata) -> fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = old.permissions().mode();
+    let shared = (mode >> 3) & mode & 0o007;
+    fs::Permissions::from_mode((mode & 0o5700) | (shared << 3) | shared)
+}
+
+#[cfg(not(unix))]
+fn permissions_without_group(old: &fs::Metadata) -> fs::Permissions {
+    old.permissions()
 }
 
 #[cfg(unix)]

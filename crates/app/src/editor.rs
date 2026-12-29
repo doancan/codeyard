@@ -239,6 +239,8 @@ mod io_glue;
 mod lsp_glue;
 #[path = "editor_markdown.rs"]
 mod markdown_glue;
+#[cfg(test)]
+pub(crate) use markdown_glue::SCANNED_LINES;
 #[path = "editor_marks.rs"]
 mod marks_glue;
 #[path = "editor_mouse.rs"]
@@ -404,6 +406,13 @@ pub struct Loaded {
     pub rules: crate::editorconfig::Rules,
 }
 
+impl Loaded {
+    /// For a file that is not on disk.
+    pub fn empty() -> Self {
+        Loaded { buffer: Buffer::empty(), hash: 0, syntax: None, encoding: Encoding::Utf8, rules: Default::default() }
+    }
+}
+
 /// `files.associations`: (glob, language name or extension). Updated when settings load.
 static ASSOCIATIONS: std::sync::RwLock<Vec<(String, String)>> = std::sync::RwLock::new(Vec::new());
 
@@ -442,8 +451,8 @@ pub fn comment_token_for_test(path: &str) -> Option<&'static str> {
     comment_token(path)
 }
 
-/// The path the highlighter looks at: if `files.associations` matches, with the language's extension.
-pub fn syntax_path(path: &str) -> std::borrow::Cow<'_, str> {
+/// If `files.associations` matches the path: it with the extension of the language the entry names.
+pub fn associated_path(path: &str) -> Option<String> {
     let assoc = ASSOCIATIONS.read().unwrap_or_else(|e| e.into_inner());
     let name = path.rsplit('/').next().unwrap_or(path);
     for (glob, lang) in assoc.iter() {
@@ -453,10 +462,17 @@ pub fn syntax_path(path: &str) -> std::borrow::Cow<'_, str> {
             crate::globs::is_excluded(std::slice::from_ref(glob), name)
         };
         if hit {
-            return format!("{path}.{}", language_ext(lang)).into();
+            return Some(format!("{path}.{}", language_ext(lang)));
         }
     }
-    drop(assoc);
+    None
+}
+
+/// The path the highlighter looks at: if `files.associations` matches, with the language's extension.
+pub fn syntax_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(associated) = associated_path(path) {
+        return associated.into();
+    }
     // An extension language highlights with the built-in grammar it names, for files no built-in grammar knows.
     if syntax::language_for_path(path).is_none()
         && let Some(grammar) = crate::ext::language_for(path).and_then(|l| l.grammar)
@@ -601,11 +617,19 @@ pub struct EditorView {
     /// The mouse is dragging a column selection.
     column_drag: bool,
     saving: bool,
+    /// A save was asked for while `saving`: what was typed since is written when that write ends.
+    save_again: bool,
+    /// Saves still running their code actions and formatter, before their write.
+    preparing_saves: usize,
+    /// Told whether the text is on disk once no save is under way (`save_and_wait`).
+    save_waiters: Vec<futures::channel::oneshot::Sender<bool>>,
     conflict: bool,
     /// When `conflict` was raised: a Cmd+S right after it is not a decision to overwrite.
     conflict_at: Option<std::time::Instant>,
     /// File was deleted from disk (re-created on save).
     deleted_on_disk: bool,
+    /// It never was on disk: `deleted_on_disk` without the banner that says so.
+    new_file: bool,
     /// Identity of the buffer object: a new one is taken whenever the buffer is replaced (reload, revert), whose undo ids
     /// start over. With the version and a content hash it names one exact document state (see `doc_identity`).
     pub(crate) epoch: u64,
@@ -720,6 +744,8 @@ pub struct EditorView {
     /// While selecting with the mouse outside the text area: (direction and speed: screen lines/step), continuous scrolling.
     drag_outside: Option<isize>,
     autoscroll_task: Option<gpui::Task<()>>,
+    /// The left button is down on selected text (see `text_drag`).
+    text_press: Option<text_drag::TextPress>,
     /// The snippet being filled in (navigated with Tab/Shift+Tab).
     snippet: Option<SnippetSession>,
     /// Expand/shrink selection history: (previous selections, expanded selections).
@@ -770,6 +796,8 @@ impl SnippetSession {
 }
 /// Linked tag editing: [start of the typed name, start of its counterpart].
 const LINK_MARKS: usize = 95;
+/// Mark keys of the tests found in the file (editor_runnables.rs).
+const TEST_MARKS: usize = 93;
 /// View-specific marks have disjoint namespaces, separate from document marks.
 const FIND_SCOPE_MARKS: usize = 0x1000;
 
@@ -869,6 +897,10 @@ impl SlotListener for Context<'_, EditorView> {
         })
     }
 }
+
+#[path = "editor_text_drag.rs"]
+mod text_drag;
+pub use text_drag::watch as watch_text_drag;
 
 #[path = "editor_slots.rs"]
 mod slots;
@@ -1052,7 +1084,9 @@ impl EditorView {
             buffer.track_edits();
         }
         let settings = cx.global::<Settings>();
-        let indent = indent_with_rules(&buffer, &rules, settings.editorconfig, (settings.insert_spaces, settings.tab_size));
+        let language = settings.languages.get(crate::language_ids::of_path(&path));
+        let prefs = (language.and_then(|l| l.insert_spaces).or(settings.insert_spaces), language.and_then(|l| l.tab_size).or(settings.tab_size));
+        let indent = indent_with_rules(&buffer, &rules, settings.editorconfig, prefs);
         let conflicts = crate::conflict::find(buffer.rope());
         let conflicts_version = buffer.version();
         let marker_folds = display::buffer_region_folds(&buffer);
@@ -1099,9 +1133,13 @@ impl EditorView {
             column: None,
             column_drag: false,
             saving: false,
+            save_again: false,
+            preparing_saves: 0,
+            save_waiters: Vec::new(),
             conflict: false,
             conflict_at: None,
             deleted_on_disk: false,
+            new_file: false,
             epoch: next_epoch(),
             preview: false,
             pinned: false,
@@ -1170,6 +1208,7 @@ impl EditorView {
             blink_test_active: false,
             drag_outside: None,
             autoscroll_task: None,
+            text_press: None,
             expand_stack: Vec::new(),
             display: DisplayMap::identity(0),
             display_key: None,
@@ -1285,8 +1324,10 @@ impl EditorView {
 
     /// Pin the language for this file (`None`: plain text). Preserved even if the file is reloaded.
     pub fn set_language(&mut self, ext: Option<&'static str>, cx: &mut Context<Self>) {
+        let before = self.indent_prefs(cx.global::<Settings>());
         self.lang_override = Some(ext);
         self.apply_language_override();
+        self.refresh_indent_if_changed(before, cx);
         cx.emit(EditorEvent::Changed);
         cx.notify();
     }
@@ -1300,11 +1341,6 @@ impl EditorView {
         // The new tree was built from the current text: stale queued edits must not be applied to it.
         self.buffer.take_edits();
         self.display_key = None;
-    }
-
-    /// Source-scoped bool setting: the folder's if it gave one, otherwise the global value.
-    fn scoped(&self, pick: impl Fn(&crate::folder_settings::FolderSettings) -> Option<bool>, global: bool) -> bool {
-        self.folder.as_deref().and_then(pick).unwrap_or(global)
     }
 
     /// 1-based (line, column).
@@ -1390,8 +1426,10 @@ impl EditorView {
 
     /// File was renamed/moved.
     pub fn set_path(&mut self, path: String, cx: &mut Context<Self>) {
+        let before = self.indent_prefs(cx.global::<Settings>());
         self.name = SharedString::from(ui::file_name(&path).to_string());
         self.path = path;
+        self.refresh_indent_if_changed(before, cx);
         cx.emit(EditorEvent::Changed);
         cx.notify();
     }
@@ -1405,13 +1443,7 @@ impl EditorView {
         let ix = line.saturating_sub(1).min(self.buffer.len_lines().saturating_sub(1));
         let start = self.buffer.line_to_char(ix) + column.min(self.buffer.line_len_chars(ix));
         let end = (start + len).min(self.buffer.line_to_char(ix) + self.buffer.line_len_chars(ix));
-        self.buffer.set_selection(start..end, false);
-        self.unfold_at_cursors();
-        let row = self.row_of_char(start);
-        self.scroll.scroll_to_item_strict(row, ScrollStrategy::Center);
-        window.focus(&self.focus_handle);
-        cx.emit(EditorEvent::Changed);
-        cx.notify();
+        self.show_selected(start..end, window, cx);
     }
 
     pub fn selected_text(&self) -> Option<String> {

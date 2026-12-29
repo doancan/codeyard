@@ -10,6 +10,9 @@
 // Tests build one-range inputs on purpose (`vec![0..5]` as "a single range").
 #![cfg_attr(test, allow(clippy::single_range_in_vec_init))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod access;
 mod agent_accounts;
 mod agent_limits;
@@ -148,6 +151,7 @@ mod features_tests;
 mod file_batch;
 mod file_icons_assets;
 mod file_icons_drawn;
+mod file_undo;
 mod find;
 mod fold_nav;
 mod folder_settings;
@@ -180,11 +184,14 @@ mod icon_theme;
 mod image_size;
 mod input;
 mod jsonfmt;
+mod language_ids;
 mod language_service_install;
 mod language_services;
 mod language_services_page;
 #[cfg(all(test, unix))]
 mod language_services_real_tests;
+#[cfg(test)]
+mod language_settings_tests;
 mod large;
 mod linked_tag;
 mod links;
@@ -257,12 +264,16 @@ mod search_doc;
 mod search_editor;
 #[cfg(test)]
 mod search_editor_tests;
+#[cfg(test)]
+mod search_multiline_tests;
 mod sections;
 mod settings;
 #[cfg(test)]
 mod settings_docs;
+mod settings_file_only;
 mod settings_help;
 mod settings_page;
+mod settings_schema;
 mod shortcuts_page;
 mod snippet_vars;
 mod snippets;
@@ -294,10 +305,14 @@ mod terminal;
 mod terminal_fixes;
 mod terminal_history;
 mod terminal_image_paste;
+mod terminal_keyboard;
+mod terminal_naming;
 mod terminal_osc;
 mod terminal_paste;
 mod terminal_profiles;
 mod terminal_session;
+mod terminal_shortcuts;
+mod terminal_status;
 #[cfg(all(test, unix))]
 mod test_files;
 #[cfg(test)]
@@ -428,6 +443,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", input::FieldRight, Some("TextField")),
         KeyBinding::new("up", input::FieldUp, Some("TextField && code_input")),
         KeyBinding::new("down", input::FieldDown, Some("TextField && code_input")),
+        KeyBinding::new("up", input::FieldUp, Some("TextField && query_input")),
+        KeyBinding::new("down", input::FieldDown, Some("TextField && query_input")),
         KeyBinding::new("shift-left", input::FieldSelectLeft, Some("TextField && code_input")),
         KeyBinding::new("shift-right", input::FieldSelectRight, Some("TextField && code_input")),
         KeyBinding::new("shift-up", input::FieldSelectUp, Some("TextField && code_input")),
@@ -698,6 +715,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-c", t::CopyEntry, tr),
         KeyBinding::new("secondary-x", t::CutEntry, tr),
         KeyBinding::new("secondary-v", t::PasteEntry, tr),
+        KeyBinding::new("secondary-z", t::UndoFileOperation, tr),
         // Rows of the Run and Debug, Testing, Remote Explorer and Ports lists
         KeyBinding::new("up", workbench::RowPrevious, Some(workbench::ROW_LIST)),
         KeyBinding::new("down", workbench::RowNext, Some(workbench::ROW_LIST)),
@@ -730,11 +748,12 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-home", terminal::TermScrollToTop, Some("Terminal")),
         KeyBinding::new("cmd-up", terminal::TermScrollToTop, Some("Terminal")),
         KeyBinding::new("alt-cmd-up", terminal::TermPrevCommand, Some("Terminal")),
+        // The last of several keys is the one shown in menus and tooltips: small keyboards have no End.
+        KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-down", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("alt-cmd-down", terminal::TermNextCommand, Some("Terminal")),
         // In agent mode a terminal always has the keyboard, so these chords walk the projects there (bound after the terminal's own
         // so that, being as deep, they win).
-        KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-g", FindNext, ed),
         KeyBinding::new("cmd-g", FindNext, Some("FindBar")),
         KeyBinding::new("cmd-shift-g", find::FindPrev, ed),
@@ -836,6 +855,7 @@ pub fn apply_keymap(cx: &mut App, user_file: Option<&std::path::Path>) -> Vec<St
         Some(Err(e)) => warnings.push(format!("keymap.preset: {e}")),
     }
     warnings.extend(bind_extension_keys(cx));
+    warnings.extend(terminal_shortcuts::leave_keys_to_terminal(cx));
     if let Some(text) = user_file.and_then(|p| std::fs::read_to_string(p).ok()) {
         warnings.extend(bind_file(cx, &text, "keybindings.jsonc"));
     }
@@ -1128,18 +1148,7 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 let Some(wb) = entity.upgrade() else { return true };
-                // Not in the middle of swapping a new version in: the last window would end the app, another one would lose the result.
-                if wb.update(cx, |wb, cx| wb.hold_close_for_install(window, cx)) {
-                    return false;
-                }
-                // Hot exit: back up and close. If it's off and the buffer is dirty, ask.
-                if wb.update(cx, |wb, cx| wb.prepare_quit(cx)) {
-                    // The next project in the rail takes this window's place (else the screen would empty).
-                    wb.update(cx, |wb, cx| wb.rail_hand_over(window, cx));
-                    return true;
-                }
-                wb.update(cx, |wb, cx| wb.confirm_close(window, cx));
-                false
+                wb.update(cx, |wb, cx| wb.may_close_window(window, cx))
             });
         })
         .ok();
@@ -1302,6 +1311,7 @@ fn main() {
                 }
                 wb.sync_dock_menu(cx);
                 wb.announce_previous_crash(cx);
+                wb.clean_set_aside(cx);
                 if let Some(name) = args.panel.clone() {
                     wb.show_panel_named(&name, window, cx);
                 }
@@ -1457,16 +1467,10 @@ fn main() {
                 eprintln!("Codeyard Runtime shutdown: {err}");
             }
             workbench::remember_open_projects(cx);
-            host::ssh::close_all_masters();
+            workbench::leave_servers(cx);
             host::askpass::shutdown();
             if let Some(dir) = workbench::crash_dir() {
                 crash::session::end(&dir);
-            }
-            // Quitting is not closing: every window's terminals stay with the terminal daemon for the next start.
-            for window in cx.windows() {
-                if let Some(wb) = window.downcast::<Workbench>() {
-                    let _ = wb.update(cx, |wb, _, cx| wb.keep_terminals_for_restart(cx));
-                }
             }
             async {}
         })

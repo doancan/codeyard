@@ -3,7 +3,7 @@
 | | macOS (Apple silicon) | Linux | Windows |
 | --- | --- | --- | --- |
 | App | released, daily use, all gates run | builds; the full workspace is tested by blocking Linux CI; no released installer | builds natively (MSVC) and is checked by `scripts/check-windows.ps1` (library tests, path, terminal and resize regressions); ConPTY terminal, menu bar; SSH needs a key or ssh-agent |
-| Agent (target of SSH) | `aarch64-apple-darwin`, a release file | `x86_64` and `aarch64` musl, release files, ≤ 1664 KB | not a target |
+| Agent (target of SSH) | `aarch64-apple-darwin`, a release file | `x86_64` and `aarch64` musl, release files, ≤ 1792 KB | not a target |
 | Installer | `.app` + DMG; Developer ID signing/notarization verified in release CI | none yet | portable ZIP and Inno Setup installer; Authenticode required for new tags |
 | CI | `macos-latest` job runs the gates; all gates also run locally with `scripts/check.sh` | `linux` job (GPUI-free crates, musl agent size) is blocking; `linux-app` (whole workspace/GPUI) is blocking after four consecutive successful runs | blocking `windows-2022` job running `scripts/check-windows.ps1` |
 
@@ -48,7 +48,8 @@ SmartScreen warnings. The workflow requires Authenticode on new tags. [Windows s
 
 Native pieces:
 
-- The terminal uses ConPTY (Windows 10 1809 or newer); Git and language servers run without `/bin/sh`, resolve npm `.cmd`
+- The terminal uses ConPTY (Windows 10 1809 or newer) with Microsoft's current console host, shipped beside the EXE
+  ([decision 0005](decisions/0005-bundled-console-host.md)); Git and language servers run without `/bin/sh`, resolve npm `.cmd`
   launchers and hide console windows; the application menu bar replaces the macOS global menu.
 - Accessibility: the AccessKit tree reaches UI Automation (NVDA, JAWS, Narrator) through `accesskit_windows`; the window
   opens hidden and is shown once the adapter is attached. Not yet tried with a screen reader (see `accessibility.md`).

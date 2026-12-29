@@ -171,11 +171,8 @@ pub fn diff_algorithm() -> DiffAlgorithm {
 }
 
 /// `diff.algorithm` as git resolves it for the repository at `root` (its own config, then the user's); git's default if unset.
-pub fn configured_diff_algorithm(host: &dyn Host, root: &str) -> DiffAlgorithm {
-    super::git(host, root, &["config", "--get", "diff.algorithm"])
-        .ok()
-        .filter(|o| o.ok())
-        .map_or_else(DiffAlgorithm::default, |o| DiffAlgorithm::from_config(&o.stdout_str()))
+pub fn configured_diff_algorithm(host: &dyn Host, root: &str) -> Result<DiffAlgorithm, String> {
+    Ok(super::facts::setting(host, root, "diff.algorithm")?.map_or_else(DiffAlgorithm::default, |name| DiffAlgorithm::from_config(&name)))
 }
 
 /// The line differ every view of a file's changes uses: the algorithm git is set to use, giving up on a hard pair after 200 ms.
@@ -280,7 +277,7 @@ pub fn write_index(host: &dyn Host, root: &str, rel: &str, content: &str) -> Res
     let mode = entry.split_whitespace().next().unwrap_or("100644");
     let out = super::exec(host, root, &["hash-object", "-w", "--stdin"], Some(content.as_bytes().to_vec()))?;
     if !out.ok() {
-        return Err(out.stderr_str());
+        return Err(super::failure_text(&out));
     }
     let sha = out.stdout_str().trim().to_string();
     let info = format!("{mode},{sha},{rel}");
@@ -538,7 +535,7 @@ mod tests {
         assert_eq!(merge(&host, &root, "c1"), Ok(true));
         let err = stage_hunks(&host, &root, "f.txt", "<<<<<<< HEAD\ntwo\n=======\none\n>>>>>>> c1\n", 0, 5).unwrap_err();
         assert!(err.contains("conflict"), "{err}");
-        assert!(has_unmerged(&host, &root), "conflict is still unresolved");
+        assert!(has_unmerged(&host, &root).unwrap(), "conflict is still unresolved");
         merge_abort(&host, &root).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -608,7 +605,7 @@ mod tests {
         let mut seen = Vec::new();
         for (name, algorithm) in [("histogram", DiffAlgorithm::Histogram), ("patience", DiffAlgorithm::Patience), ("myers", DiffAlgorithm::Myers)] {
             run(&["config", "diff.algorithm", name]).unwrap();
-            assert_eq!(configured_diff_algorithm(&host, &root), algorithm);
+            assert_eq!(configured_diff_algorithm(&host, &root).unwrap(), algorithm);
             let git = git_changed_lines(&run(&["diff", "-U0", "--no-color"]).unwrap());
             let ours = changed_lines(&compacted_ops(&line_diff_config_with(algorithm).diff_lines(FROB_OLD, FROB_NEW)));
             assert_eq!(ours, git, "{name}");
@@ -620,7 +617,7 @@ mod tests {
         assert_eq!(changed_lines(&diff_ops(FROB_OLD, FROB_NEW)), seen[2]);
         // Not set at all: git's default.
         run(&["config", "--unset", "diff.algorithm"]).unwrap();
-        assert_eq!(configured_diff_algorithm(&host, &root), DiffAlgorithm::Myers);
+        assert_eq!(configured_diff_algorithm(&host, &root).unwrap(), DiffAlgorithm::Myers);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

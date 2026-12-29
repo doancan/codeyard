@@ -4,6 +4,15 @@ for __cy_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
   if [ -f "$__cy_f" ]; then . "$__cy_f"; break; fi
 done
 unset __cy_f
+# A terminal on a server: the folder of the `codeyard` command comes first again, whatever the files above made of PATH.
+if [ -n "$CODEYARD_REMOTE_BIN" ]; then
+  __cy_path=":$PATH:"
+  __cy_path=${__cy_path//":$CODEYARD_REMOTE_BIN:"/:}
+  __cy_path="${__cy_path#:}"
+  __cy_path="${__cy_path%:}"
+  export PATH="$CODEYARD_REMOTE_BIN${__cy_path:+:$__cy_path}"
+  unset __cy_path
+fi
 if [[ $- == *i* && -z "$__cy_loaded" && "$TERM_PROGRAM" == codeyard ]]; then
   __cy_loaded=1
   # The editor counts a command as finished (133;D) only after it saw it start (133;C).

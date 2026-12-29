@@ -58,12 +58,12 @@ impl Workbench {
         }));
     }
 
-    /// Watch set: open files on this host and folders open in the tree. Recomputed
+    /// Watch set: open files on this host (in every group and window) and folders open in the tree. Recomputed
     /// every render and sent only on change, so nothing gets forgotten.
     pub(super) fn sync_watches(&mut self, cx: &App) {
         // The watcher keeps `MAX_PATHS`: what matters most is added first (open files, the Cargo files of each folder), so an overflow never drops them.
         let mut watch = WatchSet::new(agent::watch::MAX_PATHS);
-        watch.add(self.tabs.editors.iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()));
+        watch.add(self.all_editors().iter().map(|e| e.read(cx)).filter(|e| e.uses_host(&self.remote.host)).map(|e| e.path.clone()));
         watch.add(self.rust_root_paths());
         let mut core: Vec<String> = Vec::new();
         if let Some(server) = &self.chrome.web_preview.server {
@@ -119,6 +119,7 @@ impl Workbench {
         self.coverage_files_changed(&changed, cx);
         self.audit_inputs_changed(&changed, cx);
         self.rust_manifests_changed(&changed, cx);
+        self.test_runner_files_changed(&changed, cx);
         self.ext_files_changed(&changes, cx);
         if let Some(g) = &self.vcs.status {
             let prefix = format!("{}/", g.root.trim_end_matches('/'));
@@ -276,6 +277,8 @@ impl Workbench {
         crate::diagnostics::log::debug("settings", format_args!("settings applied"));
         cx.set_global(new.clone());
         cx.set_ui_scale(new.ui_scale);
+        // Always: another window may have read the change first, and this one's server has not been told.
+        self.keep_terminals_through_drops(cx);
         if !new.web_preview_enabled {
             self.stop_web_preview(cx);
         } else if self.web_preview_needs_restart(&new.web_preview) {
@@ -303,11 +306,16 @@ impl Workbench {
         if kpath.is_some() {
             warnings.extend(crate::apply_keymap(cx, kpath.as_deref()));
         }
-        // If the indent setting changed (including project settings), open editors re-resolve it.
-        if (old.tab_size, old.insert_spaces) != (new.tab_size, new.insert_spaces) {
-            for ed in self.all_editors() {
-                ed.update(cx, |e, cx| e.refresh_indent(cx));
-            }
+        // Open editors re-resolve their indentation if what the settings say about it changed (including project settings).
+        // `files.associations` decides a file's language and so its language block: what held before is read first.
+        let indents: Vec<_> = self.all_editors().into_iter().map(|ed| (ed.read(cx).indent_prefs(&old), ed)).collect();
+        // Global state: write only if it changed in this reload (an unchanged window must not
+        // overwrite another window's associations with an empty list).
+        if old.file_associations != new.file_associations {
+            crate::editor::set_associations(new.file_associations.clone());
+        }
+        for (before, ed) in indents {
+            ed.update(cx, |e, cx| e.refresh_indent_if_changed(before, cx));
         }
         let mut colours_changed = false;
         // Theme: if there is no settings file, the old saved value (state) applies.
@@ -321,11 +329,6 @@ impl Workbench {
             let choice = self.theme_choice.clone();
             self.apply_theme(&choice, window, cx);
             colours_changed = true;
-        }
-        // Global state: write only if it changed in this reload (an unchanged window must not
-        // overwrite another window's associations with an empty list).
-        if old.file_associations != new.file_associations {
-            crate::editor::set_associations(new.file_associations.clone());
         }
         warnings.extend(self.reload_snippets());
         let servers = if old.lsp_enabled != new.lsp_enabled {
@@ -360,6 +363,7 @@ impl Workbench {
         for t in self.all_trees() {
             t.update(cx, |t, cx| t.set_options(view.clone(), cx));
         }
+        warnings.extend(self.added_folder_warnings());
         match warnings.first() {
             Some(w) => {
                 let more = if warnings.len() > 1 { format!(" {}", crate::i18n::tf("(+{} more)", &[&(warnings.len() - 1)])) } else { String::new() };

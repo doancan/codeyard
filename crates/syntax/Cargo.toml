@@ -40,5 +40,6 @@ tree-sitter-yaml = "0.7.2"
 cc = "1"
 
 [dev-dependencies]
+test-home = { version = "0.26.0", path = "../test-home" }
 libc = "0.2.191"
 tree-sitter-rust = "0.24.2"

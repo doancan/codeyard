@@ -119,7 +119,7 @@ fn the_server_download_script_verifies_the_hash_and_quotes_everything() {
     let script = remote_download_script("/home/a b/.cache/codeyard", "/home/a b/.cache/codeyard/agent-v1-abc", SHA, "https://example.com/x'y");
     assert!(script.contains("command -v curl") && script.contains("command -v wget"), "{script}");
     assert!(script.contains(&format!("[ \"$h\" = '{SHA}' ]")), "{script}");
-    assert!(script.contains(r#"u='https://example.com/x'\''y'"#), "the URL can never break out of its quotes: {script}");
+    assert!(script.contains(r#"u='https://example.com/x'"'"'y'"#), "the URL can never break out of its quotes: {script}");
     assert!(script.contains("'/home/a b/.cache/codeyard/agent-v1-abc' --version"), "{script}");
     assert!(script.matches("rm -f \"$t\"").count() >= 3, "a failed download or a wrong hash leaves nothing behind: {script}");
 }
@@ -356,7 +356,9 @@ fn maps_uname() {
 
 #[test]
 fn quotes_for_shell() {
-    assert_eq!(sh_quote("/home/a b/x'y"), r"'/home/a b/x'\''y'");
+    assert_eq!(sh_quote("/home/a b/x'y"), r#"'/home/a b/x'"'"'y'"#);
+    // The login shell of a host may be fish, which reads `\'` inside single quotes as a quote.
+    assert_eq!(sh_quote(r"\'; touch p; #"), r#"''"\\"''"'"'; touch p; #'"#);
 }
 
 #[test]
@@ -444,4 +446,10 @@ fn devcontainer_targets_use_reference_exec_for_remote_environment() {
     assert!(args.windows(2).any(|p| p == ["--config", &config]));
     assert!(cmd.get_envs().any(|(k, v)| k == "DOCKER_CONTEXT" && v == Some(std::ffi::OsStr::new("default"))));
     assert!(check_target("devcontainer:default/invalid/invalid").is_err());
+}
+
+#[test]
+fn the_dev_agent_of_another_build_is_not_attached_to() {
+    assert_ne!(super::dev_socket_name(b"this build"), super::dev_socket_name(b"another build"));
+    assert_eq!(super::dev_socket_name(b"this build"), super::dev_socket_name(b"this build"));
 }

@@ -2,24 +2,21 @@
 //! starts, how the command ended, and what the terminal does with that (gutter dots, jumping between commands, copying
 //! the last output, opening a split where the shell is).
 //!
-//! Marks are kept as absolute lines (history lines plus the screen line). While the history is not full, a line's
-//! absolute number never changes. Once it is full, old lines fall off the top and every line moves up; the shift is
-//! found again from the newest command's own text, so marks stay on their lines without hooking into the parser.
+//! Marks are kept as absolute lines (history lines plus the screen line, plus the lines that have left a full history). A
+//! line's absolute number changes only when the terminal gets another width (terminal_rows.rs).
 
 use std::collections::VecDeque;
 
 use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::TermMode;
 
 use super::TerminalView;
 use crate::terminal_osc::OscEvent;
 
 /// Most commands remembered per terminal.
 const MAX_MARKS: usize = 1000;
-/// How far (lines) the shift is looked for when the history is full.
-const SHIFT_SEARCH: i64 = 5000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct CmdMark {
@@ -31,6 +28,20 @@ pub(super) struct CmdMark {
     pub end: Option<(i64, Option<i32>)>,
     /// The command as typed, read from 133;B to 133;C (terminal_typed.rs); `None` when that is not sure.
     pub command: Option<String>,
+    /// Its lines may be other ones by now (`Marks::doubt`).
+    pub unsure: bool,
+}
+
+impl CmdMark {
+    /// How the command ended; `None` for a prompt that ran none.
+    pub fn state(&self) -> Option<MarkState> {
+        self.output.as_ref()?;
+        Some(match self.end {
+            None => MarkState::Running,
+            Some((_, Some(0) | None)) => MarkState::Succeeded,
+            Some(_) => MarkState::Failed,
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -41,8 +52,8 @@ pub(super) struct Marks {
     /// History size at the last output: it only shrinks when the history was erased (`CSI 3J`, a reset, Clear), which moves
     /// every recorded line.
     pub history_seen: i64,
-    /// The command whose text could not be found above the screen: not looked for again before the next command.
-    pub shift_missed: Option<i64>,
+    /// The keyboard modes when the running command started.
+    pub keyboard_before: Option<crate::terminal_keyboard::KeyboardModes>,
     /// Folder from OSC 7.
     pub cwd: Option<String>,
     /// Where the shell is, as OSC 133 last said. Kept apart from `list`, which a clear empties.
@@ -67,8 +78,57 @@ pub(super) struct Marks {
     pub recorded: Vec<crate::terminal_history::Entry>,
     /// The prompt line of a command that failed since the app was last told.
     pub failed: Option<i64>,
+    pub steps: super::steps::Steps,
     /// Quick fixes the app found for the command that failed at this prompt line.
     pub fixes: Option<(i64, Vec<crate::terminal_fixes::Fix>)>,
+}
+
+impl Marks {
+    /// The recorded lines of every command so far may be wrong from here on: output was lost.
+    pub(super) fn doubt(&mut self) {
+        self.list.iter_mut().for_each(|m| m.unsure = true);
+    }
+
+    /// Every recorded line.
+    pub(super) fn each_line(&mut self, mut visit: impl FnMut(&mut i64)) {
+        for m in &mut self.list {
+            visit(&mut m.prompt);
+            m.output.iter_mut().for_each(|(line, _)| visit(line));
+            m.end.iter_mut().for_each(|(line, _)| visit(line));
+        }
+        self.steps.each_line(&mut visit);
+        self.failed.iter_mut().for_each(&mut visit);
+        self.fixes.iter_mut().for_each(|(line, _)| visit(line));
+    }
+
+    /// The rows were wrapped again: `place` says where a line is now. What is gone is forgotten.
+    pub(super) fn move_lines(&mut self, place: impl Fn(i64) -> Option<i64>) {
+        const GONE: i64 = i64::MIN;
+        self.each_line(|line| *line = place(*line).unwrap_or(GONE));
+        self.list.retain(|m| m.prompt != GONE && m.output.as_ref().is_none_or(|(line, _)| *line != GONE));
+        self.list.iter_mut().for_each(|m| m.end = m.end.filter(|(line, _)| *line != GONE));
+        self.steps.forget(|line| line == GONE);
+        self.failed = self.failed.filter(|line| *line != GONE);
+        self.fixes = self.fixes.take().filter(|(line, _)| *line != GONE);
+        // What was typed so far is not where it was.
+        self.typing.iter_mut().for_each(|typing| typing.broken = true);
+    }
+
+    /// Commands whose prompt has left the history are forgotten.
+    pub(super) fn drop_before_top(&mut self) {
+        while self.list.front().is_some_and(|m| m.prompt < self.shift) {
+            self.list.pop_front();
+        }
+        let top = self.shift;
+        self.steps.forget(|line| line < top);
+    }
+
+    /// The rows from recorded line `line` on were erased: the output that reached them is not whole any more.
+    pub(super) fn doubt_output_from(&mut self, line: i64) {
+        for m in self.list.iter_mut().filter(|m| m.end.is_none_or(|(end, _)| end > line)) {
+            m.unsure = true;
+        }
+    }
 }
 
 /// Where the shell is, as shell integration (OSC 133) says.
@@ -89,6 +149,16 @@ pub enum MarkState {
     Running,
     Succeeded,
     Failed,
+}
+
+impl MarkState {
+    pub(super) fn color(self, p: &crate::ui::Palette) -> u32 {
+        match self {
+            MarkState::Succeeded => p.success,
+            MarkState::Failed => p.danger,
+            MarkState::Running => p.text_muted,
+        }
+    }
 }
 
 /// Commands that ran at least this long tell the terminal tabs when they finish out of sight.
@@ -134,19 +204,30 @@ impl TerminalView {
     }
 
     /// Text of an absolute line (as recorded, before the shift), if it is still in the terminal.
-    fn line_text(&self, abs: i64) -> Option<String> {
+    pub(super) fn line_text(&self, abs: i64) -> Option<String> {
         let line = abs - self.history();
         if line < -self.history() || line >= self.term.screen_lines() as i64 {
             return None;
         }
-        let row = &self.term.grid()[Line(line as i32)];
-        let text: String = (0..self.term.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect();
-        Some(text.trim_end().to_string())
+        Some(super::cells::row_text(&self.term.grid()[Line(line as i32)], self.term.columns()).trim_end().to_string())
     }
 
     pub(super) fn on_osc(&mut self, ev: OscEvent) {
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
+            OscEvent::CutStart => self.advance_marked(b"\x18"),
+            OscEvent::CutEnd => {}
+            OscEvent::Keyboard(request) => self.on_keyboard_request(request),
+            OscEvent::Reset => {
+                self.forget_marks();
+                self.keyboard = Default::default();
+                self.follow_theme(false);
+                self.status.clear(None);
+                self.marks.activity_changed = true;
+            }
+            OscEvent::Status(report) => self.on_status(report),
+            OscEvent::Ask(query) => self.on_query(query),
+            OscEvent::FollowTheme(follow) => self.follow_theme(follow),
             OscEvent::Cwd(path) => self.note_cwd(path),
             OscEvent::Notify { title, body } => {
                 // Explicit signals only. A quiet TUI may still be running a tool.
@@ -163,6 +244,7 @@ impl TerminalView {
             }
             OscEvent::PromptStart => {
                 self.judge_bells();
+                self.agent_ended();
                 self.marks.prompt = PromptState::AtPrompt;
                 self.marks.typing = None;
                 self.marks.list.push_back(CmdMark { prompt: at, ..CmdMark::default() });
@@ -173,6 +255,10 @@ impl TerminalView {
             OscEvent::PromptEnd => self.on_prompt_end(),
             OscEvent::CommandStart => {
                 self.judge_bells();
+                self.settle_titles();
+                self.drop_draft();
+                self.marks.keyboard_before = Some(self.keyboard.clone());
+                self.command_started();
                 if self.marks.prompt != PromptState::Unknown {
                     self.marks.prompt = PromptState::Running;
                 }
@@ -189,6 +275,12 @@ impl TerminalView {
             }
             // Only a command seen starting has an end (bash reports one after every prompt).
             OscEvent::CommandEnd(code) => {
+                self.settle_titles();
+                // A program that crashed leaves its keyboard mode on, and the shell would get escape codes for keys.
+                if let Some(keyboard) = self.marks.keyboard_before.take() {
+                    self.keyboard = keyboard;
+                }
+                self.command_ended();
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_some() && m.end.is_none()) {
                     m.end = Some((at, code));
                     self.marks.activity_changed = true;
@@ -210,41 +302,11 @@ impl TerminalView {
         }
     }
 
-    /// Re-finds the shift once the history is full: the newest command's line is looked for where it should be and
-    /// above it. Marks that scrolled out are dropped.
-    pub(super) fn update_mark_shift(&mut self) {
-        let history = self.history();
-        if history < std::mem::replace(&mut self.marks.history_seen, history) {
-            self.forget_marks();
-        }
-        let full = self.history() as usize >= self.scrollback && self.scrollback > 0;
-        if !full || self.marks.list.is_empty() {
-            return;
-        }
-        let Some((out, typed)) = self.marks.list.iter().rev().find_map(|m| m.output.clone()) else { return };
-        if typed.is_empty() {
-            return;
-        }
-        let expected = out - 1 - self.marks.shift;
-        if self.line_text(expected).as_deref() != Some(typed.as_str()) && self.marks.shift_missed != Some(out) {
-            // A full-screen program can redraw the line away: the search then fails on every chunk of output, and each
-            // try reads up to SHIFT_SEARCH rows, so a miss is remembered until the next command.
-            match (1..=SHIFT_SEARCH).find(|k| self.line_text(expected - k).as_deref() == Some(typed.as_str())) {
-                Some(k) => self.marks.shift += k,
-                None => self.marks.shift_missed = Some(out),
-            }
-        }
-        let top = self.marks.shift;
-        while self.marks.list.front().is_some_and(|m| m.prompt < top) {
-            self.marks.list.pop_front();
-        }
-    }
-
     /// The recorded lines no longer exist (the history was erased): marks, shift and what hangs on them start again.
     pub(super) fn forget_marks(&mut self) {
         self.marks.list.clear();
+        self.marks.steps.forget(|_| true);
         self.marks.shift = 0;
-        self.marks.shift_missed = None;
         self.marks.history_seen = self.history();
         self.marks.typing = None;
         self.marks.failed = None;
@@ -253,6 +315,10 @@ impl TerminalView {
 
     /// Prompts on screen: (screen row, state) for the gutter.
     pub(super) fn visible_marks(&self, rows: usize) -> Vec<(usize, MarkState)> {
+        // They are of the screen below a full-screen program.
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return Vec::new();
+        }
         let offset = self.term.grid().display_offset() as i64;
         let base = self.history() + self.marks.shift - offset;
         self.marks
@@ -260,28 +326,17 @@ impl TerminalView {
             .iter()
             .filter_map(|m| {
                 let row = m.prompt - base;
-                let state = match (&m.output, m.end) {
-                    (None, _) => return None,
-                    (Some(_), None) => MarkState::Running,
-                    (Some(_), Some((_, Some(0)))) => MarkState::Succeeded,
-                    (Some(_), Some((_, None))) => MarkState::Succeeded,
-                    (Some(_), Some(_)) => MarkState::Failed,
-                };
+                let state = m.state()?;
                 (0..rows as i64).contains(&row).then_some((row as usize, state))
             })
             .collect()
     }
 
-    /// Scroll so the previous (or next) command's prompt is at the top. Returns whether there was one.
-    pub(super) fn jump_to_command(&mut self, previous: bool) -> bool {
+    /// Scroll so recorded line `line` is at the top, as far as the history and the screen allow.
+    pub(super) fn scroll_to_recorded(&mut self, line: i64) {
         let offset = self.term.grid().display_offset() as i64;
-        let top = self.history() - offset + self.marks.shift;
-        let prompts = self.marks.list.iter().filter(|m| m.output.is_some()).map(|m| m.prompt);
-        let target = if previous { prompts.filter(|p| *p < top).max() } else { prompts.filter(|p| *p > top).min() };
-        let Some(target) = target else { return false };
-        let want = (self.history() + self.marks.shift - target).clamp(0, self.history());
+        let want = (self.history() + self.marks.shift - line).clamp(0, self.history());
         self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta((want - offset) as i32));
-        true
     }
 
     /// Output of the last command that finished.
@@ -298,7 +353,7 @@ impl TerminalView {
         }
         let from = GridPoint::new(Line(first as i32), Column(0));
         let to = GridPoint::new(Line(last as i32), self.term.last_column());
-        Some(self.term.bounds_to_string(from, to).trim_end().to_string())
+        Some(self.without_pictures(self.term.bounds_to_string(from, to)).trim_end().to_string())
     }
 
     /// What the terminal is doing now: the newest command decides (a prompt with nothing typed yet keeps the one before).
@@ -310,6 +365,11 @@ impl TerminalView {
             (_, Some((_, Some(code)))) if code != 0 && !INTERRUPTED.contains(&code) => Activity::Failed(code),
             _ => Activity::Idle,
         }
+    }
+
+    /// The command running now, as typed (shell integration); `None` when none runs or its text is not sure.
+    pub(super) fn running_command(&self) -> Option<&str> {
+        self.marks.list.iter().rev().find(|m| m.output.is_some()).filter(|m| m.end.is_none())?.command.as_deref()
     }
 
     /// The bell. At the prompt it is the shell's own beep (a completion with no match), not a program asking for the user.
@@ -349,12 +409,21 @@ impl TerminalView {
 
     /// A program asked for the user: its terminal tab flags it until it is looked at. A later finish does not hide it.
     pub(super) fn ask_attention(&mut self, message: Option<String>) {
-        self.marks.unseen = Some(Finished::Attention);
+        let known = self.marks.unseen.replace(Finished::Attention) == Some(Finished::Attention);
+        // The program already said that it waits, and that was told.
+        if known && matches!(self.agent_state(), Some(crate::terminal_status::AgentState::Waiting(_))) {
+            return;
+        }
         // A bell after a notification keeps the notification's message.
         match &mut self.marks.attention {
             Some(Some(_)) if message.is_none() => {}
             pending => *pending = Some(message),
         }
+    }
+
+    /// Something waits for the user to come to this terminal: it is flagged like a program that asked for them.
+    pub fn wait_for_user(&mut self) {
+        self.marks.unseen = Some(Finished::Attention);
     }
 
     /// Where the shell is (`Unknown` until the first prompt says).
@@ -400,8 +469,8 @@ impl TerminalView {
     }
 
     #[cfg(test)]
-    pub fn jump_for_test(&mut self, previous: bool) {
-        self.jump_to_command(previous);
+    pub fn jump_for_test(&mut self, previous: bool, cx: &mut gpui::Context<Self>) {
+        self.step(previous, cx);
     }
 
     #[cfg(test)]

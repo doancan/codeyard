@@ -129,6 +129,9 @@ impl Workbench {
         {
             self.vcs.scm_root = None;
             self.notify(NoticeSource::App, Notice::Error(crate::i18n::tf("Repository is no longer available: {}", &[&dir]).into()));
+            // As when its own refresh finds it gone (`refresh_git_at`): nothing of it stays, or the choice below would be left to
+            // a search that nobody starts, and Source Control would stay empty in a folder of repositories.
+            self.apply_git(None, cx);
             self.refresh_git(0, cx);
         }
         self.push_repos(cx);
@@ -179,7 +182,11 @@ impl Workbench {
         let target = id.clone();
         let task = cx.background_executor().spawn(async move {
             let status = crate::git::status_for(host.as_ref(), &target.worktree, trusted);
-            let op = OpState::read(host.as_ref(), &target.git_dir);
+            let op = match &status {
+                Ok(Some(status)) => status.op,
+                // The error is shown beside it.
+                _ => OpState::read(host.as_ref(), &target.git_dir).unwrap_or_default(),
+            };
             (status, op)
         });
         cx.spawn(async move |this, cx| {

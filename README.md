@@ -58,7 +58,7 @@ Numbers: every release is measured against the previous one. `scripts/perf` runs
 release when startup, typing latency or memory regresses past its budget (see [Budgets and gates](docs/architecture.md#budgets-and-gates)).
 `scripts/memcheck.sh` also keeps absolute memory limits: an empty window must stay under 85 MB, a 10k-line file with syntax
 highlighting under 130 MB, measured with macOS `footprint` at 1280x800 @2x with the screen buffers included. The Linux SSH agent
-stays under 1664 KB because it is copied to every server. The app binary has no size limit. Files over 32 MB open in a chunked
+stays under 1792 KB because it is copied to every server. The app binary has no size limit. Files over 32 MB open in a chunked
 read-only view.
 
 ## Highlights
@@ -100,7 +100,7 @@ runs only if its SHA-256 is the one the app was built with.
 
 **Windows (x64).** Download the setup EXE or the portable ZIP from [Releases](https://github.com/doancan/codeyard/releases). Builds are unsigned. The native terminal uses ConPTY (Windows 10 1809
 or newer). To build locally you need Rust's MSVC toolchain and the Visual Studio C++ Build Tools with the Windows SDK (GPUI needs
-`fxc.exe`), then `cargo build --release --locked -p app`; `scripts\bundle-windows.ps1` makes the ZIP and, with Inno Setup 6, the
+`fxc.exe`), then `scripts\build-windows.ps1 -Profile Release`; `scripts\bundle-windows.ps1` makes the ZIP and, with Inno Setup 6, the
 installer. `scripts\check-windows.ps1` runs the native checks. Windows SSH needs a key or ssh-agent and a known host entry, and
 in-app port forwarding covers local forwards (`-L`, one ssh process each); reverse forwards (`-R`) are unavailable there (use `ssh -R` in a terminal). See [platform status](docs/platforms.md).
 

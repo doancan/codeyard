@@ -27,7 +27,8 @@ fn an_interrupted_finalization_keeps_what_the_remote_side_said() {
 /// A cancelled folder upload must not remove the staging folder while the remote side may still be writing into it: the
 /// remote shell gets to finish (it cleans up after itself when its input ends) before anything is deleted or killed. The
 /// fake server keeps a writer running that would recreate the staging folder after a hasty `rm -rf`; load only made the old
-/// ordering fail now and then, this makes it fail every time.
+/// ordering fail now and then, this makes it fail every time. The writer is asked to stop and waited for: a `kill` would leave its
+/// `mkdir -p` running, which then makes the removed folder again.
 #[cfg(unix)]
 #[test]
 fn cancelling_a_folder_upload_waits_for_the_remote_side_before_cleaning_up() {
@@ -39,11 +40,13 @@ fn cancelling_a_folder_upload_waits_for_the_remote_side_before_cleaning_up() {
     std::fs::create_dir(&destination).unwrap();
     let fake = format!(
         r#"t=$(mktemp -d {dest}/.codeyard-upload-XXXXXXXX); mkdir "$t/tree"; printf '%s\0' "$t"
-( n=0; while [ "$n" -lt 150 ]; do mkdir -p "$t/tree/d$n"; n=$((n + 1)); sleep 0.01; done ) &
+( n=0; while [ ! -e {stop} ] && [ "$n" -lt 150 ]; do mkdir -p "$t/tree/d$n"; n=$((n + 1)); sleep 0.01; done ) &
 writer=$!
-trap 'kill "$writer" 2>/dev/null; rm -rf -- "$t"' EXIT
+trap ': > {stop}; wait "$writer"; rm -rf -- "$t"' EXIT
 cat > /dev/null"#,
-        dest = crate::ssh::sh_quote(&destination.to_string_lossy())
+        dest = crate::ssh::sh_quote(&destination.to_string_lossy()),
+        // Unquoted: inside the trap's own quotes. The path has no character a shell reads.
+        stop = root.join("stop").display()
     );
     let server = |script: &str| if script.starts_with("set -e; if [ -e ") { local_shell(&fake) } else { local_shell(script) };
     let cancel = AtomicBool::new(false);

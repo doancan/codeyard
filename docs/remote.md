@@ -53,11 +53,12 @@ streams are multiplexed. Current protocol version: **19**.
 | Group | Requests | Notes |
 | --- | --- | --- |
 | handshake | `Hello`, `Ping`, `Bye` | versions, OS and architecture, session resume; `Bye` says "closing on purpose" so the daemon ends the session at once instead of waiting out the grace period |
-| files | `ReadDir`, `Stat`, `Lstat`, `Read`, `Write`, `WriteNew`, `CreateFile`, `CreateDir`, `Rename`, `Copy`, `Delete`, `ListFiles` | `Write` carries the expected hash and answers `Conflict` when the disk changed; writes are temp file + fsync + rename, keeping mode, owner and symlink target; reads are streamed, whole-file limit `proto::MAX_FILE` (32 MB). Version 13 adds filesystem-native recursive copies, with private staging and exclusive atomic publication; symlinks are preserved, not followed, and copying has no whole-file read limit. Moves also use exclusive native rename operations. Version 14 adds the file identity (device and inode on Unix) and creation time to `Stat`, so Source Control can tell a repository created again at the same path from the one it knew. Version 19 adds `Lstat`: metadata for the entry itself, including broken links and Windows directory junctions; Compare Folders uses it to check each relative path component before copying. It also adds `WriteNew`: exclusive atomic publication for new files, refusing existing entries (including dangling links) without changing them; Save As and Save Local Copy use it so a destination created concurrently is not overwritten. |
+| files | `ReadDir`, `Stat`, `Lstat`, `Read`, `Write`, `WriteNew`, `CreateFile`, `CreateDir`, `Rename`, `Copy`, `Delete`, `Fingerprint`, `DeleteUnchanged`, `SetAside`, `CleanSetAside`, `ListFiles` | `Write` carries the expected hash and answers `Conflict` when the disk changed; writes are temp file + fsync + rename, keeping mode, owner, group and symlink target (in place when the owner, the group or a hard link could not be kept); reads are streamed, whole-file limit `proto::MAX_FILE` (32 MB). Version 13 adds filesystem-native recursive copies, with private staging and exclusive atomic publication; symlinks are preserved, not followed, and copying has no whole-file read limit. Moves also use exclusive native rename operations. Version 14 adds the file identity (device and inode on Unix) and creation time to `Stat`, so Source Control can tell a repository created again at the same path from the one it knew. Version 19 adds `Lstat`: metadata for the entry itself, including broken links and Windows directory junctions; Compare Folders uses it to check each relative path component before copying. It also adds `WriteNew`: exclusive atomic publication for new files, refusing existing entries (including dangling links) without changing them; Save As and Save Local Copy use it so a destination created concurrently is not overwritten. Added at the end of version 19, and never sent to the local terminal daemon, which may be of an older release: what undo in the Explorer needs ([decision 0007](decisions/0007-deleted-files-on-ssh-hosts.md)): `Fingerprint` and `DeleteUnchanged` remove a created or copied entry only if it is as it was left, `SetAside` moves a deleted entry to the server's folder of deleted files, and `CleanSetAside` keeps that folder within 7 days and 1 GB. |
 | preview | `ReadPreview` | Version 12 adds one bounded read beneath a root through directory handles. Symlinks, reparse points, hidden paths and special files are refused; the opened file supplies both metadata and content. No per-component SSH requests are needed. Older agents are replaced on reconnect. |
 | search | `Search`, `Cancel` | `ignore` + `regex`, results streamed in chunks, cancellable; `Cancel` also interrupts staged copies, which acknowledge cleanup with `Cancelled`, and a running `Exec`, which stops with its child processes and answers `Cancelled` ([decision 0002](decisions/0002-cancel-stops-an-exec.md)) |
 | watch | `Watch` | polls the given path set once a second; change events are pushed |
 | terminals | `PtySpawn`, `PtySpawnEx`, `PtyInput`, `PtyResize`, `PtyKill`, `PtyStatus`, `ListShells`, `PtyToken`, `PtyAttach`, `PtyList` | output is a pushed event; the agent keeps 256 KB of scrollback per pty for resume. `PtySpawnEx` (version 11) takes a profile's shell, arguments and environment and turns on shell integration; `PtyStatus` names the foreground program and the shell's folder (asked before closing a busy terminal and for splits); `ListShells` reads `/etc/shells` for the profile picker; `PtyToken`, `PtyAttach` and `PtyList` (version 16) let a restarted client take a daemon session's terminals back with a per-terminal token and learn how much output it missed, and `KeepFor` (version 17) sets how long the daemon keeps the session after its connection ends (`terminal.persistentSessionTimeout`; docs/architecture.md, "Who owns local processes") |
+| files a terminal names | `OpenFile`, `AcceptOpens`, `OpenAnswer` | `codeyard FILE` in a terminal of the server, see below. `OpenFile` is the only first frame besides `Hello`; the events are `OpenFile` and `OpenEnded` |
 | real paths | `RealPaths` | Version 18: where each path really is, every symbolic link followed (a dangling one too) and missing parts kept, so the extension broker checks what a file call would reach (docs/plugin-architecture.md §6.2). |
 | processes | `Exec`, `ProcSpawn`, `TaskSpawn`, `ProcInput`, `ProcKill` | `Exec` runs a one-shot command with bounded output (git, curl for `.http`, helper scripts); `Proc*` runs long-lived processes (language servers, debug adapters); `TaskSpawn` runs a task with literal arguments or a shell line, its own environment changes and stdout and stderr in one stream |
 | folders | `HashTree`, `Cancel` | Compare Folders: one pass walks a folder (`.gitignore` and extra globs, symlinks never followed) and streams size, mtime and link target; a second pass hashes only the files the client names. Version 10 added it, so agents from earlier releases are replaced on the next connect |
@@ -111,7 +112,13 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
   long names are shortened so the temp name cannot exceed `NAME_MAX`.
 - `Read`, `LineIndex` and `ReadLines` accept regular files only (a FIFO or `/dev/zero` would block the one dispatch thread) and
   never read more than `MAX_FILE` bytes even if the file grows after the size check.
-- `Delete` refuses the root, the home folder **and its parents** (`/home`, `/Users`).
+- `Delete` and `SetAside` refuse the root, the home folder **and its parents** (`/home`, `/Users`).
+- **Deleted files.** With `files.enableTrash` on, a deleted entry is renamed to `~/.cache/codeyard/deleted/<id>/<name>` (0700; a link
+  or another user's folder in its place is refused), never copied: on another disk the app asks before deleting for good. The undo
+  of a create or a copy moves the entry there too, whatever the setting, and compares it again after the move; on another disk
+  it changes nothing until the app has asked and allows deleting for good (`for_good`). On connect and after deletes the agent removes entries older than 7 days by its own clock, then the oldest
+  ones over 1 GB (one that is over it alone goes itself), except those of the last 10 minutes. It reaches what it removes by folder
+  handles, follows no link and touches only entries it named itself. See docs/decisions/0007-deleted-files-on-ssh-hosts.md.
 - `Exec` and `ProcSpawn` fail when the given working directory does not exist; they never fall back to the agent's own folder.
 - A response larger than one frame (`MAX_FRAME`, 64 MB) becomes an error for that request; the link stays up. Reconnect
   replays buffered pty output, exits and file changes only after they were written successfully.
@@ -125,20 +132,60 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
   rewritten before use.
 - tar operands are `./name` (download) or `.` inside a resolved `-C` directory (upload), so a folder called `-x…` is never read as an option.
 
+## `codeyard FILE` in a terminal on the server
+
+The terminals of an SSH window, a container or a WSL distribution have a `codeyard` command that opens a file of that machine in
+the window ([decision 0008](decisions/0008-opening-files-from-ssh-terminals.md)). It is the agent itself, started through a link in
+`<agent>.bin/` (`crates/agent/src/remote_command.rs`; the daemon's side is `opens.rs`, the window's `workbench_remote_open.rs`).
+
+- **Start:** the client says `AcceptOpens` before it starts a terminal. The agent then gives each terminal `PATH` with the link's folder first,
+  `CODEYARD_REMOTE_BIN`, `CODEYARD_REMOTE_SOCKET`, `CODEYARD_REMOTE_TOKEN` and, unless it is set, `GIT_EDITOR`. If the link cannot be made
+  safely, the terminal starts without all of them.
+- **Request:** the command resolves the path against its own folder, says at once what is wrong with it (a folder, no such
+  folder for a new file, no permission, control characters) and sends `OpenFile` with the token. The daemon finds the terminal by the token,
+  checks the path again and sends the window the event `OpenFile` with a random number. The terminal's id in it is translated
+  like every other (`host::ids`).
+- **Answers:** `OpenAnswer` with `Opened`, `Closed`, `NotOpened` or `Quit`. The daemon passes it to the command and says `OpenEnded` once
+  the request is over; it says so too when the command goes away (Ctrl+C) before that. Without `--wait`, `Opened` ends the request, and the
+  command gives up after 30 s.
+- **Drops and reloads:** a request stays in the daemon with the session. After each `AcceptOpens` the window gets all that are not
+  over and answers again, or opens the file again, with its unsaved changes, when a reload or another folder took its tab. The tab limit does not
+  close a file that is waited for. When the session ends the command fails.
+- **The window** opens the file as a tab whatever folder is open, one after the other, and not while a dialog, picker or menu is up.
+  Only the terminal the user is in opens files at once; for another one, the terminal and its project are marked and the file opens
+  when the user goes there (`workbench_open_gate.rs`), if the command still waits: without `--wait` it gives up after 30 seconds.
+  A file that took long to read waits as well when the user has gone elsewhere meanwhile. At most ten files a minute open for one terminal. An image or a very large file is shown in a view each editor group has
+  one of, so another one in its place ends a `--wait` like closing it.
+
 ## Surviving a dropped connection
 
 The agent can run as a daemon on the server (`--daemon SOCK`, socket mode 0600 in a 0700 directory). Each ssh
 connection then only runs a bridge (`--attach SOCK`). When ssh drops, the daemon keeps the session's ptys and
-watches for `GRACE` (5 minutes) and exits after `IDLE_EXIT` (10 minutes) with no sessions. The client reconnects with
-a 1 s → 15 s back-off, sends `Hello{session}` and gets `resumed: true`. Long-lived processes are tied to their
+watches and exits after `IDLE_EXIT` (10 minutes) with no sessions. How long it keeps them is the client's to say: every SSH
+window sends `KeepFor` with `terminal.disconnectedSessionTimeout` (3 hours by default, [0006](decisions/0006-dropped-ssh-sessions-wait-three-hours.md))
+when it connects, after every reconnect and when the setting changes, and with `terminal.persistentSessionTimeout` at quit, before the ssh connections are
+closed (`workbench::leave_servers`; it waits at most a second for the answer, and an app that is offline cannot tell it). A
+client that sent none gets the daemon's own `GRACE` (5 minutes). The client reconnects for as long as the setting says, and at
+least 5 minutes, with a 1 s → 15 s back-off on a clock that counts the time the machine slept (`host/src/clock.rs`,
+`host/src/reconnect.rs`); after a wake it tries at once and for at least 2 minutes more. It stops at once when only the user can
+help (`ssh_problem::needs_the_user`: host key, login, configuration, or an attempt that asked a question and came to nothing).
+It sends `Hello{session}` and gets `resumed: true`. Long-lived processes are tied to their
 connection: they are killed when it drops and the client restarts them, because a lost message would corrupt the
-stream. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
+stream. With `resumed: false` the terminals' views stay and each starts a new shell. A shell is replaced only then: one that ended by itself in a session that is still there stays ended (`Host::pty_remains`), and one the connection could not ask about is looked for again on the next, also after a start of the app (except an agent's terminal: a new shell takes its place). With `resumed: true` the client compares its terminals with the daemon's `PtyList`, because an exit written into a connection that was already dead never arrives; one that ended so is shown as ended, its code unknown (`Shared::check_ends`, `Host::pty_ended_unseen`). A `PtyKill` counts as unheard until the terminal's exit arrives: it is sent again after the reconnect, or by the connection that replaces this one (`Host::retire`). The server numbers terminals and processes per session, from 1 again in a new one. The client therefore gives out numbers of its own, never one twice on a connection's host, and translates them at the connection (`host/src/ids.rs`): an id from a lost session names nothing. Only the saved token holds the server's number (`Host::pty_saved_id`). A shell whose server did not answer in time while the connection is up is asked for five times more, after waits of 112 seconds together (`ASK_AGAIN_AFTER_SECS`); each of the six attempts may itself take up to 120 seconds to go unanswered. If reconnecting fails the user sees the reason and a Reconnect button; open buffers and unsaved changes stay.
 A connection whose far end stops reading (a bridge stuck behind an ssh channel that went dead while a terminal kept
 printing) does not hold its session: on Unix, a daemon write that makes no progress for `WRITE_STALL` (15 s) ends that
 connection, the session buffers its terminal output for the next one (what had already gone into the dead connection is
 lost), and the client's reconnect (or the folder opened again, which resumes the same session) is answered. A session
 is detached, and later reaped or ended (`KeepFor 0`), only when its last connection ends, so the stalled connection ending
 after the new one took over leaves the session to the new one.
+
+Reload Window and Remote: Reconnect make a second connection to the window's own session. The replaced host is held while that is
+made and retired once it is there (`Host::hold_reconnect`, `Host::retire`); without that the two would take the session from each
+other for ever. The terminals' views are parked in memory (`workbench_term_park.rs`) and go on with the shell whose token they
+hold: what the old connection had already received is shown first, then the new one's output. The position in `PtyAttached` tells
+what neither brought; that is said in the terminal. During a reconnect of the same host there is no such answer, so output
+that was lost in the dead connection is not reported.
+
 `CODEYARD_RECONNECT_WINDOW_SECS`, `CODEYARD_DAEMON_GRACE` and `CODEYARD_DAEMON_IDLE` shorten the windows for tests.
 
 ## `~/.ssh/config` editing (`host::ssh_config`)

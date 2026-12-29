@@ -100,6 +100,7 @@ impl Render for EditorWindow {
             // Input here makes this the window commands act on.
             .capture_key_down(cx.listener(|this, _, _, cx| this.in_use(cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.in_use(cx)))
+            .child(editor::watch_text_drag())
             .child(
                 div()
                     .size_full()
@@ -473,20 +474,34 @@ impl Workbench {
             this.update_in(cx, |this, window, cx| {
                 let Some(entity) = ed.upgrade() else { return };
                 match choice {
-                    Some(0) => {
-                        let done = std::rc::Rc::new(std::cell::Cell::new(false));
-                        cx.subscribe_in(&entity, window, move |this, e, ev: &EditorEvent, window, cx| {
-                            if done.get() || !matches!(ev, EditorEvent::Saved) {
-                                return;
-                            }
-                            done.set(true);
-                            close(this, e, window, cx);
-                        })
-                        .detach();
-                        entity.update(cx, |e, cx| e.save_now(cx));
-                    }
+                    Some(0) => this.save_then_close(&entity, close, window, cx),
                     Some(1) => close(this, &entity, window, cx),
                     _ => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Save, and close once all of the text is on disk. The file stays open when the save fails, finds a conflict, or more is
+    /// typed meanwhile.
+    fn save_then_close(
+        &mut self,
+        ed: &Entity<EditorView>,
+        close: std::rc::Rc<impl Fn(&mut Self, &Entity<EditorView>, &mut Window, &mut Context<Self>) + 'static>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = ed.update(cx, |e, cx| e.save_and_wait(cx));
+        let ed = ed.downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            if saved.await != Ok(true) {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                if let Some(ed) = ed.upgrade().filter(|ed| !ed.read(cx).is_dirty()) {
+                    close(this, &ed, window, cx);
                 }
             })
             .ok();

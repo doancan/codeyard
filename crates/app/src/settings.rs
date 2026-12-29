@@ -108,10 +108,19 @@ pub struct Settings {
     pub terminal_scrollback: usize,
     /// A program may erase the whole history with `CSI 3 J` (`terminal.allowClearHistory`); off: it cannot.
     pub terminal_allow_clear_history: bool,
+    /// Programs may draw pictures (`terminal.images`).
+    pub terminal_images: bool,
+    /// The command whose output fills the view stays pinned at the top (`terminal.stickyScroll.enabled`).
+    pub terminal_sticky_scroll: bool,
+    /// Commands that keep a shortcut a program in the terminal would otherwise get (`terminal.commandsToSkipShell`).
+    pub terminal_commands_to_skip_shell: Vec<String>,
     /// Lines of each terminal's history saved for the next start (`terminal.persistentScrollback`; 0: none).
     pub terminal_persistent_scrollback: usize,
     /// Minutes terminals keep running after Codeyard quits, crashes or is killed (`terminal.persistentSessionTimeout`; 0: not kept).
     pub terminal_persistent_session_timeout: u64,
+    /// Minutes an SSH project's terminals keep running on the server when the connection drops (`terminal.disconnectedSessionTimeout`;
+    /// 0: they end with the connection).
+    pub terminal_disconnected_session_timeout: u64,
     pub terminal_scroll_sensitivity: f32,
     /// When a program in the terminal may put text on the clipboard (OSC 52): "copy" (right after you copy in it: a drag or a
     /// double-click let go, or Ctrl+C), "always" or "off".
@@ -174,7 +183,8 @@ pub struct Settings {
     pub word_wrap_limit: Option<(usize, bool)>,
     /// The active file is selected and visible in the tree.
     pub auto_reveal: bool,
-    /// Files deleted locally go to the Trash (`files.enableTrash`, off: deletes are permanent and ask first).
+    /// Deleted files go to the Trash, or on an SSH host to its folder of deleted files (`files.enableTrash`, off: deletes are
+    /// permanent and ask first).
     pub enable_trash: bool,
     /// In files without a language server, suggest words from the document.
     pub word_based_suggestions: bool,
@@ -182,6 +192,8 @@ pub struct Settings {
     pub cursor_blinking: bool,
     /// Cmd/Ctrl + mouse wheel over an editor zooms its text (`editor.mouseWheelZoom`; editor_zoom.rs).
     pub mouse_wheel_zoom: bool,
+    /// Selected text can be dragged to another place (`editor.dragAndDrop`; editor_text_drag.rs).
+    pub drag_and_drop: bool,
     /// The key a click holds to add a cursor (`editor.multiCursorModifier`): "alt" or "ctrlCmd" (then Alt-click goes to the definition).
     pub multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier,
     /// Format with the language server on save.
@@ -364,6 +376,8 @@ pub struct Settings {
     pub search_exclude: Vec<String>,
     /// `files.associations`: (glob, language or extension).
     pub file_associations: Vec<(String, String)>,
+    /// What language blocks (`"[rust]": { … }`) set, over the plain values whichever file those come from.
+    pub languages: Languages,
 }
 
 /// Language key → server entry; `None`: disabled for that language.
@@ -423,8 +437,12 @@ impl Default for Settings {
             terminal_line_height: crate::terminal::LINE_HEIGHT,
             terminal_scrollback: 50_000,
             terminal_allow_clear_history: false,
+            terminal_images: true,
+            terminal_sticky_scroll: true,
+            terminal_commands_to_skip_shell: Vec::new(),
             terminal_persistent_scrollback: 0,
             terminal_persistent_session_timeout: 5,
+            terminal_disconnected_session_timeout: 180,
             terminal_scroll_sensitivity: 2.,
             terminal_allow_clipboard_write: "copy".into(),
             terminal_right_click: "menu".into(),
@@ -440,7 +458,7 @@ impl Default for Settings {
             panel_first_terminal_maximized: true,
             log_level: crate::diagnostics::log::Level::Info,
             refactor_preview: Default::default(),
-            terminal_confirm_close: "never".into(),
+            terminal_confirm_close: "agent".into(),
             terminal_profiles: Default::default(),
             terminal_default_profile: None,
             terminal_sanitize_paste: Default::default(),
@@ -483,6 +501,7 @@ impl Default for Settings {
             auto_reveal: true,
             cursor_blinking: true,
             mouse_wheel_zoom: false,
+            drag_and_drop: true,
             multi_cursor_modifier: crate::multi_cursor::MultiCursorModifier::Alt,
             word_based_suggestions: true,
             enable_trash: false,
@@ -562,6 +581,7 @@ impl Default for Settings {
             quick_suggestions: true,
             search_exclude: Vec::new(),
             file_associations: Vec::new(),
+            languages: Languages::default(),
         }
     }
 }
@@ -573,7 +593,7 @@ pub use templates::{config_dir, ensure_file};
 #[path = "settings_text.rs"]
 mod text;
 pub(crate) use text::skip_trivia;
-pub use text::{Seg, after_trivia, array_items, members, set_path_in, set_string_in, set_value_in, value_range};
+pub use text::{Seg, after_trivia, array_items, insert_item, members, set_path_in, set_string_in, set_value_in, value_range};
 #[path = "settings_scope.rs"]
 mod scope;
 pub use scope::RESTRICTED_KEYS;
@@ -584,6 +604,8 @@ pub use scope::{Scope, ScopedLayer, Sources, is_user_only, name_layer};
 mod keybindings;
 #[path = "settings_lsp.rs"]
 mod lsp_servers;
+#[path = "settings_overrides.rs"]
+mod overrides;
 #[path = "settings_reader.rs"]
 mod reader;
 #[path = "settings_rust.rs"]
@@ -595,6 +617,7 @@ mod terminal;
 #[path = "settings_workbench.rs"]
 mod workbench;
 pub use keybindings::parse_keybindings;
+pub use overrides::{Languages, Overrides, block_languages, language_warnings};
 use reader::Reader;
 #[cfg(test)]
 pub use scale::UI_SCALE_STEPS;
@@ -638,18 +661,16 @@ pub fn parse_scoped(user: &str, layers: &[ScopedLayer]) -> Result<(Settings, Vec
     let Some(user_obj) = value.as_object() else {
         return Err(format!("settings.jsonc: {}", crate::i18n::t("expected an object { … } (previous settings kept)")));
     };
-    if layers.is_empty() {
-        let (settings, warnings) = parse_object(user_obj, &[]);
-        return Ok((settings, warnings, Sources::default()));
-    }
     let mut merged = user_obj.clone();
+    let mut languages = overrides::take_languages(&mut merged, "settings.jsonc", true, &mut warnings);
     let mut quiet: Vec<String> = Vec::new();
     let mut sources = Sources::default();
     // The file each effective key was read from, so a warning about its value names that file.
     let mut origin: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
     for &ScopedLayer { name, text, warn, trusted, scope } in layers {
         match serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) {
-            Ok(Value::Object(o)) => {
+            Ok(Value::Object(mut o)) => {
+                languages.put_over(overrides::take_languages(&mut o, name, warn, &mut warnings));
                 for (k, v) in o {
                     if is_user_only(&k) {
                         warnings.push(crate::i18n::tf("{}: “{}” can only be set in your own settings.jsonc", &[&name, &k]));
@@ -671,15 +692,37 @@ pub fn parse_scoped(user: &str, layers: &[ScopedLayer]) -> Result<(Settings, Vec
             Err(e) => warnings.push(format!("{name}: {e}")),
         }
     }
-    let (s, more) = parse_object(&merged, &quiet);
+    let (mut s, more) = parse_object(&merged, &quiet);
+    s.languages = languages;
     warnings.extend(more.into_iter().map(|w| name_layer(w, &origin)));
     Ok((s, warnings, sources))
+}
+
+/// The settings a file can have of its own, plain and per language; `None` when the text is not a settings object. The
+/// warnings about them are given where the file is read as a layer (`parse_scoped`).
+pub fn read_overrides(text: &str) -> Option<(Overrides, Languages)> {
+    let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) else { return None };
+    let mut warnings = Vec::new();
+    let languages = overrides::take_languages(&mut obj, "", false, &mut warnings);
+    Some((Overrides::read(&mut Reader { obj: &obj, warnings: &mut warnings }), languages))
 }
 
 fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<String>) {
     let mut s = Settings::default();
     let mut warnings = Vec::new();
     let mut r = Reader { obj, warnings: &mut warnings };
+    let plain = Overrides::read(&mut r);
+    s.tab_size = plain.tab_size;
+    s.insert_spaces = plain.insert_spaces;
+    s.format_on_save = plain.format_on_save.unwrap_or(s.format_on_save);
+    s.format_on_save_mode = plain.format_on_save_mode.unwrap_or(s.format_on_save_mode);
+    s.code_actions_on_save = plain.code_actions_on_save.unwrap_or(s.code_actions_on_save);
+    s.format_on_paste = plain.format_on_paste.unwrap_or(s.format_on_paste);
+    s.format_on_type = plain.format_on_type.unwrap_or(s.format_on_type);
+    s.trim_trailing_whitespace = plain.trim_trailing_whitespace.unwrap_or(s.trim_trailing_whitespace);
+    s.insert_final_newline = plain.insert_final_newline.unwrap_or(s.insert_final_newline);
+    s.trim_final_newlines = plain.trim_final_newlines.unwrap_or(s.trim_final_newlines);
+    s.rulers = plain.rulers.unwrap_or(s.rulers);
     if let Some(v) = r.string("theme") {
         s.theme = v;
     }
@@ -690,19 +733,11 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.number("editor.lineHeight", 10., 80.) {
         s.editor_line_height = v as f32;
     }
-    s.tab_size = r.number("editor.tabSize", 1., 16.).map(|v| v as usize);
-    s.insert_spaces = r.bool("editor.insertSpaces");
     if let Some(v) = r.bool("editor.wordHighlight") {
         s.word_highlight = v;
     }
     if let Some(v) = r.bool("editor.indentGuides") {
         s.indent_guides = v;
-    }
-    if let Some(v) = r.bool("files.trimTrailingWhitespace") {
-        s.trim_trailing_whitespace = v;
-    }
-    if let Some(v) = r.bool("files.insertFinalNewline") {
-        s.insert_final_newline = v;
     }
     let delay = r.number("files.autoSaveDelay", 100., 600_000.).unwrap_or(1000.) as u64;
     if let Some(v) = r.string("files.autoSave") {
@@ -805,6 +840,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("editor.mouseWheelZoom") {
         s.mouse_wheel_zoom = v;
     }
+    if let Some(v) = r.bool("editor.dragAndDrop") {
+        s.drag_and_drop = v;
+    }
     if let Some(v) = r.choice("editor.multiCursorModifier", &crate::multi_cursor::MultiCursorModifier::CHOICES) {
         s.multi_cursor_modifier = crate::multi_cursor::MultiCursorModifier::parse(&v).unwrap_or_default();
     }
@@ -853,21 +891,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("editor.editorconfig") {
         s.editorconfig = v;
     }
-    if let Some(v) = r.bool("editor.formatOnSave") {
-        s.format_on_save = v;
-    }
-    if let Some(v) = r.choice("editor.formatOnSaveMode", &crate::save_format::FormatOnSaveMode::CHOICES) {
-        s.format_on_save_mode = crate::save_format::FormatOnSaveMode::parse(&v).unwrap_or_default();
-    }
-    if let Some(v) = r.bool("editor.formatOnPaste") {
-        s.format_on_paste = v;
-    }
-    if let Some(v) = r.bool("editor.formatOnType") {
-        s.format_on_type = v;
-    }
-    if let Some(v) = r.code_actions("editor.codeActionsOnSave") {
-        s.code_actions_on_save = v;
-    }
     if let Some(v) = r.bool("editor.autoClosingBrackets") {
         s.auto_close_brackets = v;
     }
@@ -906,9 +929,6 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     }
     if let Some(v) = r.bool("explorer.openEditors") {
         s.open_editors = v;
-    }
-    if let Some(v) = r.numbers("editor.rulers", 1., 500.) {
-        s.rulers = v;
     }
     if let Some(v) = r.choice("editor.renderWhitespace", &["none", "boundary", "all"]) {
         s.render_whitespace = v;
@@ -1349,6 +1369,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "files.fallbackEncoding",
         "editor.cursorBlinking",
         "editor.mouseWheelZoom",
+        "editor.dragAndDrop",
         "editor.multiCursorModifier",
         "files.enableTrash",
         "editor.wordBasedSuggestions",

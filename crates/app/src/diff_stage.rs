@@ -31,21 +31,27 @@ pub struct Stager {
 
 /// The two texts of a Source Control diff as the view shows them (no BOM, LF): `HEAD` and the index, or the index and
 /// the working file. `orig` is the path in `HEAD` (a renamed file's old path).
-pub fn load_texts(host: &dyn Host, root: &str, rel: &str, orig: &str, staged: bool) -> (Option<String>, Option<String>) {
+fn load_texts(host: &dyn Host, root: &str, rel: &str, orig: &str, staged: bool) -> Result<(Option<String>, Option<String>), String> {
     if staged {
-        (git::show(host, root, "HEAD", orig), git::show(host, root, "", rel))
-    } else {
-        let disk = host.read(&format!("{}/{rel}", root.trim_end_matches('/'))).ok().map(|(d, _)| normalize(&String::from_utf8_lossy(&d)));
-        (git::show(host, root, "", rel), disk)
+        return Ok((git::show_checked(host, root, "HEAD", orig)?, git::show_checked(host, root, "", rel)?));
     }
+    let disk = match host.read(&format!("{}/{rel}", root.trim_end_matches('/'))) {
+        Ok((bytes, _)) => Some(normalize(&String::from_utf8_lossy(&bytes))),
+        Err(host::HostError::Op(proto::Error::NotFound(_))) => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    Ok((git::show_checked(host, root, "", rel)?, disk))
 }
 
 pub(crate) fn normalize(text: &str) -> String {
     text.trim_start_matches('\u{feff}').replace("\r\n", "\n")
 }
 
+/// What a view shows after staging: the result, and the two texts read again.
+type Staged = (Result<git::Taken, String>, Result<(Option<String>, Option<String>), String>);
+
 /// Stage or unstage `picked` as the view showed them (`old`, `new`), then read the diff again.
-fn run(stager: &Stager, rel: &str, old: &str, new: &str, picked: &Picked) -> (Result<git::Taken, String>, (Option<String>, Option<String>)) {
+fn run(stager: &Stager, rel: &str, old: &str, new: &str, picked: &Picked) -> Staged {
     let result = write(stager, rel, old, new, picked);
     (result, load_texts(stager.host.as_ref(), &stager.root, rel, rel, stager.staged))
 }
@@ -174,7 +180,7 @@ impl DiffView {
         let unstage = stager.staged;
         let task = cx.background_executor().spawn(async move { run(&stager, &rel, &old, &new, &rows) });
         cx.spawn(async move |this, cx| {
-            let (result, (old, new)) = task.await;
+            let (result, texts) = task.await;
             this.update(cx, |this, cx| {
                 this.busy = false;
                 let wrote = matches!(result, Ok(t) if t.lines > 0);
@@ -184,7 +190,11 @@ impl DiffView {
                     Ok(t) => (tn("Staged {} line", "Staged {} lines", t.lines, &[]).into(), false),
                     Err(e) => (e.into(), true),
                 });
-                this.reload(old.as_deref().unwrap_or(""), new.as_deref().unwrap_or(""));
+                match texts {
+                    Ok((old, new)) => this.reload(old.as_deref().unwrap_or(""), new.as_deref().unwrap_or("")),
+                    // The texts stay as they were: staging from them again is refused when they are out of date.
+                    Err(e) => this.outcome = Some((e.into(), true)),
+                }
                 if wrote {
                     cx.emit(DiffEvent::Changed);
                 }

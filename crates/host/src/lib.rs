@@ -5,13 +5,20 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod askpass;
+mod calls;
 mod clock;
 mod exec_cancel;
+/// A rename on this machine that never replaces what is at the new path.
+pub use agent::rename_exclusive;
+use calls::{call_timeout, changes_files, wait_text};
 pub use clock::use_skipping_clock;
 pub mod forward;
 mod handshake;
+mod ids;
+mod opens;
 mod outbox;
 mod programs;
+mod reconnect;
 pub mod ssh;
 pub mod ssh_config;
 pub mod ssh_hosts;
@@ -20,15 +27,18 @@ mod ssh_limits;
 pub mod ssh_problem;
 mod terminals;
 pub mod transfer;
+mod transport;
 
 use handshake::handshake;
-#[cfg(test)]
-use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
+pub use opens::OpenEvent;
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
+pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
+use reconnect::{Reconnect, reader_loop};
+pub use transport::{Connector, Transport, spawn_transport};
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -166,6 +176,19 @@ pub struct Pty {
     pub events: mpsc::Receiver<PtyEvent>,
 }
 
+/// A terminal taken back with its token ([`Host::pty_adopt`]).
+pub struct TakenBack {
+    /// It first gets what the terminal wrote since this connection opened.
+    pub pty: Pty,
+    /// Output cut from the server's buffer while no client was attached.
+    pub dropped: u64,
+    /// Where `pty`'s output starts in all the terminal has written: a client that already has some of it can tell what is
+    /// missing in between, whatever the reason.
+    pub from: u64,
+    /// How many of its first bytes were written before it was taken back.
+    pub replayed: u64,
+}
+
 /// Piped process (language server): events have the same shape as a terminal's.
 pub type ProcEvent = PtyEvent;
 
@@ -235,6 +258,11 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
+    /// The number to save with the token of `pty`: the server's own, which `pty_adopt` takes. `None`: its session is lost.
+    fn pty_saved_id(&self, pty: u32) -> Option<u32> {
+        Some(pty)
+    }
+
     /// Take terminal `pty` of this session back with its token: (output sequence number, bytes lost while away).
     fn pty_attach(&self, pty: u32, instance: String, secret: String) -> Result<(u64, u64)> {
         match self.call(Request::PtyAttach { pty, instance, secret })? {
@@ -243,12 +271,18 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
-    /// Take terminal `pty` of this session back after a restart, with its token: a `Pty` that first gets what the
-    /// terminal wrote since this connection opened, and the bytes it lost before that. `Unsupported` where terminals
-    /// cannot be taken back.
-    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<(Pty, u64)> {
+    /// Take terminal `pty` of this session back after a restart or on a newer connection, with its token. `Unsupported`
+    /// where terminals cannot be taken back.
+    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
         let _ = (pty, instance, secret);
         Err(HostError::Op(proto::Error::Unsupported("taking terminals back".into())))
+    }
+
+    /// After `pty_adopt` said that a terminal is not there: `None` when the session it lived in is gone too, else what arrived
+    /// of its end (its last output, and its exit code unless that was lost with an earlier connection).
+    fn pty_remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
+        let _ = pty;
+        None
     }
 
     /// The daemon session this connection uses (`None`: none, e.g. the in-process agent).
@@ -262,6 +296,38 @@ pub trait Host: Send + Sync + 'static {
     /// How long the daemon keeps the session after the connection ends (seconds; 0: not at all).
     fn keep_for(&self, secs: u64) {
         let _ = secs;
+    }
+
+    /// How long the daemon keeps the session when the connection drops without anyone leaving (seconds; 0: not at all), for
+    /// this connection and every one that replaces it by itself. Reconnecting is tried as long, and at least
+    /// `RECONNECT_WINDOW`.
+    fn keep_through_drop(&self, secs: u64) {
+        let _ = secs;
+    }
+
+    /// The app quits: tell the daemon to keep the session `secs` longer and wait, for a moment at most, until it has read that.
+    /// Whoever carries the connection may be ended right after. Nothing connects again by itself from then on.
+    fn leave(&self, secs: u64) {
+        let _ = secs;
+    }
+
+    /// This terminal's events ended without a code because its shell did while the connection was down: how is not known. (Else
+    /// the connection was lost, and the shell may run on.)
+    fn pty_ended_unseen(&self, _pty: u32) -> bool {
+        false
+    }
+
+    /// Keep this connection from being established again by itself while a newer one to its session is being made; a live
+    /// connection stays. `None` where nothing reconnects.
+    fn hold_reconnect(&self) -> Option<ReconnectHold> {
+        None
+    }
+
+    /// A newer connection has this one's session: end this one for good, leaving the session alone. What the server had
+    /// already sent on it still arrives; then its terminals' events end. Returns the terminals that were killed without a
+    /// sign of their end: the server may not have heard of it, so the newer connection kills them again (`pty_kill_saved`).
+    fn retire(&self) -> Vec<u32> {
+        Vec::new()
     }
 
     /// The session's open terminals.
@@ -283,12 +349,23 @@ pub trait Host: Send + Sync + 'static {
     fn pty_input(&self, pty: u32, data: Vec<u8>);
     fn pty_resize(&self, pty: u32, cols: u16, rows: u16);
     fn pty_kill(&self, pty: u32);
+    /// End a terminal of this session that was not taken back, by its saved number.
+    fn pty_kill_saved(&self, pty: u32) {
+        self.pty_kill(pty);
+    }
     /// Change the watched paths (resends the whole set).
     fn watch(&self, paths: Vec<String>);
     /// Change events; a new call replaces the previous one.
     fn fs_events(&self) -> mpsc::Receiver<FsChanges>;
     /// Connection state (reconnection).
     fn status_events(&self) -> mpsc::Receiver<ConnStatus>;
+    /// Files that `codeyard` commands in this server's terminals want opened. Terminals started after this was first called
+    /// have the command. `None`: this machine's terminals have the app's own.
+    fn open_requests(&self) -> Option<mpsc::Receiver<OpenEvent>> {
+        None
+    }
+    /// What became of the request `open` ([`OpenEvent::Asked`]). Not said while the connection is down: the server asks again.
+    fn answer_open(&self, _open: u64, _state: proto::OpenState) {}
     /// Start a long-running process (language server). `Exit(None)` arrives if the connection drops.
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc>;
     /// LSP/DAP readers treat a disconnected output stream as a failed service.
@@ -409,11 +486,15 @@ pub trait Host: Send + Sync + 'static {
         self.done(Request::Rename { from: from.into(), to: to.into() })
     }
 
-    fn copy_path(&self, from: &str, to: &str) -> Result<()> {
-        self.done(Request::Copy { from: from.into(), to: to.into() })
+    /// Copy; answers the copy's `fingerprint` as it was before anyone else could change it.
+    fn copy_path(&self, from: &str, to: &str) -> Result<u64> {
+        match self.call(Request::Copy { from: from.into(), to: to.into() })? {
+            Response::Fingerprint(value) => Ok(value),
+            other => Err(unexpected(other)),
+        }
     }
 
-    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<()> {
+    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<u64> {
         if cancel.load(Ordering::Acquire) {
             return Err(HostError::Op(proto::Error::Cancelled));
         }
@@ -422,6 +503,38 @@ pub trait Host: Send + Sync + 'static {
 
     fn delete(&self, path: &str) -> Result<()> {
         self.done(Request::Delete { path: path.into() })
+    }
+
+    /// A value that changes with anything at `path` (`Request::Fingerprint`).
+    fn fingerprint(&self, path: &str) -> Result<u64> {
+        match self.call(Request::Fingerprint { path: path.into() })? {
+            Response::Fingerprint(value) => Ok(value),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Take `path` away if its fingerprint is still this one; `Conflict`, with where it is, if not. Returns where the machine's
+    /// folder of deleted files keeps it, or `None` when it could not be moved there and `for_good` allowed deleting it; without
+    /// that it stays and the error is `Unsupported`.
+    fn delete_unchanged(&self, path: &str, fingerprint: u64, for_good: bool) -> Result<Option<String>> {
+        match self.call(Request::DeleteUnchanged { path: path.into(), fingerprint, for_good })? {
+            Response::SetAside { path } => Ok(Some(path)),
+            Response::Done => Ok(None),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Move `path` to the machine's folder of deleted files; returns where it is now.
+    fn set_aside(&self, path: &str) -> Result<String> {
+        match self.call(Request::SetAside { path: path.into() })? {
+            Response::SetAside { path } => Ok(path),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Remove what the folder of deleted files has kept for too long, or too much of.
+    fn clean_set_aside(&self) -> Result<()> {
+        self.done(Request::CleanSetAside)
     }
 
     fn done(&self, req: Request) -> Result<()> {
@@ -487,6 +600,8 @@ enum Waiter {
     /// later output frames can't be lost.
     PtySpawn(mpsc::Sender<Response>, mpsc::Sender<PtyEvent>),
     ProcSpawn(mpsc::Sender<Response>, ProcSink),
+    /// Which of the terminals open before a reconnect ended meanwhile (terminals.rs).
+    Ends(terminals::EndCheck),
 }
 
 /// Connection state (shown in the UI).
@@ -504,40 +619,6 @@ pub enum ConnStatus {
     Lost(String),
 }
 
-/// The two ends of an agent connection (ssh process or pipe).
-pub struct Transport {
-    pub r: Box<dyn Read + Send>,
-    pub w: Box<dyn Write + Send>,
-    pub child: Option<Child>,
-    pub stderr: Arc<Mutex<String>>,
-    /// The other end is the agent's `--attach` bridge started by a remote shell: what the shell printed comes first, then
-    /// [`proto::ATTACH_SYNC`], then the frames.
-    pub attach_sync: bool,
-}
-
-impl Transport {
-    pub fn pipes(r: Box<dyn Read + Send>, w: Box<dyn Write + Send>) -> Self {
-        Transport { r, w, child: None, stderr: Arc::default(), attach_sync: false }
-    }
-
-    /// This transport's reader starts with what a remote shell printed and [`proto::ATTACH_SYNC`] (the `--attach` bridge).
-    pub fn bridged(self) -> Self {
-        Transport { attach_sync: true, ..self }
-    }
-}
-
-/// Establishes a new connection (called again on reconnect).
-pub type Connector = Arc<dyn Fn() -> Result<Transport> + Send + Sync>;
-
-/// Reconnect attempts (the server-side session waits as long).
-pub const RECONNECT_WINDOW: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// How long reconnecting is tried: 5 minutes by default; tests shorten it with `CODEYARD_RECONNECT_WINDOW_SECS`
-/// (otherwise "connection permanently lost" can't be exercised).
-fn reconnect_window() -> std::time::Duration {
-    std::env::var("CODEYARD_RECONNECT_WINDOW_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(RECONNECT_WINDOW, std::time::Duration::from_secs)
-}
-
 #[derive(Default)]
 struct Shared {
     waiters: Mutex<HashMap<u32, Waiter>>,
@@ -549,20 +630,33 @@ struct Shared {
     child: Mutex<Option<Child>>,
     stderr: Mutex<Arc<Mutex<String>>>,
     status: Mutex<Vec<mpsc::Sender<ConnStatus>>>,
+    /// Files the server's terminals want opened (opens.rs).
+    opens: Mutex<opens::Taking>,
     /// Watch set to resend on reconnect.
     last_watch: Mutex<Option<Vec<String>>>,
     closing: std::sync::atomic::AtomicBool,
+    /// What reconnecting waits for (reconnect.rs).
+    reconnect: reconnect::Control,
     /// The session is meant to outlive this connection (a terminal daemon's): no `Bye` when it is dropped.
     keep_session: AtomicBool,
     /// Ends the connection itself when the host is dropped (a socket whose read half the reader thread still holds).
     closer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The daemon session this connection opened or resumed.
     session: Mutex<Option<String>>,
+    /// The daemon did not have that session (any more) when a connection asked for it: no terminal of before exists.
+    session_lost: AtomicBool,
+    /// Terminals told to end that have not ended yet: told again after a reconnect.
+    kills: Mutex<std::collections::BTreeSet<u32>>,
+    /// Terminals of this client whose end only a reconnect found out (terminals.rs).
+    ended_unseen: Mutex<std::collections::BTreeSet<u32>>,
     /// Events of terminals this client has not taken back (yet): buffered, bounded, for `pty_adopt` (terminals.rs).
     orphans: Mutex<HashMap<u32, Vec<PtyEvent>>>,
+    /// Per terminal: bytes of output received, and, once it is taken back, where they start in all it has written.
+    arrived: Mutex<HashMap<u32, terminals::Arrived>>,
     /// Per terminal: output received on this connection that no receipt has confirmed yet (`proto::PTY_RECEIPT`).
     unconfirmed: Mutex<HashMap<u32, usize>>,
     next_id: AtomicU32,
+    ids: Mutex<ids::Ids>,
     /// Pin the call timeout (seconds; 0 = default table). For tests and diagnostics.
     call_limit_millis: AtomicU64,
     /// How long the last `Ping` took to be answered, in microseconds (0: not measured yet).
@@ -599,6 +693,37 @@ fn heartbeat_timing() -> (std::time::Duration, std::time::Duration) {
     match std::env::var("CODEYARD_HEARTBEAT_MILLIS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|m| *m > 0) {
         Some(every) => (std::time::Duration::from_millis(every), std::time::Duration::from_millis(every * 4 / 3)),
         None => (HEARTBEAT_EVERY, HEARTBEAT_DEADLINE),
+    }
+}
+
+/// Probes the connection every `every` for as long as it is there, and drops it after two misses in a row.
+fn heartbeat(connection: &std::sync::Weak<Shared>, every: std::time::Duration, deadline: std::time::Duration) {
+    let mut misses = 0;
+    let mut first = true;
+    loop {
+        // The first probe is at once: it is what the first round trip is measured by.
+        if !std::mem::take(&mut first) {
+            std::thread::sleep(every);
+        }
+        let Some(shared) = connection.upgrade() else { return };
+        if shared.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        if shared.broken().is_some() {
+            misses = 0;
+            continue;
+        }
+        let before = shared.traffic();
+        // Not answered in time, but the link moved data meanwhile: the reply waits behind a big frame.
+        if shared.ping(deadline) || shared.moved_since(before) {
+            misses = 0;
+        } else {
+            misses += 1;
+            if misses >= 2 {
+                shared.drop_unresponsive();
+                misses = 0;
+            }
+        }
     }
 }
 
@@ -660,11 +785,13 @@ impl Shared {
         true
     }
 
-    fn route(&self, frame: Frame<Response>) {
+    fn route(&self, mut frame: Frame<Response>) {
+        self.translate(&mut frame.body);
         if frame.id == 0 {
             match frame.body {
                 Response::PtyOutput { pty, data } => {
                     let received = data.len();
+                    self.arrived.locked().entry(pty).or_default().bytes += received as u64;
                     match self.ptys.locked().get(&pty) {
                         Some(tx) => {
                             let _ = tx.send(PtyEvent::Output(data));
@@ -674,7 +801,9 @@ impl Shared {
                     self.confirm(pty, received);
                 }
                 Response::PtyExit { pty, code } => {
+                    self.kills.locked().remove(&pty);
                     self.unconfirmed.locked().remove(&pty);
+                    self.arrived.locked().remove(&pty);
                     match self.ptys.locked().remove(&pty) {
                         Some(tx) => {
                             let _ = tx.send(PtyEvent::Exit(code));
@@ -687,6 +816,8 @@ impl Shared {
                         let _ = tx.send(changes);
                     }
                 }
+                Response::OpenFile { open, pty, file } => self.tell_open(OpenEvent::Asked { open, pty, file }),
+                Response::OpenEnded { open } => self.tell_open(OpenEvent::Ended { open }),
                 Response::ProcOutput { proc, data } => {
                     let mut procs = self.procs.locked();
                     if let Some(tx) = procs.get(&proc)
@@ -713,6 +844,9 @@ impl Shared {
             }
             return;
         }
+        if let Response::PtyAttached { pty, sequence, .. } = &frame.body {
+            self.arrived.locked().entry(*pty).or_default().note_position(*sequence);
+        }
         let mut waiters = self.waiters.locked();
         let abandoned = match waiters.remove(&frame.id) {
             Some(Waiter::Once(tx)) => {
@@ -732,6 +866,10 @@ impl Shared {
                     self.ptys.locked().insert(pty, events);
                 }
                 tx.send(frame.body).err().map(|error| error.0)
+            }
+            Some(Waiter::Ends(check)) => {
+                drop(waiters);
+                return self.settle_ends(check, frame.body);
             }
             Some(Waiter::ProcSpawn(tx, events)) => {
                 if let Response::ProcSpawned { proc } = frame.body {
@@ -773,6 +911,7 @@ impl Shared {
             let _ = tx.send(PtyEvent::Exit(None));
         }
         self.end_procs();
+        self.reconnect.notify();
     }
 
     /// Processes end with the connection (the agent terminates them too).
@@ -858,13 +997,13 @@ impl Shared {
 
     /// Write a frame and wait until it is out. Only for callers that need the outcome and are not the UI thread.
     fn send(&self, id: u32, req: &Request) -> std::result::Result<(), outbox::SendError> {
-        let bytes = Self::encode(id, req).map_err(outbox::SendError::NotSent)?;
-        self.writer().map_err(outbox::SendError::NotSent)?.send(bytes)
+        let (writer, bytes) = self.bound(id, req).map_err(outbox::SendError::NotSent)?;
+        writer.send(bytes)
     }
 
     /// Queue a frame and return; never waits for the socket.
     fn post(&self, id: u32, req: &Request) -> std::io::Result<()> {
-        self.writer()?.post(Self::encode(id, req)?)
+        self.bound(id, req).and_then(|(writer, bytes)| writer.post(bytes))
     }
 
     /// The peer stopped reading for good: give the connection up so reconnecting (or failing) takes over.
@@ -934,102 +1073,7 @@ pub fn local() -> RemoteHost {
     try_local().expect("the local agent starts")
 }
 
-/// Start a child process as the connection (stdio + stderr capture).
-pub fn spawn_transport(mut cmd: Command) -> Result<Transport> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| HostError::Disconnected(format!("could not start: {e}")))?;
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        return Err(HostError::Disconnected("could not start: stdio was not piped".into()));
-    };
-    let stderr: Arc<Mutex<String>> = Arc::default();
-    if let Some(mut err) = child.stderr.take() {
-        let buf = stderr.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 1024];
-            while let Ok(n) = err.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                let mut b = buf.locked();
-                b.push_str(&String::from_utf8_lossy(&chunk[..n]));
-                // Only the last 4 KB: enough for the error message.
-                if b.len() > 4096 {
-                    let cut = b.len() - 4096;
-                    let cut = (cut..b.len()).find(|&i| b.is_char_boundary(i)).unwrap_or(b.len());
-                    b.drain(..cut);
-                }
-            }
-        });
-    }
-    Ok(Transport { r: Box::new(stdout), w: Box::new(stdin), child: Some(child), stderr, attach_sync: false })
-}
-
 impl RemoteHost {
-    fn request_reply(&self, req: Request, waiter: Waiter, rx: mpsc::Receiver<Response>) -> Result<Response> {
-        let limit = call_timeout(&req, self.shared.call_limit_millis.load(Ordering::Relaxed));
-        let changes = changes_files(&req);
-        let id = self.start(req, waiter)?;
-        // From here the request is out: a change may be made whether or not its answer arrives.
-        match rx.recv_timeout(limit) {
-            Ok(response) => Ok(response),
-            Err(mpsc::RecvTimeoutError::Disconnected) if changes => Err(HostError::Uncertain(format!(
-                "the connection was lost before the change was confirmed; check the files before retrying ({})",
-                self.disconnected()
-            ))),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.disconnected()),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // Serialize abandonment with route(): either remove the waiter
-                // before the reply arrives, or accept the reply it just sent.
-                let mut waiters = self.shared.waiters.locked();
-                waiters.remove(&id);
-                if let Ok(response) = rx.try_recv() {
-                    return Ok(response);
-                }
-                let late = format!("the agent did not answer within {}", wait_text(limit));
-                Err(if changes {
-                    HostError::Uncertain(format!("{late}; the change may still be made, check the files before retrying"))
-                } else {
-                    HostError::Op(proto::Error::Other(late))
-                })
-            }
-        }
-    }
-
-    /// Copies are cancellable mutations: after stopping, wait for the agent to
-    /// remove its staging entry instead of reporting a completed cancellation early.
-    fn copy_call(&self, req: Request, cancel: Option<&AtomicBool>) -> Result<Response> {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(HostError::Op(proto::Error::Cancelled));
-        }
-        let limit = call_timeout(&req, self.shared.call_limit_millis.load(Ordering::Relaxed));
-        let started = std::time::Instant::now();
-        let (tx, rx) = mpsc::channel();
-        let id = self.start(req, Waiter::Once(tx))?;
-        let mut stopping = None;
-        loop {
-            if stopping.is_none() && (started.elapsed() >= limit || cancel.is_some_and(|c| c.load(Ordering::Acquire))) {
-                self.cancel(id);
-                stopping = Some(std::time::Instant::now());
-            }
-            match rx.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(response) => return Ok(response),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(HostError::Uncertain("the connection was lost during the copy; inspect the source and destination before retrying".into()));
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if stopping.is_some_and(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
-                self.shared.waiters.locked().remove(&id);
-                return Err(HostError::Uncertain("the copy has not confirmed cancellation; inspect the source and destination before retrying".into()));
-            }
-        }
-    }
-
     /// Connect over any reader/writer pair (no reconnect).
     pub fn from_streams(r: Box<dyn Read + Send>, w: Box<dyn Write + Send>, label: impl Into<String>) -> Result<Self> {
         Self::open(Transport::pipes(r, w), None, None, label)
@@ -1054,6 +1098,7 @@ impl RemoteHost {
         let ssh_identity = (reconnects && label.starts_with("ssh://")).then(|| (info.hostname.clone(), info.home.clone()));
         let shared = Arc::new(Shared { next_id: AtomicU32::new(2), ..Default::default() });
         shared.session.locked().clone_from(&session);
+        shared.session_lost.store(!info.resumed, Ordering::Relaxed);
         shared.set_writer(writer).map_err(|e| HostError::Disconnected(e.to_string()))?;
         *shared.child.locked() = child;
         *shared.stderr.locked() = stderr;
@@ -1074,38 +1119,7 @@ impl RemoteHost {
         if reconnects {
             let weak = Arc::downgrade(&shared);
             let (every, deadline) = heartbeat_timing();
-            std::thread::Builder::new()
-                .name("host-heartbeat".into())
-                .spawn(move || {
-                    let mut misses = 0;
-                    let mut first = true;
-                    loop {
-                        // The first probe is at once: it is what the first round trip is measured by.
-                        if !std::mem::take(&mut first) {
-                            std::thread::sleep(every);
-                        }
-                        let Some(shared) = weak.upgrade() else { return };
-                        if shared.closing.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        if shared.broken().is_some() {
-                            misses = 0;
-                            continue;
-                        }
-                        let before = shared.traffic();
-                        // Not answered in time, but the link moved data meanwhile: the reply waits behind a big frame.
-                        if shared.ping(deadline) || shared.moved_since(before) {
-                            misses = 0;
-                        } else {
-                            misses += 1;
-                            if misses >= 2 {
-                                shared.drop_unresponsive();
-                                misses = 0;
-                            }
-                        }
-                    }
-                })
-                .ok();
+            std::thread::Builder::new().name("host-heartbeat".into()).spawn(move || heartbeat(&weak, every, deadline)).ok();
         }
         Ok(RemoteHost { shared, info, label, remote: true })
     }
@@ -1127,6 +1141,7 @@ impl RemoteHost {
         }
         match self.shared.send(id, &req) {
             Ok(()) => Ok(()),
+            Err(outbox::SendError::NotSent(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(ids::lost()),
             Err(outbox::SendError::NotSent(e)) => Err(self.disconnected_by(Some(&e))),
             // The connection stopped writing: give it up (a reconnectable one comes back). The frame may still have gone out.
             Err(outbox::SendError::Stalled) => {
@@ -1183,108 +1198,6 @@ impl RemoteHost {
     }
 }
 
-struct Reconnect {
-    connector: Connector,
-    ssh_identity: Option<(String, String)>,
-}
-
-/// Reader thread: dispatch frames; after a drop reconnect (if there is a connector)
-/// and keep reading on the same thread.
-fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Read + Send>>, reconnect: Option<Reconnect>, session: Option<String>) {
-    loop {
-        let why = loop {
-            match proto::read_frame::<Response>(&mut reader) {
-                Ok(Some(frame)) => shared.route(frame),
-                Ok(None) => break "the agent closed the connection".to_string(),
-                Err(e) => break e.to_string(),
-            }
-        };
-        let (Some(Reconnect { connector, ssh_identity }), false) = (&reconnect, shared.closing.load(Ordering::Relaxed)) else {
-            shared.fail(why);
-            return;
-        };
-        // Pending calls get "no connection" right away; terminals stay open.
-        *shared.broken.locked() = Some(format!("reconnecting ({why})"));
-        shared.clear_writer();
-        shared.waiters.locked().clear();
-        if let Some(mut c) = shared.child.locked().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        let clock = clock::current();
-        let deadline = clock.now() + reconnect_window();
-        let mut delay = std::time::Duration::from_secs(1);
-        let mut attempt = 0;
-        let mut error = why;
-        loop {
-            attempt += 1;
-            shared.emit(ConnStatus::Reconnecting { attempt, error: error.clone() });
-            clock.sleep(delay);
-            if shared.closing.load(Ordering::Relaxed) {
-                shared.fail("closed".into());
-                return;
-            }
-            match connector().and_then(|t| handshake(t, session.as_deref())) {
-                Ok((info, r, w, mut child, stderr)) => {
-                    // If the window closed during reconnect nobody owns the new connection: don't leak ssh or the session.
-                    if shared.closing.load(Ordering::Relaxed) {
-                        if let Some(c) = child.as_mut() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        shared.fail("closed".into());
-                        return;
-                    }
-                    if ssh_identity.as_ref().is_some_and(|(hostname, home)| *hostname != info.hostname || *home != info.home) {
-                        if let Some(c) = child.as_mut() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        let why = "the SSH host or account changed; reconnect explicitly to open it".to_string();
-                        *shared.broken.locked() = Some(why.clone());
-                        shared.fail(why.clone());
-                        shared.emit(ConnStatus::Lost(why));
-                        return;
-                    }
-                    if let Err(e) = shared.set_writer(w) {
-                        if let Some(c) = child.as_mut() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        error = e.to_string();
-                        continue;
-                    }
-                    *shared.child.locked() = child;
-                    *shared.stderr.locked() = stderr;
-                    if !info.resumed {
-                        // The server lost the session: terminals are gone.
-                        for (_, tx) in shared.ptys.locked().drain() {
-                            let _ = tx.send(PtyEvent::Exit(None));
-                        }
-                    }
-                    shared.end_procs();
-                    *shared.broken.locked() = None;
-                    if let Some(paths) = shared.last_watch.locked().clone() {
-                        let _ = shared.post(0, &Request::Watch { paths });
-                    }
-                    shared.emit(ConnStatus::Connected { resumed: info.resumed });
-                    reader = shared.counted_reader(r);
-                    break;
-                }
-                Err(e) => {
-                    error = e.to_string();
-                    if clock.now() >= deadline {
-                        shared.fail(format!("gave up reconnecting: {error}"));
-                        shared.emit(ConnStatus::Lost(error));
-                        return;
-                    }
-                    delay = (delay * 2).min(std::time::Duration::from_secs(15));
-                }
-            }
-        }
-    }
-}
-
 impl Host for RemoteHost {
     fn info(&self) -> &HostInfo {
         &self.info
@@ -1292,8 +1205,14 @@ impl Host for RemoteHost {
     fn round_trip(&self) -> Option<std::time::Duration> {
         Some(self.shared.round_trip_micros.load(Ordering::Relaxed)).filter(|m| *m > 0).map(std::time::Duration::from_micros)
     }
-    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<(Pty, u64)> {
+    fn pty_adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
         self.adopt(pty, instance, secret)
+    }
+    fn pty_remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
+        self.remains(pty)
+    }
+    fn pty_saved_id(&self, pty: u32) -> Option<u32> {
+        self.shared.ids.locked().servers(pty)
     }
     fn session(&self) -> Option<String> {
         self.shared.session.locked().clone()
@@ -1301,8 +1220,25 @@ impl Host for RemoteHost {
     fn keep_session(&self) {
         self.shared.keep_session.store(true, Ordering::Relaxed);
     }
+    fn pty_ended_unseen(&self, pty: u32) -> bool {
+        self.shared.ended_unseen.locked().contains(&pty)
+    }
+    fn hold_reconnect(&self) -> Option<ReconnectHold> {
+        Some(self.shared.hold())
+    }
+    fn retire(&self) -> Vec<u32> {
+        self.shared.retire();
+        self.shared.unheard_kills()
+    }
     fn keep_for(&self, secs: u64) {
         self.notify(Request::KeepFor { secs });
+    }
+    fn leave(&self, secs: u64) {
+        self.leave_session(secs);
+    }
+    fn keep_through_drop(&self, secs: u64) {
+        self.shared.reconnect.keep_through_drop(secs);
+        self.keep_for(secs);
     }
     fn label(&self) -> String {
         self.label.clone()
@@ -1327,9 +1263,9 @@ impl Host for RemoteHost {
         }
     }
 
-    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<()> {
+    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<u64> {
         match self.copy_call(Request::Copy { from: from.into(), to: to.into() }, Some(cancel))? {
-            Response::Done => Ok(()),
+            Response::Fingerprint(value) => Ok(value),
             Response::Error(e) => Err(HostError::Op(e)),
             other => Err(unexpected(other)),
         }
@@ -1379,7 +1315,10 @@ impl Host for RemoteHost {
     }
 
     fn pty_kill(&self, pty: u32) {
-        self.notify(Request::PtyKill { pty });
+        self.kill(pty);
+    }
+    fn pty_kill_saved(&self, pty: u32) {
+        self.kill_saved(pty);
     }
 
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc> {
@@ -1431,41 +1370,17 @@ impl Host for RemoteHost {
     fn status_events(&self) -> mpsc::Receiver<ConnStatus> {
         RemoteHost::status_events(self)
     }
-}
-
-/// A request that changes files: once sent, an unanswered one may still have been carried out.
-fn changes_files(req: &Request) -> bool {
-    matches!(
-        req,
-        Request::Write { .. }
-            | Request::WriteNew { .. }
-            | Request::CreateFile { .. }
-            | Request::CreateDir { .. }
-            | Request::Rename { .. }
-            | Request::Delete { .. }
-    )
-}
-
-/// A wait as people say it: whole seconds, or milliseconds below one.
-fn wait_text(limit: std::time::Duration) -> String {
-    if limit >= std::time::Duration::from_secs(1) { format!("{} seconds", limit.as_secs()) } else { format!("{} ms", limit.as_millis()) }
-}
-
-/// Longest wait per request: ordinary file ops get 2 minutes; large-output or long jobs (commands,
-/// big file scans) get more, in line with the agent's own limits (10 minutes).
-fn call_timeout(req: &Request, override_millis: u64) -> std::time::Duration {
-    if override_millis > 0 {
-        return std::time::Duration::from_millis(override_millis);
+    fn open_requests(&self) -> Option<mpsc::Receiver<OpenEvent>> {
+        self.take_opens()
     }
-    match req {
-        Request::Exec { .. } | Request::LineIndex { .. } | Request::ReadLines { .. } | Request::Copy { .. } => std::time::Duration::from_secs(15 * 60),
-        _ => std::time::Duration::from_secs(120),
+    fn answer_open(&self, open: u64, state: proto::OpenState) {
+        self.say_opened(open, state);
     }
 }
 
 impl Drop for RemoteHost {
     fn drop(&mut self) {
-        // Closing on purpose: tell the agent so the daemon closes shells and processes now instead of holding the session "detached" for 5 minutes.
+        // Closing on purpose: tell the agent so the daemon closes shells and processes now instead of holding the session "detached" for hours.
         // (Best effort: ignored if the connection is already down.)
         self.shared.closing.store(true, Ordering::Relaxed); // first, so the reader doesn't try to reconnect when the agent closes
         // Waited for (briefly), because the child is killed right below and would take an unsent Bye with it.
@@ -1473,7 +1388,10 @@ impl Drop for RemoteHost {
             && let Ok(w) = self.shared.writer()
             && let Ok(bytes) = Shared::encode(0, &Request::Bye)
         {
-            let _ = w.send_within(bytes, std::time::Duration::from_secs(1));
+            // The daemon ends the connection once it has read it. Written is not read: the ssh connection below may be closed next.
+            if w.send_within(bytes, terminals::LEAVE_LIMIT).is_ok() {
+                self.shared.reconnect.wait(Some(terminals::LEAVE_LIMIT), |_| self.shared.broken().is_some());
+            }
         }
         self.shared.end_connection();
         if let Some(mut child) = self.shared.child.locked().take() {
@@ -1487,5 +1405,11 @@ impl Drop for RemoteHost {
 mod copy_tests;
 #[cfg(test)]
 mod exec_cancel_tests;
+#[cfg(all(test, unix))]
+mod opens_tests;
+#[cfg(all(test, unix))]
+mod reconnect_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+test_home::isolate!();

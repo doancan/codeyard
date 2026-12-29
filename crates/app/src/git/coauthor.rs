@@ -15,7 +15,7 @@ pub const CO_AUTHORED_BY: &str = "Co-authored-by";
 /// applied), without the user committing here.
 pub fn coauthors(host: &dyn Host, root: &str) -> Result<Vec<String>, String> {
     let out = git_ok(host, root, &["log", "--all", "--no-merges", "-n", COMMITS_READ, "--format=%aN <%aE>"])?;
-    let (_, me) = super::identity(host, root);
+    let (_, me) = super::identity(host, root)?;
     let me = me.map(|e| format!("<{}>", e.to_lowercase()));
     let mut seen = std::collections::HashSet::new();
     Ok(out

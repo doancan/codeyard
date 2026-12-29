@@ -9,12 +9,13 @@ use std::io::{self, BufReader, Read, Write};
 #[cfg(any(unix, windows))]
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use proto::{Error, Frame, Request, Response};
 
-use crate::{Locked, Session, hello};
+use crate::link::Attached;
+use crate::{Locked, Session, hello, opens};
 
 /// A dropped session waits this long (terminals keep running).
 pub const GRACE: Duration = Duration::from_secs(300);
@@ -45,11 +46,13 @@ pub struct Registry {
     /// How long a write to a connection may make no progress before that connection is ended (`WRITE_STALL`).
     #[cfg_attr(not(unix), allow(dead_code))]
     write_stall: Duration,
+    /// Where the daemon listens, once it does: what a `codeyard` command in its terminals connects to (`opens`).
+    socket: OnceLock<std::path::PathBuf>,
 }
 
 impl Default for Registry {
     fn default() -> Self {
-        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL }
+        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL, socket: OnceLock::new() }
     }
 }
 
@@ -62,10 +65,18 @@ fn new_session_id() -> String {
 
 impl Registry {
     /// Drive one connection: the first frame must be `Hello { session }`. If the same session
-    /// id exists, attach to it (`resumed`), otherwise open a new one.
+    /// id exists, attach to it (`resumed`), otherwise open a new one. A `codeyard` command in a terminal sends `OpenFile`
+    /// instead, never `Hello`: that would take the session from its client.
     pub fn serve_connection(self: &Arc<Self>, input: impl Read, mut output: impl Write + Send + 'static) -> io::Result<()> {
         let mut input = BufReader::new(input);
         let Some(Frame { id, body }) = proto::read_frame::<Request>(&mut input)? else { return Ok(()) };
+        let body = match body {
+            Request::OpenFile { token, file } => {
+                let sessions: Vec<Arc<Session>> = self.sessions.locked().values().map(|e| e.session.clone()).collect();
+                return opens::serve(&sessions, (id, &token, file), input, output);
+            }
+            other => other,
+        };
         let Request::Hello { client_version, session } = body else {
             let err = Response::Error(Error::Other("expected a hello first".into()));
             return proto::write_frame(&mut output, &Frame { id, body: &err });
@@ -76,9 +87,11 @@ impl Registry {
             Err(e) => return proto::write_frame(&mut output, &Frame { id, body: &Response::Error(e) }),
         };
         let key = session.unwrap_or_else(new_session_id);
-        let (sess, resumed) = {
+        let mut output: Box<dyn Write + Send> = Box::new(output);
+        let (sess, result) = loop {
             let mut map = self.sessions.locked();
-            match map.get_mut(&key) {
+            // One that ended on purpose stays listed until its last connection is through: whoever comes then gets a new session.
+            let (sess, resumed) = match map.get_mut(&key).filter(|e| !e.session.is_stopped()) {
                 // An exclusive session is not taken from a connection that is still there.
                 Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.connections > 0 => {
                     let refused = Response::Error(Error::PermissionDenied("the session is in use by another connection".into()));
@@ -90,14 +103,30 @@ impl Registry {
                     (e.session.clone(), true)
                 }
                 None => {
-                    let s = Arc::new(Session::default());
+                    let s = Arc::new(Session { opens: Arc::new(opens::Opens::on(self.socket.get().cloned())), ..Session::default() });
                     map.insert(key.clone(), Entry { session: s.clone(), detached_since: None, connections: 1 });
                     (s, false)
                 }
+            };
+            // The session's writer may be busy for long: the other sessions do not wait for it.
+            drop(map);
+            info.resumed = resumed;
+            match sess.out.attach(output, Some(Frame { id, body: Response::Hello(info.clone()) })) {
+                Ok(Attached::Generation(generation)) => {
+                    let result = sess.run(&mut input, generation, None);
+                    break (sess, result);
+                }
+                // Its client ended it (`Bye`) after it was looked up: it makes room for a new one.
+                Ok(Attached::Ending(unused)) => {
+                    output = unused;
+                    let mut map = self.sessions.locked();
+                    if map.get(&key).is_some_and(|e| Arc::ptr_eq(&e.session, &sess)) {
+                        map.remove(&key);
+                    }
+                }
+                Err(e) => break (sess, Err(e)),
             }
         };
-        info.resumed = resumed;
-        let result = sess.run(&mut input, Box::new(output), Some(Frame { id, body: Response::Hello(info) }), None);
         let mut map = self.sessions.locked();
         let Some(e) = map.get_mut(&key).filter(|e| Arc::ptr_eq(&e.session, &sess)) else { return result };
         e.connections = e.connections.saturating_sub(1);
@@ -117,6 +146,11 @@ impl Registry {
             }
         }
         result
+    }
+
+    /// Whether no session is left.
+    pub fn is_empty(&self) -> bool {
+        self.sessions.locked().is_empty()
     }
 
     /// Whether any session has a connection attached right now.
@@ -154,6 +188,8 @@ fn start_reaper(registry: Arc<Registry>, at_exit: impl FnOnce() + Send + 'static
                 empty_since = None;
             } else if empty_since.get_or_insert_with(Instant::now).elapsed() >= idle {
                 at_exit();
+                #[cfg(unix)]
+                crate::pty::wait_for_endings();
                 std::process::exit(0);
             }
         }
@@ -285,6 +321,7 @@ mod unix {
         }
         let listener = short(socket, |p| UnixListener::bind(p))?;
         std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+        let _ = registry.socket.set(std::path::absolute(socket)?);
         let sock = socket.to_path_buf();
         start_reaper(registry.clone(), move || {
             let _ = std::fs::remove_file(&sock);
@@ -317,6 +354,15 @@ mod unix {
 
         fn flush(&mut self) -> io::Result<()> {
             self.0.flush().inspect_err(|e| self.end(e))
+        }
+    }
+
+    /// The session lets go of its writer when a newer connection takes it over (or this one ended): the socket closes then,
+    /// not when the far end does. A client whose network died says nothing for hours, and its connection would count as serving
+    /// the session all that time.
+    impl Drop for Peer {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
         }
     }
 
@@ -527,6 +573,57 @@ mod tests {
         // The same id is a brand-new session now (nothing to resume).
         let (_c, info) = connect(&reg, Some("kapanacak"));
         assert!(!info.resumed);
+    }
+
+    /// A client that opens a session again right after closing it: the closed one may still be listed. Joining it would give
+    /// terminals that nobody keeps when the connection drops.
+    #[test]
+    fn a_session_that_is_being_closed_is_not_resumed() {
+        let reg = Arc::new(Registry::default());
+        let (old, _) = connect(&reg, Some("s"));
+        // What `Bye` does, before the connection it came on is over.
+        reg.sessions.lock().unwrap()["s"].session.shutdown();
+        let (new, info) = connect(&reg, Some("s"));
+        assert!(!info.resumed, "a session of its own");
+        let session = reg.sessions.lock().unwrap()["s"].session.clone();
+        drop(old);
+        drop(new);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reg.sessions.lock().unwrap().get("s").is_some_and(|e| e.detached_since.is_some()) {
+            assert!(Instant::now() < deadline, "the new session is kept, whatever happens to the closed one's connection");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(Arc::ptr_eq(&reg.sessions.lock().unwrap()["s"].session, &session));
+        assert!(!session.is_stopped());
+    }
+
+    /// The session ends after a new client was given it and before that client is attached: seen here as one that ends without
+    /// being marked as over yet.
+    #[test]
+    fn a_client_whose_session_ends_before_it_is_attached_gets_a_new_one() {
+        let reg = Arc::new(Registry::default());
+        let (_old, _) = connect(&reg, Some("s"));
+        let ending = reg.sessions.lock().unwrap()["s"].session.clone();
+        ending.out.stop_waiting();
+        let (_new, info) = connect(&reg, Some("s"));
+        assert!(!info.resumed, "a session of its own");
+        assert!(!Arc::ptr_eq(&reg.sessions.lock().unwrap()["s"].session, &ending), "the new one is listed");
+    }
+
+    /// No reaper runs here: only the end of the connection can end the session.
+    #[test]
+    fn a_session_that_is_not_kept_ends_with_its_connection() {
+        let reg = Arc::new(Registry::default());
+        let (mut c, _) = connect(&reg, Some("s"));
+        let session = reg.sessions.lock().unwrap()["s"].session.clone();
+        proto::write_frame(&mut c.w, &Frame { id: 0, body: Request::KeepFor { secs: 0 } }).unwrap();
+        drop(c);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reg.is_empty() {
+            assert!(Instant::now() < deadline, "the session is still there");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(session.is_stopped());
     }
 
     #[cfg(unix)]
@@ -794,8 +891,33 @@ mod tests {
         bye(&mut again.drain());
     }
 
+    /// A client whose network died without a word leaves a quiet connection behind: it ends as soon as the client's next
+    /// connection takes the session over, so the session is detached when that one ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_quiet_connection_ends_when_a_newer_one_takes_its_session() {
+        let daemon = StallDaemon::start("quiet", Duration::from_secs(60));
+        let mut old = daemon.open("s");
+        assert!(old.hello_within(Duration::from_secs(5)).is_some());
+        // Before the socket closes: macOS refuses it afterwards.
+        old.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut new = daemon.open("s");
+        assert!(new.hello_within(Duration::from_secs(5)).expect("answered").resumed);
+        let wait_for = |what: &str, f: &dyn Fn(&Entry) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !daemon.sessions_have("s", f) {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for("the old connection ends", &|e| e.connections == 1 && e.detached_since.is_none());
+        assert!(matches!(proto::read_frame::<Response>(&mut old.reader), Ok(None)), "its far end is told");
+        drop(new);
+        wait_for("the session is detached with its last connection", &|e| e.connections == 0 && e.detached_since.is_some());
+    }
+
     /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
-    /// when its write gives up): the session stays the new connection's. It is not marked detached, so reaping leaves it and
+    /// when its write gives up, or with the takeover): the session stays the new connection's. It is not marked detached, so reaping leaves it and
     /// its terminal alone; with `KeepFor 0` (end with the connection) it is not ended either. The two connections race for the
     /// session when the write gives up, so it is tried a few times. With `KeepFor 0` the old connection may still give up
     /// before the new one arrives on a very slow machine: the session has then ended with it, as asked, and the new connection gets a new one, so

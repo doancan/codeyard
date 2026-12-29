@@ -600,8 +600,24 @@ fn decode_target_path(value: &str) -> Option<String> {
     (!path.contains(['\0', '\n', '\r']) && std::path::Path::new(&path).is_absolute()).then_some(path)
 }
 
-pub(crate) fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
+/// `s` as one word for the user's shell, which may be a POSIX one or fish. Inside single quotes fish still reads `\\` and
+/// `\'` as escapes, so the usual `'\''` lets a name such as `\'; touch p; #` run commands there. A single quote or a backslash
+/// is a double-quoted piece of its own instead (`"'"`, `"\\"`), which all of them read as that one character.
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", in_single_quotes(s))
+}
+
+/// `s` for the inside of a single-quoted string that is already open (and stays open after it), as `sh_quote` writes it.
+pub fn in_single_quotes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str(r#"'"'"'"#),
+            '\\' => out.push_str(r#"'"\\"'"#),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Pin both the SSH host and the remote Docker context in a reconnectable identity.
@@ -682,47 +698,13 @@ pub(crate) fn reset_master(alias: &str) {
 }
 
 fn run_once(alias: &str, script: &str, stdin: Option<&[u8]>) -> Result<String> {
-    use std::io::{Read, Write};
     check_target(alias)?;
     let mut cmd = script_command(alias, &mark_output(script))?;
-    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null());
     let program = cmd.get_program().to_string_lossy().into_owned();
-    let mut child = cmd.spawn().map_err(|e| HostError::Disconnected(format!("could not start {program}: {e}")))?;
-    // Upload on its own thread: if the target exits early (EPIPE), the real cause is read from stderr.
-    let writer = stdin.zip(child.stdin.take()).map(|(data, mut w)| {
-        let data = data.to_vec();
-        std::thread::spawn(move || {
-            let _ = w.write_all(&data);
-        })
-    });
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
-        })
-    };
-    let out_t = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err_t = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() > RUN_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(HostError::Disconnected(format!("{program} did not answer within {} s", RUN_TIMEOUT.as_secs())));
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
-            Err(e) => return Err(HostError::Disconnected(e.to_string())),
-        }
-    };
-    if let Some(w) = writer {
-        let _ = w.join();
-    }
-    let (stdout, stderr) = (out_t.join().unwrap_or_default(), err_t.join().unwrap_or_default());
+    let std::process::Output { status, stdout, stderr } = crate::forward::output_of(&mut cmd, stdin, RUN_TIMEOUT).map_err(|e| {
+        HostError::Disconnected(if e.kind() == std::io::ErrorKind::TimedOut { e.to_string() } else { format!("could not start {program}: {e}") })
+    })?;
     if !status.success() {
         let err = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(HostError::Disconnected(if err.is_empty() { format!("{program} exited with {status}") } else { err }));
@@ -959,7 +941,7 @@ pub fn connect_session(alias: &str, bundle: &AgentBundle, session: Option<String
         Target::DevContainerRuntime { engine, .. } => format!("devcontainer://{engine}"),
         Target::Wsl(d) => format!("wsl://{d}"),
     };
-    RemoteHost::connect(connector, session.unwrap_or_else(crate::random_token), label)
+    RemoteHost::connect(connector, session.unwrap_or_else(crate::random_token), label).map(RemoteHost::offering_opens)
 }
 
 /// Forward a local port to a server port (or remove it with `cancel`). Reuses the open
@@ -1040,11 +1022,17 @@ pub fn new_session_id(salt: &str) -> String {
     format!("{:016x}", proto::content_hash(format!("{salt}-{}-{nanos}", std::process::id()).as_bytes()))
 }
 
+/// The hash is in the name as it is on a server: a daemon left by another build may speak an older version 19.
+fn dev_socket_name(agent: &[u8]) -> String {
+    format!("dev-agent-v{}-{}.sock", proto::VERSION, &sha256_hex(agent)[..12])
+}
+
 /// Dev only: exercise the remote code path without ssh, with the real daemon and socket.
 /// Killing the bridge process (`--attach`) behaves like an ssh drop.
 pub fn spawn_local_agent(bundle: &AgentBundle) -> Result<RemoteHost> {
     let bin = bundle.find(local_triple()).ok_or_else(|| HostError::Disconnected("local codeyard-agent not found (cargo build -p agent)".into()))?;
-    let socket = control_dir().unwrap_or_else(std::env::temp_dir).join(format!("dev-agent-v{}.sock", proto::VERSION));
+    let bytes = std::fs::read(&bin).map_err(|e| HostError::Disconnected(format!("could not read {}: {e}", bin.display())))?;
+    let socket = control_dir().unwrap_or_else(std::env::temp_dir).join(dev_socket_name(&bytes));
     let connector: Connector = Arc::new(move || {
         let mut cmd = Command::new(&bin);
         cmd.arg("--attach").arg(&socket);

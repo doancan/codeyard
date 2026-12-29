@@ -157,7 +157,7 @@ fn deleting_for_good_asks_and_cancel_keeps_the_file(cx: &mut TestAppContext) {
     for answer in ["Cancel", "Delete Permanently"] {
         wb.update_in(cx, |wb, window, cx| wb.confirm_permanent_delete(path.clone(), "no Trash here".into(), window, cx));
         cx.run_until_parked();
-        shows(cx, &crate::questions::delete_permanently("a.txt", "no Trash here"));
+        shows(cx, &crate::questions::delete_permanently("a.txt", "no Trash here", false));
         if answer == "Cancel" {
             crate::question::cancel_keeps_focus(&wb, cx, answer);
             assert!(dir.join("a.txt").exists());

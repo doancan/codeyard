@@ -240,7 +240,7 @@ fn a_failed_attach_keeps_the_backlog_for_the_next_one() {
     assert!(matches!(b.body, Response::PtyExit { pty: 1, code: Some(3) }), "the exit was not lost");
 }
 
-fn tmpdir(name: &str) -> PathBuf {
+pub(crate) fn tmpdir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("codeyard-agent-test-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
@@ -352,6 +352,77 @@ fn keeps_permissions_and_symlink() {
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link must be kept");
     assert_eq!(fs::read_to_string(&real).unwrap(), "#!/bin/sh\necho 1\n");
     assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
+/// A group of this user that files made in `dir` do not get by themselves; `None` when the user is in one group only.
+#[cfg(unix)]
+fn another_group(dir: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let probe = dir.join("probe");
+    fs::write(&probe, "").unwrap();
+    let default = fs::metadata(&probe).unwrap().gid();
+    let mut groups = [0 as libc::gid_t; 64];
+    // SAFETY: the pointer and the length describe one live array of `gid_t`.
+    let count = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
+    let groups = &groups[..usize::try_from(count).unwrap_or(0)];
+    groups.iter().copied().find(|gid| *gid != default && std::os::unix::fs::chown(&probe, None, Some(*gid)).is_ok())
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_keeps_the_group_and_the_mode_bits_that_depend_on_it() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let d = tmpdir("group");
+    let Some(gid) = another_group(&d) else { return };
+    let p = d.join("shared.sh");
+    fs::write(&p, "v1").unwrap();
+    chown(&p, None, Some(gid)).unwrap();
+    // Set-group-ID last: changing the group clears it.
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o2770)).unwrap();
+    let before = fs::metadata(&p).unwrap();
+    write(&p, b"v2", None).unwrap();
+    let after = fs::metadata(&p).unwrap();
+    assert_eq!(fs::read(&p).unwrap(), b"v2");
+    assert_ne!(after.ino(), before.ino(), "still replaced atomically");
+    assert_eq!((after.uid(), after.gid(), after.mode() & 0o7777), (before.uid(), gid, 0o2770));
+}
+
+/// The group cannot be given (the user left it, or root made the file): the save still works and gives nobody more access.
+#[cfg(unix)]
+#[test]
+fn a_refused_group_change_neither_fails_the_save_nor_widens_access() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let d = tmpdir("group-refused");
+    let Some(gid) = another_group(&d) else { return };
+    let refuse = |_: &fs::File, _: u32| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    let p = d.join("shared.txt");
+    let make = |mode: u32| {
+        let _ = fs::remove_file(&p);
+        fs::write(&p, "v1 is longer").unwrap();
+        chown(&p, None, Some(gid)).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+        fs::metadata(&p).unwrap()
+    };
+    // Written in place: same file, same group, same mode.
+    let before = make(0o660);
+    write_with(&p, b"v2", None, refuse).unwrap();
+    let after = fs::metadata(&p).unwrap();
+    assert_eq!(fs::read(&p).unwrap(), b"v2");
+    assert_eq!((after.ino(), after.gid(), after.mode()), (before.ino(), gid, before.mode()));
+    // SAFETY: geteuid takes no arguments, touches no memory and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root may write any file in place
+    }
+    // Not writable in place, so replaced: neither the new group nor everyone else gets more than before.
+    for (mode, narrowed) in [(0o470, 0o400), (0o404, 0o400), (0o2475, 0o455)] {
+        make(mode);
+        write_with(&p, b"v3", None, refuse).unwrap();
+        let after = fs::metadata(&p).unwrap();
+        assert_ne!(after.gid(), gid);
+        assert_eq!((fs::read(&p).unwrap(), after.mode() & 0o7777), (b"v3".to_vec(), narrowed), "from {mode:o}");
+    }
+    let left: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().ends_with(".tmp")).collect();
+    assert!(left.is_empty(), "no temporary file stays: {left:?}");
 }
 
 #[cfg(unix)]
@@ -552,6 +623,30 @@ fn session_streams_search_results() {
         }
     }
     assert_eq!(chunks[0].matches.iter().map(|m| m.line).collect::<Vec<_>>(), [1, 3]);
+}
+
+/// The protocol is the one of a single-line search: a match that spans lines is a result on its first line.
+#[test]
+fn session_streams_results_that_span_lines() {
+    let d = tmpdir("session-search-lines");
+    fs::write(d.join("a.txt"), "x\r\niğne\r\niplik\r\n").unwrap();
+    let mut c = Client::new();
+    let query = proto::SearchQuery {
+        root: s(&d),
+        pattern: "iğne\niplik".into(),
+        regex: false,
+        case_sensitive: true,
+        whole_word: false,
+        include: vec![],
+        exclude: vec![],
+        max_results: 100,
+    };
+    c.send(5, Request::Search(query));
+    let Response::SearchChunk(files) = c.recv().body else { panic!("results first") };
+    let preview = "iğne\niplik".to_string();
+    let ranges = vec![(0, preview.len() as u32)];
+    assert_eq!(files[0].matches, [proto::LineMatch { line: 2, preview, ranges, column: 0 }]);
+    assert!(matches!(c.recv().body, Response::SearchDone { matches: 1, truncated: false, .. }));
 }
 
 #[cfg(unix)]

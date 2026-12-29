@@ -527,7 +527,6 @@ Delete branch {}?	{} dalı silinsin mi?
 The branch is fully merged into the current branch.	Dal, geçerli dalla tamamen birleştirilmiş.
 {0} commit{1} only exist on this branch and will be lost (the reflog keeps them for a while).	{0} commit yalnızca bu dalda var ve kaybolacak (reflog onları bir süre saklar).
 Could not read the runtime sign-in preference.	Konteyner motorunun oturum açılışı tercihi okunamadı.
-Could not tell whether it is merged ({}): git will refuse if commits would be lost.	Birleştirilip birleştirilmediği anlaşılamadı ({}): commit kaybolacaksa git silmeyi reddeder.
 Remove remote {}?	{} uzak deposu kaldırılsın mı?
 Only the connection is removed; the remote repository itself is untouched.	Yalnızca bağlantı kaldırılır; uzak depoya dokunulmaz.
 Abort the merge?	Birleştirme iptal edilsin mi?
@@ -539,7 +538,6 @@ Discard changes in {} files?	{} dosyadaki değişiklikler atılsın mı?
 Untracked files will be deleted. This can't be undone.	İzlenmeyen dosyalar silinecek. Bu işlem geri alınamaz.
 This can't be undone.	Bu işlem geri alınamaz.
 Hard reset to {}?	{} noktasına hard reset yapılsın mı?
-Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	Ondan sonraki commit'ler bu daldan çıkar ve commit edilmemiş her değişiklik kaybolur. Bu işlem geri alınamaz.
 App: Quit	Uygulama: Çık
 
 # ---- Source Control panel: rows, buttons, messages ----
@@ -578,6 +576,8 @@ Close details	Ayrıntıları kapat
 Copy the full hash	Tam özeti kopyala
 Loading…	Yükleniyor…
 Could not read the commit: {}	Commit okunamadı: {}
+{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.	{0} stage'e alınmadı: {1} MB'tan büyük dosyalarda birleştirme çakışma işaretlerine bakılmaz. Çakışmayı çözdükten sonra dosyayı terminalde `git add` ile stage'e alın.
+{0} was not staged: it could not be checked for merge conflict markers. {1}	{0} stage'e alınmadı: birleştirme çakışma işaretleri kalıp kalmadığına bakılamadı. {1}
 {} still has merge conflict markers. Resolve them (Accept Current / Incoming / Both) and save first.	{} içinde hâlâ birleştirme çakışma işaretleri var. Önce bunları çözün (Geçerli / Gelen / İkisini de Kabul Et) ve kaydedin.
 No changes to discard	Atılacak değişiklik yok
 Amended {}	Düzeltildi: {}
@@ -1087,6 +1087,7 @@ task	görev
 # ---- Terminal panel, tasks and tests, panel header ----
 Process exited with code {}. Press any key to close.	Süreç {} koduyla çıktı. Kapatmak için bir tuşa basın.
 Process ended. Press any key to close.	Süreç sona erdi. Kapatmak için bir tuşa basın.
+Waiting for the connection to this terminal's shell.	Bu terminalin kabuğuna bağlantı bekleniyor.
 Could not start a shell: {}	Kabuk başlatılamadı: {}
 Close a terminal first: at most {} can be open.	Önce bir terminali kapatın: en fazla {} terminal açık olabilir.
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	Önce bir klasör açın: görevler klasörün package.json, Makefile, Cargo.toml ya da tasks.jsonc dosyasından gelir.
@@ -1172,7 +1173,7 @@ Replace all (⌥⌘↵)	Tümünü değiştir (⌥⌘↵)
 
 # ---- Large file and log views ----
 “{}” is not in the dictionary. Quick Fix shows suggestions.	“{}” sözlükte yok. Hızlı Düzeltme önerileri gösterir.
-Find in file (searched on the host)	Dosyada bul (sunucuda aranır)
+Find in file, line by line (searched on the host)	Dosyada satır satır bul (sunucuda aranır)
 {0} lines · {1}	{0} satır · {1}
 Indexing lines…	Satırlar dizinleniyor…
 {0} lines · {1} MB · read-only	{0} satır · {1} MB · salt okunur
@@ -1255,7 +1256,6 @@ Delay for afterDelay (ms)	afterDelay için gecikme (ms)
 Remove trailing spaces when saving	Kaydederken satır sonundaki boşlukları sil
 End files with a newline when saving	Kaydederken dosyaları satır sonuyla bitir
 Keep unsaved changes across restarts	Kaydedilmemiş değişiklikleri yeniden başlatmalarda koru
-Move deleted local files to the Trash	Silinen yerel dosyaları Çöp Kutusu'na taşı
 Encoding for files that are not UTF-8	UTF-8 olmayan dosyalar için kodlama
 Select the active file in the explorer	Etkin dosyayı Gezgin'de seç
 Show folders that only hold one folder as one row	Yalnızca tek klasör içeren klasörleri tek satır olarak göster
@@ -1285,7 +1285,6 @@ Suggestions pop up while typing (off: only Ctrl+Space)	Yazarken öneriler açıl
 Show the status bar	Durum çubuğunu göster
 Show the activity bar	Etkinlik çubuğunu göster
 Indent of each folder level in the explorer (px)	Gezgin'de her klasör düzeyinin girintisi (px)
-Ask before moving a file to the Trash	Bir dosyayı Çöp Kutusu'na taşımadan önce sor
 Ignore case unless the query has capital letters	Sorguda büyük harf yoksa büyük/küçük harfi yok say
 Show line numbers in search results	Arama sonuçlarında satır numaralarını göster
 Start runtime at sign-in	Oturum açıldığında konteyner motorunu başlat
@@ -1302,7 +1301,7 @@ Stop a search after this many matches	Bir aramayı bu kadar eşleşmeden sonra d
 Font size of the terminal	Terminalin yazı tipi boyutu
 Shell for new terminals (empty: login shell)	Yeni terminaller için kabuk (boş: oturum açma kabuğu)
 What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window)	Başlangıçta ne açılır: welcome (başlangıç sayfası), continue (kaldığınız yer, SSH sunucuları dahil) ya da blank (boş pencere)
-Bring a folder's tabs and unsaved changes back when you open it	Bir klasörü açtığınızda sekmelerini ve kaydedilmemiş değişikliklerini geri getir
+Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	Bir klasörü açtığınızda sekmelerini geri getir (kaydedilmemiş değişiklikler her durumda geri gelir: files.hotExit)
 Forward ports opened on SSH hosts	SSH sunucularında açılan bağlantı noktalarını yönlendir
 Start language servers	Dil sunucularını başlat
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	.http isteklerinin nereden gönderileceği: çalışma alanı sunucusu (SSH ile bağlıyken sunucu) ya da bu bilgisayar
@@ -1330,6 +1329,25 @@ Ask before running tasks, tests or the debugger of an untrusted folder	Güvenilm
 Color theme of the whole window and the editor	Tüm pencerenin ve düzenleyicinin renk teması
 {} · Color theme (opens the theme picker)	{} · Renk teması (tema seçiciyi açar)
 Every setting, with comments	Her ayar, yorumlarıyla
+Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	Proje kaydedilmedi: {0} okunamadı ({1}). Dosyayı düzeltip projeyi yeniden kaydedin.
+the connection to the host was lost	sunucuyla bağlantı koptu
+Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	Git bu klasörde duraklatıldı: {}. Git'i burada kullanmak için klasöre güvenin: durum çubuğundaki Kısıtlı Mod'a tıklayın veya “Çalışma Alanı: Bu Klasöre Güven” komutunu çalıştırın.
+its Git settings are not all known to be harmless: {}	Git ayarlarının hepsinin zararsız olduğu bilinmiyor: {}
+its Git settings include another file, which can change while Git runs: {}	Git ayarları, Git çalışırken değişebilecek başka bir dosyayı içeriyor: {}
+its Git settings could not be read: {}	Git ayarları okunamadı: {}
+its Git settings name another folder for its files: {}	Git ayarları, dosyaları için başka bir klasör gösteriyor: {}
+its {0} has settings that are not known to be harmless: {1}	{0} dosyasında zararsız olduğu bilinmeyen ayarlar var: {1}
+its {0} could not be read: {1}	{0} dosyası okunamadı: {1}
+its Git folder is among its own files, which Git changes while it runs: {}	Git klasörü, Git'in çalışırken değiştirdiği kendi dosyalarının arasında: {}
+the list is too long	liste çok uzun
+the list is not complete	liste eksik
+{0} could not be read: {1}	{0} okunamadı: {1}
+its name is not UTF-8	adı UTF-8 değil
+its list of files is too long to look for submodules	dosya listesi alt modül aramak için çok uzun
+it has more than {} files, ignored ones included, to look through for other repositories	başka depolar için bakılacak, yok sayılanlar dahil {} dosyadan fazlası var
+it has more than {} other repositories inside	içinde {} depodan fazlası var
+the operation in progress can run a command or a merge program of its own: {}	süren işlem kendi komutunu veya birleştirme programını çalıştırabilir: {}
+it is not a list	bir liste değil
 Could not write {0}: {1}	{0} yazılamadı: {1}
 auto	otomatik
 
@@ -1550,7 +1568,9 @@ Connection lost: {}	Bağlantı koptu: {}
 The folder could not be read on the server: {}	Klasör sunucuda okunamadı: {}
 The connection to {} dropped. Reconnecting…	{} sunucusuyla bağlantı koptu. Yeniden bağlanılıyor…
 Reconnected. Terminals kept running.	Yeniden bağlanıldı. Terminaller çalışmaya devam etti.
-Reconnected, but the server session had expired: terminals were closed.	Yeniden bağlanıldı ancak sunucu oturumunun süresi dolmuştu: terminaller kapatıldı.
+Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.	Yeniden bağlanıldı ancak sunucudaki oturum sonlanmıştı. Terminaller metinlerini koruyor ve yeni kabuklarla açıldı.
+The session on the server had ended: this is a new shell	Sunucudaki oturum sonlanmıştı: bu yeni bir kabuk
+The shell ended while the connection was away: its exit code is not known, and output may be missing	Kabuk, bağlantı yokken sona erdi: çıkış kodu bilinmiyor ve çıktının bir kısmı eksik olabilir
 Lost the connection to {}: {}. Your open files stay here and unsaved changes are kept, but they cannot be saved until you reconnect (File: Save a Copy to This Computer… keeps one locally).	{0} sunucusuyla bağlantı koptu: {1}. Açık dosyalarınız burada kalır ve kaydedilmemiş değişiklikler korunur, ancak yeniden bağlanana kadar kaydedilemez (Dosya: Bu Bilgisayara Kopya Kaydet… bir kopyayı yerelde saklar).
 Lost the connection to {}: {}. Your open files stay here.	{0} sunucusuyla bağlantı koptu: {1}. Açık dosyalarınız burada kalır.
 Trusted “{}”	“{}” güvenilir olarak işaretlendi
@@ -1868,10 +1888,17 @@ just now	az önce
 {} year ago|{} years ago	{} yıl önce
 # ---- git.rs explanations and errors ----
 git is not installed on this host	git bu sunucuda kurulu değil
-git {} failed	git {} başarısız oldu
+Git was stopped before it finished (the system or another program ended it).	Git bitmeden durduruldu (sistem ya da başka bir program sonlandırdı).
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	Git bu sunucuda kim olduğunuzu bilmiyor. Terminalde şunları çalıştırın: {0} ve {1}
-git commit failed	git commit başarısız oldu
+Git failed without a message (exit code {}).	Git bir ileti vermeden başarısız oldu (çıkış kodu {}).
 There is no commit to undo	Geri alınacak commit yok
+Could not tell whether {0} is merged: {1}	{0} birleştirilmiş mi, anlaşılamadı: {1}
+The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	Son commit'ten önceki commit bu sığ klonda yok; bu yüzden son commit geri alınamaz.
+The file check failed	Dosya denetimi başarısız oldu
+There is no commit to amend	Değiştirilecek commit yok
+its Git folder could not be read: {}	Git klasörü okunamadı: {}
+the path of its Git folder has characters that can be misread	Git klasörünün yolunda yanlış okunabilecek karakterler var
+{} changed in the meantime: nothing was deleted.	{} bu arada değişti: hiçbir şey silinmedi.
 There are no local changes to stash	Stash'lenecek yerel değişiklik yok
 git blame gave no answer	git blame yanıt vermedi
 A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase	Zaten bir rebase sürüyor: Git: Rebase'e Devam Et ya da Git: Rebase'i İptal Et komutunu kullanın
@@ -1906,6 +1933,8 @@ workbench.colorCustomizations: unknown color role {0} (see crates/theme/design/t
 {0}: each entry needs {1} and {2}	{0}: her girdide {1} ve {2} bulunmalıdır
 {0}: expected an array of {1}	{0}: {1} öğelerinden oluşan bir dizi bekleniyordu
 {}: expected a file pattern or a list of patterns	{}: bir dosya deseni ya da desen listesi bekleniyordu
+unknown language {}	bilinmeyen dil {}
+{0}: “{1}” cannot be set for one language	{0}: “{1}” tek bir dil için ayarlanamaz
 unknown setting {}	bilinmeyen ayar {}
 {}: expected text	{}: metin bekleniyordu
 {}: expected true or false	{}: true ya da false bekleniyordu
@@ -2000,6 +2029,8 @@ Update installed	Güncelleme kuruldu
 Update installed. Restart Codeyard to finish.	Güncelleme kuruldu. Bitirmek için Codeyard'ı yeniden başlatın.
 Restart Codeyard to finish.	Bitirmek için Codeyard'ı yeniden başlatın.
 Your open files and unsaved changes come back after the restart.	Açık dosyalarınız ve kaydedilmemiş değişiklikleriniz yeniden başlatmadan sonra geri gelir.
+Your unsaved changes come back after the restart.	Kaydedilmemiş değişiklikleriniz yeniden başlatmadan sonra geri gelir.
+Unsaved changes are kept for {}. They come back when you open the folder.	Kaydedilmemiş değişiklikler saklanıyor: {}. Klasörü açtığınızda geri gelirler.
 Your open files come back after the restart.	Açık dosyalarınız yeniden başlatmadan sonra geri gelir.
 Codeyard will reopen your windows.	Codeyard pencerelerinizi yeniden açacak.
 Windows on a server reconnect, which can ask for a password.	Sunucudaki pencereler yeniden bağlanır; bu sırada parola istenebilir.
@@ -2406,8 +2437,14 @@ Next Match	Sonraki Eşleşme
 {}+ results	{}+ sonuç
 Clear Terminal	Terminali Temizle
 Reset Terminal	Terminali Sıfırla
-Jump to Bottom	En Alta Git
+Go to Previous Command or Message	Önceki Komuta veya Mesaja Git
+Go to Next Command or Message	Sonraki Komuta veya Mesaja Git
+Scroll to Bottom: {} new line|Scroll to Bottom: {} new lines	En Alta Kaydır: {} yeni satır
+{} new line|{} new lines	{} yeni satır
 Terminal: Reset Terminal	Terminal: Terminali Sıfırla
+Terminal: Paste as Image	Terminal: Görsel Olarak Yapıştır
+Terminal: Cancel Picture Upload	Terminal: Görsel Göndermeyi İptal Et
+Paste as Image	Görsel Olarak Yapıştır
 Scroll to Top	En Üste Kaydır
 Scroll to Bottom	En Alta Kaydır
 All Branches	Tüm Dallar
@@ -2543,7 +2580,18 @@ Ask before pasting several lines into the terminal	Terminale birden çok satır 
 Paste {} line into the terminal?|Paste {} lines into the terminal?	{} satır terminale yapıştırılsın mı?
 Remove control characters from pasted text	Yapıştırılan metinden denetim karakterlerini kaldır
 The shell may run each line as soon as it arrives.	Kabuk her satırı gelir gelmez çalıştırabilir.
-Ask before closing a terminal	Terminali kapatmadan önce sor
+Ask before closing a terminal, and before closing the window or quitting while a coding agent runs	Bir terminali kapatmadan ve kodlama ajanı çalışırken pencereyi kapatmadan ya da çıkmadan önce sor
+{} coding agent is running in this terminal. Close it anyway?|{} coding agents are running in these terminals. Close them anyway?	Burada {} kodlama ajanı çalışıyor. Yine de kapatılsın mı?
+{} coding agent is still running|{} coding agents are still running	{} kodlama ajanı hâlâ çalışıyor
+Closing the window ends their work.	Pencereyi kapatmak işlerini sonlandırır.
+Quitting ends their work.	Çıkmak işlerini sonlandırır.
+Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	Codeyard kapandıktan sonra terminaller {} dk daha çalışır. Devam etmek için bu süre içinde yeniden açın; sonra sonlanırlar.
+Quit	Çık
+Waiting for your permission	İzninizi bekliyor
+Has a question for you	Size bir sorusu var
+Waiting for you to sign in	Oturum açmanızı bekliyor
+Waiting for you	Sizi bekliyor
+Working	Çalışıyor
 Change Color…	Rengi Değiştir…
 Close the terminal?	Terminal kapatılsın mı?
 Closing a terminal ends the programs running in it.	Terminali kapatmak içinde çalışan programları sonlandırır.
@@ -2583,8 +2631,22 @@ Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
 Finished: {}	Bitti: {}
 Copy text selected with the mouse: while Claude Code or Codex runs, always, or never	Fareyle seçilen metni kopyala: Claude Code veya Codex çalışırken, her zaman ya da hiçbir zaman
 Hold Shift or ⌥ to select text	Metin seçmek için Shift veya ⌥ tuşuna basılı tutun
-Terminal: Go to Previous Command	Terminal: Önceki Komuta Git
-Terminal: Go to Next Command	Terminal: Sonraki Komuta Git
+Hold Shift or Alt to select text	Metin seçmek için Shift veya Alt tuşuna basılı tutun
+There is no picture on the clipboard.	Panoda görsel yok.
+The connection was lost while the picture was sent	Görsel gönderilirken bağlantı koptu
+Not pasted: {0}. The shell in this terminal can't open that path.	Yapıştırılmadı: {0}. Bu terminaldeki kabuk o yolu açamaz.
+The pasted path is on this computer; what runs inside {0} can't open it. Connect with Remote: Connect to Host or Switch Workspace… to paste pictures there.	Yapıştırılan yol bu bilgisayarda; {0} içinde çalışan program onu açamaz. Oraya görsel yapıştırmak için Uzak: Sunucuya Bağlan veya Çalışma Alanı Değiştir… ile bağlanın.
+Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	Codeyard henüz bir Windows sunucusuna görsel kaydedemiyor. Görseli oraya kopyalayıp yolunu yazın.
+Could not save the picture: {}	Görsel kaydedilemedi: {}
+Could not save the picture in {0}: {1}	Görsel {0} içine kaydedilemedi: {1}
+The host returned an unexpected path for the picture	Sunucu görsel için beklenmeyen bir yol döndürdü
+The picture has too many pixels	Görselde çok fazla piksel var
+Picture upload	Görsel gönderme
+Not sent: {0}. A terminal on {1} takes only pictures; drop other files on the Explorer to upload them.	Gönderilmedi: {0}. {1} üzerindeki terminal yalnızca görsel alır; diğer dosyaları yüklemek için Gezgin'e bırakın.
+Sending {0} picture to {1}…|Sending {0} pictures to {1}…	{1} sunucusuna {0} görsel gönderiliyor…
+Saving {0} picture…|Saving {0} pictures…	{0} görsel kaydediliyor…
+Terminal: Go to Previous Command or Message	Terminal: Önceki Komuta veya Mesaja Git
+Terminal: Go to Next Command or Message	Terminal: Sonraki Komuta veya Mesaja Git
 Terminal: Copy Last Command Output	Terminal: Son Komutun Çıktısını Kopyala
 Testing	Test
 View: Testing	Görünüm: Test
@@ -2616,7 +2678,6 @@ Tests: {0} passed, {1} failed	Testler: {0} geçti, {1} başarısız
 {0}/{1} passed	{0}/{1} geçti
 {} failed	{} başarısız
 {} skipped	{} atlandı
-Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	Git bu klasörde duraklatıldı: deposunun ayarları program çalıştırıyor ({}). Git'i burada kullanmak için klasöre güvenin.
 {} is a symbolic link; write the path it points to, so the upload can be confirmed	{} bir sembolik bağlantı; yüklemenin onaylanabilmesi için gösterdiği yolu yazın
 This image is {0} × {1} pixels, too large to preview.	Bu görüntü {0} × {1} piksel; önizlemek için çok büyük.
 Modules	Modüller
@@ -2844,9 +2905,7 @@ Wait for the file operation to finish, or cancel it from the status bar.	Dosya i
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	{} öğeye dosya işlemi uygulansın mı?
 Destination: {0} on {1}. Existing files are never overwritten.	Hedef: {1} üzerindeki {0}. Mevcut dosyaların üzerine yazılmaz.
 Permanently delete {0} item on {1}?|Permanently delete {0} items on {1}?	{1} üzerindeki {0} öğe kalıcı olarak silinsin mi?
-{} has no Trash: the items are deleted at once and can't be restored.	{} üzerinde Çöp Kutusu yok: öğeler hemen silinir ve geri yüklenemez.
 Permanently delete “{0}” on {1}?	{1} üzerindeki “{0}” kalıcı olarak silinsin mi?
-{} has no Trash: it is deleted at once and can't be restored.	{} üzerinde Çöp Kutusu yok: hemen silinir ve geri yüklenemez.
 The complete file list is available in Output.	Dosyaların tam listesi Çıktı bölümünde bulunur.
 File operation: {0} completed, {1} failed, {2} not processed.	Dosya işlemi: {0} tamamlandı, {1} başarısız, {2} işlenmedi.
 Files: {0}/{1}	Dosyalar: {0}/{1}
@@ -3142,6 +3201,9 @@ Could not reserve a temporary Git reference.	Geçici Git referansı ayrılamadı
 Apply {0} {1}	Uygula: {1} {0}
 in {} file|in {} files	{} dosyada
 Binary file: not changed.	İkili dosya: değiştirilmedi.
+Searching this file takes too long with this pattern: not changed.	Bu kalıpla bu dosyada arama çok uzun sürüyor: değiştirilmedi.
+{0} (incomplete: this pattern takes too long in some files)	{0} (eksik: bu kalıp bazı dosyalarda çok uzun sürüyor)
+{0}. This pattern takes too long in some files, so the results are incomplete.	{0}. Bu kalıp bazı dosyalarda çok uzun sürüyor, bu yüzden sonuçlar eksik.
 Changed {0} in {1}	{1} içinde {0} yapıldı
 Close Preview	Önizlemeyi Kapat
 Context: {} line|Context: {} lines	Bağlam: {} satır
@@ -3161,6 +3223,7 @@ Nothing to replace: the files no longer contain matches.	Değiştirilecek bir ş
 Open in a Search Editor tab	Arama Düzenleyicisi sekmesinde aç
 Open this search's folder on its host to run it again.	Yeniden çalıştırmak için bu aramanın klasörünü kendi makinesinde açın.
 Preview Replace	Değiştirmeyi Önizle
+Preview stopped.	Önizleme durduruldu.
 Replacement preview	Değiştirme önizlemesi
 Rerun	Yeniden Çalıştır
 Restored from the last session, only the first {} results were kept: they may be out of date. Rerun to refresh.	Son oturumdan geri yüklendi, yalnızca ilk {} sonuç saklandı: güncel olmayabilir. Yenilemek için yeniden çalıştırın.
@@ -3406,6 +3469,7 @@ skipped	atlandı
 {} test|{} tests	{} test
 # ---- Terminal restore ----
 Lines of each terminal's history kept for the next start, as plain text on this computer (0: none)	Her terminalin geçmişinden bir sonraki açılış için bu bilgisayarda düz metin olarak saklanan satır sayısı (0: hiç)
+Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection)	Bağlantı koptuğunda bir SSH projesinin terminallerinin, Codeyard yeniden bağlanmayı denerken sunucuda çalışmaya devam ettiği dakika (0: bağlantıyla birlikte sonlanır)
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	Codeyard kapandıktan, çöktükten ya da sonlandırıldıktan sonra terminallerin bir sonraki açılış için çalışmaya devam ettiği dakika (0: tutulmaz)
 Saved terminal history cleared	Kaydedilen terminal geçmişi temizlendi
 Terminal session could not be restored: {}	Terminal oturumu geri yüklenemedi: {}
@@ -3518,6 +3582,10 @@ output: {}	çıktı: {}
 Apply	Uygula
 Apply the Rust setup to settings.jsonc?	Rust kurulumu settings.jsonc dosyasına uygulansın mı?
 Preferences: Apply Rust Setup…	Tercihler: Rust Kurulumunu Uygula…
+Preferences: Configure Language Settings…	Tercihler: Dil Ayarlarını Yapılandır…
+Language to configure	Ayarlanacak dil
+active file	etkin dosya
+Settings for {} files only	Yalnızca {} dosyaları için ayarlar
 Preferences: Reset Rust Setup…	Tercihler: Rust Kurulumunu Sıfırla…
 Reset the Rust setup in settings.jsonc?	settings.jsonc dosyasındaki Rust kurulumu sıfırlansın mı?
 settings.jsonc already has the Rust setup.	settings.jsonc dosyasında Rust kurulumu zaten var.
@@ -3603,6 +3671,7 @@ Preferences: Reset Settings to Defaults…	Tercihler: Ayarları Varsayılana Sı
 Reset all settings to the defaults?	Tüm ayarlar varsayılana sıfırlansın mı?
 Settings reset. The old file is kept as {}	Ayarlar sıfırlandı. Eski dosya {} olarak saklandı
 {} is replaced by the default settings of this version. The current file is kept next to it as a backup.	{} bu sürümün varsayılan ayarlarıyla değiştirilir. Mevcut dosya yanında yedek olarak saklanır.
+Language Settings…	Dil Ayarları…
 Reset All Settings…	Tüm Ayarları Sıfırla…
 Move Terminal Left	Terminali Sola Taşı
 Move Terminal Right	Terminali Sağa Taşı
@@ -4997,23 +5066,24 @@ View: Editor Font Zoom In	Görünüm: Düzenleyici Yazı Boyutunu Büyüt
 View: Editor Font Zoom Out	Görünüm: Düzenleyici Yazı Boyutunu Küçült
 View: Editor Font Zoom Reset	Görünüm: Düzenleyici Yazı Boyutunu Sıfırla
 Zoom the editor text with Cmd/Ctrl + mouse wheel (the editor zoom commands do the same; a zoom is not saved)	Düzenleyici metnini Cmd/Ctrl + fare tekerleğiyle yakınlaştır (düzenleyici yakınlaştırma komutları aynısını yapar; yakınlaştırma kaydedilmez)
+Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels)	Seçili metni başka bir yere, başka bir düzenleyiciye de sürükle (kopyalamak için macOS'ta Option, diğerlerinde Ctrl tuşunu basılı tut; Escape iptal eder)
 The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the definition) or ctrlCmd (Alt-click goes to the definition)	Tıklayınca imleç ekleyen tuş: alt (Cmd/Ctrl-tıklama tanıma gider) veya ctrlCmd (Alt-tıklama tanıma gider)
 # ---- Terminal: recent commands and folders, quick fixes ----
 Could not clear the recent terminal commands: {}	Son terminal komutları temizlenemedi: {}
 Could not save the recent terminal commands: {}	Son terminal komutları kaydedilemedi: {}
 Find the program using the port	Bağlantı noktasını kullanan programı bul
-Go to Recent Directory…	Son Klasöre Git…
+Go to Recent Directory…	Son Klasörlerden Birine Git…
 Go to a recent folder	Son klasörlerden birine git
 Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	Her çalışma alanının son terminal komutlarını ve klasörlerini sonraki açılış için sakla (boşlukla başlayan komutlar hiç saklanmaz). Kapatmak önceden kaydedilmiş listeleri silmez; Kaydedilen Terminal Geçmişini Temizle yalnızca açık çalışma alanının listelerini temizler
 No quick fixes for the last command.	Son komut için hızlı düzeltme yok.
-No recent commands yet: shell integration records the commands you run.	Henüz son komut yok: kabuk entegrasyonu çalıştırdığın komutları kaydeder.
-No recent folders yet: shell integration records the folders your shell is in.	Henüz son klasör yok: kabuk entegrasyonu kabuğunun bulunduğu klasörleri kaydeder.
+No recent commands yet: shell integration records the commands you run.	Henüz kaydedilen komut yok: kabuk entegrasyonu çalıştırdığınız komutları kaydeder.
+No recent folders yet: shell integration records the folders your shell is in.	Henüz kaydedilen klasör yok: kabuk entegrasyonu kabuğunuzun bulunduğu klasörleri kaydeder.
 Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	Başarısız bir terminal komutu için hızlı düzeltmeler sun (işaretinde bir ampul); düzeltme yazılır, asla çalıştırılmaz
 Open a terminal first.	Önce bir terminal aç.
 Push and set the upstream branch	İt ve üstkaynak dalını ayarla
 Quick fixes	Hızlı düzeltmeler
 Quick fixes are available for the last command: Terminal: Show Quick Fixes	Son komut için hızlı düzeltmeler var: Terminal: Hızlı Düzeltmeleri Göster
-Run Recent Command…	Son Komutu Çalıştır…
+Run Recent Command…	Son Komutlardan Birini Yaz…
 Run the command with a similar name	Benzer adlı komutu çalıştır
 Run what cargo suggests	cargo'nun önerdiğini çalıştır
 Run what npm suggests	npm'in önerdiğini çalıştır
@@ -5021,8 +5091,8 @@ See what listens on the host	Sunucuda neyin dinlediğini gör
 Show Ports	Bağlantı Noktalarını Göster
 Show Quick Fixes	Hızlı Düzeltmeleri Göster
 This terminal is not at a shell prompt: wait for the prompt.	Bu terminal bir kabuk isteminde değil: istemi bekle.
-Terminal: Go to Recent Directory…	Terminal: Son Klasöre Git…
-Terminal: Run Recent Command…	Terminal: Son Komutu Çalıştır…
+Terminal: Go to Recent Directory…	Terminal: Son Klasörlerden Birine Git…
+Terminal: Run Recent Command…	Terminal: Son Komutlardan Birini Yaz…
 Terminal: Show Quick Fixes	Terminal: Hızlı Düzeltmeleri Göster
 Type a recent command	Son komutlardan birini yaz
 Enter in a Markdown list item starts the next item (an empty item ends the list)	Markdown liste öğesinde Enter sonraki öğeyi başlatır (boş öğe listeyi bitirir)
@@ -5221,3 +5291,72 @@ Type a value	Bir değer yazın
 Type an address	Bir adres yazın
 Review Changes	Değişiklikleri İncele
 This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
+Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	Terminaldeki programların çizdiği görselleri göster. Yeni terminaller bunu Claude Code'a da bildirir
+Picture, {0} by {1} pixels	Görsel, {0} x {1} piksel
+Picture	Görsel
+wants to open {}	{} dosyasını açmak istiyor
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	“{0}” terminalindeki bir komut {1} dosyasını açmak istiyor. Açmak için o terminale geçin.
+The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	“{0}” terminali çok sayıda dosya istiyor: dakikada en çok {1} dosya açılır, diğerleri açılmadı.
+Pin the command whose output you are reading while its prompt is above the view	Çıktısını okuduğunuz komutu, istemi görünümün üstünde kaldığı sürece sabitle
+Scroll to command: {}	Komuta kaydır: {}
+Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	Silinen dosyaları geri getirilebilsin diye sakla: Çöp Kutusu'nda ya da SSH sunucusunda en fazla 7 gün
+Ask before a delete that can be undone (files.enableTrash)	Geri alınabilen bir silmeden önce sor (files.enableTrash)
+The items are deleted from {} at once and can't be restored.	Öğeler {} üzerinden hemen silinir ve geri yüklenemez.
+It is deleted from {} at once and can't be restored.	{} üzerinden hemen silinir ve geri yüklenemez.
+Delete “{0}” on {1}?	{1} üzerindeki “{0}” silinsin mi?
+Delete {0} item on {1}?|Delete {0} items on {1}?	{1} üzerindeki {0} öğe silinsin mi?
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days, at most 1 GB in all.	Bu pencere açıkken Gezgin'de Geri Al ile geri gelir. {} silinen dosyaları en fazla 7 gün, toplamda en çok 1 GB saklar.
+It can't be kept for undo ({}). Deleting it permanently can't be undone.	Geri almak için saklanamıyor ({}). Kalıcı silme geri alınamaz.
+File: Undo File Operation	Dosya: Dosya İşlemini Geri Al
+There is no file operation to undo.	Geri alınacak bir dosya işlemi yok.
+The last delete was permanent and can't be undone.	Son silme kalıcıydı ve geri alınamaz.
+Turn on files.enableTrash to make deletes undoable.	Silmelerin geri alınabilmesi için files.enableTrash ayarını açın.
+What was removed is kept in {} for up to 7 days.	Kaldırılanlar en fazla 7 gün {} içinde saklanır.
+Undo removes it, but it can't be moved to the folder of deleted files ({}). Once deleted, it can't be brought back.	Geri alma bunu kaldırır, ancak silinen dosyalar klasörüne taşınamıyor ({}). Silindikten sonra geri getirilemez.
+Undo removes them, but they can't be moved to the folder of deleted files ({}). Once deleted, they can't be brought back.	Geri alma bunları kaldırır, ancak silinen dosyalar klasörüne taşınamıyorlar ({}). Silindikten sonra geri getirilemezler.
+Permanently delete {} item?|Permanently delete {} items?	{} öğe kalıcı olarak silinsin mi?
+It could not be moved to the folder of deleted files, so it is deleted for good.	Silinen dosyalar klasörüne taşınamadığı için kalıcı olarak silindi.
+“{0}” has changed since. Something else took its name meanwhile, so it is now at {1}.	“{0}” o zamandan beri değişti. Adını bu arada başka bir öğe aldığı için artık şurada: {1}.
+Undo can't bring items back from the Recycle Bin. Restore them there.	Geri Al, öğeleri Geri Dönüşüm Kutusu'ndan geri getiremez. Oradan geri yükleyin.
+The last upload or copy from outside can't be undone.	Son yükleme ya da dışarıdan kopyalama geri alınamaz.
+The last file operation can't be undone: its result could not be recorded.	Son dosya işlemi geri alınamaz: sonucu kaydedilemedi.
+The system did not let it be taken out of the Trash: {}	Sistem, Çöp Kutusu'ndan çıkarılmasına izin vermedi: {}
+“{}” has unsaved changes in a tab.	“{}” bir sekmede kaydedilmemiş değişiklikler içeriyor.
+“{}” has changed since, so it stays.	“{}” o zamandan beri değişti, bu yüzden yerinde kalıyor.
+“{}” is another file now, so it stays.	“{}” artık başka bir dosya, bu yüzden yerinde kalıyor.
+“{}” is no longer there.	“{}” artık orada değil.
+“{}” is taken by something else now, which is never overwritten.	“{}” artık başka bir öğeye ait; üzerine asla yazılmaz.
+Renamed “{0}” back to “{1}”.	“{0}” adı yeniden “{1}” yapıldı.
+Moved “{0}” back to {1}.	“{0}” yeniden {1} konumuna taşındı.
+Restored “{}”.	“{}” geri yüklendi.
+Removed “{}” again.	“{}” yeniden kaldırıldı.
+Undid the last file operation for {} item.|Undid the last file operation for {} items.	Son dosya işlemi {} öğe için geri alındı.
+{} more item was not undone; see Output.|{} more items were not undone; see Output.	{} öğe daha geri alınmadı; Çıktı'ya bakın.
+The rest was not reached; undo again to go on.	Gerisine gelinmedi; sürdürmek için yeniden geri alın.
+Colour theme; `auto` follows the system light/dark setting. Picked with the theme picker (⌘K ⌘T).	Renk teması; `auto` sistemin açık/koyu ayarını izler. Tema seçiciyle seçilir (⌘K ⌘T).
+Draw vertical rulers at these columns, e.g. `[80, 120]`.	Bu sütunlara dikey cetvel çizer, örneğin `[80, 120]`.
+Status bar entries left out of the bar; set by right-clicking the bar (or *View: Choose Status Bar Items…*) and cleared by *View: Show All Status Bar Items*. Built-in ids: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; an extension's entry is hidden by its id, `publisher.name.item`.	Çubukta gösterilmeyen durum çubuğu öğeleri; çubuğa sağ tıklayarak (ya da *View: Choose Status Bar Items…* ile) ayarlanır, *View: Show All Status Bar Items* ile temizlenir. Yerleşik kimlikler: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; bir eklentinin öğesi kendi kimliğiyle gizlenir: `publisher.name.item`.
+Hide matching paths from the explorer and from file lists, e.g. `["**/node_modules"]`.	Eşleşen yolları gezginden ve dosya listelerinden gizler, örneğin `["**/node_modules"]`.
+Which files the explorer lists under another file when `explorer.fileNesting.enabled` is on, added to the built-in rules. The key is a file name or a pattern with one `*`; the value is a comma-separated list of names (or a list of texts) in the same folder, where `${capture}` stands for the text the `*` matched, e.g. `{ "*.c": "${capture}.h" }`. An entry replaces the built-in rule with the same key; `false` removes it. A file is nested under one parent only (the first matching rule wins). Names are case-sensitive.	`explorer.fileNesting.enabled` açıkken gezginin hangi dosyaları başka bir dosyanın altında göstereceği; yerleşik kurallara eklenir. Anahtar bir dosya adı ya da tek `*` içeren bir kalıptır; değer, aynı klasördeki adların virgülle ayrılmış listesidir (ya da bir metin listesi). `${capture}`, `*` ile eşleşen metnin yerini tutar, örneğin `{ "*.c": "${capture}.h" }`. Bir girdi, aynı anahtarlı yerleşik kuralın yerine geçer; `false` onu kaldırır. Bir dosya yalnız bir üst dosyanın altına girer (eşleşen ilk kural geçerlidir). Adlarda büyük/küçük harf ayrımı vardır.
+Skip matching paths in Find in Files.	Dosyalarda Bul eşleşen yolları atlar.
+Coverage reports *Test: Toggle Coverage* reads, relative to the folder: LCOV (`SF`/`DA`) or Go's `-coverprofile`. `*`, `?` and `**` match; entries outside the folder are ignored. Reports over 32 MB are not read. Nothing is run to make them, except by *Test: Run All Tests with Coverage*.	*Test: Toggle Coverage* komutunun okuduğu kapsam raporları, klasöre göre: LCOV (`SF`/`DA`) ya da Go'nun `-coverprofile` çıktısı. `*`, `?` ve `**` eşleşir; klasörün dışındaki girdiler yok sayılır. 32 MB'tan büyük raporlar okunmaz. Bunları üretmek için *Test: Run All Tests with Coverage* dışında hiçbir şey çalıştırılmaz.
+Files Local History does not copy, added to the built-in list: `.env` and `.env.*` (not `.env.example` or `.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` and `*.tfstate`. A pattern without `/` matches a file or folder name, one with `/` a run of folders and the file at its end (`config/*.secret.yaml`). Case is ignored. Copies that already exist of a file that matches are deleted the next time it is saved. Only your own settings file counts; a folder's setting is ignored.	Yerel Geçmiş'in kopyalamadığı dosyalar; yerleşik listeye eklenir: `.env` ve `.env.*` (`.env.example` ve `.env.sample` hariç), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` ve `*.tfstate`. `/` içermeyen bir kalıp bir dosya ya da klasör adıyla, `/` içeren bir kalıp art arda klasörler ve sonundaki dosyayla eşleşir (`config/*.secret.yaml`). Büyük/küçük harf fark etmez. Eşleşen bir dosyanın var olan kopyaları, dosya bir sonraki kaydedilişinde silinir. Yalnız kendi ayar dosyanız geçerlidir; bir klasörün ayarı yok sayılır.
+Names and paths *Compare: Folders…* leaves out on both sides (gitignore syntax).	*Compare: Folders…* komutunun iki tarafta da dışarıda bıraktığı adlar ve yollar (gitignore söz dizimi).
+Alias of `window.startup`, kept for settings imported from another editor.	`window.startup` ayarının diğer adı; başka bir düzenleyiciden içe aktarılan ayarlar için tutulur.
+Code actions to run on save before formatting, e.g. `{ "source.organizeImports": "explicit" }`; each gives up after 2 s.	Kaydederken biçimlendirmeden önce çalışacak kod eylemleri, örneğin `{ "source.organizeImports": "explicit" }`; her biri 2 sn sonra bırakılır.
+Force a language mode for matching files, e.g. `{ "*.tpl": "html" }`.	Eşleşen dosyalar için bir dil kipini zorunlu kılar, örneğin `{ "*.tpl": "html" }`.
+Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language.	Bir dili kimin biçimlendireceği: `"lsp"` ya da o dili biçimlendiren bir eklentinin kimliği, örneğin `{ "toml": "you.taplo" }`. Girdi yoksa dil sunucusu, o da yoksa dili biçimlendiren tek eklenti biçimlendirir.
+Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file.	macOS'teki terminaller için profiller: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` oturum açma bayrağının yerine geçer, `color` şunlardan biridir: accent, success, warning, danger, info, muted. Bir proje dosyasındaysa güvenilen bir klasör gerekir.
+Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.	Hızlı başlatmak için saklanan komutlar, örneğin `["claude", "codex"]`: her biri Yeni Terminal menüsünün (ve *Terminal: Run Saved Command…* komutunun) en üstünde yer alır ve komutu kabukta çalıştıran bir terminal açar; böylece takma adlar yerelde de SSH sunucusunda da çalışır. *Terminal: Save Command…* yeni bir komut ekler. Bir proje dosyasındaysa güvenilen bir klasör gerekir.
+Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`.	Linux'taki (SSH sunucuları dahil) terminaller için profiller, `terminal.profiles.macos` gibi.
+Profiles for terminals on Windows, like `terminal.profiles.macos`.	Windows'taki terminaller için profiller, `terminal.profiles.macos` gibi.
+Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range.	Yönlendirilen her bağlantı noktası için etiket, protokol (`http`, `https`, `tcp`) ve algılama davranışı (`notify`, `silent`, `openBrowser`, `ignore`), örneğin `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; tek bir bağlantı noktası aralıktan önce gelir.
+Associate JSON files with a schema (URL or path relative to the workspace). Ignored in untrusted folders.	JSON dosyalarını bir şemayla eşler (URL ya da çalışma alanına göre yol). Güvenilmeyen klasörlerde yok sayılır.
+Associate YAML files with a schema. Ignored in untrusted folders.	YAML dosyalarını bir şemayla eşler. Güvenilmeyen klasörlerde yok sayılır.
+Replace, configure or turn off (`null`) the language server of a language. `settings` is what the server reads as its configuration (dotted keys are nested objects; a change reaches a running server without a restart), `initializationOptions` is sent when it starts; without `command` the default server is used. Keys: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` and `toml` have no default and are opt-in. Ignored in untrusted folders.	Bir dilin dil sunucusunu değiştirir, yapılandırır ya da kapatır (`null`). `settings`, sunucunun yapılandırma olarak okuduğu değerlerdir (noktalı anahtarlar iç içe nesnelerdir; bir değişiklik çalışan sunucuya yeniden başlatmadan ulaşır), `initializationOptions` sunucu başlarken gönderilir; `command` yoksa varsayılan sunucu kullanılır. Anahtarlar: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` ve `toml` için varsayılan yoktur, bunları siz açarsınız. Güvenilmeyen klasörlerde yok sayılır.
+Extension registries besides the public one, e.g. a company's own `yard`: a short `name`, its `https://` address, the hex public keys that sign its `root.json` and how many of them must (default: all). User settings only.	Herkese açık olanın yanındaki eklenti kayıtları, örneğin bir şirketin kendi `yard` kaydı: kısa bir `name`, `https://` adresi, `root.json` dosyasını imzalayan onaltılık açık anahtarlar ve bunlardan kaçının imzalaması gerektiği (varsayılan: hepsi). Yalnız kullanıcı ayarı.
+Dictionaries used together; install more with *Spelling: Install Dictionary…*.	Birlikte kullanılan sözlükler; *Spelling: Install Dictionary…* ile daha fazlasını kurun.
+Cargo features Run, Debug, the tasks and rust-analyzer build with, besides a target's required features; rust-analyzer gets those some package declares, unless your `rust-analyzer.cargo.features` says otherwise. *Rust: Select Features…* sets it.	Çalıştır, Hata Ayıkla, görevler ve rust-analyzer'ın derlerken kullandığı Cargo özellikleri (bir hedefin zorunlu özelliklerine ek olarak); `rust-analyzer.cargo.features` ayarınız başka bir şey söylemedikçe rust-analyzer bunlardan bir paketin bildirdiklerini alır. *Rust: Select Features…* ile ayarlanır.
+Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`.	rust-analyzer'ın hangi anlamsal belirteç niteleyicilerinin renklerin üzerine çizileceği: `unsafe` uyarı renginde altı çizili, `mutable` altı çizili, `consumed` (o kullanımla taşınan bir değer) italik gösterilir. `editor.semanticHighlighting` gerekir.
+Override single colour roles; an entry in `[Theme Name]` applies to that theme only.	Tek tek renk rollerini değiştirir; `[Theme Name]` içindeki bir girdi yalnız o temaya uygulanır.
+While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read.	Odak bir terminaldeyken işlev tuşları, Ctrl+harf ve Alt+harf içindeki programa gider. Burada listelenen komutlar kısayollarını orada da korur, örneğin `["workbench.quickOpen", "debug.start"]` (kimlikler `keybindings.jsonc` dosyasındaki gibidir). Yalnız kendi ayarlarınız okunur.

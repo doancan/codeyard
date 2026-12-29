@@ -7,6 +7,109 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-30
+
+### Added
+
+- Terminal: pictures that programs draw with Kitty's graphics protocol are shown, locally and over SSH: Claude Code's pictures instead of question marks (`terminal.images`, on by default).
+- Terminal: files copied in Finder or another file manager paste as quoted paths, and *Terminal: Paste as Image* takes a picture that has text beside it.
+- SSH: picture files dropped on a terminal or pasted into it are sent to the host. A slow upload shows a notice with *Cancel*, and several pastes arrive in the order they were made.
+- Pasting a TIFF or BMP picture, into a terminal or the Explorer, saves it as PNG. Local terminals on Windows take pasted pictures too, and WSL terminals get paths as Linux sees them.
+- Terminal: the kitty keyboard protocol. Shift+Enter makes a new line in Claude Code and Codex, and programs that ask for it (Neovim, fish) can tell Ctrl+I from Tab and Escape from the start of a sequence.
+- Terminal: programs that ask are told when the terminal gets or loses the focus, Codeyard's name and version, the size of the text area and of a cell in pixels, and whether the theme is light or dark, also when that changes.
+- Terminal tabs, in the panel and in the editor area, show what a coding agent says about its own work: working, waiting for you, done or failed, also over SSH. Claude Code does so by itself; a notice says it when you look elsewhere (`terminal.notifications`). A project stays marked until its agent has your answer, not only until you looked.
+- `terminal.commandsToSkipShell`: commands that keep their shortcut while a terminal has the focus (see *Changed*).
+- `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
+- SSH: `codeyard FILE[:LINE[:COLUMN]]` works in a terminal on the server and opens the file in the window the terminal belongs to; `--wait` returns when its tab is closed, also after a dropped connection or *Reload Window*. Containers and WSL have it too. A file opens at once only for the terminal you are in; another terminal is marked and its file waits until you go there (30 seconds at most without `--wait`).
+- Command line: `codeyard FILE:LINE[:COLUMN]` no longer needs `-g`, unless a file has that whole name.
+- SSH: `git commit` and Git's other editor calls open in Codeyard in these terminals, unless you have chosen an editor (`GIT_EDITOR`, `core.editor`, `VISUAL`, `EDITOR`).
+- Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
+- Explorer: ⌘Z (Ctrl+Z) or *File: Undo File Operation* takes back the last delete, move, rename, new file, copy or paste, up to 50 steps per window. Nothing is ever overwritten, and a file that was changed or replaced since is left alone. A new file or a copy that is taken back is kept in `~/.cache/codeyard/deleted` for up to 7 days; where it cannot be kept, such as on another disk, a question comes before it is deleted for good. A delete can be undone when `files.enableTrash` is on.
+- SSH: with `files.enableTrash` on, deleted files are kept on the server in `~/.cache/codeyard/deleted` for up to 7 days (at most 1 GB), so a delete there can be undone. Off, the default, they are deleted for good as before.
+- Terminal: step to the previous or next command, or to your previous or next message to Claude Code (in its classic view, `/tui default`; not in its fullscreen view or in tmux), with small buttons at the lower right or with ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓; also in the Terminal and right-click menus), and back to the end, with the number of lines that came meanwhile. They replace *Jump to Bottom*, which was white on white in light themes.
+- Terminal: dead keys and input methods. Accented letters (`â` in "kâğıt", `é`), Japanese and Chinese are composed at the cursor and sent once; Esc gives them up, and on macOS going to another field writes them as they stand. Dictation and the character picker work too.
+- Terminal: text can be struck through and underlined with a double, curly, dotted or dashed line, in the color the program asks for.
+- Settings for one language: `"[rust]": { "editor.tabSize": 4 }` in your settings, a workspace file or a project's settings sets indentation, formatting, saving and rulers for that language's files. *Preferences: Configure Language Settings…* opens the block, the settings files complete the names of settings and languages, and the VS Code import brings the blocks along.
+- Selected text can be dragged to another place, also into another editor: it moves, or is copied while Option (macOS) or Ctrl (Windows, Linux) is held. `"editor.dragAndDrop": false` turns it off.
+- Go, Python, JavaScript and TypeScript test files have a run icon beside each test the Testing view finds: run it, debug it (Go and Python) or run the whole file.
+- Find in Files and Replace in Files find text that spans lines: press ⇧↵ in the search field, paste several lines, or use `\n` in a
+  regular expression. A line break matches LF and CRLF files alike, a result shows it as "↵", and opening the result selects the whole
+  match. The replacement field takes several lines too. Queries without a line break still match line by line.
+
+### Changed
+
+- Terminal: searching a long history no longer holds up the window, and while the panel's edge is dragged a long history takes only some of the widths on the way.
+- Terminal tabs are named after the coding agent in them, the program's title, a command that runs for more than a second or the folder, instead of "terminal". A name you or a profile gave stays.
+- Closing a terminal, its window or Codeyard asks first while a coding agent works in it: `terminal.confirmOnClose` has the new value `agent`, now the default. A value you set stays; `never` asks nothing.
+- Pasting one line with its line break asks first in a shell without bracketed paste, such as the bash of macOS, where the break runs it at once (`terminal.warnMultilinePaste`).
+- While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it instead of to a Codeyard shortcut: F10 in htop, Ctrl+B in tmux, Ctrl+W and Ctrl+P in the shell on Windows and Linux. ⌘K clears the terminal at once on macOS. List a command in `terminal.commandsToSkipShell` to keep its shortcut there.
+- Extensions: `workspace.search` with a line break in the pattern reports matches that span lines; the range ends on the last one.
+- SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
+- SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.
+- CI: a pull request is tested on Linux, macOS and Windows before it is merged, and a release needs such a result for exactly its sources.
+- The Linux agent's size budget is 1792 KB (was 1664 KB): new features on SSH hosts took it over the old one.
+
+### Fixed
+
+- Terminal: a flood of sequences that each fill the whole screen no longer holds up the window for seconds.
+- fish: a file or folder whose name contains `\'` could run commands when its path was pasted, dropped or put into a task or a
+  *Go to Recent Directory* command and Enter was pressed; the same quoting is now used for hosts whose login shell is fish.
+- Terminal: keys reach a program on a server while a large picture is sent to it, and stopping the upload stops what is still to be sent.
+- Terminal: a pasted path that a program inside `ssh` or `docker` cannot open, and a Windows SSH host that cannot receive pictures, are now said instead of failing without an explanation.
+- Terminal: the dots beside commands, the pinned command and the jumps between commands stay on their rows when the terminal's size changes, also behind a full-screen program, and once the history is full. Growing the panel no longer forgets them.
+- Terminal: a letter could be missing after an accented one (`çğı` for `çağı`) where the program's output arrived in two parts.
+- Terminal: letters written as a letter and a mark (`ş`, `ğ`, `ü` in macOS file names) are shown, copied and read out with their mark, and a symbol from another font no longer moves the rest of its line.
+- Terminal: Ctrl+6 (Ctrl+^), Ctrl+3 to Ctrl+8, Ctrl+?, Ctrl+Alt+letter, Alt+Escape, Alt+Enter, F13 to F20 and F1 to F4 with Shift, Ctrl or Alt reach the program.
+- Windows: characters typed with AltGr (`@`, `{`, `[`, `\`, `€` on a Turkish Q keyboard) reach the terminal instead of the letter on the key.
+- Terminal: a title or another sequence that never ends no longer takes memory without limit.
+- Terminal: notices, agent messages and titles from a program can no longer hide or reorder what you read (bidirectional and zero-width characters are removed; emoji and right-to-left text stay as they are).
+- Terminal tabs: a long name ends in an ellipsis, and the tooltip has all of it with what the terminal is doing. The dot and the bell no longer move the tabs.
+- The Claude Code hook in the user guide's example works with current versions, whose hooks have no terminal of their own.
+- Text pasted into a terminal can no longer run commands through a hidden Ctrl+C or another control character. They are now removed for shells with bracketed paste too, where zsh ran the lines behind a Ctrl+C at once (`terminal.sanitizePaste`: `off` keeps them).
+- Closing a terminal hangs it up, as closing a terminal window does, instead of killing its shell: the shell saves its history and ends its background jobs. What is still there after two seconds is ended by force, without anyone waiting for it. This holds on SSH hosts and for closing a window too; on Windows the console is closed first. The program in front ends too when Codeyard quits or crashes meanwhile.
+- Undoing everything in a file with a very long undo history no longer marks it as saved while its text differs from the disk.
+- macOS and Linux: saving a file keeps its group. When the system refuses that, the save still works and nobody gets more access.
+- Restricted Mode: the Git commands Codeyard runs accept only settings known to be harmless from an untrusted repository, so
+  they start no program on this computer that it brings or names. Before, only the status refresh was covered, and not for
+  every filter: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, its submodules'
+  filters ran too, and a push to a path ran the hooks there. One way is left: a push to an address that leads back to this
+  computer (`ssh`, or a git server you run) runs the hooks of the repository there.
+- Git: when a command is refused, takes too long or loses its connection, Codeyard stops with the error instead of taking it for
+  "no". Undo Last Commit could then delete the branch, Unstage could stage the file as deleted, and Stash, Amend, Push, Reset and
+  Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone, and a conflicted file that cannot be
+  read is not staged as resolved (above 32 MB, stage it with `git add` in the terminal). When something ended Git itself, the message says so instead of being empty.
+- Git: a branch and a tag of the same name are no longer mixed up. Delete Branch counted the tag's commits, called the branch
+  fully merged and deleted the only name of commits nobody else had; merge, rebase, pull from, compare, detached checkout and
+  a new branch from another one took the tag, and pull and force push could use the wrong name of the branch or refuse.
+- Git: the Graph, Undo Last Commit, Reset, copying the changes as a patch and rewriting commits work in a repository with a file
+  or folder called `HEAD` (or `head`, where the disk does not tell them apart).
+- *Git: Commit (Amend)* asks before it changes a commit that is already on a remote, like the Amend button, and Delete Branch
+  deletes nothing when the number of commits that would be lost cannot be counted or has changed since you were asked.
+- Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a
+  `file://` address are refused. With any other setting, a rewritten address (`url.*.insteadOf`) too,
+  Git is paused, and the message names the setting. Commits are signed only when your own settings say so. Trust the folder to
+  use them.
+- Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
+  file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.
+- Files open in another editor group or in a window of their own follow changes made outside Codeyard, like the ones in the group in use.
+- A slow reload of a file that changed on disk no longer replaces text that was typed or saved while it was being read.
+- Quitting right after a file was reloaded from disk and edited again backs up the new text instead of taking an earlier backup for it.
+- With `window.restoreSession` off, unsaved changes that quitting kept (`files.hotExit`) come back when the folder is opened, and a
+  start on the Welcome page names the folders that have some. Before, they were hidden and the next edit replaced them.
+- Saving a project no longer replaces a `projects.jsonc` that cannot be read (a typing mistake, no permission): the file stays as it
+  is and the reason is shown. Comments and entries written by hand are kept when a project is saved.
+- SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
+- SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
+- SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.
+- SSH: closing an ended terminal no longer ends another one that was started after the session on the server had been lost.
+- Splitting a terminal whose program has ended starts in the project's folder when the terminal's own folder is gone.
+- SSH: a project opened again in the moment its session is being closed gets a new session, not the closed one, whose terminals were lost with the next dropped connection.
+- Source Control: when the selected repository disappears from a folder of repositories, another one is shown. The panel could stay empty.
+- SSH: when the session on the server has ended, the terminals keep their text and go on with a new shell in the same folder instead of staying dead.
+- Windows Server 2022, and probably Windows 10: in PowerShell, recent commands were saved with the prompt in front of them or as the
+  prompt alone, and *Copy Last Command Output* could come back empty. Windows' older console host passed the command marks on ahead of
+  the text they belong to; Codeyard now ships Microsoft's current one (`conpty.dll` and `OpenConsole.exe`, about 1.2 MB).
+
 ## [0.25.0] - 2026-12-28
 
 ### Added
@@ -2821,6 +2924,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.26.0]: https://github.com/doancan/codeyard/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/doancan/codeyard/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/doancan/codeyard/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/doancan/codeyard/compare/v0.23.1...v0.24.0

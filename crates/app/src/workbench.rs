@@ -115,6 +115,8 @@ mod extras_glue;
 pub use extras_glue::CompareSelectionWithClipboard;
 #[path = "workbench_file_batch.rs"]
 mod file_batch_glue;
+#[path = "workbench_file_undo.rs"]
+mod file_undo_glue;
 #[path = "workbench_folder.rs"]
 mod folder_glue;
 #[path = "workbench_fsops.rs"]
@@ -242,6 +244,8 @@ mod replace_glue;
 #[path = "workbench_rewrite.rs"]
 mod rewrite_glue;
 // --- structural ---
+#[path = "workbench_language_settings.rs"]
+pub mod language_settings_ui;
 #[path = "workbench_schema.rs"]
 mod schema_glue;
 #[path = "workbench_search_editor.rs"]
@@ -286,6 +290,7 @@ mod task_run_glue;
 pub mod tasks;
 #[path = "workbench_term_daemon.rs"]
 mod term_daemon_glue;
+pub use term_daemon_glue::leave_servers;
 #[path = "workbench_term_tabs.rs"]
 mod term_tabs_glue;
 #[path = "workbench_view_windows.rs"]
@@ -296,6 +301,8 @@ pub use term_daemon_glue::{enable_terminal_daemon, terminal_daemon_socket};
 mod cli_glue;
 #[path = "workbench_patch.rs"]
 mod patch_glue;
+#[path = "workbench_remote_open.rs"]
+mod remote_open_glue;
 pub use patch_glue::{ApplyPatchFromClipboard, CopyChangesAsPatch};
 #[path = "workbench_permalink.rs"]
 mod permalink_glue;
@@ -305,6 +312,8 @@ mod centered_glue;
 #[path = "workbench_editor_zoom.rs"]
 mod editor_zoom_glue;
 pub use editor_zoom_glue::{EditorFontZoomIn, EditorFontZoomOut, EditorFontZoomReset};
+#[path = "workbench_closing.rs"]
+mod closing_glue;
 #[cfg(test)]
 #[path = "workbench_feature_tests.rs"]
 mod feature_tests;
@@ -331,6 +340,8 @@ mod menu_fit_tests;
 mod side_headers_tests;
 #[path = "workbench_test_header.rs"]
 mod test_header_glue;
+#[path = "workbench_test_marks.rs"]
+mod test_marks_glue;
 #[cfg(test)]
 #[path = "workbench_testing.rs"]
 mod testing_glue;
@@ -903,7 +914,7 @@ pub(crate) fn copy_name(name: &str, n: usize) -> String {
     if n == 0 { format!("{stem} copy{ext}") } else { format!("{stem} copy {}{ext}", n + 1) }
 }
 
-fn parent_of(path: &str) -> String {
+pub(crate) fn parent_of(path: &str) -> String {
     match path.trim_end_matches('/').rsplit_once('/') {
         Some(("", _)) | None => "/".to_string(),
         Some((parent, _)) => parent.to_string(),
@@ -1149,7 +1160,7 @@ impl Workbench {
             cx.subscribe_in(&tree, window, |this, _, event: &TreeEvent, window, cx| this.on_tree_event(event, window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
                 SearchEvent::Open { path, line, column, len } => {
-                    this.tabs.pending_reveal = Some((path.clone(), *line, *column, *len));
+                    this.tabs.pending_reveal = Some((path.clone(), *line, *column, len.clone()));
                     this.open_file(path.clone(), window, cx);
                 }
                 SearchEvent::OpenInEditor(spec) => drop(this.open_search_editor(spec.clone(), None, window, cx)),
@@ -1449,6 +1460,7 @@ impl Workbench {
                 data_dir: None,
                 pending_restore: None,
                 pending_restore_workspace: None,
+                restores_running: 0,
                 backup_task: None,
                 backup_order: Default::default(),
                 backed_up: Default::default(),
@@ -1460,10 +1472,14 @@ impl Workbench {
                 term_daemon: None,
                 term_socket: None,
                 term_restoring: false,
+                restore_turn: 0,
+                restore_asked_at: 0,
+                restore_same_session: false,
                 panel_restoring: false,
                 terminal_wanted: false,
                 pending_moved: None,
                 moved_back: Default::default(),
+                parked: None,
                 keeping_terminals: false,
                 remote_claim: None,
             },
@@ -1475,11 +1491,14 @@ impl Workbench {
                 pending_path: None,
                 wanted_path: None,
                 connection_origin: None,
+                reconnect_hold: None,
                 ssh_hosts: host::ssh::list_hosts(),
                 bundle: Arc::new(crate::bundled_agents::discover()),
                 asks: Default::default(),
                 transfer: None,
+                opens: Default::default(),
                 view: Default::default(),
+                reconnects: 0,
                 #[cfg(test)]
                 resumed_reconnects: 0,
             },
@@ -1490,6 +1509,7 @@ impl Workbench {
                 pending_extra_roots: Vec::new(),
                 file_clip: None,
                 file_operation: None,
+                file_undo: Default::default(),
                 compare_a: None,
                 // --- compare ---
                 compare_folder_a: None,
@@ -1610,7 +1630,12 @@ impl Workbench {
             }
             let converted = crate::vscode::convert_settings(&vs, &themes);
             for (k, v) in &converted.settings {
-                text = settings::set_value_in(&text, k, v).map_err(|e| format!("{}: {e}", spath.display()))?;
+                text = match v.as_object().filter(|_| settings::block_languages(k).is_some()) {
+                    // Setting by setting: what else this language's block already has here stays.
+                    Some(block) => block.iter().try_fold(text, |text, (key, v)| settings::set_path_in(&text, &[k, key], Some(v))),
+                    None => settings::set_value_in(&text, k, v),
+                }
+                .map_err(|e| format!("{}: {e}", spath.display()))?;
             }
             crate::fsutil::write_atomic(&spath, text).map_err(|e| format!("{}: {e}", spath.display()))?;
             n_settings = converted.settings.len();
@@ -1698,7 +1723,7 @@ impl Workbench {
             .flex_col()
             .bg(c(p.bg))
             .border_color(c(p.border))
-            .map(|d| match (self.animated_panel_size(), max, beside) {
+            .map(|d| match (self.animated_panel_size(cx.background_executor().now()), max, beside) {
                 (Some(size), _, true) => d.w(px(size)).flex_none().h_full(),
                 (Some(size), _, false) => d.h(px(size)).flex_none().border_t_1(),
                 (None, true, _) => d.flex_1().min_h_0().min_w_0(),
@@ -2000,6 +2025,7 @@ impl Workbench {
         self.persist.pending_restore_workspace = None;
         self.persist.backed_up.clear();
         self.return_all_editor_terminals();
+        self.reopen_asked(cx);
         self.close_editor_windows(cx);
         self.close_view_windows(cx);
         self.tabs = Default::default();
@@ -2207,7 +2233,7 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            ed.update(cx, |e, cx| e.reveal(line as usize, col as usize, len as usize, window, cx));
+            ed.update(cx, |e, cx| e.reveal_match(line as usize, col as usize, &len, window, cx));
             self.persist_session(cx);
             cx.notify();
             return;
@@ -2434,6 +2460,15 @@ impl Workbench {
         if self.hold_quit_for_install(mode.clone(), window, cx) {
             return;
         }
+        // A restart brings the terminals back with what runs in them.
+        if matches!(mode, update_glue::QuitMode::Quit) && self.ask_before_ending_agents(closing_glue::Leaving::App(mode.clone()), window, cx) {
+            return;
+        }
+        self.quit_asking_about_changes(mode, window, cx);
+    }
+
+    /// Quits; asks first when that would lose changes.
+    fn quit_asking_about_changes(&mut self, mode: update_glue::QuitMode, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle();
         let mut ok = self.prepare_quit(cx);
         for w in cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>()) {

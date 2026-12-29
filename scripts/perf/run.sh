@@ -34,6 +34,8 @@ server=""
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; [ -n "$server" ] && kill "$server" 2>/dev/null; rm -rf "$TMP"' EXIT
 trap 'exit 130' INT TERM
 . scripts/perf/footprint.sh
+. scripts/scratch-home.sh
+make_scratch_home "$TMP/home"
 
 cargo build --release -q -p app -p cyx -p ext-host
 # New files, not the old ones overwritten: macOS kills a binary rewritten in place (its cached code signature).
@@ -169,7 +171,7 @@ launch() { # app args... (background; $! is the pid)
   [ "$app" = "$OUT/codeyard-baseline" ] && [ -f "$OUT/codeyard-exthost-baseline" ] && exthost="$OUT/codeyard-exthost-baseline"
   # On top: a measured window is never activated, and one that other windows cover draws nothing (perf.rs, keep_drawn).
   CODEYARD_STATE_DIR="$TMP/state" CODEYARD_CONFIG_DIR="$TMP/config" CODEYARD_NO_DOCK_ICON=1 CODEYARD_PERF_ON_TOP=1 CODEYARD_EXTHOST="$exthost" \
-    "$app" "$@" >/dev/null 2>&1 &
+    env "${scratch_home[@]}" "$app" "$@" >/dev/null 2>&1 &
 }
 # A scripted run quits by itself (CODEYARD_PERF_EXIT); a build without the hooks never does, so stop it after 30 s.
 run_scripted() { # app args...

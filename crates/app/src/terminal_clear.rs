@@ -35,7 +35,7 @@ fn find_clear(data: &[u8]) -> Option<usize> {
 }
 
 /// How many bytes at the end of `data` start an erase sequence (`ESC [`, `ESC [ 2`, `ESC [ 3`) that the next read completes.
-/// A lone ESC is not held: an incomplete sequence is held by the parser anyway, so nothing shows later for it.
+/// A lone ESC does not get here: it could start a graphics command, so terminal_graphics.rs waits for what follows it.
 fn partial_erase_at_end(data: &[u8]) -> usize {
     match data {
         [.., 0x1b, b'[', b'2' | b'3'] => 3,
@@ -44,27 +44,48 @@ fn partial_erase_at_end(data: &[u8]) -> usize {
     }
 }
 
-/// Erase the screen in place, with the cursor where it is: home, erase below, back (inside a synchronized update, where the
-/// parser applies it in order).
-const CLEAR_IN_PLACE: &[u8] = b"\x1b7\x1b[H\x1b[J\x1b8";
+/// How many bytes at the end of `data` begin a character that the next read completes. The parser would take them, but then it
+/// can drop the letter after that character (vte 0.15). Bytes that no character begins with are left to it.
+pub(super) fn partial_character_at_end(data: &[u8]) -> usize {
+    let tail = &data[data.len().saturating_sub(3)..];
+    let Some(start) = tail.iter().rposition(|byte| *byte >= 0xc0) else { return 0 };
+    match std::str::from_utf8(&tail[start..]) {
+        Err(error) if error.error_len().is_none() => tail.len() - start,
+        _ => 0,
+    }
+}
 
 impl TerminalView {
-    /// Bytes from the program: full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`).
-    pub(super) fn feed(&mut self, data: &[u8]) {
+    /// Bytes from the program: graphics commands are taken out (terminal_graphics.rs), the text between them goes on.
+    pub(super) fn feed_slice(&mut self, data: &[u8]) {
+        if self.graphics.is_plain(data) {
+            return self.feed_text(data);
+        }
+        let data = self.graphics.admit(data);
+        let mut rest = &data[..];
+        while let Some(piece) = self.graphics.next(&mut rest) {
+            self.on_graphics(piece);
+        }
+    }
+
+    /// Full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`). What a read or a slice
+    /// cuts in two waits for the next one: a character, an erase sequence.
+    pub(super) fn feed_text(&mut self, data: &[u8]) {
+        self.forget_pictures_on_reset(data);
         // Plain output cannot start an erase sequence, but it can complete one split across reads.
-        if self.clear_carry.is_empty() && memchr::memchr(0x1b, data).is_none() {
+        if self.read_carry.is_empty() && memchr::memchr(0x1b, data).is_none() && partial_character_at_end(data) == 0 {
             return self.feed_chunk(data);
         }
         let mut joined;
         let mut data = data;
-        if !self.clear_carry.is_empty() {
-            joined = std::mem::take(&mut self.clear_carry);
+        if !self.read_carry.is_empty() {
+            joined = std::mem::take(&mut self.read_carry);
             joined.extend_from_slice(data);
             data = &joined;
         }
-        let held = partial_erase_at_end(data);
+        let held = partial_erase_at_end(data).max(partial_character_at_end(data));
         if held > 0 {
-            self.clear_carry = data[data.len() - held..].to_vec();
+            self.read_carry = data[data.len() - held..].to_vec();
             data = &data[..data.len() - held];
         }
         let kept;
@@ -80,25 +101,21 @@ impl TerminalView {
         let mut rest = data;
         while let Some(at) = find_clear(rest) {
             self.feed_chunk(&rest[..at]);
-            // Inside a synchronized update the parser holds what came before back: erasing now would run ahead of it, so
-            // the parser gets an erase that leaves the history alone, in order with the rest.
-            if self.parser.sync_timeout().sync_timeout().is_some() {
-                self.feed_chunk(CLEAR_IN_PLACE);
-            } else {
-                self.erase_screen();
-            }
+            self.erase_screen();
             rest = &rest[at + CLEAR_SCREEN.len()..];
         }
         self.feed_chunk(rest);
     }
 
     /// Every visible row becomes blank (in the current background); the cursor, the history and the modes stay. What pointed
-    /// at the rows (a selection, the prompt marks) goes with them, as it did when the rows moved into the history.
+    /// at the rows (a selection, the prompt marks, the messages) goes with them, as it did when the rows moved into the history.
     fn erase_screen(&mut self) {
         let template = self.term.grid().cursor.template.clone();
         let rows = self.term.screen_lines();
         let first_visible = self.term.grid().history_size() as i64 + self.marks.shift;
         self.marks.list.retain(|m| m.prompt < first_visible);
+        self.marks.doubt_output_from(first_visible);
+        self.marks.steps.forget_from(first_visible);
         self.term.selection = None;
         let grid = self.term.grid_mut();
         for line in 0..rows {
@@ -216,9 +233,98 @@ mod tests {
         assert_eq!(partial_erase_at_end(b"abc\x1b["), 2);
         assert_eq!(partial_erase_at_end(b"abc\x1b[3"), 3);
         assert_eq!(partial_erase_at_end(b"\x1b[2"), 3);
-        assert_eq!(partial_erase_at_end(b"abc\x1b"), 0, "a lone ESC is passed on");
+        assert_eq!(partial_erase_at_end(b"abc\x1b"), 0);
         assert_eq!(partial_erase_at_end(b"\x1b[1"), 0, "another sequence is not ours");
         assert_eq!(partial_erase_at_end(b"abc"), 0);
+    }
+
+    #[test]
+    fn only_the_start_of_a_character_is_held_back() {
+        for (text, held) in [("ç", 1), ("€", 2), ("😀", 3)] {
+            let data = format!("a{text}").into_bytes();
+            assert_eq!(partial_character_at_end(&data), 0, "{text}");
+            (1..=held).for_each(|bytes| assert_eq!(partial_character_at_end(&data[..1 + bytes]), bytes, "{text}"));
+        }
+        for data in [&b""[..], b"a", b"a\x80\x80", b"\xff", b"\xc3a", b"\xc0", b"\xe2\x28", b"\xed\xa0", b"\xf0\x9f\x98\x80\x80"] {
+            assert_eq!(partial_character_at_end(data), 0, "{data:x?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_character_split_between_reads_loses_nothing_after_it(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        let text = "çağı €çü 😀ğ 日本ı";
+        for size in 1..text.len() {
+            let shown = term.update(cx, |t, _| {
+                t.feed(b"\x1b[H\x1b[2J");
+                text.as_bytes().chunks(size).for_each(|read| t.feed(read));
+                t.screen_text()
+            });
+            assert_eq!(shown.lines().next().unwrap().replace("日 本 ", "日本"), text, "{size} bytes a read");
+        }
+    }
+
+    #[gpui::test]
+    fn bytes_that_are_no_text_show_as_such_and_hold_nothing_back(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        let first = |t: &TerminalView| t.screen_text().lines().next().unwrap().to_string();
+        term.update(cx, |t, cx| {
+            t.feed(b"a\xff");
+            assert_eq!(first(t), "a\u{fffd}", "at once");
+            t.feed(b"\xc3");
+            t.feed(b"b\xe2\x82");
+            assert_eq!(first(t), "a\u{fffd}\u{fffd}b");
+            t.on_exit(Some(0), cx);
+            assert_eq!(first(t), "a\u{fffd}\u{fffd}b\u{fffd}", "the output ended in the middle of a character");
+        });
+    }
+
+    /// The parser would carry them out itself: the frame would go into the history, or the history would go.
+    #[gpui::test]
+    fn a_clear_works_the_same_wherever_a_read_ends(cx: &mut TestAppContext) {
+        for clear in [&b"\x1b[2J"[..], b"\x1b[3J"] {
+            for split in 1..clear.len() {
+                let (term, cx) = setup(cx);
+                term.update(cx, |t, _| {
+                    t.feed(&b"line\r\n".repeat(100));
+                    let history = t.a11y_scroll().1;
+                    t.feed(&clear[..split]);
+                    t.feed(&clear[split..]);
+                    assert_eq!(t.a11y_scroll().1, history, "{clear:?} after {split}");
+                    // A lone ESC does not keep what follows it from being shown.
+                    t.feed(b"\x1b");
+                    t.feed(b"[Hhome");
+                    assert!(t.screen_text().starts_with("home"));
+                });
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_clear_in_an_update_forgets_the_marks_of_the_rows_it_erases(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        for clear in ["\x1b[2J", "\x1b[?2026h\x1b[2J\x1b[?2026l"] {
+            term.update(cx, |t, _| {
+                t.feed(b"\x1b[H\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07file\r\n\x1b]133;D;0\x07");
+                assert!(!t.marks.list.is_empty());
+                t.feed(clear.as_bytes());
+                assert!(t.marks.list.is_empty() && !t.can_step(true), "{clear:?}");
+            });
+        }
+    }
+
+    /// A run that ended in the middle of a character, a sequence or an update leaves nothing for the next one.
+    #[gpui::test]
+    fn a_new_run_starts_without_the_rest_of_the_last(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        for rest in [&b"\xc3"[..], b"\x1b[2", b"\x1b", b"\x1b[?2026hheld", b"\x1b_Ga=T;AAAA"] {
+            term.update(cx, |t, cx| {
+                t.append(rest, cx);
+                t.reset_output(cx);
+                t.append(b"Jnext", cx);
+                assert_eq!(t.screen_text().trim_end(), "Jnext", "{rest:?}");
+            });
+        }
     }
 
     #[gpui::test]

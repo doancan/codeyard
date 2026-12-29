@@ -11,16 +11,26 @@ use proto::{Error, Request, Response};
 
 use crate::{Locked, Session, send};
 
+/// 128 bits of the system's random device as hex; `None` without one.
+#[cfg(unix)]
+pub(crate) fn secret() -> Option<String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn secret() -> Option<String> {
+    None
+}
+
 /// 128 random bits as hex.
 fn random_hex() -> String {
-    let mut bytes = [0u8; 16];
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_ok() {
-            return bytes.iter().map(|b| format!("{b:02x}")).collect();
-        }
+    if let Some(random) = secret() {
+        return random;
     }
+    let mut bytes = [0u8; 16];
     // No random device (or not Unix, where terminals are not taken back): unique, not secret.
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -38,7 +48,7 @@ pub(crate) fn instance() -> &'static str {
 }
 
 /// Compare without stopping at the first difference.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -57,8 +67,7 @@ impl Session {
             Request::PtyAttach { pty, instance: given, secret } => {
                 let known = self.secrets.locked().get(&pty).cloned();
                 if same(&given, instance()) && known.is_some_and(|k| same(&k, &secret)) {
-                    let (sequence, dropped) = self.out.take_counts(pty);
-                    Response::PtyAttached { pty, sequence, dropped }
+                    return if id == 0 { Ok(()) } else { self.out.send_attached(id, pty) };
                 } else {
                     Response::Error(Error::PermissionDenied(format!("terminal {pty}: the token is not this session's")))
                 }

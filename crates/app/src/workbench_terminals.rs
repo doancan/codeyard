@@ -3,6 +3,7 @@
 use super::*;
 use crate::terminal::Launch;
 use crate::terminal_profiles::{COLORS, Profile};
+use crate::terminal_status::AgentState;
 
 #[cfg(test)]
 #[path = "workbench_terminal_context_tests.rs"]
@@ -33,6 +34,8 @@ const STRIP_H: f32 = layout::ROW_H + 2. * theme::SPACE[1];
 const TAB_H: f32 = layout::ROW_H;
 const TAB_MIN_W: f32 = 100.;
 const TAB_MAX_W: f32 = 200.;
+/// The bell, the widest sign of what a terminal does.
+const STATE_SLOT: f32 = 12.;
 /// Width of the fade over the strip's right edge while tabs continue past it.
 const STRIP_FADE_W: f32 = 24.;
 /// Height of the line between two flat tabs.
@@ -142,6 +145,14 @@ impl Urgency {
             Urgency::Waiting => p.warning,
         }
     }
+
+    fn sign(self, p: &Palette) -> AnyElement {
+        match self {
+            // A shape of its own: this one needs the person, and colour alone would not say so.
+            Urgency::Waiting => icon("bell", STATE_SLOT, self.color(p)).into_any_element(),
+            _ => div().size(px(7.)).flex_none().rounded_full().bg(c(self.color(p))).into_any_element(),
+        }
+    }
 }
 
 /// The most urgent of `rows`.
@@ -213,8 +224,14 @@ fn launch_menu_entries(profiles: &[Profile], shells: &[String], default: Option<
     (items, launches)
 }
 
-/// What a terminal's tab shows.
-struct TermRow {
+/// The name on a tab, cut with an ellipsis. Not `flex_1`: a tab has a fixed height, and text in a box that grows from nothing is
+/// then laid out at its full length and clipped in the middle of a letter.
+pub(super) fn tab_label(name: impl IntoElement) -> gpui::Div {
+    div().flex_grow().flex_shrink().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name)
+}
+
+/// What a terminal's tab shows, in the panel and in the editor area.
+pub(super) struct TermRow {
     label: String,
     mark: Option<String>,
     /// The glyph the user chose (`None`: the plain terminal glyph).
@@ -223,12 +240,14 @@ struct TermRow {
     activity: crate::terminal::Activity,
     /// A long command finished while the terminal was out of sight.
     unseen: Option<crate::terminal::Finished>,
+    /// What its program says about its own work.
+    agent: Option<AgentState>,
     cwd: Option<String>,
 }
 
 impl TermRow {
     /// `visible`: the terminal is on screen, so a finish it reports has been seen.
-    fn of(t: &TerminalView, visible: bool) -> Self {
+    pub(super) fn of(t: &TerminalView, visible: bool) -> Self {
         let exited = t.has_exited();
         TermRow {
             label: if exited { crate::i18n::tf("{} (exited)", &[&t.title]) } else { t.title.to_string() },
@@ -237,14 +256,20 @@ impl TermRow {
             exited,
             activity: if exited { crate::terminal::Activity::Idle } else { t.activity() },
             unseen: if visible { None } else { t.unseen_finish() },
+            agent: if exited { None } else { t.agent_state() },
             cwd: t.live_cwd().or_else(|| t.start_dir()),
         }
     }
 
-    /// Beside the glyph: a dot while a command runs, for a finish not yet seen, a failed last command or a program asking
+    /// The place of the dot or the bell on a tab. It is there without one too, so what a terminal does moves no tab.
+    pub(super) fn state_slot(&self, p: &Palette) -> gpui::Div {
+        div().size(px(STATE_SLOT)).flex_none().flex().items_center().justify_center().children(self.indicator(p))
+    }
+
+    /// Beside the name: a dot while a command runs, for a finish not yet seen, a failed last command or a program asking
     /// for the user, the most urgent one (`urgency`).
     fn indicator(&self, p: &Palette) -> Option<AnyElement> {
-        self.urgency().map(|u| div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p))).into_any_element())
+        self.urgency().map(|urgency| urgency.sign(p))
     }
 
     /// What its dot says, from what the terminal reports rather than from the dot shown: an agent asking for the user is
@@ -256,10 +281,16 @@ impl TermRow {
             Finished::Failed => Urgency::Failed,
             Finished::Attention => Urgency::Waiting,
         });
-        let activity = match self.activity {
-            Activity::Running(_) => Some(Urgency::Running),
-            Activity::Failed(_) => Some(Urgency::Failed),
-            Activity::Idle => None,
+        // An agent that says it is idle is a running command all the same, and must not pass for a working one.
+        let activity = match (self.agent, &self.activity) {
+            (Some(AgentState::Waiting(_)), _) => Some(Urgency::Waiting),
+            (Some(AgentState::Working), _) => Some(Urgency::Running),
+            (Some(AgentState::Done), _) => Some(Urgency::Done),
+            (Some(AgentState::Failed), _) => Some(Urgency::Failed),
+            (Some(AgentState::Idle), _) => None,
+            (None, Activity::Running(_)) => Some(Urgency::Running),
+            (None, Activity::Failed(_)) => Some(Urgency::Failed),
+            (None, Activity::Idle) => None,
         };
         unseen.max(activity)
     }
@@ -277,12 +308,33 @@ impl TermRow {
         }
     }
 
-    fn accessible_description(&self) -> String {
+    /// The whole name and the state in words, for a tooltip.
+    pub(super) fn tooltip(&self) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+        let tip = SharedString::from(self.accessible_description());
+        move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()
+    }
+
+    /// What happened out of sight, where neither the agent nor the last command says it.
+    fn unseen_text(&self) -> Option<&'static str> {
+        use crate::terminal::{Activity, Finished};
+        match (self.unseen?, self.agent) {
+            (Finished::Attention, Some(AgentState::Waiting(_))) | (Finished::Succeeded | Finished::AgentTurn, Some(AgentState::Done)) => None,
+            (Finished::Attention, _) => Some(crate::i18n::t("Waiting for you")),
+            (Finished::Succeeded | Finished::AgentTurn, _) => Some(crate::i18n::t("Done")),
+            (Finished::Failed, Some(AgentState::Failed)) => None,
+            (Finished::Failed, _) if matches!(self.activity, Activity::Failed(_)) => None,
+            (Finished::Failed, _) => Some(crate::i18n::t("Failed")),
+        }
+    }
+
+    pub(super) fn accessible_description(&self) -> String {
         use crate::terminal::Activity;
         let mut lines = vec![self.label.clone()];
         if let Some(cwd) = &self.cwd {
             lines.push(cwd.clone());
         }
+        lines.extend(self.unseen_text().map(str::to_string));
+        lines.extend(self.agent.map(|state| crate::terminal::state_text(state).to_string()));
         match &self.activity {
             Activity::Running(cmd) if !cmd.is_empty() => lines.push(crate::i18n::tf("Running: {}", &[cmd])),
             Activity::Running(_) => lines.push(crate::i18n::t("A command is running").into()),
@@ -518,6 +570,10 @@ impl Workbench {
                     this.notify(NoticeSource::Terminal, Notice::Error(crate::i18n::tf("Could not paste: {}", &[error]).into()));
                     cx.notify();
                 }
+                TerminalEvent::PasteNotice(text) => {
+                    this.notify(NoticeSource::Terminal, Notice::Warning(text.clone().into()));
+                    cx.notify();
+                }
                 TerminalEvent::ConfirmPaste { data, lines } => {
                     let (term, data) = (source.clone(), data.clone());
                     let title = crate::i18n::tn("Paste {} line into the terminal?", "Paste {} lines into the terminal?", *lines, &[]);
@@ -544,19 +600,21 @@ impl Workbench {
     /// Split the active terminal: a new terminal in the folder its shell is in now goes next to it.
     pub(super) fn split_terminal(&mut self, _: &SplitTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let prev = self.terminals.get(self.active_terminal).cloned();
-        let start = prev.as_ref().and_then(|t| t.read(cx).start_dir()).or_else(|| self.roots.primary.read(cx).root().map(str::to_string));
+        // Where it started, for a shell that says nothing or has ended.
+        let start = prev.as_ref().and_then(|t| t.read(cx).start_dir());
+        let root = self.roots.primary.read(cx).root().map(str::to_string);
         // The folder the shell last reported (shell integration), else the one its process is in.
         let said = prev.as_ref().and_then(|t| t.read(cx).live_cwd());
         let handle = prev.as_ref().and_then(|t| t.read(cx).pty_handle());
+        let machine = handle.as_ref().map_or_else(|| self.terminal_host().0, |(host, _)| host.clone());
         // What a shell reports is not always a folder of this terminal's machine (a shell inside `ssh` names the other
-        // machine's): it is used only where the machine has such a folder.
+        // machine's), and any folder may be gone by now: one is used only where the machine has it.
         let ask = cx.background_executor().spawn(async move {
-            let exists =
-                |dir: &str| handle.as_ref().is_none_or(|(host, _)| host.stat(dir).is_ok_and(|m| matches!(m.kind, proto::Kind::Dir | proto::Kind::Symlink)));
-            said.filter(|dir| exists(dir)).or_else(|| handle.and_then(|(host, id)| host.pty_status(id).cwd))
+            let exists = |dir: &String| machine.stat(dir).is_ok_and(|m| matches!(m.kind, proto::Kind::Dir | proto::Kind::Symlink));
+            said.filter(exists).or_else(|| handle.and_then(|(host, id)| host.pty_status(id).cwd)).or_else(|| start.filter(exists))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let cwd = ask.await.or(start);
+            let cwd = ask.await.or(root);
             this.update_in(cx, |this, window, cx| {
                 let before = this.terminals.len();
                 this.new_terminal_in(cwd, window, cx);
@@ -579,49 +637,6 @@ impl Workbench {
     pub(super) fn kill_all_terminals(&mut self, _: &KillAllTerminals, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.terminals.clone();
         self.request_close(all, window, cx);
-    }
-
-    /// Close terminals, asking first when a program other than the shell runs in one (`terminal.confirmOnClose`).
-    pub(super) fn request_close(&mut self, terms: Vec<Entity<TerminalView>>, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = cx.global::<Settings>().terminal_confirm_close.clone();
-        let handles: Vec<_> = terms.iter().filter(|t| !t.read(cx).has_exited()).filter_map(|t| t.read(cx).pty_handle()).collect();
-        let check = cx.background_executor().spawn(async move {
-            if mode == "never" {
-                return (mode, Vec::new());
-            }
-            let busy: Vec<String> = handles
-                .into_iter()
-                .filter_map(|(host, id)| {
-                    let s = host.pty_status(id);
-                    (s.busy == Some(true)).then(|| s.name.unwrap_or_else(|| crate::i18n::t("a program").into()))
-                })
-                .collect();
-            (mode, busy)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let (mode, busy) = check.await;
-            this.update_in(cx, |this, window, cx| {
-                let close = move |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
-                    for t in &terms {
-                        if let Some(ix) = this.terminals.iter().position(|x| x == t) {
-                            this.close_terminal(ix, window, cx);
-                        }
-                    }
-                };
-                if busy.is_empty() && mode != "always" {
-                    return close(this, window, cx);
-                }
-                let answer = crate::questions::close_terminals(&busy).ask(window, cx);
-                cx.spawn_in(window, async move |this, cx| {
-                    if answer.await == Some(0) {
-                        this.update_in(cx, |this, window, cx| close(this, window, cx)).ok();
-                    }
-                })
-                .detach();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// "Terminal: New Terminal with Profile…": the profiles, then the machine's other shells.
@@ -854,7 +869,7 @@ impl Workbench {
         )
     }
 
-    /// One tab of the strip: glyph, dot, name and close. It drags to a new place (the line on its edge shows where it
+    /// One tab of the strip: glyph, name, dot and close. It drags to a new place (the line on its edge shows where it
     /// lands); a double click renames it, a middle click closes it and a right click opens the terminal menu.
     fn terminal_tab(&self, i: usize, row: &TermRow, paired: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let active = i == self.active_terminal;
@@ -892,6 +907,7 @@ impl Workbench {
             .id(("term-tab", i))
             .debug_selector(move || format!("term-tab-{i}"))
             .group(group.clone())
+            .tooltip(row.tooltip())
             .relative()
             .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
             .child(crate::a11y_controls::control(
@@ -929,8 +945,8 @@ impl Workbench {
             .when(active, |d| d.bg(c(p.bg)).font_weight(gpui::FontWeight::MEDIUM))
             .when(divider, |d| d.child(div().absolute().right(px(edge)).top(px((TAB_H - DIVIDER_H) / 2. - 1.)).h(px(DIVIDER_H)).w(px(1.)).bg(c(p.border))))
             .child(icon(if paired { "tb-split" } else { row.icon.as_deref().unwrap_or("terminal") }, layout::ICON, glyph_color))
-            .children(row.indicator(p))
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(row.exited, |d| d.italic()).child(row.label.clone()))
+            .child(tab_label(row.label.clone()).when(row.exited, |d| d.italic()))
+            .child(row.state_slot(p))
             .child(
                 // Always laid out, shown on the tab in front and the one under the pointer: showing it moves nothing.
                 div()
@@ -1018,7 +1034,7 @@ impl Workbench {
             .hover(|d| d.bg(c(p.surface_hover)).text_color(c(p.text)))
             .active(|d| d.bg(c(p.surface_active)))
             .child(self.ctl(crate::i18n::t("Terminals"), "term-more", name, cx, |this, window, cx| this.open_terminal_strip_menu(window, cx)))
-            .children(urgent.map(|u| div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p)))))
+            .children(urgent.map(|urgency| urgency.sign(p)))
             .child(format!("+{hidden}"))
             // Not over its own menu.
             .when(self.menu.is_none(), |d| d.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone())).into()))
@@ -1238,6 +1254,7 @@ impl Workbench {
 
     /// Connection changed: the terminals belong to the old machine, close them.
     pub(super) fn close_all_terminals(&mut self, cx: &mut Context<Self>) {
+        self.persist.parked = None;
         self.close_agent_terminal(cx);
         self.stop_all_task_runs(cx);
         self.close_detached_terminals(cx);
@@ -1390,8 +1407,11 @@ impl Workbench {
         let entries: Vec<(&str, Box<dyn gpui::Action>, bool)> = vec![
             (crate::i18n::t("Copy"), Box::new(TermCopy), false),
             (crate::i18n::t("Paste"), Box::new(TermPaste), false),
+            (crate::i18n::t("Paste as Image"), Box::new(crate::terminal::TermPasteAsImage), false),
             (crate::i18n::t("Select All"), Box::new(TermSelectAll), false),
             (crate::i18n::t("Find"), Box::new(TermFind), true),
+            (crate::i18n::t("Go to Previous Command or Message"), Box::new(crate::terminal::TermPrevCommand), false),
+            (crate::i18n::t("Go to Next Command or Message"), Box::new(crate::terminal::TermNextCommand), false),
             (crate::i18n::t("Copy Last Command Output"), Box::new(crate::terminal::TermCopyLastOutput), false),
             (crate::i18n::t("Run Recent Command…"), Box::new(RunRecentCommand), false),
             (crate::i18n::t("Go to Recent Directory…"), Box::new(GoToRecentDirectory), false),
@@ -1463,28 +1483,3 @@ use super::term_daemon_glue::saved_terminals_key;
 #[cfg(all(test, unix))]
 #[path = "workbench_terminal_restore_tests.rs"]
 mod restore_tests;
-
-#[cfg(test)]
-mod first_terminal_tests {
-    use super::*;
-    use gpui::TestAppContext;
-
-    #[gpui::test]
-    fn the_first_terminal_opens_maximized_and_later_ones_keep_the_size(cx: &mut TestAppContext) {
-        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
-        wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
-        assert!(wb.read_with(cx, |wb, _| wb.chrome.panel_max), "the window's first terminal fills the editor area");
-        wb.update_in(cx, |wb, window, cx| wb.toggle_maximized_panel(window, cx));
-        assert!(!wb.read_with(cx, |wb, _| wb.chrome.panel_max));
-        wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
-        assert!(!wb.read_with(cx, |wb, _| wb.chrome.panel_max), "a second terminal does not maximize again");
-    }
-
-    #[gpui::test]
-    fn the_setting_turns_it_off(cx: &mut TestAppContext) {
-        let (wb, cx) = crate::qa_workbench_tests::setup(cx);
-        cx.update(|_, cx| cx.global_mut::<Settings>().panel_first_terminal_maximized = false);
-        wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
-        assert!(!wb.read_with(cx, |wb, _| wb.chrome.panel_max));
-    }
-}

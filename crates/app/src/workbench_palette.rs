@@ -358,6 +358,7 @@ impl Workbench {
             Command::action("File: Refresh Explorer", RefreshExplorer),
             Command::action("Files: Filter Files in Explorer", crate::tree::ToggleFilter),
             Command::action("File: Cancel File Operation", CancelFileOperation),
+            Command::action("File: Undo File Operation", crate::tree::UndoFileOperation),
             Command::action("File: Copy Path of Active File", CopyActivePath),
             Command::action("File: Copy Relative Path of Active File", CopyActiveRelativePath),
             Command::action("File: Compare Active File With…", CompareActiveWith),
@@ -460,6 +461,7 @@ impl Workbench {
             Command::action("Preferences: Apply Rust Setup…", settings_ui::ApplyRustSetup),
             Command::action("Preferences: Reset Rust Setup…", settings_ui::ResetRustSetup),
             Command::action("Preferences: Reset Settings to Defaults…", settings_ui::ResetSettings),
+            Command::action("Preferences: Configure Language Settings…", language_settings_ui::ConfigureLanguageSettings),
             Command::action("View: Problems", ShowProblems),
             Command::action("Problems: Copy Full Diagnostic", CopyFullDiagnostic),
             Command::action("Problems: Copy All", panels_glue::CopyAllProblems),
@@ -549,12 +551,14 @@ impl Workbench {
             Command::action(MOVE_TERMINAL_LEFT_COMMAND, MoveTerminalUp),
             Command::action(MOVE_TERMINAL_RIGHT_COMMAND, MoveTerminalDown),
             Command::action("Terminal: Configure Terminal Settings", ConfigureTerminalSettings),
-            Command::action("Terminal: Go to Previous Command", crate::terminal::TermPrevCommand),
-            Command::action("Terminal: Go to Next Command", crate::terminal::TermNextCommand),
+            Command::action("Terminal: Go to Previous Command or Message", crate::terminal::TermPrevCommand),
+            Command::action("Terminal: Go to Next Command or Message", crate::terminal::TermNextCommand),
             Command::action("Terminal: Copy Last Command Output", crate::terminal::TermCopyLastOutput),
             Command::action("Terminal: Run Recent Command…", RunRecentCommand),
             Command::action("Terminal: Go to Recent Directory…", GoToRecentDirectory),
             Command::action("Terminal: Show Quick Fixes", ShowTerminalQuickFixes),
+            Command::action("Terminal: Paste as Image", crate::terminal::TermPasteAsImage),
+            Command::action("Terminal: Cancel Picture Upload", crate::terminal::TermCancelPictureUpload),
             Command::action("Terminal: Reset Terminal", crate::terminal::TermReset),
             Command::action("Terminal: Scroll to Top", crate::terminal::TermScrollToTop),
             Command::action("Terminal: Scroll to Bottom", crate::terminal::TermScrollToBottom),
@@ -1003,6 +1007,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.profile_picked(action, name, window, cx);
             }
+            (OverlayKind::LanguageSettings(languages), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let language = languages[*index].clone();
+                self.close_overlay(window, cx);
+                self.open_language_block(&language, window, cx);
+            }
             (OverlayKind::SettingChoice { key, options }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let (key, value) = (*key, options[*index]);
                 self.close_overlay(window, cx);
@@ -1365,6 +1374,8 @@ impl Workbench {
                 | OverlayKind::CommitFiles { .. }
                 | OverlayKind::Switcher(_)
                 | OverlayKind::LspQuestion(_)
+                | OverlayKind::LanguageSettings(_)
+                | OverlayKind::TestMark(_)
                 | OverlayKind::SettingChoice { .. }
                 | OverlayKind::Profile { .. },
                 PickerEvent::Dismiss,
@@ -1372,6 +1383,12 @@ impl Workbench {
                 self.close_overlay(window, cx);
             }
             (OverlayKind::RustChoice(_), _) => self.on_rust_choice_event(event, window, cx),
+            (OverlayKind::TestMark(_), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let index = *index;
+                if let Some(Overlay { kind: OverlayKind::TestMark(mark), .. }) = self.close_overlay(window, cx) {
+                    self.chose_test_action(mark, index, window, cx);
+                }
+            }
             (OverlayKind::TerminalPick(_), _) => self.on_terminal_pick_event(event, window, cx),
             (OverlayKind::ExtPick { .. } | OverlayKind::Input { purpose: InputPurpose::ExtInput { .. }, .. }, _) => {
                 self.on_extension_overlay_event(event, window, cx);
@@ -1410,7 +1427,7 @@ impl Workbench {
                         return self.compare_active_with(path, window, cx);
                     }
                     if let Some((line, col)) = goto {
-                        self.tabs.pending_reveal = Some((path.clone(), line as u32, col.unwrap_or(1).saturating_sub(1) as u32, 0));
+                        self.tabs.pending_reveal = Some((path.clone(), line as u32, col.unwrap_or(1).saturating_sub(1) as u32, 0.into()));
                     }
                     self.open_file(path, window, cx);
                 }

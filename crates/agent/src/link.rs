@@ -33,24 +33,35 @@ struct LinkState {
     generation: u64,
     backlog: Vec<(u32, Vec<u8>)>,
     /// Per terminal: bytes it has written so far (its output sequence number) and bytes cut from its backlog since a
-    /// client last attached to it (`take_counts`).
+    /// client last attached to it (`send_attached`).
     counts: HashMap<u32, (u64, u64)>,
     exits: Vec<(u32, Option<i32>)>,
     changes: Vec<(String, proto::ChangeKind)>,
     /// Per terminal: output written to this connection that no receipt has confirmed. `None` until the connection gives its
     /// first one: a client from before receipts never does.
     unconfirmed: Option<HashMap<u32, usize>>,
-    /// The session is ending: no terminal waits any more.
+    /// The session is ending: no terminal waits any more, and no connection is taken.
     ending: bool,
 }
 
 pub(crate) type Out = Arc<Link>;
 
+/// What became of a new connection.
+pub(crate) enum Attached {
+    /// It is the session's connection now, and this is its number.
+    Generation(u64),
+    /// The session is ending and takes no connection any more: its writer, unused.
+    Ending(Box<dyn Write + Send>),
+}
+
 impl Link {
     /// A response (id ≠ 0) or an event (id 0). Events are buffered while disconnected.
     /// Borrowed response frames share the codec used for replay and daemon handshakes.
     pub(crate) fn send(&self, id: u32, body: Response) -> io::Result<()> {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        self.send_locked(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()), id, body)
+    }
+
+    fn send_locked(&self, st: &mut LinkState, id: u32, body: Response) -> io::Result<()> {
         if let Response::PtyOutput { pty, data } = &body {
             st.counts.entry(*pty).or_default().0 += data.len() as u64;
         }
@@ -71,12 +82,12 @@ impl Link {
                     if id != 0 {
                         let note = Response::Error(Error::Other(format!("the answer is too large to send ({e})")));
                         if proto::write_frame(w, &Frame { id, body: &note }).is_err() {
-                            self.disconnect(&mut st);
+                            self.disconnect(st);
                         }
                     }
                     return Ok(());
                 }
-                Err(_) => self.disconnect(&mut st), // connection dropped
+                Err(_) => self.disconnect(st), // connection dropped
             }
         }
         match body {
@@ -110,9 +121,13 @@ impl Link {
         Ok(())
     }
 
-    /// New connection: handshake response first, then the buffered events.
-    pub(crate) fn attach(&self, writer: Box<dyn Write + Send>, hello: Option<Frame<Response>>) -> io::Result<u64> {
+    /// New connection: handshake response first, then the buffered events. A session that is ending says nothing on it and
+    /// gives it back: this is decided under the lock that [`Self::end`] takes, so no client is told it has a session that is over.
+    pub(crate) fn attach(&self, writer: Box<dyn Write + Send>, hello: Option<Frame<Response>>) -> io::Result<Attached> {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if st.ending {
+            return Ok(Attached::Ending(writer));
+        }
         let mut w = BufWriter::new(writer);
         if let Some(hello) = hello {
             proto::write_frame(&mut w, &Frame { id: hello.id, body: &hello.body })?;
@@ -133,7 +148,7 @@ impl Link {
         self.disconnect(&mut st); // whatever an older connection had not confirmed no longer counts
         st.writer = Some(w);
         st.generation += 1;
-        Ok(st.generation)
+        Ok(Attached::Generation(st.generation))
     }
 
     /// Mark disconnected, but only if this is still the current connection.
@@ -186,6 +201,15 @@ impl Link {
         self.receipts.notify_all();
     }
 
+    /// The client on connection `generation` ends the session (`Bye`). `false` when a newer connection has taken the session
+    /// over: it goes on with that one.
+    pub(crate) fn end(&self, generation: u64) -> bool {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let current = st.generation == generation;
+        st.ending |= current;
+        current
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).generation
     }
@@ -194,14 +218,14 @@ impl Link {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).writer.is_some()
     }
 
-    /// A terminal's output sequence number (bytes written so far) and the bytes cut from its backlog since the last
-    /// call: a client that attaches to the terminal again shows that gap.
-    pub(crate) fn take_counts(&self, pty: u32) -> (u64, u64) {
+    /// The answer to a client that attaches to terminal `pty` again: its output sequence number (bytes written so far) and
+    /// the bytes cut from its backlog since the last such answer, a gap the client shows. Counted and sent in one step: output
+    /// that went between the two would be ahead of the answer without being in its number.
+    pub(crate) fn send_attached(&self, id: u32, pty: u32) -> io::Result<()> {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = st.counts.entry(pty).or_default();
-        let counts = *entry;
-        entry.1 = 0;
-        counts
+        let (sequence, cut) = st.counts.entry(pty).or_default();
+        let (sequence, dropped) = (*sequence, std::mem::take(cut));
+        self.send_locked(&mut st, id, Response::PtyAttached { pty, sequence, dropped })
     }
 }
 
@@ -216,6 +240,11 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_millis(200);
 
+    fn attach(link: &Link) -> u64 {
+        let Attached::Generation(generation) = link.attach(Box::new(io::sink()), None).unwrap() else { panic!("ending") };
+        generation
+    }
+
     fn fill(link: &Link, pty: u32) {
         link.send(0, Response::PtyOutput { pty, data: vec![0; PTY_WINDOW] }).unwrap();
     }
@@ -226,11 +255,52 @@ mod tests {
         started.elapsed() >= LIMIT
     }
 
+    /// What a connection was sent.
+    #[derive(Clone, Default)]
+    struct Sent(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A client places the output after the answer by the number in it: the number is exactly what was sent before the answer,
+    /// also while the terminal prints.
+    #[test]
+    fn the_answer_to_an_attach_counts_all_output_sent_before_it() {
+        let (link, sent) = (Link::default(), Sent::default());
+        link.attach(Box::new(sent.clone()), None).unwrap();
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                threads.spawn(|| (0..20_000).for_each(|_| link.send(0, Response::PtyOutput { pty: 1, data: b"x".to_vec() }).unwrap()));
+            }
+            (1..=5_000).for_each(|id| link.send_attached(id, 1).unwrap());
+        });
+        let sent = sent.0.lock().unwrap();
+        let (mut frames, mut output, mut answers) = (&sent[..], 0, 0);
+        while let Some(frame) = proto::read_frame::<Response>(&mut frames).unwrap() {
+            match frame.body {
+                Response::PtyOutput { data, .. } => output += data.len() as u64,
+                Response::PtyAttached { sequence, .. } => {
+                    assert_eq!(sequence, output, "answer {}", frame.id);
+                    answers += 1;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!((output, answers), (80_000, 5_000));
+    }
+
     /// The far end of a dead connection gives no receipts, yet nothing says that it is gone: the program goes on.
     #[test]
     fn a_terminal_stops_waiting_when_receipts_stop_and_waits_again_when_they_return() {
         let link = Link::default();
-        let connection = link.attach(Box::new(io::sink()), None).unwrap();
+        let connection = attach(&link);
         link.receipt(connection, 0);
         fill(&link, 1);
         assert!(waited(&link, 1), "a full window is waited for");
@@ -242,10 +312,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_current_connection_ends_the_session_and_then_none_is_taken() {
+        let (link, late) = (Link::default(), Sent::default());
+        let old = attach(&link);
+        let new = attach(&link);
+        assert!(!link.end(old), "the session goes on with the connection that took it over");
+        assert!(link.end(new));
+        assert!(matches!(link.attach(Box::new(late.clone()), None).unwrap(), Attached::Ending(_)));
+        assert!(late.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_receipt_of_a_replaced_connection_does_not_count_for_the_new_one() {
         let link = Link::default();
-        let old = link.attach(Box::new(io::sink()), None).unwrap();
-        link.attach(Box::new(io::sink()), None).unwrap();
+        let old = attach(&link);
+        attach(&link);
         link.receipt(old, 0);
         fill(&link, 1);
         assert!(!waited(&link, 1), "the new client gave no receipt");

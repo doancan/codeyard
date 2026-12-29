@@ -32,33 +32,44 @@ fn configured_fixture(name: &str, config: Config) -> (Server, std::path::PathBuf
     (server, root, rx)
 }
 
+/// A listener on a port below the ones systems hand out by themselves (from 32768 on Linux, 49152 on macOS and Windows): no
+/// connection or listener of another test gets this port in the moment it is free.
+fn occupied_fixed_port() -> TcpListener {
+    let first = std::process::id() % 10_000;
+    (0..10_000)
+        .find_map(|n| TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, (20_000 + (first + n) % 10_000) as u16)).ok())
+        .expect("a free port from 20000 to 29999")
+}
+
 #[test]
 fn web_preview_fixed_port_reports_conflicts_and_can_restart() {
     let _serial = serial();
     let root = crate::qa_workbench_tests::fresh("preview-fixed-port");
     std::fs::write(root.join("index.html"), "fixed port").unwrap();
-    // Another test (or program) can bind the port in the moment between releasing it and starting on it: the run is
-    // repeated with a new port rather than failed for a race the test does not examine.
-    let mut attempt = 0;
-    let (mut server, _events, port, start) = loop {
-        attempt += 1;
-        let occupied = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = occupied.local_addr().unwrap().port();
-        let config = Config { port, ..Config::default() };
-        let (root, config) = (root.clone(), config);
-        let start = move || Server::start(Arc::new(host::local()), crate::ui::local_path(&root), config.clone());
-        let error = start().err().expect("an occupied fixed port must not silently choose another port");
-        assert!(error.contains(&port.to_string()), "{error}");
-        drop(occupied);
-        match start() {
-            Ok((server, events)) => break (server, events, port, start),
-            Err(e) => assert!(attempt < 5, "{e}"),
+    let occupied = occupied_fixed_port();
+    let port = occupied.local_addr().unwrap().port();
+    let start = || Server::start(Arc::new(host::local()), crate::ui::local_path(&root), Config { port, ..Config::default() });
+    // A process another test starts holds a copy of every open socket until its program runs, so the system can keep a port
+    // taken for a moment after its listener is closed. The preview itself holds it no longer: `stop` returns once the thread
+    // that owns the listener has ended.
+    let start_when_free = || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match start() {
+                Ok(started) => break started,
+                Err(e) => assert!(std::time::Instant::now() < deadline, "the port is not free again: {e}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
     };
+    let error = start().err().expect("an occupied fixed port must not silently choose another port");
+    assert!(error.contains(&port.to_string()), "{error}");
+    drop(occupied);
+    let (mut server, _events) = start_when_free();
     assert_eq!(server.port(), port);
     assert!(request(&server, "GET", "/", true, None).contains("fixed port"));
     server.stop();
-    let (server, _events) = start().unwrap();
+    let (server, _events) = start_when_free();
     assert_eq!(server.port(), port);
     assert!(request(&server, "GET", "/", true, None).contains("fixed port"));
 }
@@ -81,7 +92,7 @@ fn web_preview_wildcard_host_keeps_host_and_origin_validation() {
 fn web_preview_ipv6_url_and_authentication() {
     let _serial = serial();
     if TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).is_err() {
-        eprintln!("IPv6 loopback is unavailable on this machine");
+        eprintln!("SKIPPED: IPv6 loopback is unavailable on this machine");
         return;
     }
     let config = Config { host: std::net::Ipv6Addr::LOCALHOST.into(), ..Config::default() };

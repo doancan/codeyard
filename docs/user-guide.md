@@ -89,6 +89,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Terminal find / clear / select all | ⌘F / ⌘K / ⌘A | Ctrl+Shift+F / Ctrl+Shift+K / Ctrl+Shift+A |
 | Toggle bottom panel (opens a terminal if none) | ⌘J | Ctrl+J |
 | Rename / delete (file tree) | F2 / ⌘⌫ | F2 / Ctrl+Backspace |
+| Undo the last file operation (file tree focused) | ⌘Z | Ctrl+Z |
 | Filter the file tree / clear the filter (file tree focused) | ⌘F / Esc | Ctrl+F / Esc |
 | Zoom in / out, fit, 100% (image tab) | + / - , 0 / 1 | + / - , 0 / 1 |
 | Move the picture / pause an animation (image tab) | ← → ↑ ↓ / Space | ← → ↑ ↓ / Space |
@@ -129,7 +130,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Toggle breakpoint (or click the gutter) | F9 | F9 |
 | Step over / into / out | F10, F11, ⇧F11 | F10, Ctrl+F11, Shift+F11 |
 | Pause the program | F6 | F6 |
-| Terminal: previous / next command (shell integration) | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
+| Terminal: previous / next command or message | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Shift+↑ / ↓ |
 | Split terminal (in the terminal) | ⌘\ | Ctrl+Shift+5 |
 | Next / previous terminal (in the terminal) | ⇧⌘] / ⇧⌘[ | Ctrl+Shift+] / Ctrl+Shift+[ |
 | Run and Debug view | ⌃⇧D | Alt+Shift+D |
@@ -161,12 +162,30 @@ keys are commands like any other (`rows.previous`, `rows.next`, `rows.first`, `r
 `list.showContextMenu`), so `keybindings.jsonc` can change them.
 
 Right-click in the file tree for new file/folder, cut/copy/paste, rename, delete, copy path,
-favorites. Paste also takes an image from the clipboard (a screenshot, *Copy Image* in a browser) and saves it as *Pasted image.png* (then *Pasted image 2.png*…; nothing is overwritten; up to 32 MiB; PNG, JPEG, WebP or GIF). It also takes files copied in the system's file manager (Finder, Windows Explorer, a Linux file manager):
+favorites. Paste also takes an image from the clipboard (a screenshot, *Copy Image* in a browser) and saves it as *Pasted image.png* (then *Pasted image 2.png*…; nothing is overwritten; up to 32 MiB; PNG, JPEG, WebP or GIF; TIFF and BMP are saved as PNG). It also takes files copied in the system's file manager (Finder, Windows Explorer, a Linux file manager):
 copied into the folder, or uploaded when it is on an SSH host. On Linux this needs `wl-paste` (Wayland) or `xclip` (X11).
 Drag files and folders onto a folder to move them (an existing file is never
-overwritten). Deleting a file or folder deletes it permanently after asking; with
-`"files.enableTrash": true` local files go to the Trash instead. SSH hosts have no Trash: there the question says
-"Permanently delete … on <host>?" and the button is *Delete Permanently*. Right-click a tab for close others /
+overwritten). Deleting a file or folder deletes it permanently after asking; on an SSH host the question says
+"Permanently delete … on <host>?" and the button is *Delete Permanently*. With `"files.enableTrash": true` a delete can be undone:
+local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days. It keeps 1 GB in all: the
+oldest go first, and a single item over 1 GB may go after 10 minutes. What cannot be moved there, such as a file on another disk, is
+deleted only after a second question.
+
+Files kept there are not gone: until they are cleaned up, you and the server's administrator (root) can read them, passwords and keys
+in them too. Codeyard cleans up when you connect and after deletes, so they stay longer than 7 days if nobody connects any more.
+To empty the folder yourself, run `rm -rf ~/.cache/codeyard/deleted` in a terminal on the server; those deletes can then not be undone.
+
+⌘Z (Ctrl+Z) in the file tree, or *File: Undo File Operation*, takes back the last delete, move, rename, new file or folder, copy or
+paste; several files at once are one step. Each window remembers the last 50 for its open folder, until it closes or opens
+another one. Nothing is ever overwritten: a file goes back only if it is still the same file and its old name is free, and a new file
+or a copy is removed only if nothing in it has changed since. What is removed that way goes to `~/.cache/codeyard/deleted` on its own
+machine, this computer too and also with `files.enableTrash` off, and is kept there as described above. If it cannot be
+moved there, such as from another disk, Codeyard asks before deleting it for good; Cancel keeps it, and you can undo again. What cannot be undone is named, and what may work later (a name
+that is taken, a read-only folder, a lost connection) can be undone again. A permanent delete, an upload and files copied in from
+outside cannot be undone: the first undo after one says so, the next goes on with the step before. On Windows, restore local files
+from the Recycle Bin yourself.
+
+Right-click a tab for close others /
 to the left / to the right / saved, pin, copy path; drag tabs to reorder them or onto the other group.
 With `workbench.editor.limit.enabled` on, a group keeps at most `workbench.editor.limit.value` tabs (1 to 100, default 10): opening
 a file that would pass the limit closes the least recently used tab (a preview tab first). A tab with unsaved changes, a pinned
@@ -241,8 +260,8 @@ a folder and its children processes the folder once. Batches show one confirmati
 count, destination and source paths; the complete list and failures are in Output. Existing
 targets are never overwritten: copies choose a numbered name, moves report the conflict and
 leave the failed cut entries on the clipboard for retry. Successful moves update open tabs;
-deleting files keeps their unsaved buffers open. A failed Trash operation never escalates to
-permanent batch deletion. The status bar shows progress; cancellation interrupts an active copy and stops before the next move or deletion;
+deleting files keeps their unsaved buffers open. A failed Trash operation never turns into
+a permanent batch deletion by itself: on an SSH host a second question asks about the entries that could not be kept. The status bar shows progress; cancellation interrupts an active copy and stops before the next move or deletion;
 the palette also has *File: Cancel File Operation*. Closing/changing the workspace invalidates
 pending confirmations and stops the remaining entries. Copies stream on the file's host,
 preserve symlinks and executable permissions, and publish each completed entry atomically.
@@ -313,6 +332,13 @@ the interface scale (the width is in scaled px).
 Alt-click adds or removes a cursor and Cmd-click (Ctrl-click on Windows and Linux) goes to the definition or opens the
 link. `ctrlCmd`: Cmd/Ctrl-click adds or removes a cursor and Alt-click goes to the definition. Alt+Shift+drag selects a
 column with either value, and a plain or Shift click is unchanged.
+
+**Dragging text.** Press on selected text and drag it to move it to another place, in the same editor or in another one of the
+window; a dashed line shows where it will go, and the view scrolls while the pointer rests on its first or last line. Hold
+Option (macOS) or Ctrl (Windows and Linux) when you let go to copy it instead. Escape cancels, and so does a drop outside an
+editor or on the text itself. Moving text to another file is one undo step in each of the two files. With several selections, the
+one under the pointer moves. A click on selected text still places the cursor, when you let go. From the keyboard, cut and paste
+do the same. `"editor.dragAndDrop": false` turns it off.
 
 **Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
 default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in
@@ -418,7 +444,9 @@ terminals come back on a daemon of the new version: agents resume their conversa
 the old daemon is ended, so programs that were running in plain terminals are ended (the terminals start as new shells).
 An update that keeps the protocol takes the same shells and agents back, still running.
 Environment variables from terminal profiles are not saved. Task and test output terminals are not restored. Over SSH, a
-dropped connection reconnects to the shells that are still running on the server (they are not restarted).
+dropped connection, *Developer: Reload Window* and *Remote: Reconnect* go on with the shells that are still running on the
+server, and the terminals show what they showed: the same screen, history, colors, full-screen program and command marks
+(see [Remote SSH](#remote-ssh)).
 
 Terminal line editing works as in Terminal.app: ⌘← / ⌘→ jump to the start / end of the line, ⌥← / ⌥→ move by word,
 ⌘⌫ deletes to the start of the line, ⌘⌦ to its end and ⌥⌦ the next word (these are the shell's own keys, Ctrl+A, Ctrl+E,
@@ -495,6 +523,15 @@ entries.
 this file" on a result) does not write anything: it opens a Search Editor with a replacement
 preview, described below.
 
+**Several lines.** ⇧↵ in the search field adds a line break (↵ searches), and pasted text keeps its lines; a query with a
+line break finds text that spans lines. In a regular expression `\n` does the same: `\{\n\s*\}` finds a block with nothing in
+it. A line break in the query matches both LF and CRLF line endings, so it cannot tell them apart, and `$` and `^` still mean the
+end and the start of a line. Only such queries look across lines: without a line break or `\n`, `\s+` or `[^x]` never leaves its
+line. A result is listed at its first line with "↵" for each line break, and opening it selects the whole match. A file in which
+such a pattern takes longer than five seconds is given up, and the status says that the results are incomplete. Files over 4 MB
+are left out, as in every folder search. The field shows six lines and follows the caret; ↑ and ↓ move between the lines first, Home and End stay on the line, and a
+click puts the caret where it lands.
+
 **Scopes.** Under the file filter, *Search in:* chooses what Find in files looks in: **Workspace** (the default),
 **Open Editors** (the files that are open now), **Changed Files** (what Git reports as changed: staged, unstaged and
 untracked) or **Current Folder** (the folder of the file in front, and below it). A line under the chips says what the
@@ -540,6 +577,10 @@ at once; the Search panel stays free for other queries.
   The plan is made from the current text of each file: an open editor's unsaved text wins over
   the disk. Nothing is written before "Apply 3 changes in 2 files" (the button counts the selected
   changes and files).
+- **Joined lines.** A change that replaces a line break joins lines, so its row shows all of them, with "↵" for each break. In a
+  file that mixes line endings a CRLF reads "␍↵" where a row has both kinds, so you see which one is written.
+- **Stop.** While a preview is being made, its button reads Stop. A file in which a pattern across lines takes longer than
+  five seconds is listed and not changed.
 - **Apply.** Apply is refused while the results are incomplete or out of date ("Search results
   are incomplete; rerun before replacing."). Open files change in their editors, one undo step
   each, and are not saved. Closed files are written one at a time, each atomically and only if it
@@ -551,7 +592,8 @@ at once; the Search panel stays free for other queries.
   not a multi-file transaction: the report lists what changed, what did not and why, and any file
   whose outcome is unknown (for example when the connection drops), with no automatic retry.
 - **Replacement text.** In regex mode `$1`, `${name}`, `$&` and `\n` work as in the find bar;
-  line breaks become the file's line ending. Matching is per line, as in the search, and empty
+  line breaks become the file's line ending. A typed line break (⇧↵ in the field) does the same.
+  Matching is the search's: per line, or across lines when the query has a line break. Empty
   matches (`^`, `\b`, `x*` where there is no `x`) are never replaced. "Preserve case" follows
   each match's letter case.
 - **Undo.** "Undo Replace" in the tab, or "Search: Undo Last Replace", takes the whole batch back
@@ -617,7 +659,7 @@ unchanged, so nothing you typed is lost.
 **Large files:** files over 32 MB open read-only, a few hundred lines at a time (the line
 index lives in the agent), so a 500 MB log opens in about the memory of a small one.
 ⌃G works there too, and ⌘F searches the file on the machine where it is (it is never copied
-over SSH); ↵ / ⇧↵ step through the matches. Cancelling a search also stops while a very long line is being read or skipped.
+over SSH), line by line: a match never spans lines there; ↵ / ⇧↵ step through the matches. Cancelling a search also stops while a very long line is being read or skipped.
 
 **Suggestions without a language server:** after two letters, words from the file are
 suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns this off.
@@ -640,17 +682,31 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 *Shell Command: Install codeyard Command in PATH* in the palette links the running Codeyard as `codeyard` in
 `/usr/local/bin` (or `~/.local/bin` when that one is not writable), so a new terminal finds it; on Windows it names the folder
 to add to PATH. A folder or file given on the command line always opens, whatever the setting. `codeyard -g src/main.rs:42:7` (or
-`--goto`) opens the file with the cursor at line 42, column 7; the column is optional. While Codeyard runs (macOS and Linux),
+`--goto`) opens the file with the cursor at line 42, column 7; the column is optional, and so is `-g` unless a file has the whole
+name `main.rs:42:7`. While Codeyard runs (macOS and Linux),
 `codeyard FILE` opens the file as a tab in the window in front instead of starting a second Codeyard, and a folder opens as
 it does from Finder; `-n` (`--new-window`) starts a window of its own anyway, and so does any option that sets up a window
 (`--connect`, `--panel`, `--no-extensions`…). `-w` (`--wait`) returns only when that tab is closed, so Codeyard can be git's
 editor: `git config --global core.editor "codeyard --wait"`, and `git commit` opens the message as a tab and goes on once
 you close it (it fails, as with any editor that is not closed, if Codeyard quits first). With nothing running, `--wait`
 starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
-a file whose name starts with `-` goes after `--`. An empty editor
+a file whose name starts with `-` goes after `--`.
+
+In a terminal of an SSH window, a container or WSL, `codeyard FILE[:LINE[:COLUMN]]` opens that machine's file as a tab in the
+window the terminal belongs to, with nothing to install there; a file that does not exist yet is made when you save it. It opens
+at once when you are in that terminal; otherwise the terminal and its project are marked and the file opens when you go there
+(without `--wait` the command gives up after 30 seconds). A terminal gets at most ten files a minute, and the command fails for more. `-w`
+(`--wait`) returns when the tab is closed, also when the connection dropped or the window was reloaded meanwhile. Git uses it by
+itself: `git commit` opens the message in Codeyard, unless you have set `GIT_EDITOR`, `core.editor`, `VISUAL` or `EDITOR` on
+that machine. Quitting Codeyard, or closing its window, before the tab is closed makes the command fail, so Git does not commit. When
+no window is connected, Git gets `vi`. Folders, `--diff` and text from standard input cannot be opened this way. The command does not
+work after `sudo` or a further `ssh`, and in `tmux` only while the terminal that started it is open.
+
+An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
-`"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
-you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
+`"window.restoreSession"` is separate: it brings a folder's tabs back whenever
+you open that folder. Changes you had not saved come back with the folder whatever it says (`files.hotExit`); when nothing is
+reopened at the start, a notice names the folders that have some. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
 Open Folder in New Window…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
 File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder in New Window…)
 opens at the size of the window in front, a little down and right of it, with a projects list of its own; a project opened from
@@ -922,9 +978,31 @@ you confirm; the old file is kept beside it as `settings.backup-<time>.jsonc`.
 programs. Until you trust a folder, its project settings cannot set `terminal.shell`, `lsp.servers` or schema
 associations (the status bar says which keys were ignored), **language servers do not start** (a notice says so once;
 they can run the project's build scripts), `$schema` addresses are only downloaded from SchemaStore, and running a task,
-a test or the debugger first asks "Do you trust the authors of this folder?". A repository whose own Git settings name a
-program (a filter, diff or merge driver, an ssh or credential command, a hooks folder) gets **no Git at all** until it is
-trusted: `git status` alone would run its filters. A notice names the settings. Folders you had already opened before this
+a test or the debugger first asks "Do you trust the authors of this folder?". In a repository
+Git accepts only settings that are known to be harmless, such as remotes, branches, line endings, colors and your name. With any
+other one in its own settings or its `.lfsconfig` (a filter, a diff or merge program, an ssh or credential command, a rewritten
+address (`url.*.insteadOf`), an alias, another settings file, or a setting Codeyard does not know) it gets **no Git at all** until it is trusted: `git status` alone would run its
+filters. A message names the setting and how to trust the folder. The same happens when the folder's Git data is among the files
+Git itself changes, when the path of that data has characters that can be misread, and when Git cannot open the repository (a
+damaged one, or one that belongs to another user). Commands that change files (stash, switch, merge, pull, …) also stop when a repository inside the folder, such
+as a submodule, has such a setting, when a folder in it cannot be listed, or when there are more than 300,000 files to look
+through, ignored ones included; staging and committing only look at the submodules. In every other untrusted repository Git works,
+with these limits:
+
+- **Hooks are skipped without a message**: the ones in the repository, the ones in your own global `core.hooksPath`, and the
+  `pre-push` hook of Git LFS. So a commit is not checked by a pre-commit hook, and a push does not upload LFS files. Only hooks
+  your own settings name as commands (`hook.<name>.command`) still run.
+- Fetch, pull and push reach `https`, `http`, `ssh` and `git` addresses only. A path or `file://` address is refused, since a push
+  to it would run the hooks of the repository there. An address that leads back to your own computer is not recognized: with an
+  `ssh` address your keys open, or a git server you run yourself, a push there does run the hooks of the repository it names.
+  Before you push from a folder you do not trust, run `git config --get-regexp '^remote|remote$'` in a terminal: it lists every
+  address the repository can name, those of its branches too, which `git remote -v` leaves out.
+- Commits and tags are signed only when your own settings say so (`commit.gpgSign`, `tag.gpgSign`); the repository can choose
+  the key (`user.signingKey`), but not switch signing on.
+- Git does not clean up by itself (`gc.auto`); it does so again once the folder is trusted.
+- The changes inside a submodule are not shown, only that it is at another commit.
+
+Folders you had already opened before this
 rule existed are trusted once. Trusting is remembered per folder (per host over SSH) and starts the language servers at once;
 `Workspace: Trust This Folder` does it without a question. A folder trusted through its parent can only be removed
 through the parent's record in the list. With a workspace file open, trust covers the workspace as a
@@ -951,6 +1029,27 @@ in your own `settings.jsonc` turns the check off; a project file can never chang
   "window.restoreSession": true
 }
 ```
+
+**Settings for one language.** A block named after a language applies only to the files of that language:
+
+```jsonc
+{
+  "editor.tabSize": 4,
+  "[rust]": { "editor.formatOnSave": true },
+  "[javascript][typescript]": { "editor.tabSize": 2 }
+}
+```
+
+A block can hold `editor.tabSize`, `editor.insertSpaces`, `editor.formatOnSave`, `editor.formatOnSaveMode`,
+`editor.codeActionsOnSave`, `editor.formatOnPaste`, `editor.formatOnType`, `editor.rulers`, `files.trimTrailingWhitespace`,
+`files.insertFinalNewline` and `files.trimFinalNewlines`. It works in your own `settings.jsonc`, in a workspace file and in a
+project's settings. For a file, the most specific value wins: the project's block, your block, the project's plain setting, your
+plain setting. So your `"[rust]"` tab size also holds in a project that sets another `editor.tabSize`. An `.editorconfig` and an
+indentation chosen in the status bar still come first. A change applies at once to open files, also when a file's language changes.
+An unknown language or a setting that cannot be set per language is named in the settings warning; the rest of the block works.
+*Preferences: Configure Language Settings…* (palette, or **Language Settings…** on the Settings page) asks for a language and opens
+its block. In `settings.jsonc` and a project's settings file, the editor completes and explains the names of settings and languages.
+*Import VS Code Settings* brings the language blocks along.
 
 ```jsonc
 [
@@ -1158,7 +1257,7 @@ version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the
 was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what
 `window.startup` says, because a restart is not a launch. Windows that showed the
 start page stay away. What a window shows again is the same as after any quit: its tabs, cursors and layout when `window.restoreSession`
-is on, and the edits you had not saved when `files.hotExit` is on as well (with hot exit off you are asked before a restart that would
+is on, and the edits you had not saved when `files.hotExit` is on (with hot exit off you are asked before a restart that would
 lose edits). The dialog lists only what will happen with your settings. A window on an SSH host reconnects like *continue* does, which
 can ask for a password again; terminals and agents are taken back, still running (the terminal daemon keeps them for at least an hour
 after an update's restart; see *Terminals after a restart*), and a folder that has been deleted is reported
@@ -1552,11 +1651,13 @@ it does not untrack a file git already tracks.
 **Merge conflicts:** conflicted files are listed under "Merge Changes". In the editor the two
 sides are tinted and the `<<<<<<<` line has "Accept Current | Accept Incoming | Accept Both";
 the palette has accept all and next/previous conflict, and the status bar counts them.
-Staging a file (marking it resolved) is refused while it still has conflict markers. With `rerere.enabled`, git resolves a
+Staging a file (marking it resolved) is refused while it still has conflict markers, or when it cannot be read to look for
+them (one above 32 MB: use `git add` in the terminal). With `rerere.enabled`, git resolves a
 conflict it has seen before by itself: the notice of the pull, merge or rebase names those files and says whether git also
 staged them (`rerere.autoUpdate`), so they are checked rather than taken for untouched conflicts.
 
-Click the branch in the status bar to switch or create branches. A switch that local changes would block offers
+Click the branch in the status bar to switch or create branches. A branch, a remote branch and a tag can share one name: every
+command takes the one you picked, where git alone would take the tag. A switch that local changes would block offers
 *Stash & Switch*: the changes (untracked files too) go into a stash first and stay there until *Git: Pop Latest Stash* brings
 them back. In a folder that is not a repository the view offers *Initialize Repository* and *Clone Repository…*. While a merge,
 rebase, cherry-pick or revert is half done, a line under the branch says so with the number of conflicts and an Abort button (and
@@ -1597,7 +1698,7 @@ pick is added to the message as a `Co-authored-by:` trailer, below a `Signed-off
 
 Under the Commit button two quick buttons sit side by side. **Amend** adds the staged changes to the last commit and, when the
 message box has text, gives the commit that message (the same as *Git: Commit (Amend)*); when that commit is already on the
-upstream or a remote branch it asks first, because the branch then differs from the remote and needs a force push. **Stash**
+upstream or a remote branch it asks first (the command does too), because the branch then differs from the remote and needs a force push. **Stash**
 puts the changes aside (*Git: Stash*): new files stay unless you hold Shift, or they are all there is; the Stashes section
 lists the result. Neither runs while conflicts wait or another operation of the panel is running.
 
@@ -1926,6 +2027,14 @@ The 🐞 button on a test (or *Test: Debug Test at Cursor*) starts it under the 
 
 *Test: Run Test at Cursor* and *Test: Run Tests in File* still run in a task terminal, with failures in Problems.
 
+**From the gutter.** In the Go, Python, JavaScript and TypeScript files the view reads, a green triangle marks each test it would
+list; it opens *Run*, *Debug* (Go and Python) and *Run Tests in File*. The runs and their results are the Testing view's, and what
+is on disk runs, so save first. A JavaScript test has a triangle only where the folder's `package.json` names a known runner; a
+`describe` block has none, and of two tests with the same title in one file the first has it. In a folder added to the workspace
+the test runs in that folder and its results stay in Test Results. Files above 20,000 lines get no triangles. *Test: Run Test at
+Cursor* and *Test: Debug Test at Cursor* do the same from the keyboard. Rust files have
+marks of their own (*Run and debug from the gutter*, under Rust).
+
 Rust Run All continues through other targets after one fails. A failed build or runner does not leave old passing
 results green. When different targets report the same test name, any failure is retained with a note to run that
 test individually for precise attribution.
@@ -1995,7 +2104,7 @@ was picked in Source Control; see **Several repositories** under Git). Each extr
 (`.vscode/settings.json`, `.codeyard/settings.jsonc`) apply to its files: indentation (`editor.tabSize`,
 `editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`,
 `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`), `editor.formatOnPaste` / `formatOnType`
-and `editor.rulers`; the first folder's settings already merge into the global ones. Editing the file
+and `editor.rulers`, also in a language block (`"[rust]": { … }`); the first folder's settings already merge into the global ones. Editing the file
 re-reads it.
 
 ### Workspace files
@@ -2675,9 +2784,70 @@ the old frames into the history, and it cannot erase the history with `CSI 3 J` 
 **Font.** The terminal uses the editor's font (`editor.fontFamily`) unless `terminal.fontFamily` names another one, for
 example a patched font such as `MesloLGS NF` that draws the icons of a shell prompt. The change applies to open terminals at once.
 
-**Images over SSH.** Copy an image and press Ctrl+V in a remote terminal (⌘V on macOS). Codeyard saves it as a
-private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
-limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.
+**Keys.** While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it, also when they
+are a shortcut elsewhere: F10 in htop, Ctrl+B in tmux, Ctrl+W, Ctrl+P and Alt+F in the shell. (On macOS the shortcuts with ⌘
+work everywhere.) These stay with Codeyard: Ctrl+\`, Ctrl+Tab, Ctrl+Page Up / Down, Shift+F10, zoom, and Ctrl+Shift+letter.
+To keep a shortcut in the terminal, list its command (the ids are those of `keybindings.jsonc`):
+
+```jsonc
+"terminal.commandsToSkipShell": ["workbench.quickOpen", "debug.start"]
+```
+
+An entry of your own in `keybindings.jsonc` without a `when` also works in the terminal, and one with
+`"command": null, "when": "Terminal"` gives a key to the program.
+
+Programs that ask for the kitty keyboard protocol, such as Claude Code, Codex, Neovim and fish, tell keys apart that are the
+same to other programs: Shift+Enter makes a new line in Claude Code and Codex, and Ctrl+I is not Tab. Codeyard reports key
+repeats and releases and the shifted character too, but not every key as an escape code. If a program that was killed
+leaves the shell with keys like `^[[99;5u`, use *Reset Terminal*; with shell integration this happens by itself.
+
+**Pasting pictures and files.** Programs in a terminal, such as command-line assistants, take a picture as the path of its file.
+Paste (⌘V, Ctrl+Shift+V) looks at the clipboard in this order:
+
+1. *Files* copied in Finder or another file manager: their paths, quoted for the shell. Dropping files on a terminal does the
+   same.
+2. *Text.* It also wins over a picture beside it, such as copied spreadsheet cells. To have the picture instead, use
+   *Terminal: Paste as Image* (Command Palette, right-click menu, Terminal menu).
+3. *A picture*, such as a screenshot: it is saved as a private temporary file and the path is pasted. TIFF and BMP pictures are
+   converted to PNG first.
+
+In an SSH terminal the picture is saved on the host, in its `/tmp` directory, where it stays until the host cleans it up. That
+goes for picture files too (PNG, JPEG, GIF, WebP, TIFF, BMP; copied or dropped); Ctrl+V sends them as well. A picture may have
+32 MiB. Other files and folders are not sent; drop them on the Explorer to upload them. Several pastes are sent one after the
+other. A slow one shows a notice at the top of the terminal, with *Cancel* (also *Terminal: Cancel Picture Upload*).
+
+- With `ssh` or `docker exec` typed into a local terminal, Codeyard cannot save anything on the other side. The local path is
+  pasted, with a warning. Open the host with *Remote: Connect to Host or Switch Workspace…* to paste pictures there.
+- An SSH host that runs Windows cannot receive pictures yet; Codeyard says so.
+- In a WSL terminal on Windows, paths are pasted as Linux sees them (`/mnt/c/…`).
+
+**Pictures in the terminal.** Programs can draw pictures with Kitty's graphics protocol (PNG or raw pixels, sent in the
+output itself), in local and SSH terminals. A picture moves with its text into the history, follows the font size, and is left
+out of copied and saved text.
+
+- *Claude Code* draws by a list of terminal names that does not have Codeyard. New terminals therefore set
+  `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`, the variable it has for terminals that can draw. Set it to `0` in a profile's `env` or
+  in your shell's startup file to go without. If the thumbnails in the conversation still do not show, set
+  `CLAUDE_CODE_IMAGE_THUMBNAILS=1` yourself; Codeyard leaves that choice of Claude Code's to you.
+- A picture is drawn where the program put Kitty's placeholder characters or, without them, at the cursor. Text written over a
+  picture at the cursor replaces that part of it.
+- Pictures from files, animations and other picture formats (iTerm2, Sixel) are not supported; a program is told so, and the
+  file it names is never opened.
+- One picture can have 20 MB of data and 16 million pixels, a terminal 256 pictures and 128 MB of them in memory, all terminals
+  together 320 MB. Over the memory, the picture not seen for the longest time becomes an empty frame, as does a broken one; over
+  the number it goes, and its place is blank.
+- After a restart of the app the pictures are gone and their place stays blank until the program draws again.
+- Inside tmux or screen pictures do not show. A profile that starts one of them does not set the variable. One started from a
+  shell inherits it, and hands it to every shell in it: put `[ -n "$TMUX$STY" ] && unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES` in the
+  shell's startup file to get Claude Code's text instead of blank lines. Typing `ssh host` in a local terminal does not pass it on.
+- On a Windows host the variable is not set.
+
+`"terminal.images": false` turns pictures off: their place stays blank, and new terminals do not set the variable.
+
+**Accents and input methods.** Dead keys, input methods (Japanese, Chinese and others), dictation and the character picker write
+into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. On macOS it is written as it stands
+when the keyboard goes to another part of the window; on Windows and Linux it goes along to the next text field. A letter you
+hold down repeats.
 
 **Selecting and copying.** Drag to select, double-click for a word, triple-click for a line. The selection stays on its
 text while a program such as Claude Code or Codex redraws or adds lines below it. While Claude Code or Codex runs, a
@@ -2692,10 +2862,21 @@ program, and Shift or ⌥ then opens the menu.
 **Shell integration.** zsh, bash, fish and PowerShell mark each prompt and command, with no setup:
 
 - A dot beside each command shows how it ended: green for success, red for failure.
-- ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓) jump between commands. ⌘↑ / ⌘↓ scroll to the top and bottom of the history.
+- ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓) jump between commands (see *Moving through commands and messages*). ⌘↑ / ⌘↓ scroll to the top and bottom of the history.
 - *Terminal: Copy Last Command Output* copies what the last command printed.
 - *Reset Terminal* (right-click menu) switches off a mouse mode or full-screen mode that a dropped SSH connection or a killed program left on.
 - A split opens in the folder the shell is in.
+
+**Moving through commands and messages.** ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), or *Terminal: Go to Previous / Next Command or
+Message* (also in the Terminal menu and the right-click menu), step through the commands of a shell and through the messages
+you sent to a coding agent in it. While you are scrolled up, buttons at the lower right do the same and scroll to the bottom; they say how many new lines have come below. At the
+end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
+what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
+agent that says nothing has none. That needs Claude Code's classic view, where its text goes into the terminal's history:
+`/tui default` in Claude Code switches to it. The fullscreen view keeps its text to itself, so there is nothing to step to; after
+you scroll up in it, the button for the end presses its own key for that (Ctrl+End). In tmux there are no steps either, for
+commands or messages: it shows a screen of its own and keeps the history (its copy mode scrolls it). The steps stay when an SSH
+connection drops and comes back and after *Reload Window*. After a restart of Codeyard they begin anew, like the history.
 
 **Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
 first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click
@@ -2718,11 +2899,16 @@ that shows which program listens on it, and on SSH the Ports view), a command no
 program on the host (`gti` → `git`), and the commands npm and cargo suggest for a mistyped one. Nothing runs on its own.
 Only the last 8 KB of the failed command's output is looked at. `"terminal.quickFixes.enabled": false` turns them off.
 
+While you read a long output, the command it belongs to stays pinned over the first row; click it to scroll to its prompt
+(`"terminal.stickyScroll.enabled"`, on by default). It is left out where it would be in the way or could be wrong: in full-screen
+programs and programs that read the mouse, while the find bar is open, for commands of more than one row, and for commands from
+before the screen was cleared or output was lost while the connection was away.
+
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
-(Windows PowerShell 5.1 and PowerShell 7) is marked where Windows' console host passes the marks on to the terminal, as
-current Windows 11 does; with an older console host PowerShell runs as before, unmarked. cmd has no way to mark its
-commands.
+(Windows PowerShell 5.1 and PowerShell 7) is marked; cmd has no way to mark its commands. The marks need the console host
+Codeyard ships (`conpty.dll` and `OpenConsole.exe`): keep both beside `Codeyard.exe`, or commands can be marked in
+the wrong place on Windows versions before 11 24H2.
 
 **Profiles.** *Terminal: New Terminal with Profile…* lists your profiles and the shells installed on the machine, and
 *Terminal: Select Default Profile…* picks the one new terminals use. Profiles are defined in `terminal.profiles.macos`,
@@ -2738,10 +2924,17 @@ terminal host. Keep `"args": []` so Codeyard skips the login-shell flag. Use the
 the terminal host cannot find it on PATH. Choose *Terminal: New Terminal with Profile…* to start a tool.
 For shell aliases, use *Terminal: Save Command…* instead.
 
-**AI response notifications.** To hear when a reply is ready while the CLI stays open, merge the
+**What an agent is doing.** A coding agent that reports its work to the terminal (OSC 7501; Claude Code does) shows it on
+its tab, on this computer and over SSH: a dot in the accent colour while it works, a bell while it waits for your permission
+or an answer, a green dot when it is done and a red one when it failed; the tab's tooltip says it in words, and the +N button at the end of the tabs has the same signs for those out of view. When the terminal
+is not in front, waiting, done and failed also cause a notice, at most one every few seconds (a later one waits and says what holds then), unless
+`terminal.notifications` is off. Nothing is guessed from the text on the screen, and a report changes only its own terminal.
+
+**AI response notifications.** Agents that do not report their work can still say when a reply is ready. To hear when a reply is ready while the CLI stays open, merge the
 [optional Codex and Claude profiles](../examples/ai-turn-notifications.json) into your Codeyard user settings
 and start the corresponding **(notify)** profile. For Gemini CLI, merge the [AfterAgent hook](../examples/gemini-turn-notifications.json)
-into Gemini's settings. These examples require a POSIX shell and a controlling terminal at `/dev/tty`.
+into Gemini's settings. These examples require a POSIX shell. Those for Codex and Gemini write to the terminal at `/dev/tty`; hooks of
+Claude Code have none, so its hook hands the signal to Claude Code (`terminalSequence`), which writes it.
 They apply to sessions launched with those settings. The Codex profile overrides its external notifier
 for that session and limits built-in TUI notifications to approval requests. Codex passes conversation data as a
 process argument to its notifier. The example ignores that argument. Review existing hooks before merging.
@@ -2759,6 +2952,8 @@ and switch to another tab before the delay ends.
 sleep 5 && printf '\033]777;notify;Codeyard;agent-turn-complete\007'
 ```
 
+A terminal is named after what runs in it: the coding agent with its topic, the title a program sets, a command that has run
+for more than a second, else the folder. The name you give it, or its profile's, stays.
 A terminal's tab menu can rename it, give it a colour or kill it. *Terminal: Kill All Terminals* closes every terminal,
 *Terminal: Kill Other Terminals* every one but the active terminal.
 
@@ -2796,10 +2991,13 @@ both halves of a split:
 
 **Safety.**
 
-- Closing a terminal never asks by default. Set `terminal.confirmOnClose` to `running` to be asked when a program runs in it, or to `always`.
-- Pasted text cannot end bracketed paste early. Control characters are removed when the shell does not use bracketed
-  paste (`terminal.sanitizePaste`).
-- A paste of several lines asks before it runs (`terminal.warnMultilinePaste`).
+- Closing a terminal, its window or Codeyard asks first while a coding agent works in it. For closing a terminal, set
+  `terminal.confirmOnClose` to `running` to be asked when any other program runs in it too, or to `always`; `never` asks
+  nothing. The question when you quit says whether the terminals go on for a while (`terminal.persistentSessionTimeout`).
+- Pasted text cannot end bracketed paste early. Control characters, such as a Ctrl+C that would end the paste and run
+  the next line, are removed too; tabs and line breaks stay (`terminal.sanitizePaste`: `auto` and `always` do the same, `off` keeps them).
+- A paste of several lines asks before it runs (`terminal.warnMultilinePaste`). In a shell without bracketed paste, such as
+  the bash that macOS comes with, one line that ends with a line break asks too, since the break runs it at once.
 - Programs may write to the clipboard (OSC 52) only right after you copy in them: let go of a drag or a double-click, or
   press Ctrl+C (`terminal.allowClipboardWrite`: `copy`, `always` or `off`). Output on its own, such as a file printed with
   `cat`, cannot replace the clipboard. This setting and the two paste settings above are read only from your own
@@ -3086,14 +3284,24 @@ copied to `~/.cache/codeyard/` on the server (SHA-256 checked). Passwords, key p
 one-time codes and unknown host keys are asked in the window (the app acts as `SSH_ASKPASS`
 over a private socket; nothing is written to disk or the environment).
 
-If the connection drops, the agent keeps running on the server for 5 minutes: the app
-reconnects on its own (status bar shows "Reconnecting") and terminals and language servers continue where they were.
+If the connection drops, your terminals keep running on the server for `terminal.disconnectedSessionTimeout` minutes (180 by
+default, at most 1440), and the app tries to reconnect as long (status bar shows "Reconnecting"), also after this computer
+slept: terminals and language servers continue where they were. The server cannot tell a lost network from a crash of this
+computer, so what you ran goes on that long after a crash too; set a shorter time if it should not. With 0 the terminals end
+when the connection drops; the app still tries to reconnect for 5 minutes. Quitting Codeyard is different: the terminals
+then wait for `terminal.persistentSessionTimeout`, and closing the window ends them at once. That needs the connection: when
+you quit or close the window while it is down, the server cannot be told and the terminals run on for up to
+`terminal.disconnectedSessionTimeout`. If the session on the server ended meanwhile (the time ran out, the
+server restarted), each terminal keeps its text and goes on with a new shell in the folder it was in, after a line that says
+so; nothing that ran before is started again. A terminal whose shell ended by itself stays ended, also when that happened while
+the connection was down: you see its last output and its exit code, or a line that says the code is not known.
+Reconnecting ends early when only you can help: a changed host key, a refused login, or a password question nobody answered.
 If it cannot reconnect, a message gives the reason and a **Reconnect** button; your open files and unsaved changes
 stay in their tabs (saving waits for the connection; *File: Save a Copy to This Computer…* keeps a local copy).
 **Remote: Reconnect** (also *Developer: Reload Window*) connects to the window's server again and puts everything back
 where it was: the folder and its tabs (files with unsaved changes come back from their hot-exit backups, so reconnecting
-does not ask you to save first), the terminals that kept running on the server, and the port forwards on the same local
-ports. It also works while the connection is up but stuck. Connection errors say what to do about them (changed host key,
+does not ask you to save first), the terminals that kept running on the server with everything they showed, and the port forwards on the same local
+ports. Terminals (and tabs) come back only with `window.restoreSession` on, the default; with it off, reloading closes the terminals. It also works while the connection is up but stuck. Connection errors say what to do about them (changed host key,
 refused key, unknown host, timeout, a broken jump host, …), and a stale shared connection is restarted on its own.
 A file that is deleted or changed on the server while you edit it shows a banner instead of being overwritten.
 

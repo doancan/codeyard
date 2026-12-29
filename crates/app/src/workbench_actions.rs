@@ -9,6 +9,7 @@ impl Workbench {
     pub(super) fn with_actions(&self, d: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         d.on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::cancel_file_operation))
+            .on_action(cx.listener(Self::undo_file_operation))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::trust_this_folder))
             .on_action(cx.listener(Self::show_explorer))
@@ -369,7 +370,7 @@ impl Workbench {
                 cx.notify();
             }))
             .on_action(cx.listener(Self::manage_language_services))
-            .on_action(cx.listener(|this, _: &GitCommitAmend, _, cx| this.with_scm(cx, |s, cx| s.commit_amend(cx))))
+            .on_action(cx.listener(|this, _: &GitCommitAmend, window, cx| this.with_scm(cx, |s, cx| s.commit_amend(window, cx))))
             .on_action(cx.listener(|this, _: &GitUndoLastCommit, window, cx| this.with_scm(cx, |s, cx| s.undo_last_commit(window, cx))))
             .on_action(cx.listener(|this, _: &GitStash, _, cx| this.with_scm(cx, |s, cx| s.stash(false, cx))))
             .on_action(cx.listener(|this, _: &GitStashIncludeUntracked, _, cx| this.with_scm(cx, |s, cx| s.stash(true, cx))))
@@ -573,6 +574,7 @@ impl Workbench {
             .on_action(cx.listener(Self::apply_rust_setup))
             .on_action(cx.listener(Self::reset_rust_setup))
             .on_action(cx.listener(Self::reset_settings))
+            .on_action(cx.listener(Self::configure_language_settings))
             .on_action(cx.listener(Self::toggle_panel))
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::new_terminal))

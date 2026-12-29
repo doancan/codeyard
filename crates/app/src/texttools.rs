@@ -158,6 +158,26 @@ pub fn uuid_v4() -> String {
     format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
 }
 
+/// Characters that reorder, hide or break text (control characters, zero-width and bidirectional marks and overrides).
+pub fn is_unsafe(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// `text` without its unsafe characters, for what a program says (a notice, a title). A joiner between two characters that are
+/// not ASCII stays: it belongs to an emoji made of several, or to the spelling of a Persian or Indic word.
+pub fn strip_unsafe(text: &str) -> String {
+    let joins = |c: Option<char>| c.is_some_and(|c| !c.is_ascii() && !is_unsafe(c));
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let joiner = matches!(c, '\u{200c}' | '\u{200d}') && joins(out.chars().next_back()) && joins(chars.peek().copied());
+        if joiner || !is_unsafe(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +230,17 @@ mod tests {
         assert_eq!(a.len(), 36);
         assert_eq!(a.as_bytes()[14], b'4');
         assert!(matches!(a.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+    }
+
+    #[test]
+    fn what_a_program_says_loses_only_hidden_characters() {
+        assert_eq!(strip_unsafe("evil\u{202e}txt\u{200b}.exe\u{2066}\u{feff}\x07"), "eviltxt.exe");
+        assert_eq!(strip_unsafe("cl\u{200d}aude \u{200c}\u{200d}x\u{200d}"), "claude x", "a joiner hides between plain letters");
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
+        for text in ["\u{130}\u{15f} plan\u{131} \u{e7}\u{f6}\u{11f}", family, "\u{2764}\u{fe0f}\u{200d}\u{1f525}", persian, "\u{5e9}\u{5dc}\u{5d5}\u{5dd}.txt"]
+        {
+            assert_eq!(strip_unsafe(text), text);
+        }
     }
 }

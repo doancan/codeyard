@@ -2,6 +2,9 @@
 //! SchemaStore mapping and cached schema downloads. UI-independent; needs no Node, and also works on
 //! remote (SSH) files because the content comes from the editor's memory.
 
+#[cfg(test)]
+test_home::isolate!();
+
 pub mod cursor;
 pub mod doc;
 pub mod file_uri;

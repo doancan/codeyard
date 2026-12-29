@@ -50,6 +50,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Leave out to detect from each file.
   // "editor.tabSize": 4,
   // "editor.insertSpaces": true,
+  // Only for the files of one language (Preferences: Configure Language Settings…).
+  // "[rust]": { "editor.tabSize": 4, "editor.formatOnSave": true },
   "editor.wordHighlight": true,
   "editor.indentGuides": true,
   // "on" wraps long lines at the window edge (toggle with ⌥Z).
@@ -59,6 +61,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   "editor.cursorBlinking": "blink",
   // Cmd/Ctrl + mouse wheel zooms the editor text (View: Editor Font Zoom In / Out / Reset do the same; a zoom is not saved).
   "editor.mouseWheelZoom": false,
+  // Drag selected text to move it (hold Alt on macOS, Ctrl elsewhere, to copy); Escape cancels.
+  "editor.dragAndDrop": true,
   // "alt": Alt-click adds a cursor, Cmd/Ctrl-click goes to the definition. "ctrlCmd": the other way round.
   "editor.multiCursorModifier": "alt",
   // Files without a language server suggest words from the file (after two letters).
@@ -236,6 +240,10 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Minutes the terminals of a window keep running after Codeyard quits, crashes or is killed, so the next start takes
   // them back (0: they end with the app; at most 1440).
   // "terminal.persistentSessionTimeout": 5,
+  // Minutes an SSH project's terminals keep running on the server when the connection drops, and Codeyard keeps trying to
+  // reconnect (at least 5). The server cannot tell a lost network from a crash of this computer, so what you ran goes on
+  // that long after one too (0: terminals end when the connection drops; at most 1440).
+  // "terminal.disconnectedSessionTimeout": 180,
   "terminal.scrollSensitivity": 2,
   // When programs in the terminal may write to the clipboard (OSC 52). "copy": only right after you copy in the program (let go
   // of a drag or a double-click in it, or press Ctrl+C), as Claude Code does over SSH; a file you cat cannot replace what you
@@ -244,11 +252,12 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // A right click opens the terminal's menu, also in programs that read the mouse (Claude Code, vim, tmux, htop); "program"
   // gives it to such a program instead (Shift or ⌥ still opens the menu). A middle click goes to such a program anyway.
   // "terminal.rightClick": "menu",
-  // Pasting: "auto" removes control characters unless the shell reads the paste as text (bracketed paste), "always" or
-  // "off"; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
-  // ("unbracketed": when the shell would run each line at once, "always" or "never").
-  // Closing a terminal never asks by default; "running" asks when a program other than the shell is in the foreground, "always" asks every time.
-  // "terminal.confirmOnClose": "never",
+  // Pasting: "auto" and "always" remove control characters (a pasted Ctrl+C would run the line behind it), "off" keeps
+  // them; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
+  // ("unbracketed": when the shell would run each line at once, then also for one line with its line break; "always" or "never").
+  // Closing a terminal, its window or Codeyard asks first while a coding agent runs in it ("agent"). For a single terminal,
+  // "running" also asks when any program other than the shell is in the foreground, and "always" every time; "never" asks nothing.
+  // "terminal.confirmOnClose": "agent",
   // Profiles for new terminals, per operating system of the machine they run on; "args" replace the login flag.
   // "terminal.profiles.macos": { "zsh": { "path": "/bin/zsh" }, "bash": { "path": "/bin/bash", "args": ["-l"], "env": { "LANG": "en_US.UTF-8" }, "color": "info" } },
   // "terminal.defaultProfile": "zsh",
@@ -257,6 +266,13 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.history.persist": true,
   // A failed command with a usual way out gets a light bulb on its mark (Terminal: Show Quick Fixes); a fix is typed, never run.
   // "terminal.quickFixes.enabled": true,
+  // Pictures programs draw in the terminal (Kitty's graphics protocol: Claude Code, chafa, timg); false shows blanks instead.
+  // "terminal.images": true,
+  // The command whose output you are reading stays pinned at the top while its prompt is above the view; a click scrolls to it.
+  // "terminal.stickyScroll.enabled": true,
+  // While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to its program. Commands listed here keep
+  // their shortcut there too (command ids as in keybindings.jsonc).
+  // "terminal.commandsToSkipShell": ["workbench.quickOpen", "debug.start"],
   // "terminal.sanitizePaste": "auto",
   // "terminal.warnMultilinePaste": "unbracketed",
 
@@ -271,7 +287,7 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // hosts are listed, nothing reconnects by itself), "continue" (like a browser: the last folder or SSH
   // host and its tabs come back) or "blank" (an empty window).
   "window.startup": "welcome",
-  // Bring a folder's tabs and unsaved changes back whenever you open that folder.
+  // Bring a folder's tabs back whenever you open that folder. Unsaved changes come back either way (files.hotExit).
   "window.restoreSession": true,
 
   // Language servers run where the files are (locally or on the SSH host).

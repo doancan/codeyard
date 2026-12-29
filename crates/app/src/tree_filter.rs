@@ -332,6 +332,8 @@ impl FileTree {
             .on_click(cx.listener(|this, _, w, cx| this.clear_filter_text(w, cx)));
         Some(
             div()
+                // The box is part of the Explorer: its undo key must not reach the files.
+                .on_action(|_: &super::UndoFileOperation, _, _| {})
                 .flex_none()
                 .flex()
                 .flex_col()

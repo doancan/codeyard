@@ -10,11 +10,15 @@ mod branch;
 mod coauthor;
 mod diff;
 mod explain;
+mod facts;
+mod gate;
 mod ignore;
+mod layout;
 mod lines;
 mod log;
 mod patch;
 mod permalink;
+mod programs;
 mod pull;
 mod refs;
 mod rerere;
@@ -31,12 +35,17 @@ pub use branch::*;
 pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
+pub(crate) use facts::{ask, blocking_operation, exists, locate, located};
+pub use facts::{has_unmerged, has_upstream, head, merge_in_progress, rebase_in_progress};
+#[cfg(test)]
+pub(crate) use gate::AS_IN_THE_APP;
+pub use gate::{set_workspace_trust, trust_withdrawn};
 pub use ignore::*;
 pub use lines::*;
 pub use log::*;
 pub use patch::{apply_patch, changes_patch};
 pub use permalink::file_url as web_file_url;
-pub use pull::checkout_pull;
+pub use pull::{checkout_fetched, checkout_pull};
 pub use refs::*;
 pub use rerere::{Reused, reused_note, reused_resolutions};
 pub use rewind::*;
@@ -51,8 +60,16 @@ pub use worktree::{Worktree, worktree_entries};
 
 /// Every git command of the app runs here: on `host` (this computer or an SSH host, through its agent) in `cwd`, with
 /// `stdin` for the command to read. Each one is kept in the git command log (`git_log`) for the Output panel's Git
-/// channel. Exit codes are the caller's to read; `Err` is a command that could not be started.
+/// channel. In a folder that is not trusted no program of the repository runs (`gate`). Exit codes are the caller's to read;
+/// `Err` is a command that could not be started, or is not run there.
 pub(crate) fn exec(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
+    let restricted = if gate::is_trusted(host, cwd) { None } else { Some(gate::restrict(host, cwd, args)?) };
+    let restricted: Option<Vec<&str>> = restricted.as_ref().map(|args| args.iter().map(String::as_str).collect());
+    run_logged(host, cwd, restricted.as_deref().unwrap_or(args), stdin)
+}
+
+/// `exec` without the gate, for the gate's own question about a folder.
+fn run_logged(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
     let (started, clock) = (std::time::SystemTime::now(), std::time::Instant::now());
     let out = host.exec("git", args, Some(cwd), stdin).map_err(|e| e.to_string());
     let kept = out.as_ref().map(|o| (o.code, o.stderr.as_slice())).map_err(Clone::clone);
@@ -67,21 +84,17 @@ fn git(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<host::ExecOutput, St
 /// `git` with `stdin` for the command to read.
 fn git_stdin(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
     let out = exec(host, cwd, args, stdin)?;
-    if out.code == Some(127) {
-        return Err(crate::i18n::t("git is not installed on this host").into());
+    if out.code == Some(NOT_INSTALLED) {
+        return Err(not_installed());
     }
     Ok(out)
 }
 
-/// What the repository is in the middle of, when that blocks starting another operation: a merge, a rebase, a cherry-pick or a
-/// revert waiting for the user ("Merge in progress"). A bisect does not block, and nothing else is read from here.
-pub(crate) fn blocking_operation(host: &dyn Host, root: &str) -> Option<&'static str> {
-    use crate::repos::OpState;
-    let dir = git_ok(host, root, &["rev-parse", "--absolute-git-dir"]).ok()?;
-    match OpState::read(host, dir.trim()) {
-        OpState::Bisecting | OpState::Idle => None,
-        state => state.label(),
-    }
+/// The exit code of a shell that does not find the program.
+const NOT_INSTALLED: i32 = 127;
+
+fn not_installed() -> String {
+    crate::i18n::t("git is not installed on this host").into()
 }
 
 /// The sentence for an operation refused because `blocking_operation` found one.
@@ -94,16 +107,20 @@ pub(crate) fn git_ok(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<String
     if out.ok() {
         return Ok(out.stdout_str());
     }
-    // Some commands explain a failure on stdout (a stash that conflicts): the text is there when stderr is empty.
-    let text = failure_text(&out);
-    Err(if text.is_empty() { crate::i18n::tf("git {} failed", &[args.first().unwrap_or(&"")]) } else { text })
+    Err(failure_text(&out))
 }
 
-/// Error message: stderr first (the real cause is there), otherwise stdout.
-fn failure_text(out: &host::ExecOutput) -> String {
+/// What went wrong, never empty: stderr first (the real cause is there), otherwise stdout, where some commands explain a failure
+/// (a stash that conflicts).
+pub(crate) fn failure_text(out: &host::ExecOutput) -> String {
     let err = out.stderr_str();
-    let text = if err.trim().is_empty() { out.stdout_str() } else { err };
-    text.trim().to_string()
+    let Some(code) = out.code else {
+        // A signal ended it; the message may show one line only, so this comes before what git had said until then.
+        let stopped = crate::i18n::t("Git was stopped before it finished (the system or another program ended it).");
+        return if err.is_empty() { stopped.into() } else { format!("{stopped}\n{err}") };
+    };
+    let text = if err.is_empty() { out.stdout_str().trim().to_string() } else { err };
+    if text.is_empty() { crate::i18n::tf("Git failed without a message (exit code {}).", &[&code]) } else { text }
 }
 
 /// A fresh repository with one commit, and a runner for git commands in it; `None` without a git binary.
@@ -128,6 +145,18 @@ fn repo(name: &str) -> Option<(std::path::PathBuf, impl Fn(&[&str]) -> Option<St
     run(&["commit", "-q", "-m", "base"])?;
     Some((dir, run))
 }
+
+#[cfg(test)]
+#[path = "gate_tests.rs"]
+mod gate_tests;
+
+#[cfg(test)]
+#[path = "unknown_tests.rs"]
+pub(crate) mod unknown_tests;
+
+#[cfg(test)]
+#[path = "same_name_tests.rs"]
+mod same_name_tests;
 
 #[cfg(test)]
 #[path = "states_tests.rs"]

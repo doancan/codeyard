@@ -11,6 +11,12 @@ const FENCE_PROBE_CHARS: usize = 40;
 /// Lines scanned from the top to learn whether a cursor sits in a code block; below that a document is too long to tell, and Enter stays a plain break.
 const MAX_FENCE_SCAN_LINES: usize = 200_000;
 
+#[cfg(test)]
+thread_local! {
+    /// Lines the code block scan has read on this thread: what a key press costs in a long document.
+    pub(crate) static SCANNED_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 type Edits = Vec<(Range<usize>, String)>;
 
 impl EditorView {
@@ -70,6 +76,8 @@ impl EditorView {
             while wanted.next_if(|&&l| l == ix).is_some() {
                 open.push(tracker.is_open());
             }
+            #[cfg(test)]
+            SCANNED_LINES.set(SCANNED_LINES.get() + 1);
             tracker.feed(line.chars().take(FENCE_PROBE_CHARS));
         }
         open

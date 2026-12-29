@@ -158,6 +158,9 @@ impl Workbench {
         // The folder's saved session, so the terminals kept in it can be taken back (restore on).
         let pending = self.remote.pending_path.clone();
         let session = cx.global::<Settings>().restore_session.then(|| self.claim_remote_session(&alias, pending.as_deref())).flatten();
+        // The session this window is in (Reload Window): its present connection must not take it back from the new one.
+        let replaces = session.is_some() && session == self.remote.host.session();
+        let hold = replaces.then(|| self.remote.host.hold_reconnect()).flatten();
         self.connect_using(alias, window, cx, move |progress| async move {
             let remote = if target == LOCAL_AGENT_ALIAS {
                 host::ssh::spawn_local_agent(&bundle)
@@ -166,6 +169,16 @@ impl Workbench {
             }?;
             Ok(Arc::new(remote) as Arc<dyn Host>)
         });
+        // Let go of below when no attempt started.
+        self.remote.reconnect_hold = hold.filter(|_| matches!(self.remote.conn, Conn::Connecting { .. }));
+    }
+
+    /// A connection that was made but is not used (the files got unsaved changes, the attempt was given up): one that took this
+    /// window's own session leaves it alone, so the present connection finds its terminals there; any other session ends with it.
+    fn discard_connection(&mut self, unused: &Arc<dyn Host>) {
+        if unused.session().is_some() && unused.session() == self.remote.host.session() {
+            unused.keep_session();
+        }
     }
 
     fn connect_using<F>(&mut self, alias: String, window: &mut Window, cx: &mut Context<Self>, connector: impl FnOnce(Arc<AtomicU8>) -> F)
@@ -227,15 +240,20 @@ impl Workbench {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
                 if !matches!(&this.remote.conn, Conn::Connecting { step: current, .. } if Arc::ptr_eq(current, &step)) {
+                    result.iter().for_each(|unused| this.discard_connection(unused));
                     return;
                 }
                 if crate::docker::is_target(&alias) && !cx.global::<Settings>().docker_enabled {
+                    result.iter().for_each(|unused| this.discard_connection(unused));
                     this.cancel_pending_connection();
                     cx.notify();
                     return;
                 }
                 // Files can become dirty while the network request is in flight.
-                if result.is_ok() && this.refuse_switch_if_dirty(cx) {
+                if let Ok(unused) = &result
+                    && this.refuse_switch_if_dirty(cx)
+                {
+                    this.discard_connection(unused);
                     this.cancel_pending_connection();
                     cx.notify();
                     return;
@@ -252,6 +270,7 @@ impl Workbench {
                         this.attach_host(remote, alias, window, cx);
                     }
                     Err(e) => {
+                        this.remote.reconnect_hold = None;
                         let message: SharedString = e.to_string().into();
                         if let Some(s) = &this.persist.state {
                             let _ = s.record_host_error(&alias, &message);
@@ -286,6 +305,7 @@ impl Workbench {
             self.remote.wanted_path = None;
             self.persist.opening_recent = None;
             self.remote.docker.monitor.browser.terminal_target = None;
+            self.remote.reconnect_hold = None;
         }
     }
 
@@ -307,14 +327,31 @@ impl Workbench {
             self.remote.docker.monitor.return_workspace =
                 Some(crate::container_monitor::ReturnWorkspace { host: self.remote.host.clone(), alias: source.clone(), root: self.root(cx) });
         }
-        self.close_all_terminals(cx);
+        // The same session on a newer connection (Reload Window): its terminals go on, so they are saved as they are and their
+        // views wait for them. Any other terminals end here and are not in what is saved.
+        let same_session = host.session().is_some() && host.session() == self.remote.host.session() && !Arc::ptr_eq(&host, &self.remote.host);
         // Save with the old host: persist_session ignores editors belonging to another host.
         self.flush_backups(cx);
-        self.persist_session(cx);
+        let parked = same_session.then(|| {
+            self.persist_session(cx);
+            self.park_terminals(cx)
+        });
+        self.close_all_terminals(cx);
+        if !same_session {
+            self.persist_session(cx);
+        }
+        self.persist.parked = parked;
         self.persist.workspace_id = None;
-        self.remote.host = host;
+        let replaced = std::mem::replace(&mut self.remote.host, host);
+        if same_session {
+            let unheard = replaced.retire();
+            unheard.into_iter().for_each(|pty| self.remote.host.pty_kill_saved(pty));
+        }
+        self.remote.reconnect_hold = None;
         self.claim_attached_session();
+        self.keep_terminals_through_drops(cx);
         self.listen_fs(cx);
+        self.listen_opens(same_session, window, cx);
         self.listen_status(alias.clone(), cx);
         self.remote.conn = Conn::Connected { alias: alias.clone() };
         self.remote.wanted_path = None;
@@ -323,6 +360,7 @@ impl Workbench {
         }
         self.shutdown_lsp(cx); // servers were running on the old host
         self.attach_ports(&alias, cx);
+        self.clean_set_aside(cx);
         let chosen = self.remote.pending_path.take();
         // A workspace file (from Recents or a restart): the home folder first, then the file opens its own folders.
         let workspace_file = chosen.clone().filter(|p| crate::workspace_file::is_workspace_file(p));
@@ -352,6 +390,10 @@ impl Workbench {
             self.replace_root(chosen.unwrap_or(info.home), cx);
             // It holds a folder: a new project window no longer goes back to its opener (`give_up_new_project`).
             self.chrome.rail.opened_by = None;
+        }
+        if self.persist.pending_restore.is_none() {
+            // Nothing takes them back.
+            self.persist.parked = None;
         }
         self.sync_extension_workspace(Some(window), cx);
         // If the folder could not be replaced (unsaved files), Search Editors of the old connection must say so.
@@ -414,10 +456,11 @@ impl Workbench {
                                 this.remote.conn = Conn::Connected { alias };
                                 this.ports_reconnected(cx);
                                 this.reattach_lsp(cx);
+                                this.terminals_reconnected(resumed, cx);
                                 this.notify(NoticeSource::Remote, if resumed {
                                     Notice::Info(crate::i18n::t("Reconnected. Terminals kept running.").into())
                                 } else {
-                                    Notice::Error(crate::i18n::t("Reconnected, but the server session had expired: terminals were closed.").into())
+                                    Notice::Error(crate::i18n::t("Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.").into())
                                 });
                             }
                             host::ConnStatus::Lost(e) => {
@@ -503,6 +546,7 @@ impl Workbench {
         self.stop_ports();
         self.close_all_terminals(cx);
         self.remote.host = Arc::new(host::local());
+        self.remote.opens = Default::default();
         self.persist.remote_claim = None;
         self.listen_fs(cx);
         self.status_task = None;
