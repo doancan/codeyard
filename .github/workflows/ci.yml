@@ -13,6 +13,7 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+    # Not `edited`: it also comes for a title, and a run that then skips its jobs would turn red checks green (docs/testing.md).
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     - cron: "43 3 * * *"
@@ -613,7 +614,8 @@ jobs:
           # As long as the files of a signed rehearsal: a tag needs both.
           retention-days: 35
 
-  # A check branch protection asks for on main: `merge-ready` under the name it has there. Other pull requests pass at once.
+  # A check branch protection asks for on main: `merge-ready` under the name it has there, and red for a draft. It says the same for
+  # every base: a pull request keeps its checks when its base changes, so a pass for "not into main" would open main.
   release-ready:
     needs: [plan, merge-ready]
     if: always()
@@ -622,10 +624,8 @@ jobs:
     steps:
       - name: Hold main back until everything passed
         env:
-          BASE: ${{ github.base_ref }}
           MODE: ${{ needs.plan.outputs.mode }}
           RESULT: ${{ needs.merge-ready.result }}
         run: |
-          if [ "$BASE" != main ]; then echo "not a pull request into main: nothing to hold back"; exit 0; fi
           echo "merge-ready: $RESULT (plan: $MODE)"
           test "$RESULT" = success && test "$MODE" != quick

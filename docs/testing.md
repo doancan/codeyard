@@ -190,8 +190,13 @@ them. GitHub runs at most five macOS jobs of an account at once; a full run has 
 
 A newer commit cancels the run of an older one of the same branch, also on `develop`. On `main` runs always finish.
 
-The checks branch protection asks for on `main` are `licenses`, `deny`, `audit`, `lint`, `windows` and `release-ready`; the last one passes
-with `merge-ready`. `develop` asks for none, so there a person has to look at `merge-ready`.
+The checks branch protection asks for on `main` are `licenses`, `deny`, `audit`, `lint`, `windows` and `release-ready`; the last one is
+`merge-ready` under a second name, for every base, and red for a draft. `develop` asks for none, so there a person has to look at
+`merge-ready`.
+
+A pull request whose base is changed keeps its checks, also the red ones, but they tell about the merge into the old base: close and
+reopen it, or push, to test the merge into the new one. `ci.yml` does not start by itself then, because GitHub reports a new base and a
+new title as the same event, and it counts the skipped jobs of a run that has nothing to do as passed.
 
 ### Caches
 

@@ -26,7 +26,7 @@ is back on a hosted runner. Mind what it means: the job runs with the Apple sign
 and keep updated; and the prebuild of a pull request (from this repository only, never a fork) builds on it too, without any secret.
 
 **What holds a release back.** A tag and a pull request from `develop` into `main` (`release-ready`) both need a full run of `ci.yml` that
-succeeded for exactly the same git tree, on Linux, macOS and Windows (`scripts/ci-gate.py find`; [testing.md](testing.md)). Usually the
+succeeded for exactly the same git tree, on Linux, macOS and Windows (`scripts/ci-gate.py find`; [testing.md](testing.md)); the newest one decides. Usually the
 pull request's run before the merge is that result. Both wait up to 90 minutes for one that is still going; a run that failed, was
 cancelled or never existed stops them, also with `RELEASE_BUILD_ON_TAG`. Then run the workflow `ci` on the commit, or rerun its failed
 jobs, and rerun the stopped job. The memory and size budgets are not run in CI at all (`scripts/check.sh --budgets` on a Retina Mac

@@ -360,6 +360,20 @@ class WorkflowTests(unittest.TestCase):
         for name in ("lint", "windows", "merge-ready", "release-ready"):
             self.assertIn("\n    if: always()\n", self.jobs[name], "GitHub counts a skipped check as passed")
 
+    def test_release_ready_is_merge_ready_for_every_base(self):
+        job = self.jobs["release-ready"]
+        self.assertIn("\n    needs: [plan, merge-ready]\n", "\n" + job)
+        self.assertNotRegex(job, "base_ref|github.event")
+        script = re.sub("^ {10}", "", job[job.index("run: |\n") + 7 :], flags=re.M)
+        for result in ("success", "failure", "cancelled", "skipped", ""):
+            for mode in (*gate.MODES, ""):
+                status = subprocess.run(["bash", "--noprofile", "--norc", "-ec", script], env={"RESULT": result, "MODE": mode}, stdout=subprocess.DEVNULL, timeout=30).returncode
+                self.assertEqual(status == 0, result == "success" and mode != "quick", (result, mode))
+
+    def test_a_pull_request_that_is_edited_starts_no_run(self):
+        types = re.search(r"^    types: \[(.*)\]$", WORKFLOW, re.M)[1].split(", ")
+        self.assertEqual(types, ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"])
+
     def test_the_parts_of_the_tests_are_all_there_are(self):
         for name in ("linux-app", "macos-tests", "windows-tests"):
             parts = re.search(r"^        part: \[(.*)\]$", self.jobs[name], re.M)[1].split(", ")
