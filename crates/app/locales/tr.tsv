@@ -2588,7 +2588,7 @@ Finished: {}	Bitti: {}
 Copy text selected with the mouse: while Claude Code or Codex runs, always, or never	Fareyle seçilen metni kopyala: Claude Code veya Codex çalışırken, her zaman ya da hiçbir zaman
 Hold Shift or ⌥ to select text	Metin seçmek için Shift veya ⌥ tuşuna basılı tutun
 There is no picture on the clipboard.	Panoda görsel yok.
-The shell in this terminal can't open that path.	Bu terminaldeki kabuk o yolu açamaz.
+Not pasted: {0}. The shell in this terminal can't open that path.	Yapıştırılmadı: {0}. Bu terminaldeki kabuk o yolu açamaz.
 The pasted path is on this computer; what runs inside {0} can't open it. Connect with Remote: Connect to Host or Switch Workspace… to paste pictures there.	Yapıştırılan yol bu bilgisayarda; {0} içinde çalışan program onu açamaz. Oraya görsel yapıştırmak için Uzak: Sunucuya Bağlan veya Çalışma Alanı Değiştir… ile bağlanın.
 Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	Codeyard henüz bir Windows sunucusuna görsel kaydedemiyor. Görseli oraya kopyalayıp yolunu yazın.
 Could not save the picture: {}	Görsel kaydedilemedi: {}

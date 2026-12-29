@@ -127,7 +127,7 @@ impl TerminalView {
         let Some(Paste { pictures, pty }) = self.uploads.waiting.pop_front() else { return };
         let cancel = Arc::new(AtomicBool::new(false));
         self.uploads.running = Some(Running { pictures: pictures.len(), cancel: cancel.clone(), said: false });
-        let (host, stop) = (self.host.clone(), cancel.clone());
+        let (host, saved_on, stop) = (self.host.clone(), self.host.clone(), cancel.clone());
         let saved = cx.background_executor().spawn(async move { save_all(host.as_ref(), pictures, &stop) });
         let mine = cancel.clone();
         cx.spawn(async move |this, cx| {
@@ -142,20 +142,27 @@ impl TerminalView {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let saved = saved.await;
+            let mut saved = Some(saved.await);
             this.update(cx, |this, cx| {
                 // Stopped: what was pasted after that runs already.
                 if cancel.load(Ordering::Acquire) {
                     return;
                 }
                 this.uploads.running = None;
-                if this.takes_paste(pty) {
+                if this.takes_paste(pty)
+                    && let Some(saved) = saved.take()
+                {
                     this.paste_saved(saved, cx);
                 }
                 this.next_upload(cx);
                 cx.notify();
             })
             .ok();
+            // Stopped at the last moment, or the shell is gone: nobody will open them.
+            if let Some(Ok(paths)) = saved {
+                let discard = async move { paths.iter().for_each(|path| terminal_image_paste::discard(saved_on.as_ref(), path)) };
+                cx.background_executor().spawn(discard).detach();
+            }
         })
         .detach();
     }

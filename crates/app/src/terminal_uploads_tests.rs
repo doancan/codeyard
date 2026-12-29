@@ -95,6 +95,7 @@ fn a_paste_is_not_given_to_the_next_shell_and_a_closed_terminal_stops_it(cx: &mu
     });
     cx.run_until_parked();
     assert!(host.inputs.lock().unwrap().is_empty());
+    assert_eq!(*host.removed.lock().unwrap(), ["/tmp/codeyard-paste-Abc123XY"], "nobody opens it");
     assert!(!host.uploads.lock().unwrap().iter().any(|bytes| bytes.ends_with(b"waits for shell 7")));
     let mut uploads = Uploads::default();
     let cancel = Arc::new(AtomicBool::new(false));

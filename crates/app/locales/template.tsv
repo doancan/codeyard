@@ -2231,6 +2231,7 @@ Not in a git repository
 Not installed; open setup instructions	
 Not loaded	
 Not now	
+Not pasted: {0}. The shell in this terminal can't open that path.	
 Not paused	
 Not pushed yet. Sync sends it.	
 Not saved: {0} (U+{1}) cannot be written in {2}. Remove it, or save a copy as UTF-8.	
@@ -3718,7 +3719,6 @@ The settings folder is gone. Nothing was changed.
 The shared connection was stale. Try again.	
 The shell ended while the connection was away: its exit code is not known, and output may be missing	
 The shell has exited	
-The shell in this terminal can't open that path.	
 The shell may run each line as soon as it arrives.	
 The signature{} does not match the commit	
 The source and the target are on different disks.	

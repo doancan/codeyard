@@ -120,6 +120,17 @@ fn a_picture_that_cannot_be_read_is_named_and_nothing_is_pasted(cx: &mut TestApp
     assert!(host.uploads.lock().unwrap().is_empty(), "the good one is not left on the host for nothing");
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn a_file_the_shell_cannot_be_given_is_named_and_the_others_are_pasted(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::with(false, false);
+    let (term, told, cx) = terminal(host.clone(), cx);
+    term.update(cx, |t, cx| t.drop_paths(&["/tmp/good.txt".into(), "/tmp/two\nlines.txt".into()], cx));
+    cx.run_until_parked();
+    assert_eq!(pasted(&host), ["/tmp/good.txt "]);
+    assert_eq!(*told.borrow(), ["Not pasted: two?lines.txt. The shell in this terminal can't open that path."]);
+}
+
 #[gpui::test]
 fn what_was_sent_before_a_failure_is_taken_back(cx: &mut TestAppContext) {
     let host = ImagePasteHost::new(true);

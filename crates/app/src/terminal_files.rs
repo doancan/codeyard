@@ -35,6 +35,18 @@ fn path_in_wsl(path: &str) -> Option<String> {
     (drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic()).then(|| format!("/mnt/{}/{rest}", drive.to_ascii_lowercase()))
 }
 
+/// The names of the first few of `paths`, for a notice.
+fn names_of(paths: &[impl AsRef<Path>]) -> String {
+    const NAMED: usize = 3;
+    // A line break in a name would break the notice.
+    let name = |path: &Path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().replace(char::is_control, "?");
+    let mut names: Vec<String> = paths.iter().take(NAMED).map(|path| name(path.as_ref())).collect();
+    if paths.len() > NAMED {
+        names.push("…".into());
+    }
+    names.join(", ")
+}
+
 impl TerminalView {
     /// `path` of this computer (of the host, for one on a host) as the terminal's shell reads it.
     pub(super) fn path_for_shell(&self, path: &str) -> Option<String> {
@@ -77,9 +89,16 @@ impl TerminalView {
             return;
         }
         if !self.host.is_remote() {
-            let quoted: Vec<String> = paths.iter().filter_map(|path| self.path_for_shell(&path.to_string_lossy())).collect();
-            if quoted.len() < paths.len() {
-                cx.emit(TerminalEvent::PasteNotice(crate::i18n::t("The shell in this terminal can't open that path.").into()));
+            let (mut quoted, mut refused) = (Vec::new(), Vec::new());
+            for path in &paths {
+                match self.path_for_shell(&path.to_string_lossy()) {
+                    Some(path) => quoted.push(path),
+                    None => refused.push(path.as_path()),
+                }
+            }
+            if !refused.is_empty() {
+                let notice = crate::i18n::tf("Not pasted: {0}. The shell in this terminal can't open that path.", &[&names_of(&refused)]);
+                cx.emit(TerminalEvent::PasteNotice(notice));
             }
             if quoted.is_empty() {
                 return;
@@ -91,13 +110,9 @@ impl TerminalView {
         }
         let (pictures, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| is_picture(path));
         if !others.is_empty() {
-            const NAMED: usize = 3;
-            let names = others.iter().take(NAMED).map(|path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy());
-            let more = (others.len() > NAMED).then(|| "…".into());
-            let names = names.chain(more).collect::<Vec<_>>().join(", ");
             cx.emit(TerminalEvent::PasteNotice(crate::i18n::tf(
                 "Not sent: {0}. A terminal on {1} takes only pictures; drop other files on the Explorer to upload them.",
-                &[&names, &self.host_name()],
+                &[&names_of(&others), &self.host_name()],
             )));
         }
         self.paste_pictures(pictures.into_iter().map(Picture::File).collect(), cx);
@@ -120,10 +135,16 @@ impl TerminalView {
             return self.paste_picture_beside_text(crate::system_clipboard::picture(), cx);
         }
         // There other programs are asked, which may not answer for seconds.
+        let shell = self.pty;
         let picture = cx.background_executor().spawn(async { crate::system_clipboard::picture() });
         cx.spawn(async move |this, cx| {
             let picture = picture.await;
-            this.update(cx, |this, cx| this.paste_picture_beside_text(picture, cx)).ok();
+            this.update(cx, |this, cx| {
+                if this.takes_paste(shell) {
+                    this.paste_picture_beside_text(picture, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
