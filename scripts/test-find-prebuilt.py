@@ -47,8 +47,6 @@ if args[:4] == ["run", "list", "--workflow", "prebuild.yml"]:
     for number, commit, event in fixture["runs"]:
         if "--event" not in args or event == args[args.index("--event") + 1]:
             print(f"{number}\\t{commit}\\tcompleted\\tsuccess")
-elif args[:4] == ["run", "list", "--workflow", "ci.yml"]:
-    print("failure" if args[args.index("--commit") + 1] == fixture["failed"] else "success")
 elif args[:3] == ["api", "--paginate", "--slurp"]:
     print(json.dumps([{"artifacts": [
         {"name": name, "expired": False, "expires_at": "2099-01-01T00:00:00Z"}
@@ -62,9 +60,9 @@ else:
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
 
-    def find(self, runs, *args, failed=None):
+    def find(self, runs, *args):
         fixture = self.repo / "workflow.json"
-        fixture.write_text(json.dumps(dict(runs=runs, failed=failed)), encoding="utf-8")
+        fixture.write_text(json.dumps(dict(runs=runs)), encoding="utf-8")
         return subprocess.run(
             ["bash", self.finder, "--wait-minutes", "0", *args],
             env={**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "PREBUILD_FIXTURE": str(fixture)},
@@ -79,13 +77,10 @@ else:
         result = self.find([(201, self.candidate, "pull_request"), (101, self.older, "push")], "--exact-revision")
         self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
-    def test_signed_requires_exact_push_and_retains_ci_failure_gate(self):
+    def test_signed_requires_exact_push(self):
         runs = [(301, self.older, "push"), (201, self.candidate, "pull_request"), (101, self.candidate, "push")]
         result = self.find(runs, "--exact-revision")
         self.assertEqual((result.returncode, result.stdout), (0, "101\n"), result.stderr)
-        result = self.find(runs, "--exact-revision", failed=self.candidate)
-        self.assertEqual((result.returncode, result.stdout), (3, ""), result.stderr)
-        self.assertIn("the full CI run", result.stderr)
 
 
 if __name__ == "__main__":

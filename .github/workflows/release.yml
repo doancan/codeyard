@@ -237,7 +237,8 @@ jobs:
   prebuilt:
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Up to 90 minutes for a full test run that is still going, then up to 45 for the prebuild.
+    timeout-minutes: 145
     permissions:
       actions: read
       contents: read
@@ -250,6 +251,18 @@ jobs:
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
         with:
           fetch-depth: 1
+      # A release needs a full run of ci.yml that succeeded for exactly this tree, on Linux, macOS and Windows. A run that failed, was
+      # cancelled, is missing or never tested one of the systems stops the tag here, also when the tag builds its own files.
+      - name: Require the tests of these sources on every system
+        if: github.ref_type == 'tag' || inputs.publish_rehearsal == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 -I scripts/ci-gate.py find "$(git rev-parse 'HEAD^{tree}')" --commit "$GITHUB_SHA" --wait-minutes 90 --most-days 35 || {
+            echo "::error::No full CI run tested the tree of $GITHUB_SHA successfully. Run the workflow 'ci' on this commit (or rerun its failed jobs), then rerun this job."
+            exit 1
+          }
       - name: Find the prebuild run of these sources
         id: find
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && !inputs.rebuild)
@@ -278,7 +291,6 @@ jobs:
             echo "Publishing the signed rehearsal of prebuild run $run"
             exit 0
           fi
-          # Exit status 3 (the full CI run of these sources failed) stops the release here.
           run=$(scripts/find-prebuilt.sh "${args[@]}")
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "Reusing the files built by prebuild run $run"; else echo "No prebuild run of these sources: building everything"; fi
