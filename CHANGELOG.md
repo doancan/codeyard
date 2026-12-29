@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.
 - SSH: closing an ended terminal no longer ends another one that was started after the session on the server had been lost.
+- SSH: a project opened again in the moment its session is being closed gets a new session, not the closed one, whose terminals were lost with the next dropped connection.
+- Source Control: when the selected repository disappears from a folder of repositories, another one is shown. The panel could stay empty.
 - SSH: when the session on the server has ended, the terminals keep their text and go on with a new shell in the same folder instead of staying dead.
 - Windows Server 2022, and probably Windows 10: in PowerShell, recent commands were saved with the prompt in front of them or as the
   prompt alone, and *Copy Last Command Output* could come back empty. Windows' older console host passed the command marks on ahead of
