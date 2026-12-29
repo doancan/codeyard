@@ -7,5 +7,5 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-[target.'cfg(unix)'.dependencies]
+[dependencies]
 libc = "0.2.191"
