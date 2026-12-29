@@ -4,13 +4,25 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::OsStringExt as _;
+use std::path::Path;
 use std::process::Command;
 
-/// An error for `cmd` when a test started this process (`CODEYARD_TEST_HOME`) and `cmd` would run with the home of the
-/// user database.
+/// Set by `test_home::isolate!()`, and inherited by all that a test starts.
+const MARK: &str = "CODEYARD_TEST_HOME";
+
+/// An error for `cmd` when a test runs it and it would get the home of the user database, or when the test binary does not
+/// give itself a scratch home at all.
 pub(crate) fn check(cmd: &Command) -> io::Result<()> {
-    if std::env::var_os("CODEYARD_TEST_HOME").is_none() {
-        return Ok(());
+    check_in(cmd, std::env::var_os(MARK).is_some(), std::env::current_exe().is_ok_and(|exe| is_test_binary(&exe)))
+}
+
+fn check_in(cmd: &Command, marked: bool, test_binary: bool) -> io::Result<()> {
+    if !marked {
+        // A developer runs the app or the agent.
+        if !test_binary {
+            return Ok(());
+        }
+        return Err(io::Error::other(format!("a test binary without `test_home::isolate!()` would start {:?}", cmd.get_program())));
     }
     let own = cmd.get_envs().find(|(name, _)| *name == "HOME").map(|(_, home)| home.map(OsStr::to_os_string));
     let home = own.unwrap_or_else(|| std::env::var_os("HOME"));
@@ -18,6 +30,13 @@ pub(crate) fn check(cmd: &Command) -> io::Result<()> {
         return Err(io::Error::other(format!("a test would start {:?} with the real home folder: use `test_home::isolate!()`", cmd.get_program())));
     }
     Ok(())
+}
+
+/// Cargo names test binaries `NAME-0123456789abcdef`, also this crate's dependents, which `cfg(test)` says nothing about. What
+/// `cargo build` and `cargo run` make is called `NAME`.
+fn is_test_binary(exe: &Path) -> bool {
+    let hash = exe.file_name().and_then(OsStr::to_str).and_then(|name| name.rsplit_once('-')).map(|(_, hash)| hash);
+    hash.is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Without `HOME` a shell looks its home up in the user database.
@@ -68,5 +87,16 @@ mod tests {
         roundabout.push("/.");
         assert!(check(&command(Some(roundabout))).is_err(), "another way to write it");
         assert!(check(&command(None)).is_err(), "a shell without HOME asks the user database");
+    }
+
+    #[test]
+    fn a_test_binary_without_a_scratch_home_starts_nothing() {
+        let sh = Command::new("/bin/sh");
+        assert!(is_test_binary(&std::env::current_exe().unwrap()), "cargo names test binaries in another way now");
+        assert!(check_in(&sh, false, true).unwrap_err().to_string().contains("isolate"));
+        assert!(check_in(&sh, false, false).is_ok(), "a developer runs a debug build with their own home");
+        for run_by_hand in ["target/debug/codeyard", "target/debug/codeyard-agent", "agent-v19-fdcd9c4d4814", "codeyard-agent-x86_64-unknown-linux-musl"] {
+            assert!(!is_test_binary(Path::new(run_by_hand)), "{run_by_hand}");
+        }
     }
 }
