@@ -66,8 +66,8 @@ def gh(*args):
             return subprocess.run(["gh", *args], capture_output=True, check=True, timeout=60, encoding="utf-8").stdout
         except subprocess.CalledProcessError as error:
             text = error.stderr.strip() or f"status {error.returncode}"
-            # 403 and 429 are also the rate limits.
-            passing = not re.search(r"HTTP 4(?!03|08|29)\d\d", text)
+            # A rate limit is answered with 403 or 429; any other 403 is a missing permission.
+            passing = "rate limit" in text or not re.search(r"HTTP 4(?!08|29)\d\d", text)
         except subprocess.TimeoutExpired:
             text, passing = "no answer within 60 seconds", True
         if pause is None or not passing:

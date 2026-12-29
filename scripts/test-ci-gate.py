@@ -218,14 +218,14 @@ class QuestionTests(unittest.TestCase):
 
     def test_a_passing_error_is_asked_again_with_growing_pauses(self):
         good = mock.Mock(stdout="{}")
-        self.assertEqual(self.ask(self.error("gh: HTTP 502"), subprocess.TimeoutExpired("gh", 60), self.error("HTTP 429"), good), ("{}", [5, 15, 45]))
+        self.assertEqual(self.ask(self.error("gh: HTTP 502"), subprocess.TimeoutExpired("gh", 60), self.error("API rate limit exceeded (HTTP 403)"), good), ("{}", [5, 15, 45]))
         error, slept = self.ask(*[self.error("connection reset")] * 5)
         self.assertEqual(slept, [5, 15, 45, 120])
         self.assertTrue(error.passing)
         self.assertIn("connection reset", str(error))
 
     def test_an_error_of_the_question_is_not_asked_again(self):
-        for text in ("gh: Not Found (HTTP 404)", "gh: Bad credentials (HTTP 401)"):
+        for text in ("gh: Not Found (HTTP 404)", "gh: Bad credentials (HTTP 401)", "Resource not accessible by integration (HTTP 403)"):
             error, slept = self.ask(self.error(text))
             self.assertEqual((slept, error.passing), ([], False))
             self.assertIn(text, str(error))
