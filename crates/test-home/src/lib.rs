@@ -8,6 +8,7 @@
 //! `scripts/arch-check.sh` fails for a test binary without `isolate!` and for an `sshd` fixture without the two others;
 //! the agent of a debug build refuses to start a program for a test that would still get the real home (`agent::home_guard`).
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -107,15 +108,25 @@ pub fn sshd_config() -> String {
 
 /// The line of `authorized_keys` for `public_key`. `sshd` starts every command in the home of the user database, whatever
 /// `HOME` says; this goes to the scratch home first, runs `before` (shell commands without double quotes, may be empty) and
-/// then the command that was asked for, with the user's shell as `sshd` would. The user's start files are not read, so what
-/// rustup's one does for `PATH` is done here.
+/// then the command that was asked for, with the user's shell as `sshd` would. The user's start files are not read, which is
+/// where `PATH` gets the toolchain: its folders come last here, so nothing of the system is replaced.
 pub fn authorized_key(public_key: &str, before: &str) -> String {
     let before = if before.is_empty() { String::new() } else { format!("{before}; ") };
+    let toolchain: String = toolchain_programs(std::env::var_os("PATH").as_deref()).iter().map(|dir| format!(":{}", dir.display())).collect();
     // In `command="…"` only `\"` is an escape.
     format!(
-        r#"command="cd \"$HOME\" && PATH=\"${{CARGO_HOME:+$CARGO_HOME/bin:}}$PATH\"; {before}exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {}"#,
+        r#"command="cd \"$HOME\" && PATH=\"$PATH{toolchain}\"; {before}exec \"${{SHELL:-/bin/sh}}\" -c \"$SSH_ORIGINAL_COMMAND\"" {}"#,
         public_key.trim_end()
     ) + "\n"
+}
+
+/// The folders of `path` that have Cargo and rustup: `~/.cargo/bin`, or a package manager's.
+fn toolchain_programs(path: Option<&OsStr>) -> Vec<PathBuf> {
+    let folders: Vec<PathBuf> = path.map(|path| std::env::split_paths(path).collect()).unwrap_or_default();
+    let mut found: Vec<PathBuf> = ["rustup", "cargo", "rustc"].iter().filter_map(|name| folders.iter().find(|dir| dir.join(name).is_file()).cloned()).collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// The scratch home of this test process.
@@ -301,9 +312,23 @@ mod tests {
     #[test]
     fn a_public_key_gets_a_command_that_leaves_the_real_home() {
         let line = authorized_key("ssh-ed25519 AAAA me\n", "echo hello");
-        assert_eq!(
-            line,
-            "command=\"cd \\\"$HOME\\\" && PATH=\\\"${CARGO_HOME:+$CARGO_HOME/bin:}$PATH\\\"; echo hello; exec \\\"${SHELL:-/bin/sh}\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"\" ssh-ed25519 AAAA me\n"
-        );
+        assert!(line.starts_with("command=\"cd \\\"$HOME\\\" && PATH=\\\"$PATH"), "{line}");
+        assert!(line.ends_with("; echo hello; exec \\\"${SHELL:-/bin/sh}\\\" -c \\\"$SSH_ORIGINAL_COMMAND\\\"\" ssh-ed25519 AAAA me\n"), "{line}");
+        let cargo = std::env::split_paths(&std::env::var_os("PATH").unwrap()).find(|dir| dir.join("cargo").is_file());
+        assert!(cargo.is_none_or(|dir| line.contains(&format!(":{}", dir.display()))), "{line}");
+    }
+
+    #[test]
+    fn the_toolchain_is_found_where_a_package_manager_put_it() {
+        let folder = |name: &str, programs: &[&str]| {
+            let dir = home().join("toolchains").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            programs.iter().for_each(|program| std::fs::write(dir.join(program), "").unwrap());
+            dir
+        };
+        let (cargo, brew, none) = (folder("cargo-bin", &["cargo", "rustc"]), folder("brew", &["rustup", "cargo"]), folder("none", &["git"]));
+        let path = std::env::join_paths([&none, &cargo, &brew]).unwrap();
+        assert_eq!(toolchain_programs(Some(&path)), [brew, cargo]);
+        assert!(toolchain_programs(None).is_empty());
     }
 }
