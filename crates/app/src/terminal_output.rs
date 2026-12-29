@@ -156,19 +156,19 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
                     b'I' | b'Z' => cols,
                     _ => usize::MAX,
                 };
-                if sequence.count > most {
+                if sequence.is_cancelled() || (sequence.count > most && !sequence.private) {
                     let out = limited.get_or_insert_default();
                     out.extend_from_slice(&data[copied..escape]);
                     sequence.write(most, &mut *out);
                     copied = at;
                 }
-                match sequence.last {
-                    b'b' => sequence.count.min(most) * TEXT_COST,
-                    // Without tab stops each looks at the whole row.
-                    b'I' | b'Z' => sequence.count.min(most) * cols,
-                    b'J' | b'L' | b'M' | b'S' | b'T' => screen,
-                    _ => 0,
-                }
+                sequence.cells(cols, screen)
+            }
+            // Cancelled by the next, like a control sequence.
+            Some(0x1b) => {
+                limited.get_or_insert_default().extend_from_slice(&data[copied..escape]);
+                copied = at;
+                0
             }
             _ => 0,
         };
@@ -188,21 +188,31 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
     }
 }
 
-/// A control sequence that begins with a number, or has none.
+/// A control sequence. One that an escape cancels is left out of the slice: the graphics command that may begin there is taken
+/// out later, and what follows it would be read as the rest of the sequence.
+#[derive(Default)]
 struct Sequence {
     len: usize,
+    /// It begins with `?`.
+    private: bool,
+    /// The first parameter.
     count: usize,
-    last: u8,
     /// The parameters after the first, and the control characters between, which the parser carries out at once.
     rest: Vec<u8>,
     controls: Vec<u8>,
+    /// What it does; an escape when it was cancelled.
+    last: u8,
 }
 
 impl Sequence {
     /// The one `data` begins with, unless it is another kind, is not whole or is very long.
     fn read(data: &[u8]) -> Option<Self> {
-        let mut sequence = Self { len: 2, count: 0, last: 0, rest: Vec::new(), controls: Vec::new() };
+        let mut sequence = Self { len: 2, ..Self::default() };
         for &byte in data.iter().take(MOST_SEQUENCE).skip(2) {
+            if byte == 0x1b {
+                sequence.last = byte;
+                return Some(sequence);
+            }
             sequence.len += 1;
             match byte {
                 b'0'..=b'9' if sequence.rest.is_empty() => sequence.count = sequence.count.saturating_mul(10).saturating_add((byte - b'0') as usize),
@@ -211,7 +221,8 @@ impl Sequence {
                     sequence.last = byte;
                     return Some(sequence);
                 }
-                0x18 | 0x1a | 0x1b | b' '..=b'/' | b'<'..=b'?' => return None,
+                b'?' if sequence.len == 3 => sequence.private = true,
+                0x18 | 0x1a | b' '..=b'/' | b'<'..=b'?' => return None,
                 0..0x20 => sequence.controls.push(byte),
                 // The parser passes over the others.
                 _ => {}
@@ -220,11 +231,32 @@ impl Sequence {
         None
     }
 
-    fn write(&self, count: usize, out: &mut Vec<u8>) {
+    fn is_cancelled(&self) -> bool {
+        self.last == 0x1b
+    }
+
+    /// About how many cells it writes or looks at, once its count is limited (`cut`).
+    fn cells(&self, cols: usize, screen: usize) -> usize {
+        match self.last {
+            // The column mode, and those that change to the other screen or back; the others of a list are not looked at.
+            b'h' | b'l' if self.private && (matches!(self.count, 3 | 47 | 1047 | 1049) || !self.rest.is_empty()) => screen,
+            _ if self.private => 0,
+            b'b' => self.count.min(screen) * TEXT_COST,
+            // Without tab stops each looks at the whole row.
+            b'I' | b'Z' => self.count.min(cols) * cols,
+            b'J' | b'L' | b'M' | b'S' | b'T' => screen,
+            _ => 0,
+        }
+    }
+
+    /// The sequence with its count limited to `most`; of a cancelled one only what was carried out before.
+    fn write(&self, most: usize, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.controls);
-        out.extend_from_slice(format!("\x1b[{count}").as_bytes());
-        out.extend_from_slice(&self.rest);
-        out.push(self.last);
+        if !self.is_cancelled() {
+            out.extend_from_slice(format!("\x1b[{}", self.count.min(most)).as_bytes());
+            out.extend_from_slice(&self.rest);
+            out.push(self.last);
+        }
     }
 }
 

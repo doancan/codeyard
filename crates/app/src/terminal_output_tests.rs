@@ -66,7 +66,15 @@ fn slices_grow_to_a_limit() {
 #[test]
 fn a_slice_writes_a_bounded_number_of_cells() {
     const SCREEN: usize = 200 * 50;
-    for (flood, cells) in [("\x1b#8", SCREEN), ("\x1b[65535b", SCREEN * TEXT_COST), ("\x1b[J", SCREEN), ("\x1b[9L", SCREEN), ("\x1bc", SCREEN)] {
+    for (flood, cells) in [
+        ("\x1b#8", SCREEN),
+        ("\x1b[65535b", SCREEN * TEXT_COST),
+        ("\x1b[J", SCREEN),
+        ("\x1b[9L", SCREEN),
+        ("\x1bc", SCREEN),
+        ("\x1b[?3h", SCREEN),
+        ("\x1b[?25;1049l", SCREEN),
+    ] {
         let output = flood.repeat(10_000);
         let (taken, _) = cut(output.as_bytes(), MOST_SLICE, 200, 50);
         assert_eq!(taken, flood.len() * MOST_CELLS.div_ceil(cells), "{flood:?}");
@@ -96,8 +104,49 @@ fn repeat_counts_are_limited_to_what_is_of_use() {
     ] {
         assert_eq!(limited(sequence), format!("a{wanted}z"));
     }
-    for sequence in ["\x1b[1920b", "\x1b[b", "\x1b[;65535b", "\x1b[65535C", "\x1b[?65535b", "\x1b[65535 b", "\x1b[655\x1b[35m", "\x1b[655"] {
+    assert_eq!(limited("\x1b[655\r\x1b[35m\x1b\x1b[1m"), "a\r\x1b[35m\x1b[1mz", "a cancelled one is left out");
+    for sequence in ["\x1b[1920b", "\x1b[b", "\x1b[;65535b", "\x1b[65535C", "\x1b[?65535b", "\x1b[65535 b", "\x1b[655"] {
         assert_eq!(limited(sequence), format!("a{sequence}z"), "as it came");
+    }
+}
+
+/// An escape cancels the sequence it comes in. Graphics commands are taken out later, which must not join its halves.
+#[gpui::test]
+fn a_repeat_count_is_not_hidden_from_the_limit_by_a_graphics_command(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    for repeat in ["x\x1b[655\x1b_G;\x1b\\35b", "x\x1b\x1b_G;\x1b\\[65535b", "x\x1b[65\x1b[\x1b_G;\x1b\\65535b"] {
+        let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+        view.update(cx, |t, _| {
+            t.feed(repeat.as_bytes());
+            assert!(t.term.grid().history_size() == 0, "{repeat:?}: {}", t.term.grid().history_size());
+        });
+    }
+}
+
+/// The shell can end, or the connection, or nothing comes any more, while an update is open: what it held is shown.
+#[gpui::test]
+fn an_open_update_is_shown_when_nothing_ends_it(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    for end in ["exit", "end of the events", "time"] {
+        let host = scroll_tests::ImagePasteHost::new(false);
+        let (events, received) = std::sync::mpsc::channel();
+        *host.output.lock().unwrap() = Some(received);
+        let view = cx.new(|cx| TerminalView::new(host.clone(), None, None, cx));
+        events.send(PtyEvent::Output(b"\x1b[?2026hheld back".to_vec())).unwrap();
+        let mut events = Some(events);
+        match end {
+            "exit" => events.as_ref().unwrap().send(PtyEvent::Exit(Some(0))).unwrap(),
+            "time" => {}
+            _ => events = None,
+        }
+        let started = Instant::now();
+        while !view.read_with(cx, |t, _| t.screen_text().contains("held back")) {
+            assert!(started.elapsed() < Duration::from_secs(10), "{end}: never shown");
+            std::thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        drop(events);
     }
 }
 
