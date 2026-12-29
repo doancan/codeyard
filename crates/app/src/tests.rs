@@ -3227,8 +3227,7 @@ fn zsh_reports_commands_and_its_folder_with_shell_integration(cx: &mut TestAppCo
     let dir = single_file_dir("zsh-int");
     let user = dir.join("zdot");
     std::fs::create_dir_all(&user).unwrap();
-    // Ubuntu's own zshrc sets completion up and asks a question first where others can write to its folders, as on GitHub's runners.
-    std::fs::write(user.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
+    test_home::keep_zsh_from_asking(&user).unwrap();
     let mut settings = crate::settings::Settings::default();
     let profile = crate::terminal_profiles::Profile {
         name: "zsh".into(),

@@ -94,6 +94,7 @@ fn closing_keeps_the_history_and_ends_the_jobs(name: &str, shell: &str, args: &[
         return;
     }
     let home = Home::new(name);
+    test_home::keep_zsh_from_asking(&home.0).unwrap();
     // The system's own zshrc names another file.
     std::fs::write(home.path(".zshrc"), "PS1='ready> '\nHISTFILE=$HOME/history\nSAVEHIST=100\nHISTSIZE=100\n").unwrap();
     let (mut pty, output) = home.open(shell, args);
