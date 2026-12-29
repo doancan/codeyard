@@ -339,6 +339,41 @@ fn terminals_of_an_ended_session_go_on_after_reconnect_too(cx: &mut gpui::TestAp
     assert_new_shells(&wb, cx, &dir, &lost);
 }
 
+/// The command pinned over a long output is still the right one after a drop, and a click still finds its prompt.
+#[gpui::test]
+fn the_pinned_command_survives_a_drop(cx: &mut gpui::TestAppContext) {
+    let Some(mut sshd) = crate::test_sshd::start("term-sticky-drop") else { return };
+    let home = crate::qa_workbench_tests::fresh("term-sticky-drop-home");
+    let dir = sshd.dir.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (wb, cx) = ssh_window(cx, &home, &dir.to_string_lossy());
+    let term = kept_terminal(&wb, cx);
+    // The marks a shell with integration prints, without depending on the user's shell and its startup files.
+    let command = "seq 1 300";
+    let script = "printf '\\033]133;A\\007$ \\033]133;B\\007seq 1 300\\n\\033]133;C\\007'; seq 1 300; echo done-42\n";
+    std::fs::write(dir.join("marked.sh"), script).unwrap();
+    run_line(&term, cx, &format!("sh {}", dir.join("marked.sh").display()), "done-42");
+    let pinned = |cx: &mut gpui::VisualTestContext| term.read_with(cx, |t, _| t.sticky_for_test());
+    assert!(pinned(cx).is_some_and(|row| row.ends_with(command)), "{:?}", pinned(cx));
+    // Not longer: the window outlives the server at the end of this test, and goes on trying for as long as this.
+    keep_through_a_drop(&wb, cx, 5);
+    // Held back while the server is away: each refused attempt is a redraw, and on the tests' clock there are thousands.
+    let host = wb.read_with(cx, |wb, _| wb.remote.host.clone());
+    let hold = host.hold_reconnect();
+    sshd.stop_server();
+    wait_secs(cx, 60, "the drop", |_| matches!(host.stat("/"), Err(host::HostError::Disconnected(_))));
+    sshd.restart_server();
+    drop(hold);
+    wait_secs(cx, 90, "the connection", |_| host.stat("/").is_ok());
+    run_line(&term, cx, "echo back-$((6*7))", "back-42");
+    assert!(pinned(cx).is_some_and(|row| row.ends_with(command)), "{:?}", pinned(cx));
+    let bounds = cx.update(|window, cx| crate::terminal::sticky_bounds_for_test(&term, window, cx)).expect("it is drawn");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    let top = term.read_with(cx, |t, _| t.screen_text());
+    assert!(top.lines().next().is_some_and(|row| row.ends_with(command)) && top.lines().nth(1) == Some("1"), "{top}");
+    assert_eq!(pinned(cx), None);
+}
+
 /// The network is away for more than five minutes (of the reconnecting clock): the same shells go on in the same views, with what
 /// they printed meanwhile.
 #[gpui::test]

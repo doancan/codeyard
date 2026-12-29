@@ -2658,6 +2658,16 @@ fn lsp_inlay_hints_folding_links_prepare_rename_and_output(cx: &mut TestAppConte
         dir.join("moved.c").exists() && std::fs::read_to_string(dir.join("other.c")).is_ok_and(|t| t.starts_with("// imports updated"))
     });
     assert!(!dir.join("moveme.c").exists());
+    // Undo of the move asks the server too, the other way round.
+    wait_ticking(cx, "the move back", |cx| {
+        if !dir.join("moveme.c").exists() {
+            wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("File: Undo File Operation", window, cx));
+        }
+        std::fs::read_to_string(dir.join("other.c")).is_ok_and(|t| t.starts_with("// imports updated\n// imports updated"))
+    });
+    assert!(dir.join("moveme.c").exists() && !dir.join("moved.c").exists());
+    let asked = std::fs::read_to_string(&seen).unwrap();
+    assert_eq!(asked.matches("workspace/willRenameFiles").count(), 2, "{asked}");
     // Peek: definition card; Escape closes it.
     cx.simulate_keystrokes("alt-f12");
     wait_ticking(cx, "peek", |cx| ed.read_with(cx, |e, _| e.peek_for_test().is_some()));

@@ -5,6 +5,7 @@ use crate::picker::InputKind;
 use super::notifications_glue::errors::{self, Verb};
 use super::notifications_glue::model::{NoticeAction, Notification, Severity};
 use super::*;
+use crate::file_undo::Step;
 
 #[cfg(test)]
 #[path = "workbench_file_input_tests.rs"]
@@ -155,7 +156,7 @@ impl Workbench {
     /// A file operation in the background; `then` on completion, a status bar message on error.
     pub(super) fn fs_op(
         &mut self,
-        op: impl FnOnce(&dyn Host) -> host::Result<()> + Send + 'static,
+        op: impl FnOnce(&dyn Host) -> host::Result<Step> + Send + 'static,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -164,11 +165,11 @@ impl Workbench {
     }
 
     /// Like `fs_op`, for an operation on a known path: a failure names the path, the cause and a next step, and (on this computer)
-    /// offers to show the folder.
+    /// offers to show the folder. `op` says how to take back what it did.
     pub(super) fn fs_op_on(
         &mut self,
         subject: Option<(String, Verb)>,
-        op: impl FnOnce(&dyn Host) -> host::Result<()> + Send + 'static,
+        op: impl FnOnce(&dyn Host) -> host::Result<Step> + Send + 'static,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -177,6 +178,7 @@ impl Workbench {
         let root = self.root(cx);
         let operation_host = host.clone();
         let task = cx.background_executor().spawn(async move { op(operation_host.as_ref()) });
+        let running = self.begin_undoable();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
@@ -184,7 +186,10 @@ impl Workbench {
                     return;
                 }
                 match result {
-                    Ok(()) => then(this, window, cx),
+                    Ok(step) => {
+                        this.record_undo(step, cx);
+                        then(this, window, cx);
+                    }
                     Err(e) => {
                         this.report_file_failure(subject, &e);
                         cx.notify();
@@ -192,6 +197,7 @@ impl Workbench {
                 }
             })
             .ok();
+            drop(running);
         })
         .detach();
     }
@@ -242,7 +248,7 @@ impl Workbench {
                 let (t, parent) = (target.clone(), parent_of(&target));
                 self.fs_op_on(
                     Some((target.clone(), Verb::Create)),
-                    move |h| h.create_file(&t),
+                    move |h| crate::file_batch::create_entry(h, &t, false),
                     move |this, window, cx| {
                         this.roots.primary.update(cx, |t, cx| t.reload(&parent, cx));
                         this.roots.file_index = None;
@@ -335,7 +341,7 @@ impl Workbench {
                 let t = target.clone();
                 self.fs_op_on(
                     Some((target.clone(), Verb::Create)),
-                    move |h| if is_dir { h.create_dir(&t) } else { h.create_file(&t) },
+                    move |h| crate::file_batch::create_entry(h, &t, is_dir),
                     move |this, window, cx| {
                         this.roots.primary.update(cx, |t, cx| t.reload(&dir, cx));
                         this.roots.file_index = None;
@@ -369,48 +375,33 @@ impl Workbench {
     /// `check`: stop if the target exists (rename silently overwrites it; for drag-and-drop and paste).
     pub(super) fn move_path(&mut self, path: String, target: String, check: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Language servers can update import paths before the move (`willRenameFiles`).
-        let clients: Vec<Arc<crate::lsp::Client>> = self
-            .lsp
-            .servers
-            .values()
-            .filter_map(|s| match s {
-                lsp_glue::ServerSlot::Running(c) if c.capabilities["workspace"]["fileOperations"]["willRename"].is_object() => Some(c.clone()),
-                _ => None,
-            })
-            .collect();
+        let clients = self.rename_clients();
         if clients.is_empty() {
             return self.move_path_now(path, target, check, window, cx);
         }
-        let params = serde_json::json!({ "files": [{ "oldUri": crate::lsp::path_to_uri(&path), "newUri": crate::lsp::path_to_uri(&target) }] });
-        let (host, to) = (self.remote.host.clone(), target.clone());
+        let (host, from, to) = (self.remote.host.clone(), path.clone(), target.clone());
         let task = cx.background_executor().spawn(async move {
+            let (mut edits, mut failures) = (Vec::new(), Vec::new());
             // Don't ask the server if the target is taken: the move gets rejected anyway, and imports shouldn't break.
-            if check && host.stat(&to).is_ok() {
-                return (Vec::new(), Vec::new());
-            }
-            let mut edits = Vec::new();
-            let mut failures = Vec::new();
-            for c in &clients {
-                match c.request("workspace/willRenameFiles", params.clone(), Duration::from_secs(5)) {
-                    Ok(v) if !v.is_null() => edits.push(v),
-                    Ok(_) => {}
-                    Err(e) => failures.push(format!("{}: {e}", c.config.language)),
-                }
+            if !check || host.stat(&to).is_err() {
+                edits = crate::file_batch::will_rename(&clients, &from, &to, &mut failures);
             }
             (edits, failures)
         });
+        let running = self.begin_undoable();
         cx.spawn_in(window, async move |this, cx| {
             let (edits, failures) = task.await;
             this.update_in(cx, |this, window, cx| {
                 for f in failures {
-                    this.log_output(format!("willRenameFiles failed ({f}); imports were not updated"));
+                    this.log_output(format!("{f}; imports were not updated"));
                 }
                 // Edits apply *after* the move (paths mapped to the new location), so a background task
                 // writing to the moved file can't race the rename.
-                this.lsp.pending_rename_edits = edits.into_iter().map(|e| crate::lsp::remap_edit_uris(&e, &path, &target)).collect();
+                this.lsp.pending_rename_edits = edits;
                 this.move_path_now(path, target, check, window, cx);
             })
             .ok();
+            drop(running);
         })
         .detach();
     }
@@ -428,7 +419,7 @@ impl Workbench {
                 if check && h.stat(&to).is_ok() {
                     return Err(host::HostError::Op(proto::Error::AlreadyExists(to.clone())));
                 }
-                h.rename(&from, &to)
+                crate::file_batch::move_entry(h, &from, &to)
             },
             move |this, _, cx| {
                 for edit in &edits {
@@ -511,11 +502,18 @@ impl Workbench {
             let e = e.read(cx);
             e.is_dirty() && (e.path == path || e.path.starts_with(&under))
         });
-        // Local: trash (recoverable). SSH: no server trash, so delete permanently.
-        let trash = !self.remote.host.is_remote() && cx.global::<Settings>().enable_trash;
+        // The Trash, or on an SSH host its folder of deleted files.
+        let trash = cx.global::<Settings>().enable_trash;
         let unsaved = if dirty { crate::i18n::t("Unsaved changes stay open in their tabs; saving recreates the file.") } else { "" };
         let sep = if unsaved.is_empty() { "" } else { " " };
-        let (title, detail, verb) = if trash {
+        let (title, detail, verb) = if trash && self.remote.host.is_remote() {
+            let host = self.file_host_name();
+            (
+                crate::i18n::tf("Delete “{0}” on {1}?", &[&name, &host]),
+                format!("{}{sep}{unsaved}", crate::file_undo::set_aside_note(&host)),
+                crate::i18n::t("Delete"),
+            )
+        } else if trash {
             (
                 crate::i18n::tf("Move “{}” to the Trash?", &[&name]),
                 format!("{}{sep}{unsaved}", crate::i18n::t("You can restore it from the Trash.")),
@@ -524,19 +522,20 @@ impl Workbench {
         } else {
             let what = if is_dir { crate::i18n::t("The folder and everything in it will be deleted.") } else { "" };
             let sep_what = if what.is_empty() { "" } else { " " };
+            let hint = crate::file_undo::undoable_hint();
             match self.remote.host.is_remote() {
-                // An SSH host has no Trash: the question names the host and the button says it is permanent.
+                // The question names the host and the button says it is permanent.
                 true => {
                     let host = self.file_host_name();
                     (
                         crate::i18n::tf("Permanently delete “{0}” on {1}?", &[&name, &host]),
-                        format!("{what}{sep_what}{}{sep}{unsaved}", crate::i18n::tf("{} has no Trash: it is deleted at once and can't be restored.", &[&host])),
+                        format!("{what}{sep_what}{} {hint}{sep}{unsaved}", crate::i18n::tf("It is deleted from {} at once and can't be restored.", &[&host])),
                         crate::i18n::t("Delete Permanently"),
                     )
                 }
                 false => (
                     crate::i18n::tf("Delete “{}” permanently?", &[&name]),
-                    format!("{what}{sep_what}{}{sep}{unsaved}", crate::i18n::t("This can't be undone.")),
+                    format!("{what}{sep_what}{} {hint}{sep}{unsaved}", crate::i18n::t("This can't be undone.")),
                     crate::i18n::t("Delete"),
                 ),
             }
@@ -559,14 +558,16 @@ impl Workbench {
                 if !trash {
                     this.fs_op_on(
                         Some((path.clone(), Verb::Delete)),
-                        move |h| h.delete(&p),
+                        move |h| crate::file_batch::delete_entry(h, &p, false),
                         move |this, window, cx| this.after_delete(path, window, cx),
                         window,
                         cx,
                     );
                     return;
                 }
-                let task = cx.background_executor().spawn(async move { crate::trash::move_to_trash(std::path::Path::new(&p)) });
+                let operation_host = host.clone();
+                let task = cx.background_executor().spawn(async move { crate::file_batch::delete_entry(operation_host.as_ref(), &p, true) });
+                let running = this.begin_undoable();
                 cx.spawn_in(window, async move |this, cx| {
                     let result = task.await;
                     this.update_in(cx, |this, window, cx| {
@@ -574,16 +575,25 @@ impl Workbench {
                             return;
                         }
                         match result {
-                            Ok(_) => this.after_delete(path, window, cx),
+                            Ok(step) => {
+                                this.record_undo(step, cx);
+                                this.after_delete(path, window, cx);
+                                this.clean_set_aside(cx);
+                            }
                             // E.g. a file on another disk can't go to the trash; ask explicitly about permanent deletion.
-                            Err(e) => {
+                            Err(e) if crate::file_batch::can_delete_for_good(&e) => {
                                 // The question names the file; the cause is a plain sentence, not the operating system's text.
-                                let cause = errors::describe_io(&e, std::path::Path::new(&path), Verb::Delete).cause;
+                                let cause = errors::describe_host(&e, std::path::Path::new(&path), Verb::Delete).cause;
                                 this.confirm_permanent_delete(path, cause.trim_end_matches('.').to_string(), window, cx)
+                            }
+                            Err(e) => {
+                                this.report_file_failure(Some((path, Verb::Delete)), &e);
+                                cx.notify();
                             }
                         }
                     })
                     .ok();
+                    drop(running);
                 })
                 .detach();
             })
@@ -595,7 +605,7 @@ impl Workbench {
     pub(super) fn confirm_permanent_delete(&mut self, path: String, why: String, window: &mut Window, cx: &mut Context<Self>) {
         let context = super::types::InputContext::Workspace { host: self.remote.host.clone(), root: self.root(cx) };
         let name = ui::file_name(&path).to_string();
-        let answer = crate::questions::delete_permanently(&name, &why).ask(window, cx);
+        let answer = crate::questions::delete_permanently(&name, &why, self.remote.host.is_remote()).ask(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await != Some(0) {
                 return;
@@ -607,7 +617,7 @@ impl Workbench {
                 let p = path.clone();
                 this.fs_op_on(
                     Some((path.clone(), Verb::Delete)),
-                    move |h| h.delete(&p),
+                    move |h| crate::file_batch::delete_entry(h, &p, false),
                     move |this, window, cx| this.after_delete(path, window, cx),
                     window,
                     cx,

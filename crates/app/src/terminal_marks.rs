@@ -31,6 +31,20 @@ pub(super) struct CmdMark {
     pub end: Option<(i64, Option<i32>)>,
     /// The command as typed, read from 133;B to 133;C (terminal_typed.rs); `None` when that is not sure.
     pub command: Option<String>,
+    /// Its lines may be other ones by now (`Marks::doubt`).
+    pub unsure: bool,
+}
+
+impl CmdMark {
+    /// How the command ended; `None` for a prompt that ran none.
+    pub fn state(&self) -> Option<MarkState> {
+        self.output.as_ref()?;
+        Some(match self.end {
+            None => MarkState::Running,
+            Some((_, Some(0) | None)) => MarkState::Succeeded,
+            Some(_) => MarkState::Failed,
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +85,21 @@ pub(super) struct Marks {
     pub fixes: Option<(i64, Vec<crate::terminal_fixes::Fix>)>,
 }
 
+impl Marks {
+    /// The recorded lines of every command so far may be wrong from here on: the rows were wrapped again at another width, or
+    /// what moved them was not seen.
+    pub(super) fn doubt(&mut self) {
+        self.list.iter_mut().for_each(|m| m.unsure = true);
+    }
+
+    /// The rows from recorded line `line` on were erased: the output that reached them is not whole any more.
+    pub(super) fn doubt_output_from(&mut self, line: i64) {
+        for m in self.list.iter_mut().filter(|m| m.end.is_none_or(|(end, _)| end > line)) {
+            m.unsure = true;
+        }
+    }
+}
+
 /// Where the shell is, as shell integration (OSC 133) says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PromptState {
@@ -89,6 +118,16 @@ pub enum MarkState {
     Running,
     Succeeded,
     Failed,
+}
+
+impl MarkState {
+    pub(super) fn color(self, p: &crate::ui::Palette) -> u32 {
+        match self {
+            MarkState::Succeeded => p.success,
+            MarkState::Failed => p.danger,
+            MarkState::Running => p.text_muted,
+        }
+    }
 }
 
 /// Commands that ran at least this long tell the terminal tabs when they finish out of sight.
@@ -134,7 +173,7 @@ impl TerminalView {
     }
 
     /// Text of an absolute line (as recorded, before the shift), if it is still in the terminal.
-    fn line_text(&self, abs: i64) -> Option<String> {
+    pub(super) fn line_text(&self, abs: i64) -> Option<String> {
         let line = abs - self.history();
         if line < -self.history() || line >= self.term.screen_lines() as i64 {
             return None;
@@ -145,6 +184,8 @@ impl TerminalView {
     }
 
     pub(super) fn on_osc(&mut self, ev: OscEvent) {
+        // What this read has printed so far may have pushed lines out of a full history.
+        self.update_mark_shift();
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
             OscEvent::Cwd(path) => self.note_cwd(path),
@@ -178,9 +219,12 @@ impl TerminalView {
                 }
                 let typed = self.line_text(self.cursor_abs() - 1).unwrap_or_default();
                 let command = self.take_typed();
+                let followed = self.shift_is_followed();
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_none()) {
                     m.output = Some((at, typed));
                     m.command = command.clone();
+                    m.unsure |= !followed;
+                    self.marks.shift_missed = None;
                     self.marks.recorded.extend(command.map(crate::terminal_history::Entry::Command));
                     self.marks.fixes = None;
                     self.marks.started = Some(std::time::Instant::now());
@@ -210,15 +254,28 @@ impl TerminalView {
         }
     }
 
+    /// Whether lines that leave the history are noticed: it is not full, or the newest command's own line is still found.
+    fn shift_is_followed(&self) -> bool {
+        let anchor = self.marks.list.iter().rev().find_map(|m| m.output.as_ref());
+        !self.history_is_full() || self.marks.shift_missed.is_none() && anchor.is_some_and(|(_, typed)| !typed.is_empty())
+    }
+
+    fn history_is_full(&self) -> bool {
+        self.scrollback > 0 && self.history() as usize >= self.scrollback
+    }
+
     /// Re-finds the shift once the history is full: the newest command's line is looked for where it should be and
     /// above it. Marks that scrolled out are dropped.
     pub(super) fn update_mark_shift(&mut self) {
+        // The other screen has no history; the marks are of the one that comes back.
+        if self.term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
+            return;
+        }
         let history = self.history();
         if history < std::mem::replace(&mut self.marks.history_seen, history) {
             self.forget_marks();
         }
-        let full = self.history() as usize >= self.scrollback && self.scrollback > 0;
-        if !full || self.marks.list.is_empty() {
+        if !self.history_is_full() || self.marks.list.is_empty() {
             return;
         }
         let Some((out, typed)) = self.marks.list.iter().rev().find_map(|m| m.output.clone()) else { return };
@@ -231,7 +288,10 @@ impl TerminalView {
             // try reads up to SHIFT_SEARCH rows, so a miss is remembered until the next command.
             match (1..=SHIFT_SEARCH).find(|k| self.line_text(expected - k).as_deref() == Some(typed.as_str())) {
                 Some(k) => self.marks.shift += k,
-                None => self.marks.shift_missed = Some(out),
+                None => {
+                    self.marks.shift_missed = Some(out);
+                    self.marks.doubt();
+                }
             }
         }
         let top = self.marks.shift;
@@ -260,13 +320,7 @@ impl TerminalView {
             .iter()
             .filter_map(|m| {
                 let row = m.prompt - base;
-                let state = match (&m.output, m.end) {
-                    (None, _) => return None,
-                    (Some(_), None) => MarkState::Running,
-                    (Some(_), Some((_, Some(0)))) => MarkState::Succeeded,
-                    (Some(_), Some((_, None))) => MarkState::Succeeded,
-                    (Some(_), Some(_)) => MarkState::Failed,
-                };
+                let state = m.state()?;
                 (0..rows as i64).contains(&row).then_some((row as usize, state))
             })
             .collect()
@@ -279,9 +333,15 @@ impl TerminalView {
         let prompts = self.marks.list.iter().filter(|m| m.output.is_some()).map(|m| m.prompt);
         let target = if previous { prompts.filter(|p| *p < top).max() } else { prompts.filter(|p| *p > top).min() };
         let Some(target) = target else { return false };
-        let want = (self.history() + self.marks.shift - target).clamp(0, self.history());
-        self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta((want - offset) as i32));
+        self.scroll_to_recorded(target);
         true
+    }
+
+    /// Scroll so recorded line `line` is at the top, as far as the history and the screen allow.
+    pub(super) fn scroll_to_recorded(&mut self, line: i64) {
+        let offset = self.term.grid().display_offset() as i64;
+        let want = (self.history() + self.marks.shift - line).clamp(0, self.history());
+        self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta((want - offset) as i32));
     }
 
     /// Output of the last command that finished.

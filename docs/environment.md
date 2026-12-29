@@ -58,6 +58,7 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_PERF_ON_TOP` | macOS: keep the first window above normal windows and on every Space, without activating the app, so a measured run is drawn while other windows would cover it; set by `scripts/perf/run.sh` and `scripts/memcheck.sh`. |
 | `CODEYARD_DO_DELAY_MS` | Delay before `--do "Command;Command"` runs its commands. |
 | `CODEYARD_DUMP_DOCK` | Print the Dock menu to stderr a few seconds after start; with a number, click that row. |
+| `CODEYARD_DELETED_DIR` | Where deleted files are kept for a while (default `~/.cache/codeyard/deleted`): on a server, read by the agent, deletes with `files.enableTrash`; there and on this computer also new files and copies taken back by an undo. |
 | `CODEYARD_DAEMON_GRACE`, `CODEYARD_DAEMON_IDLE` | Seconds the server-side agent daemon waits for a lost client and before exiting with no sessions (defaults 300 and 600). |
 | `CODEYARD_REMOTE_BIN`, `CODEYARD_REMOTE_SOCKET`, `CODEYARD_REMOTE_TOKEN` | Internal: set in the terminals on a server, for the `codeyard` command there: its folder (the integration scripts put it first on `PATH` again), the agent daemon's socket and the terminal's secret. |
 | `CODEYARD_SHELL_INTEGRATION`, `CODEYARD_USER_ZDOTDIR` | Internal: set in a terminal's shell when shell integration is on, and (for zsh) where the user's own startup files are, so the integration scripts read them first. A profile's `env` may set `CODEYARD_USER_ZDOTDIR`. |

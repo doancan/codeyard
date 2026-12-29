@@ -161,6 +161,8 @@ impl Workbench {
         };
         let (host, asked_at) = (self.terminal_host().0, self.remote.reconnects);
         let term = term.downgrade();
+        // Not held while waiting: a connection the window leaves meanwhile says goodbye at once.
+        let host = std::sync::Arc::downgrade(&host);
         cx.spawn(async move |this, cx| {
             if let Some(wait) = wait {
                 cx.background_executor().timer(wait).await;
@@ -170,6 +172,7 @@ impl Workbench {
                     return;
                 }
             }
+            let Some(host) = host.upgrade() else { return };
             let (on, wanted) = (host.clone(), token.clone());
             let found = cx.background_executor().spawn(async move { super::take_back(on.as_ref(), &wanted) }).await;
             this.update(cx, |this, cx| {

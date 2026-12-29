@@ -35,7 +35,9 @@ pub const PTY_WINDOW: usize = 256 * 1024;
 /// does not exist, when it opens), so neither side needs the other to know them (docs/decisions/0004-terminal-output-receipts.md).
 pub const PTY_RECEIPT: usize = 64 * 1024;
 
-/// Compared in the handshake; on mismatch the agent is reinstalled.
+/// Compared in the handshake; on mismatch the agent is reinstalled, and the terminals an older release's local daemon keeps are
+/// lost to this one. Raised only when old messages change. A new variant goes to the end of its enum and is sent only to agents
+/// of this build: the one in this process, and those installed under the hash of their binary (SSH, containers, WSL).
 pub const VERSION: u32 = 19;
 
 /// Max size of one frame. Larger files are read in chunks.
@@ -201,6 +203,7 @@ pub enum Request {
     },
     /// Copy a file, directory or symlink without following links. Publishes atomically;
     /// `AlreadyExists` if the destination is occupied. Failed copies leave no destination.
+    /// Answers the copy's `Fingerprint`, taken before it had its name.
     Copy {
         from: String,
         to: String,
@@ -249,6 +252,27 @@ pub enum Request {
         path: String,
         data: Vec<u8>,
     },
+    /// A value that changes with anything at the path: an entry added, removed, written, replaced or linked elsewhere
+    /// (`Fingerprint`). Contents are not read.
+    Fingerprint {
+        path: String,
+    },
+    /// Take the path away if its `Fingerprint` is still this one: into the folder of `SetAside` (which is also the answer). Where it
+    /// cannot be moved there, `for_good` deletes it (`Done`); without that nothing is changed (`Unsupported`, with the reason). If
+    /// it is another one, `Conflict` with the path where it is now: its own, or another if that
+    /// was taken meanwhile.
+    DeleteUnchanged {
+        path: String,
+        fingerprint: u64,
+        for_good: bool,
+    },
+    /// Move the path to this machine's folder of deleted files, where it can be moved back from (`SetAside`), instead of
+    /// deleting it. Refused where `Delete` is; fails with nothing changed when the folder is on another disk.
+    SetAside {
+        path: String,
+    },
+    /// Remove what that folder has kept for too long, or too much of.
+    CleanSetAside,
     /// `codeyard FILE` in a terminal of this daemon: the first and only frame of a connection of its own, never on a client's.
     /// Answered with `OpenState` (one, or with `wait` a second one when the tab is closed) or `Error`. The connection ending
     /// before that takes the request back.
@@ -466,6 +490,11 @@ pub enum Response {
     },
     PtyList(Vec<u32>),
     RealPaths(Vec<std::result::Result<String, Error>>),
+    Fingerprint(u64),
+    SetAside {
+        /// Where the entry is now.
+        path: String,
+    },
     /// Event: a `codeyard` command in terminal `pty` asks for a file. Comes again after `AcceptOpens` until `open` is answered
     /// for good, so a client that knows `open` already only says how it stands.
     OpenFile {
@@ -525,7 +554,8 @@ pub struct Meta {
     /// The file's identity on its filesystem (Unix: device and inode mixed into one value); 0 where unknown.
     /// Writing to a file or into a folder keeps it; deleting and creating the path again changes it.
     pub file_id: u64,
-    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it.
+    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it, and in an `Lstat` on Windows, whose
+    /// `file_id` identifies the entry (`Stat` has none there).
     pub created_ms: i64,
 }
 
@@ -838,23 +868,66 @@ mod tests {
             (Request::RealPaths { paths: vec!["/a".into()] }, 36),
             (Request::Lstat { path: "/entry".into() }, 37),
             (Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] }, 38),
-            (Request::OpenFile { token: OpenToken("0123".into()), file: file_to_open() }, 39),
-            (Request::AcceptOpens, 40),
-            (Request::OpenAnswer { open: 7, state: OpenState::Opened }, 41),
+            (Request::Fingerprint { path: "/entry".into() }, 39),
+            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7, for_good: false }, 40),
+            (Request::SetAside { path: "/entry".into() }, 41),
+            (Request::CleanSetAside, 42),
+            (Request::OpenFile { token: OpenToken("0123".into()), file: file_to_open() }, 43),
+            (Request::AcceptOpens, 44),
+            (Request::OpenAnswer { open: 7, state: OpenState::Opened }, 45),
         ] {
             let bytes = postcard::to_stdvec(&request).unwrap();
             assert_eq!(bytes[0], tag);
             assert_eq!(postcard::from_bytes::<Request>(&bytes).unwrap(), request);
         }
+        for (response, tag) in [(Response::Fingerprint(7), 28), (Response::SetAside { path: "/kept".into() }, 29)] {
+            let bytes = postcard::to_stdvec(&response).unwrap();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(postcard::from_bytes::<Response>(&bytes).unwrap(), response);
+        }
+    }
+
+    /// Frames as the released 0.25.0 wrote them. Its local daemon keeps people's terminals through an update, so what this build
+    /// exchanges with it must stay the same to the byte for as long as `VERSION` is 19.
+    #[test]
+    fn frames_of_the_daemon_of_0_25_0_are_unchanged() {
+        fn check<T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug>(id: u32, body: T, bytes: &[u8]) {
+            let mut written = Vec::new();
+            write_frame(&mut written, &Frame { id, body: &body }).unwrap();
+            assert_eq!(written, bytes, "{body:?}");
+            let read = read_frame::<T>(&mut &bytes[..]).unwrap().unwrap();
+            assert_eq!((read.id, read.body), (id, body));
+        }
+        let info = HostInfo { version: 19, os: "macos".into(), arch: "aarch64".into(), home: "/h".into(), hostname: "m".into(), resumed: true };
+        check(1, Response::Hello(info), b"\x17\0\0\0\x01\x00\x13\x05macos\x07aarch64\x02/h\x01m\x01");
+        check(0, Response::PtyOutput { pty: 7, data: b"hi".to_vec() }, &[6, 0, 0, 0, 0, 12, 7, 2, 104, 105]);
+        check(0, Response::PtyExit { pty: 7, code: Some(3) }, &[5, 0, 0, 0, 0, 13, 7, 1, 6]);
+        check(2, Response::Error(Error::PermissionDenied("t".into())), &[5, 0, 0, 0, 2, 15, 1, 1, 116]);
+        let status = Response::PtyStatus { busy: Some(true), name: Some("vim".into()), cwd: None };
+        check(3, status, &[10, 0, 0, 0, 3, 22, 1, 1, 1, 3, 118, 105, 109, 0]);
+        check(4, Response::PtyToken { instance: "i".into(), secret: "s".into() }, &[6, 0, 0, 0, 4, 24, 1, 105, 1, 115]);
+        check(5, Response::PtyAttached { pty: 7, sequence: 300, dropped: 1 }, &[6, 0, 0, 0, 5, 25, 7, 172, 2, 1]);
+        check(6, Response::PtyList(vec![7, 9]), &[5, 0, 0, 0, 6, 26, 2, 7, 9]);
+        check(7, Response::RealPaths(vec![Ok("/a".into())]), &[7, 0, 0, 0, 7, 27, 1, 0, 2, 47, 97]);
+
+        check(1, Request::Hello { client_version: 19, session: Some("w".into()) }, &[6, 0, 0, 0, 1, 0, 19, 1, 1, 119]);
+        check(1, Request::Bye, &[2, 0, 0, 0, 1, 1]);
+        check(1, Request::PtyInput { pty: 7, data: b"x".to_vec() }, &[5, 0, 0, 0, 1, 15, 7, 1, 120]);
+        check(1, Request::PtyKill { pty: 7 }, &[3, 0, 0, 0, 1, 17, 7]);
+        check(1, Request::PtyStatus { pty: 7 }, &[3, 0, 0, 0, 1, 27, 7]);
+        check(1, Request::PtyToken { pty: 7 }, &[3, 0, 0, 0, 1, 32, 7]);
+        check(1, Request::PtyAttach { pty: 7, instance: "i".into(), secret: "s".into() }, &[7, 0, 0, 0, 1, 33, 7, 1, 105, 1, 115]);
+        check(1, Request::PtyList, &[2, 0, 0, 0, 1, 34]);
+        check(1, Request::KeepFor { secs: 300 }, &[4, 0, 0, 0, 1, 35, 172, 2]);
     }
 
     #[test]
     fn new_responses_append_without_reordering_existing_tags() {
         for (response, tag) in [
             (Response::RealPaths(Vec::new()), 27),
-            (Response::OpenFile { open: 7, pty: 1, file: file_to_open() }, 28),
-            (Response::OpenEnded { open: 7 }, 29),
-            (Response::OpenState(OpenState::NoWindow), 30),
+            (Response::OpenFile { open: 7, pty: 1, file: file_to_open() }, 30),
+            (Response::OpenEnded { open: 7 }, 31),
+            (Response::OpenState(OpenState::NoWindow), 32),
         ] {
             let bytes = postcard::to_stdvec(&response).unwrap();
             assert_eq!(bytes[0], tag, "{response:?}");

@@ -133,10 +133,7 @@ impl Shared {
 impl RemoteHost {
     /// Take terminal `pty` of this session back with its token (see `Host::pty_adopt`).
     pub(super) fn adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
-        if self.shared.session_lost.load(Ordering::Relaxed) {
-            return Err(ids::lost());
-        }
-        let pty = self.shared.ids.locked().ours(pty);
+        let pty = self.shared.taken_from_session(pty).ok_or_else(ids::lost)?;
         let (tx, rx) = mpsc::channel();
         {
             // Registered before asking, so nothing that arrives meanwhile is lost; what came before goes first.

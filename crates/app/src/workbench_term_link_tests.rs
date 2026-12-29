@@ -499,6 +499,49 @@ fn a_shell_whose_server_did_not_answer_is_asked_for_again(cx: &mut gpui::TestApp
     fixture.in_place(&wb, cx);
 }
 
+/// The retry that waits must not keep a connection the window has left: it would say its goodbye only a minute later.
+#[gpui::test]
+fn a_retry_that_waits_lets_a_replaced_connection_go(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-silent-replaced");
+    let silent = fixture.next_link();
+    silent.silent.store(usize::MAX, Ordering::SeqCst);
+    attach(&wb, cx, &silent, &fixture.folder);
+    attached(&wb, cx);
+    fixture.waits(cx);
+    attach(&wb, cx, &fixture.next_link(), &fixture.folder);
+    attached(&wb, cx);
+    fixture.hears(cx, FIRST_PTY);
+    let held = Arc::downgrade(&silent);
+    drop(silent);
+    // Well under the first wait.
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(held.strong_count(), 0, "still held");
+}
+
+/// A folder the shell or the person removed since is not where the next terminal can start, whether or not the shell beside
+/// it still runs.
+#[gpui::test]
+fn a_split_beside_an_ended_terminal_does_not_start_in_a_folder_that_is_gone(cx: &mut gpui::TestAppContext) {
+    let (wb, cx, fixture) = fixture(cx, "link-split-gone");
+    let (here, gone) = (format!("{}/here", fixture.folder), format!("{}/gone", fixture.folder));
+    std::fs::create_dir(&here).unwrap();
+    let split = |cx: &mut gpui::VisualTestContext, reported: &str| {
+        let before = wb.read_with(cx, |wb, _| wb.terminals.len());
+        fixture.term.update(cx, |t, _| t.feed_for_test(format!("\x1b]7;file://{reported}\x07").as_bytes()));
+        wb.update_in(cx, |wb, window, cx| {
+            wb.active_terminal = 0;
+            wb.split_terminal(&crate::workbench::SplitTerminal, window, cx);
+        });
+        wait_ticking(cx, "the split", |cx| wb.read_with(cx, |wb, _| wb.terminals.len()) > before);
+        wb.read_with(cx, |wb, cx| wb.terminals.last().unwrap().read(cx).start_dir())
+    };
+    fixture.server.started.lock().unwrap()[0].send(host::PtyEvent::Exit(Some(0))).unwrap();
+    wait_ticking(cx, "its end", |cx| fixture.term.read_with(cx, |t, _| t.has_exited()));
+    assert_eq!(split(cx, &here).as_deref(), Some(here.as_str()));
+    assert_eq!(split(cx, &gone).as_deref(), Some(fixture.folder.as_str()));
+}
+
 /// Its number may be another terminal's by now: an ended terminal has nothing to end.
 #[gpui::test]
 fn closing_an_ended_terminal_sends_no_kill(cx: &mut gpui::TestAppContext) {

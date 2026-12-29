@@ -360,6 +360,7 @@ impl Workbench {
         }
         self.shutdown_lsp(cx); // servers were running on the old host
         self.attach_ports(&alias, cx);
+        self.clean_set_aside(cx);
         let chosen = self.remote.pending_path.take();
         // A workspace file (from Recents or a restart): the home folder first, then the file opens its own folders.
         let workspace_file = chosen.clone().filter(|p| crate::workspace_file::is_workspace_file(p));

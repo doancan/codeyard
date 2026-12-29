@@ -313,3 +313,32 @@ fn a_title_does_not_scroll_back_a_strip_scrolled_away_from_the_tab_in_front(cx: 
     let offset = wb.read_with(cx, |wb, _| wb.chrome.term_strip.offset().x);
     assert_eq!(offset, gpui::px(0.), "the strip stays at its start");
 }
+
+/// The command pinned over a terminal's output is a link that says what it does; pressing it scrolls to the command.
+#[gpui::test]
+fn the_pinned_terminal_command_is_a_link_that_scrolls_to_it(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = setup(cx);
+    wb.update_in(cx, |wb, window, cx| {
+        let host: std::sync::Arc<dyn host::Host> = std::sync::Arc::new(host::local());
+        let term = cx.new(|cx| crate::terminal::TerminalView::output_only(host, "build".into(), cx));
+        wb.terminals.push(term);
+        wb.chrome.panel_open = true;
+        wb.chrome.bottom = Bottom::Terminal;
+        wb.focus_terminal(window, cx);
+    });
+    cx.run_until_parked();
+    let term = wb.read_with(cx, |wb, _| wb.terminals[0].clone());
+    let output = "ok\r\n".repeat(200);
+    term.update(cx, |t, cx| {
+        t.feed_for_test(format!("\x1b]133;A\x07$ \x1b]133;B\x07cargo test\r\n\x1b]133;C\x07{output}").as_bytes());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let snap = snapshot(&wb, cx);
+    let (link, _) = get(&snap, Role::Link, "Scroll to command: cargo test");
+    hit(&snap, link);
+    press(&wb, cx, &snap, link);
+    assert!(term.read_with(cx, |t, _| t.screen_text()).starts_with("$ cargo test\nok\n"));
+    assert!(find(&snapshot(&wb, cx), Role::Link, "Scroll to command: cargo test").is_none(), "its own row is there now");
+}

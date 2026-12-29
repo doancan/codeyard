@@ -3,9 +3,24 @@
 //! the old one. Therefore none of them gets the server's number: `route` and `bound` translate at the connection, a number is
 //! never given twice on one host, and one of a lost session names nothing.
 
-use std::borrow::Cow;
-
 use super::*;
+
+/// The number of the terminal or process that a request is about, by reference as the request is given.
+macro_rules! named {
+    ($request:expr) => {
+        match $request {
+            Request::PtyInput { pty: id, .. }
+            | Request::PtyResize { pty: id, .. }
+            | Request::PtyKill { pty: id }
+            | Request::PtyStatus { pty: id }
+            | Request::PtyToken { pty: id }
+            | Request::PtyAttach { pty: id, .. }
+            | Request::ProcInput { proc: id, .. }
+            | Request::ProcKill { proc: id } => Some(id),
+            _ => None,
+        }
+    };
+}
 
 #[derive(Default)]
 pub(super) struct Ids {
@@ -45,32 +60,6 @@ impl Ids {
             _ => {}
         }
     }
-
-    /// `request` as the server is to get it; `None` when it names something of a lost session.
-    fn for_server<'a>(&self, request: &'a Request) -> Option<Cow<'a, Request>> {
-        let mut request = Cow::Borrowed(request);
-        if self.before > 0
-            && let Some(id) = named(request.to_mut())
-        {
-            *id = self.servers(*id)?;
-        }
-        Some(request)
-    }
-}
-
-/// The terminal or process that `request` is about.
-fn named(request: &mut Request) -> Option<&mut u32> {
-    match request {
-        Request::PtyInput { pty: id, .. }
-        | Request::PtyResize { pty: id, .. }
-        | Request::PtyKill { pty: id }
-        | Request::PtyStatus { pty: id }
-        | Request::PtyToken { pty: id }
-        | Request::PtyAttach { pty: id, .. }
-        | Request::ProcInput { proc: id, .. }
-        | Request::ProcKill { proc: id } => Some(id),
-        _ => None,
-    }
 }
 
 /// Asked about something whose session is lost.
@@ -83,12 +72,37 @@ impl Shared {
         self.ids.locked().translate(response);
     }
 
-    /// The encoded frame and the connection it is for, taken together: a reconnect to another session comes before both or
+    /// The encoded frame and the connection it is for, of one session: a reconnect to another session comes before both or
     /// after both (`lose_session`). `NotFound` when `req` names something of a lost session.
     pub(super) fn bound(&self, id: u32, req: &Request) -> std::io::Result<(Arc<outbox::Writer>, Vec<u8>)> {
-        let ids = self.ids.locked();
-        let req = ids.for_server(req).ok_or(std::io::ErrorKind::NotFound)?;
-        Ok((self.writer()?, Self::encode(id, &req)?))
+        let ours = named!(req).copied();
+        loop {
+            let (before, servers) = {
+                let ids = self.ids.locked();
+                (ids.before, ours.map(|ours| ids.servers(ours).ok_or(std::io::ErrorKind::NotFound)).transpose()?)
+            };
+            // Without the lock: a big save takes a while, and the reader needs it for everything that arrives.
+            let frame = if servers == ours {
+                Self::encode(id, req)?
+            } else {
+                let mut req = req.clone();
+                if let (Some(number), Some(servers)) = (named!(&mut req), servers) {
+                    *number = servers;
+                }
+                Self::encode(id, &req)?
+            };
+            let ids = self.ids.locked();
+            if ids.before == before {
+                return Ok((self.writer()?, frame));
+            }
+        }
+    }
+
+    /// Our number for terminal `saved` of the session a saved token is from; `None` when that session is lost. One decision:
+    /// a session lost in between would lend the number to a terminal of the next one.
+    pub(super) fn taken_from_session(&self, saved: u32) -> Option<u32> {
+        let mut ids = self.ids.locked();
+        (!self.session_lost.load(Ordering::Relaxed)).then(|| ids.ours(saved))
     }
 
     /// The server does not have the session any more: its terminals are gone, and so is all that was still to be said of them.
@@ -130,14 +144,13 @@ impl RemoteHost {
 
     /// See `Host::pty_kill_saved`.
     pub(super) fn kill_saved(&self, saved: u32) {
-        let pty = {
-            let mut ids = self.shared.ids.locked();
-            if self.shared.session_lost.load(Ordering::Relaxed) {
-                return;
-            }
-            ids.ours(saved)
-        };
-        // The session lost since: this number names nothing.
-        self.kill(pty);
+        // Lost since: `kill` finds that the number names nothing.
+        if let Some(pty) = self.shared.taken_from_session(saved) {
+            self.kill(pty);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "ids_tests.rs"]
+mod tests;

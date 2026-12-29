@@ -445,3 +445,9 @@ fn devcontainer_targets_use_reference_exec_for_remote_environment() {
     assert!(cmd.get_envs().any(|(k, v)| k == "DOCKER_CONTEXT" && v == Some(std::ffi::OsStr::new("default"))));
     assert!(check_target("devcontainer:default/invalid/invalid").is_err());
 }
+
+#[test]
+fn the_dev_agent_of_another_build_is_not_attached_to() {
+    assert_ne!(super::dev_socket_name(b"this build"), super::dev_socket_name(b"another build"));
+    assert_eq!(super::dev_socket_name(b"this build"), super::dev_socket_name(b"this build"));
+}

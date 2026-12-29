@@ -92,7 +92,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `explorer.autoReveal` | `true` / `false` | `true` | Select the active file in the explorer |
 | `explorer.compactFolders` | `true` / `false` | `true` | Show folders that only hold one folder as one row |
-| `explorer.confirmDelete` | `true` / `false` | `true` | Ask before moving a file to the Trash |
+| `explorer.confirmDelete` | `true` / `false` | `true` | Ask before a delete that can be undone (files.enableTrash) |
 | `explorer.confirmDragAndDrop` | `true` / `false` | `true` | Ask before moving a file or folder by dragging it in the explorer |
 | `explorer.fileNesting.enabled` | `true` / `false` | `false` | Show related files under the file they belong to (Cargo.lock under Cargo.toml) |
 | `explorer.openEditors` | `true` / `false` | `true` | Show the Open Editors list in the explorer |
@@ -111,7 +111,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `files.autoSave` | `off`, `afterDelay`, `onFocusChange` | `off` | Save files automatically |
 | `files.autoSaveDelay` | number 100–600000 | `1000` | Delay for afterDelay (ms) |
-| `files.enableTrash` | `true` / `false` | `false` | Move deleted local files to the Trash |
+| `files.enableTrash` | `true` / `false` | `false` | Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days |
 | `files.fallbackEncoding` | `windows1254`, `iso88599`, `iso88591`, `utf8` | `windows1254` | Encoding for files that are not UTF-8 |
 | `files.hotExit` | `true` / `false` | `true` | Keep unsaved changes across restarts |
 | `files.insertFinalNewline` | `true` / `false` | `false` | End files with a newline when saving |
@@ -264,6 +264,7 @@ status bar reports it.
 | `terminal.scrollback` | number 0–200000 | `50000` | Lines kept in terminal history. More than 50,000 can use a lot of memory and slow down scrolling and search |
 | `terminal.shell` | text | empty | Shell for new terminals (empty: login shell) |
 | `terminal.shellIntegration` | `true` / `false` | `true` | Mark prompts, commands and the folder in zsh, bash, fish and PowerShell |
+| `terminal.stickyScroll.enabled` | `true` / `false` | `true` | Pin the command whose output you are reading while its prompt is above the view |
 | `terminal.systemNotifications` | `off`, `whenInactive`, `always` | `whenInactive` | When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at |
 | `terminal.warnMultilinePaste` | `unbracketed`, `always`, `never` | `unbracketed` | Ask before pasting several lines into the terminal |
 

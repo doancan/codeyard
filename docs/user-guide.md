@@ -89,6 +89,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Terminal find / clear / select all | ⌘F / ⌘K / ⌘A | Ctrl+Shift+F / Ctrl+Shift+K / Ctrl+Shift+A |
 | Toggle bottom panel (opens a terminal if none) | ⌘J | Ctrl+J |
 | Rename / delete (file tree) | F2 / ⌘⌫ | F2 / Ctrl+Backspace |
+| Undo the last file operation (file tree focused) | ⌘Z | Ctrl+Z |
 | Filter the file tree / clear the filter (file tree focused) | ⌘F / Esc | Ctrl+F / Esc |
 | Zoom in / out, fit, 100% (image tab) | + / - , 0 / 1 | + / - , 0 / 1 |
 | Move the picture / pause an animation (image tab) | ← → ↑ ↓ / Space | ← → ↑ ↓ / Space |
@@ -164,9 +165,27 @@ Right-click in the file tree for new file/folder, cut/copy/paste, rename, delete
 favorites. Paste also takes an image from the clipboard (a screenshot, *Copy Image* in a browser) and saves it as *Pasted image.png* (then *Pasted image 2.png*…; nothing is overwritten; up to 32 MiB; PNG, JPEG, WebP or GIF). It also takes files copied in the system's file manager (Finder, Windows Explorer, a Linux file manager):
 copied into the folder, or uploaded when it is on an SSH host. On Linux this needs `wl-paste` (Wayland) or `xclip` (X11).
 Drag files and folders onto a folder to move them (an existing file is never
-overwritten). Deleting a file or folder deletes it permanently after asking; with
-`"files.enableTrash": true` local files go to the Trash instead. SSH hosts have no Trash: there the question says
-"Permanently delete … on <host>?" and the button is *Delete Permanently*. Right-click a tab for close others /
+overwritten). Deleting a file or folder deletes it permanently after asking; on an SSH host the question says
+"Permanently delete … on <host>?" and the button is *Delete Permanently*. With `"files.enableTrash": true` a delete can be undone:
+local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days. It keeps 1 GB in all: the
+oldest go first, and a single item over 1 GB may go after 10 minutes. What cannot be moved there, such as a file on another disk, is
+deleted only after a second question.
+
+Files kept there are not gone: until they are cleaned up, you and the server's administrator (root) can read them, passwords and keys
+in them too. Codeyard cleans up when you connect and after deletes, so they stay longer than 7 days if nobody connects any more.
+To empty the folder yourself, run `rm -rf ~/.cache/codeyard/deleted` in a terminal on the server; those deletes can then not be undone.
+
+⌘Z (Ctrl+Z) in the file tree, or *File: Undo File Operation*, takes back the last delete, move, rename, new file or folder, copy or
+paste; several files at once are one step. Each window remembers the last 50 for its open folder, until it closes or opens
+another one. Nothing is ever overwritten: a file goes back only if it is still the same file and its old name is free, and a new file
+or a copy is removed only if nothing in it has changed since. What is removed that way goes to `~/.cache/codeyard/deleted` on its own
+machine, this computer too and also with `files.enableTrash` off, and is kept there as described above. If it cannot be
+moved there, such as from another disk, Codeyard asks before deleting it for good; Cancel keeps it, and you can undo again. What cannot be undone is named, and what may work later (a name
+that is taken, a read-only folder, a lost connection) can be undone again. A permanent delete, an upload and files copied in from
+outside cannot be undone: the first undo after one says so, the next goes on with the step before. On Windows, restore local files
+from the Recycle Bin yourself.
+
+Right-click a tab for close others /
 to the left / to the right / saved, pin, copy path; drag tabs to reorder them or onto the other group.
 With `workbench.editor.limit.enabled` on, a group keeps at most `workbench.editor.limit.value` tabs (1 to 100, default 10): opening
 a file that would pass the limit closes the least recently used tab (a preview tab first). A tab with unsaved changes, a pinned
@@ -241,8 +260,8 @@ a folder and its children processes the folder once. Batches show one confirmati
 count, destination and source paths; the complete list and failures are in Output. Existing
 targets are never overwritten: copies choose a numbered name, moves report the conflict and
 leave the failed cut entries on the clipboard for retry. Successful moves update open tabs;
-deleting files keeps their unsaved buffers open. A failed Trash operation never escalates to
-permanent batch deletion. The status bar shows progress; cancellation interrupts an active copy and stops before the next move or deletion;
+deleting files keeps their unsaved buffers open. A failed Trash operation never turns into
+a permanent batch deletion by itself: on an SSH host a second question asks about the entries that could not be kept. The status bar shows progress; cancellation interrupts an active copy and stops before the next move or deletion;
 the palette also has *File: Cancel File Operation*. Closing/changing the workspace invalidates
 pending confirmations and stops the remaining entries. Copies stream on the file's host,
 preserve symlinks and executable permissions, and publish each completed entry atomically.
@@ -2807,6 +2826,11 @@ on a branch without an upstream (the `git push --set-upstream …` command git n
 that shows which program listens on it, and on SSH the Ports view), a command not found whose name is close to a
 program on the host (`gti` → `git`), and the commands npm and cargo suggest for a mistyped one. Nothing runs on its own.
 Only the last 8 KB of the failed command's output is looked at. `"terminal.quickFixes.enabled": false` turns them off.
+
+While you read a long output, the command it belongs to stays pinned over the first row; click it to scroll to its prompt
+(`"terminal.stickyScroll.enabled"`, on by default). It is left out where it would be in the way or could be wrong: in full-screen
+programs and programs that read the mouse, while the find bar is open, for commands of more than one row, and for commands from
+before the terminal's width changed, the screen was cleared or output was lost while the connection was away.
 
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell

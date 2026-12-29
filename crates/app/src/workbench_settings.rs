@@ -113,7 +113,7 @@ pub const CATALOG: &[Entry] = &[
     e("files.hotExit", crate::i18n::tr("Keep unsaved changes across restarts"), Kind::Bool),
     e("localHistory.enabled", crate::i18n::tr("Keep a copy of a file on every save (Local History)"), Kind::Bool),
     e("localHistory.remote", crate::i18n::tr("Keep Local History of files on servers"), Kind::Choice(&["ask", "keep", "off"])),
-    e("files.enableTrash", crate::i18n::tr("Move deleted local files to the Trash"), Kind::Bool),
+    e("files.enableTrash", crate::i18n::tr("Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days"), Kind::Bool),
     e("files.fallbackEncoding", crate::i18n::tr("Encoding for files that are not UTF-8"), Kind::Choice(&["windows1254", "iso88599", "iso88591", "utf8"])),
     e("explorer.autoReveal", crate::i18n::tr("Select the active file in the explorer"), Kind::Bool),
     e("explorer.compactFolders", crate::i18n::tr("Show folders that only hold one folder as one row"), Kind::Bool),
@@ -191,7 +191,7 @@ pub const CATALOG: &[Entry] = &[
     e("workbench.statusBar.visible", crate::i18n::tr("Show the status bar"), Kind::Bool),
     e("workbench.activityBar.visible", crate::i18n::tr("Show the activity bar"), Kind::Bool),
     e("workbench.tree.indent", crate::i18n::tr("Indent of each folder level in the explorer (px)"), Kind::Number { min: 8., max: 32. }),
-    e("explorer.confirmDelete", crate::i18n::tr("Ask before moving a file to the Trash"), Kind::Bool),
+    e("explorer.confirmDelete", crate::i18n::tr("Ask before a delete that can be undone (files.enableTrash)"), Kind::Bool),
     e("search.smartCase", crate::i18n::tr("Ignore case unless the query has capital letters"), Kind::Bool),
     e("search.showLineNumbers", crate::i18n::tr("Show line numbers in search results"), Kind::Bool),
     e("search.collapseResults", crate::i18n::tr("Start search results folded or open"), Kind::Choice(&["auto", "alwaysCollapse", "alwaysExpand"])),
@@ -235,6 +235,7 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr("Let programs in the terminal erase its scrollback (some full-screen tools do on every redraw, and the history is lost)"),
         Kind::Bool,
     ),
+    e("terminal.stickyScroll.enabled", crate::i18n::tr("Pin the command whose output you are reading while its prompt is above the view"), Kind::Bool),
     e(
         "terminal.allowClipboardWrite",
         crate::i18n::tr("Let programs in the terminal write to the clipboard: right after you copy in them, always, or never"),
@@ -610,6 +611,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.allowClipboardWrite" => json!(s.terminal_allow_clipboard_write),
         "terminal.rightClick" => json!(s.terminal_right_click),
         "terminal.allowClearHistory" => json!(s.terminal_allow_clear_history),
+        "terminal.stickyScroll.enabled" => json!(s.terminal_sticky_scroll),
         "terminal.fontSize" => json!(s.terminal_font_size),
         "terminal.fontFamily" => json!(s.terminal_font_family.clone().unwrap_or_default()),
         // Through f64 an f32 1.2 would read 1.2000000476837158: two decimals are all the setting means.

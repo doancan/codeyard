@@ -991,6 +991,100 @@ fn mismatching_daemon(sock: &std::path::Path, first_hello: impl FnOnce() + Send 
     });
 }
 
+/// A socket in front of the daemon on `daemon` that writes down the requests it passes on.
+#[cfg(unix)]
+fn recorded(daemon: &std::path::Path) -> (std::path::PathBuf, std::sync::Arc<std::sync::Mutex<Vec<proto::Request>>>) {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    wait_for_file(daemon);
+    let front = daemon.with_file_name("recorded.sock");
+    let listener = UnixListener::bind(&front).unwrap();
+    let requests: std::sync::Arc<std::sync::Mutex<Vec<proto::Request>>> = Default::default();
+    let (seen, daemon) = (requests.clone(), daemon.to_path_buf());
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let mut server = UnixStream::connect(&daemon).unwrap();
+            let (mut answers, mut back) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut answers, &mut back);
+                let _ = back.shutdown(std::net::Shutdown::Both);
+            });
+            let seen = seen.clone();
+            std::thread::spawn(move || {
+                let mut client = std::io::BufReader::new(client);
+                while let Ok(Some(frame)) = proto::read_frame::<proto::Request>(&mut client) {
+                    if proto::write_frame(&mut server, &frame).is_err() {
+                        break;
+                    }
+                    seen.lock().unwrap().push(frame.body);
+                }
+                let _ = server.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    (front, requests)
+}
+
+/// The daemon may be of an older release, which does not know the requests of an undo: a window whose terminals run on it does
+/// its file operations in its own process.
+#[cfg(unix)]
+#[gpui::test]
+fn file_operations_of_a_window_with_a_daemon_never_reach_it(cx: &mut gpui::TestAppContext) {
+    use crate::tree::TreeEvent;
+    let home = crate::qa_workbench_tests::fresh("termd-files-home");
+    let dir = crate::qa_workbench_tests::project("termd-files");
+    let (sock, requests) = recorded(&daemon("files"));
+    let (wb, cx, _) = window_with_terminal(cx, &home, &dir, &sock, "pid");
+    let undo = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        wb.update_in(cx, |wb, window, cx| wb.run_command_for_test("File: Undo File Operation", window, cx));
+    };
+    cx.update(|_, cx| {
+        cx.update_global::<Settings, _>(|s, _| {
+            s.enable_trash = true;
+            s.confirm_delete = false;
+        })
+    });
+    let new = dir.join("new.txt");
+    wb.update_in(cx, |wb, window, cx| {
+        let dir = crate::ui::local_path(&dir);
+        wb.finish_input(super::super::types::InputPurpose::Create { dir, is_dir: false }, "new.txt".into(), window, cx)
+    });
+    wait_ticking(cx, "the new file", |_| new.exists());
+    cx.run_until_parked();
+    wb.update_in(cx, |wb, window, cx| wb.tree_event_for_test(TreeEvent::Delete(crate::ui::local_path(&new), false), window, cx));
+    wait_ticking(cx, "the delete", |_| !new.exists());
+    cx.run_until_parked();
+    undo(&wb, cx);
+    wait_ticking(cx, "the file to come back", |_| new.exists());
+    cx.run_until_parked();
+    undo(&wb, cx);
+    wait_ticking(cx, "the new file to be removed again", |_| !new.exists());
+    cx.run_until_parked();
+
+    let requests = requests.lock().unwrap();
+    assert!(requests.iter().any(|r| matches!(r, proto::Request::PtySpawnEx { .. })), "the terminal runs on the daemon: {requests:?}");
+    let known = |r: &proto::Request| {
+        use proto::Request as R;
+        matches!(
+            r,
+            R::Hello { .. }
+                | R::Bye
+                | R::Ping
+                | R::KeepFor { .. }
+                | R::PtySpawn { .. }
+                | R::PtySpawnEx { .. }
+                | R::PtyInput { .. }
+                | R::PtyResize { .. }
+                | R::PtyKill { .. }
+                | R::PtyStatus { .. }
+                | R::PtyToken { .. }
+                | R::PtyAttach { .. }
+                | R::PtyList
+        )
+    };
+    let other: Vec<_> = requests.iter().filter(|r| !known(r)).collect();
+    assert!(other.is_empty(), "only terminals are the daemon's: {other:?}");
+}
+
 /// The daemon on the socket without a version speaks another protocol: the window starts a daemon of its own on its versioned
 /// socket, so its terminals are kept from the first launch, and the old daemon is noted as the one to end after the revive.
 #[gpui::test]

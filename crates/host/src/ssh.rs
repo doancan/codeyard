@@ -1006,11 +1006,17 @@ pub fn new_session_id(salt: &str) -> String {
     format!("{:016x}", proto::content_hash(format!("{salt}-{}-{nanos}", std::process::id()).as_bytes()))
 }
 
+/// The hash is in the name as it is on a server: a daemon left by another build may speak an older version 19.
+fn dev_socket_name(agent: &[u8]) -> String {
+    format!("dev-agent-v{}-{}.sock", proto::VERSION, &sha256_hex(agent)[..12])
+}
+
 /// Dev only: exercise the remote code path without ssh, with the real daemon and socket.
 /// Killing the bridge process (`--attach`) behaves like an ssh drop.
 pub fn spawn_local_agent(bundle: &AgentBundle) -> Result<RemoteHost> {
     let bin = bundle.find(local_triple()).ok_or_else(|| HostError::Disconnected("local codeyard-agent not found (cargo build -p agent)".into()))?;
-    let socket = control_dir().unwrap_or_else(std::env::temp_dir).join(format!("dev-agent-v{}.sock", proto::VERSION));
+    let bytes = std::fs::read(&bin).map_err(|e| HostError::Disconnected(format!("could not read {}: {e}", bin.display())))?;
+    let socket = control_dir().unwrap_or_else(std::env::temp_dir).join(dev_socket_name(&bytes));
     let connector: Connector = Arc::new(move || {
         let mut cmd = Command::new(&bin);
         cmd.arg("--attach").arg(&socket);
