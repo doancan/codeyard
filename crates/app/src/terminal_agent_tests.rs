@@ -32,6 +32,13 @@ fn feed(term: &Entity<TerminalView>, cx: &mut VisualTestContext, data: &str) {
     cx.run_until_parked();
 }
 
+/// The time between two notices goes by.
+fn pause(term: &Entity<TerminalView>, cx: &mut VisualTestContext) {
+    later(term, cx);
+    cx.executor().advance_clock(NOTICE_EVERY);
+    cx.run_until_parked();
+}
+
 /// The time of the last notice is long ago.
 fn later(term: &Entity<TerminalView>, cx: &mut VisualTestContext) {
     term.update(cx, |t, _| t.status_told = None);
@@ -65,6 +72,53 @@ fn a_program_that_floods_states_causes_one_notice(cx: &mut TestAppContext) {
         feed(&term, cx, "\x1b]7501;state=error\x1b\\");
     }
     assert_eq!(said.borrow().len(), 1);
+    pause(&term, cx);
+    assert_eq!(said.borrow().len(), 2, "and the last one after a while");
+    pause(&term, cx);
+    assert_eq!(said.borrow().len(), 2);
+}
+
+/// Soon after a notice the next one waits, and says what holds by then.
+#[gpui::test]
+fn a_state_soon_after_a_notice_is_told_a_little_later(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (term, said, cx) = setup(cx);
+    let unseen = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.unseen_finish());
+    let (blocked, working, done) = ("\x1b]7501;state=blocked:kind=permission\x1b\\", "\x1b]7501;state=working\x1b\\", "\x1b]7501;state=done\x1b\\");
+    feed(&term, cx, blocked);
+    assert_eq!(said.take(), ["Waiting for your permission"]);
+    feed(&term, cx, working);
+    feed(&term, cx, blocked);
+    assert_eq!((said.take(), unseen(cx)), (vec![], Some(Finished::Attention)), "flagged at once");
+    pause(&term, cx);
+    assert_eq!(said.take(), ["Waiting for your permission"]);
+    feed(&term, cx, working);
+    feed(&term, cx, done);
+    assert_eq!((said.take(), unseen(cx)), (vec![], Some(Finished::AgentTurn)));
+    pause(&term, cx);
+    assert_eq!(said.take(), ["turn"]);
+    // Answered or looked at before its time: nothing left to say.
+    feed(&term, cx, working);
+    feed(&term, cx, blocked);
+    feed(&term, cx, working);
+    pause(&term, cx);
+    feed(&term, cx, blocked);
+    assert_eq!(said.take(), ["Waiting for your permission"]);
+    feed(&term, cx, working);
+    feed(&term, cx, blocked);
+    term.update(cx, |t, _| t.mark_seen());
+    pause(&term, cx);
+    assert_eq!(said.take(), Vec::<String>::new());
+}
+
+/// The flag is not the notice's: with `terminal.notifications` off a finished agent is still marked.
+#[gpui::test]
+fn without_notices_a_finished_agent_is_still_flagged(cx: &mut TestAppContext) {
+    let (term, said, cx) = setup(cx);
+    cx.update(|_, cx| cx.global_mut::<crate::settings::Settings>().terminal_notifications = false);
+    feed(&term, cx, "\x1b]7501;state=working\x1b\\\x1b]7501;state=done\x1b\\");
+    assert_eq!(term.read_with(cx, |t, _| t.unseen_finish()), Some(Finished::AgentTurn));
+    assert!(said.borrow().is_empty());
 }
 
 #[gpui::test]

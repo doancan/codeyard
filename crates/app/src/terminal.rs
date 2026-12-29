@@ -325,6 +325,9 @@ pub struct TerminalView {
     /// What the program says about its own work, and when that last caused a notice.
     status: crate::terminal_status::AgentStatus,
     status_told: Option<std::time::Instant>,
+    /// What to say about the program's state, not told yet.
+    notice_waiting: Option<String>,
+    notice_timer: bool,
     /// Output from before this connection is being shown: what it asked was answered then, or by nobody (`feed_replayed`).
     replaying: bool,
     focus_handle: FocusHandle,
@@ -457,6 +460,8 @@ impl TerminalView {
             told: answers::Told::new(cx),
             status: Default::default(),
             status_told: None,
+            notice_waiting: None,
+            notice_timer: false,
             replaying: false,
             focus_handle: cx.focus_handle(),
             size_lead: None,
@@ -558,6 +563,7 @@ impl TerminalView {
             self.marks.unseen = Some(Finished::AgentTurn);
             cx.emit(TerminalEvent::AgentTurnComplete);
         }
+        self.tell_state(cx);
         if let Some(message) = self.marks.attention.take() {
             cx.emit(TerminalEvent::Attention(message));
         }

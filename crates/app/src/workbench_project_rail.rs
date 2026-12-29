@@ -1364,8 +1364,9 @@ impl Workbench {
             let prev =
                 seen.0.insert(project.id, (project.status, project.calls)).map(|(status, called)| if project.calls && !called { Status::Idle } else { status });
             let ctx = project.notify_ctx(mode, sound, me, active);
-            // With `terminal.notifications` off a call for the person flags the project and says nothing.
-            let fx = if project.status == Status::Attention && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
+            // With `terminal.notifications` off a call for the person or an agent's answer flags the project and says nothing.
+            let told_by_terminal = project.status == Status::Attention || (project.status == Status::Done && project.agent_answer);
+            let fx = if told_by_terminal && !bells { Effects::default() } else { decide(prev, project.status, &ctx) };
             bounce |= fx.bounce;
             if fx != Effects::default() {
                 // What the program said belongs to its call for the person, not to a failure or a lost link after it.

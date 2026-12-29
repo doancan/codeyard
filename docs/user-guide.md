@@ -2777,7 +2777,7 @@ For shell aliases, use *Terminal: Save Command…* instead.
 **What an agent is doing.** A coding agent that reports its work to the terminal (OSC 7501; Claude Code does) shows it on
 its tab, on this computer and over SSH: a dot in the accent colour while it works, a bell while it waits for your permission
 or an answer, a green dot when it is done and a red one when it failed; the tab's tooltip says it in words. When the terminal
-is not in front, waiting, done and failed also cause a notice, at most one every few seconds, unless
+is not in front, waiting, done and failed also cause a notice, at most one every few seconds (a later one waits and says what holds then), unless
 `terminal.notifications` is off. Nothing is guessed from the text on the screen, and a report changes only its own terminal.
 
 **AI response notifications.** Agents that do not report their work can still say when a reply is ready. To hear when a reply is ready while the CLI stays open, merge the
