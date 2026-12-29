@@ -241,7 +241,7 @@ fn cache_root() -> Option<PathBuf> {
 
 /// A folder we may write to: created private if missing; refused if it is a symlink or not ours.
 #[cfg(unix)]
-fn private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => return Err(io::Error::other(format!("{} is not a plain folder", path.display()))),

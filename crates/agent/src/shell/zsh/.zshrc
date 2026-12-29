@@ -4,6 +4,8 @@ ZDOTDIR="$__cy_user"
 [ -f "$ZDOTDIR/.zshrc" ] && . "$ZDOTDIR/.zshrc"
 __cy_user="$ZDOTDIR"
 ZDOTDIR="$__cy_dir"
+# A terminal on a server: the folder of the `codeyard` command comes first again, whatever the user's files made of PATH.
+[[ -n "$CODEYARD_REMOTE_BIN" ]] && path=("$CODEYARD_REMOTE_BIN" "${(@)path:#$CODEYARD_REMOTE_BIN}")
 if [[ -o interactive && -z "$__cy_loaded" && "$TERM_PROGRAM" == codeyard ]]; then
   __cy_loaded=1
   __cy_ran=

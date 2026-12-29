@@ -246,6 +246,59 @@ pub enum Request {
         path: String,
         data: Vec<u8>,
     },
+    /// `codeyard FILE` in a terminal of this daemon: the first and only frame of a connection of its own, never on a client's.
+    /// Answered with `OpenState` (one, or with `wait` a second one when the tab is closed) or `Error`. The connection ending
+    /// before that takes the request back.
+    OpenFile {
+        token: OpenToken,
+        file: FileToOpen,
+    },
+    /// This connection's client answers `Response::OpenFile`: the session's new terminals get the `codeyard` command, and the
+    /// requests nobody has answered yet are sent (again). No reply. Sent on ssh connections only: an agent that does not know
+    /// it ends the connection, and a daemon on the user's own computer can be older than the app.
+    AcceptOpens,
+    /// What became of request `open`. No reply.
+    OpenAnswer {
+        open: u64,
+        state: OpenState,
+    },
+}
+
+/// What a terminal's `codeyard` command proves itself with: random, one per terminal, in the terminal's environment only.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenToken(pub String);
+
+impl std::fmt::Debug for OpenToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenToken(…)")
+    }
+}
+
+/// The file a terminal's `codeyard` command asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileToOpen {
+    /// Absolute, on the machine the terminal runs on.
+    pub path: String,
+    /// Line and column, from 1.
+    pub goto: Option<(u32, u32)>,
+    /// The command returns only when the file's tab is closed.
+    pub wait: bool,
+}
+
+/// How a `codeyard` command's request goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OpenState {
+    Opened,
+    /// Its tab was closed (after `Opened`, with `wait`).
+    Closed,
+    /// The client could not show the file.
+    NotOpened,
+    /// The app quit with the tab still open.
+    Quit,
+    /// The session ended with the tab still open.
+    SessionEnded,
+    /// No client is connected to the terminal's session.
+    NoWindow,
 }
 
 /// The shell a Windows host runs when a request names none: a terminal (`PtySpawn`, found through `%COMSPEC%`, which names
@@ -409,6 +462,20 @@ pub enum Response {
     },
     PtyList(Vec<u32>),
     RealPaths(Vec<std::result::Result<String, Error>>),
+    /// Event: a `codeyard` command in terminal `pty` asks for a file. Comes again after `AcceptOpens` until `open` is answered
+    /// for good, so a client that knows `open` already only says how it stands.
+    OpenFile {
+        /// Random: never used twice, also across sessions.
+        open: u64,
+        pty: u32,
+        file: FileToOpen,
+    },
+    /// Event: request `open` is over, answered or taken back; nothing said about it is read any more.
+    OpenEnded {
+        open: u64,
+    },
+    /// To the command that sent `Request::OpenFile`.
+    OpenState(OpenState),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -565,6 +632,10 @@ pub fn read_frame<T: for<'de> Deserialize<'de>>(r: &mut impl Read) -> io::Result
 mod tests {
     use super::*;
 
+    fn file_to_open() -> FileToOpen {
+        FileToOpen { path: "/proje/ığüş.rs".into(), goto: Some((3, 7)), wait: true }
+    }
+
     #[test]
     fn frame_roundtrip() {
         let req = Frame { id: 7, body: Request::Write { path: "a/ğüş.rs".into(), data: vec![1, 2, 3], expect_hash: Some(9) } };
@@ -692,14 +763,20 @@ mod tests {
             Request::Copy { from: "/source".into(), to: "/copy".into() },
             Request::Lstat { path: "/entry".into() },
             Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] },
+            Request::OpenFile { token: OpenToken("0123".into()), file: file_to_open() },
+            Request::OpenAnswer { open: u64::MAX, state: OpenState::Closed },
         ];
         for body in requests {
             let mut b = Vec::new();
             write_frame(&mut b, &Frame { id: 1, body }).unwrap();
             samples.push(b);
         }
-        let responses =
-            [Response::Files { paths: vec!["a".into(), "b/c".into()], truncated: true }, Response::Error(Error::NotFound("x".into())), Response::Done];
+        let responses = [
+            Response::Files { paths: vec!["a".into(), "b/c".into()], truncated: true },
+            Response::Error(Error::NotFound("x".into())),
+            Response::Done,
+            Response::OpenFile { open: u64::MAX, pty: 3, file: file_to_open() },
+        ];
         for body in responses {
             let mut b = Vec::new();
             write_frame(&mut b, &Frame { id: 2, body }).unwrap();
@@ -757,10 +834,33 @@ mod tests {
             (Request::RealPaths { paths: vec!["/a".into()] }, 36),
             (Request::Lstat { path: "/entry".into() }, 37),
             (Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] }, 38),
+            (Request::OpenFile { token: OpenToken("0123".into()), file: file_to_open() }, 39),
+            (Request::AcceptOpens, 40),
+            (Request::OpenAnswer { open: 7, state: OpenState::Opened }, 41),
         ] {
             let bytes = postcard::to_stdvec(&request).unwrap();
             assert_eq!(bytes[0], tag);
             assert_eq!(postcard::from_bytes::<Request>(&bytes).unwrap(), request);
         }
+    }
+
+    #[test]
+    fn new_responses_append_without_reordering_existing_tags() {
+        for (response, tag) in [
+            (Response::RealPaths(Vec::new()), 27),
+            (Response::OpenFile { open: 7, pty: 1, file: file_to_open() }, 28),
+            (Response::OpenEnded { open: 7 }, 29),
+            (Response::OpenState(OpenState::NoWindow), 30),
+        ] {
+            let bytes = postcard::to_stdvec(&response).unwrap();
+            assert_eq!(bytes[0], tag, "{response:?}");
+            assert_eq!(postcard::from_bytes::<Response>(&bytes).unwrap(), response);
+        }
+    }
+
+    #[test]
+    fn a_printed_request_does_not_show_its_token() {
+        let request = Request::OpenFile { token: OpenToken("s3cret".into()), file: file_to_open() };
+        assert!(!format!("{request:?}").contains("s3cret"), "{request:?}");
     }
 }

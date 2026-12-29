@@ -9,12 +9,12 @@ use std::io::{self, BufReader, Read, Write};
 #[cfg(any(unix, windows))]
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use proto::{Error, Frame, Request, Response};
 
-use crate::{Locked, Session, hello};
+use crate::{Locked, Session, hello, opens};
 
 /// A dropped session waits this long (terminals keep running).
 pub const GRACE: Duration = Duration::from_secs(300);
@@ -45,11 +45,13 @@ pub struct Registry {
     /// How long a write to a connection may make no progress before that connection is ended (`WRITE_STALL`).
     #[cfg_attr(not(unix), allow(dead_code))]
     write_stall: Duration,
+    /// Where the daemon listens, once it does: what a `codeyard` command in its terminals connects to (`opens`).
+    socket: OnceLock<std::path::PathBuf>,
 }
 
 impl Default for Registry {
     fn default() -> Self {
-        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL }
+        Registry { sessions: Mutex::default(), write_stall: WRITE_STALL, socket: OnceLock::new() }
     }
 }
 
@@ -62,10 +64,18 @@ fn new_session_id() -> String {
 
 impl Registry {
     /// Drive one connection: the first frame must be `Hello { session }`. If the same session
-    /// id exists, attach to it (`resumed`), otherwise open a new one.
+    /// id exists, attach to it (`resumed`), otherwise open a new one. A `codeyard` command in a terminal sends `OpenFile`
+    /// instead, never `Hello`: that would take the session from its client.
     pub fn serve_connection(self: &Arc<Self>, input: impl Read, mut output: impl Write + Send + 'static) -> io::Result<()> {
         let mut input = BufReader::new(input);
         let Some(Frame { id, body }) = proto::read_frame::<Request>(&mut input)? else { return Ok(()) };
+        let body = match body {
+            Request::OpenFile { token, file } => {
+                let sessions: Vec<Arc<Session>> = self.sessions.locked().values().map(|e| e.session.clone()).collect();
+                return opens::serve(&sessions, (id, &token, file), input, output);
+            }
+            other => other,
+        };
         let Request::Hello { client_version, session } = body else {
             let err = Response::Error(Error::Other("expected a hello first".into()));
             return proto::write_frame(&mut output, &Frame { id, body: &err });
@@ -90,7 +100,7 @@ impl Registry {
                     (e.session.clone(), true)
                 }
                 None => {
-                    let s = Arc::new(Session::default());
+                    let s = Arc::new(Session { opens: Arc::new(opens::Opens::on(self.socket.get().cloned())), ..Session::default() });
                     map.insert(key.clone(), Entry { session: s.clone(), detached_since: None, connections: 1 });
                     (s, false)
                 }
@@ -285,6 +295,7 @@ mod unix {
         }
         let listener = short(socket, |p| UnixListener::bind(p))?;
         std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+        let _ = registry.socket.set(std::path::absolute(socket)?);
         let sock = socket.to_path_buf();
         start_reaper(registry.clone(), move || {
             let _ = std::fs::remove_file(&sock);

@@ -1,6 +1,18 @@
 # Codeyard shell integration (fish): loaded from vendor_conf.d.
 if status is-interactive; and test "$TERM_PROGRAM" = codeyard; and not set -q __cy_loaded
     set -g __cy_loaded 1
+    # A terminal on a server: the folder of the `codeyard` command comes first again at the first prompt, when config.fish has
+    # made what it wants of PATH.
+    if set -q CODEYARD_REMOTE_BIN
+        function __cy_path --on-event fish_prompt
+            functions -e __cy_path
+            set -l rest
+            for folder in $PATH
+                test "$folder" = "$CODEYARD_REMOTE_BIN"; or set -a rest $folder
+            end
+            set -gx PATH $CODEYARD_REMOTE_BIN $rest
+        end
+    end
     function __cy_preexec --on-event fish_preexec
         printf '\e]133;C\a'
     end
