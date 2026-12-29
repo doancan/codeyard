@@ -80,6 +80,33 @@ enum State {
     Csi,
 }
 
+/// Whether these four bytes start a sequence to read: an ESC that is no CSI, or a CSI that can be an event of ours (one with a
+/// marker, `16t`, a control character inside). Colours and cursor moves, most of what programs print, are not. Without a
+/// branch, so the compiler checks many places at once.
+#[inline(always)]
+fn starts_ours(at: u8, first: u8, second: u8, third: u8) -> bool {
+    let control = (second < 0x20) | (second == 0x7f);
+    let marker = (b'<'..=b'?').contains(&second);
+    let cell_size = (second == b'1') & ((third == b'6') | (third < 0x20) | (third == 0x7f));
+    (at == 0x1b) & ((first != b'[') | control | marker | cell_size)
+}
+
+/// Where the next sequence to read starts, or one too close to the end of `data` to tell.
+fn next_start(data: &[u8]) -> Option<usize> {
+    const BLOCK: usize = 64;
+    let mut from = 0;
+    while let Some(block) = data.get(from..from + BLOCK + 3) {
+        let (at, first, second, third) = (&block[..BLOCK], &block[1..=BLOCK], &block[2..BLOCK + 2], &block[3..]);
+        if (0..BLOCK).fold(false, |found, i| found | starts_ours(at[i], first[i], second[i], third[i])) {
+            break;
+        }
+        from += BLOCK;
+    }
+    let rest = &data[from..];
+    let starts = |at: &usize| rest[*at] == 0x1b && rest.get(at + 1..at + 4).is_none_or(|next| starts_ours(0x1b, next[0], next[1], next[2]));
+    (0..rest.len()).find(starts).map(|at| from + at)
+}
+
 #[derive(Debug, Default)]
 pub struct Scanner {
     state: State,
@@ -102,7 +129,7 @@ impl Scanner {
         while let Some(&b) = data.get(i) {
             if self.state == State::Ground {
                 // Text: on to the next sequence.
-                let Some(at) = memchr::memchr(0x1b, &data[i..]) else { break };
+                let Some(at) = next_start(&data[i..]) else { break };
                 self.state = State::Esc;
                 i += at + 1;
                 continue;
@@ -321,6 +348,30 @@ mod tests {
             let mut ev = s.scan(&data[..cut]);
             ev.extend(s.scan(&data[cut..]).into_iter().map(|(i, e)| (i + cut, e)));
             assert_eq!(ev, vec![(12, OscEvent::CommandEnd(Some(0))), (data.len(), OscEvent::Cwd("/tmp".into()))], "cut at {cut}");
+        }
+    }
+
+    /// What a program draws with is skipped, and nothing that follows it is missed, wherever the output is cut.
+    #[test]
+    fn a_sequence_after_any_other_is_found_wherever_the_output_is_cut() {
+        for before in
+            ["\x1b[m", "\x1b[1m", "\x1b[16;1H", "\x1b[1;16t", "\x1b[38;2;1;2;3m", "\x1b[3\x181", "\x1b[\x0716t", "\x1b[1\x076t", "\x1b[", "\x1b[1", "\x1b[38;5"]
+        {
+            for (sequence, event) in [
+                ("\x1b[>1u", OscEvent::Keyboard(KeyboardRequest::Push(1))),
+                ("\x1b[16t", OscEvent::Ask(Query::CellSize)),
+                ("\x1b]133;A\x07", OscEvent::PromptStart),
+            ] {
+                let data = format!("{before}{sequence}");
+                for cut in 0..=data.len() {
+                    let mut s = Scanner::default();
+                    let mut ev = s.scan(&data.as_bytes()[..cut]);
+                    ev.extend(s.scan(&data.as_bytes()[cut..]).into_iter().map(|(i, e)| (i + cut, e)));
+                    assert_eq!(ev.last(), Some(&(data.len(), event.clone())), "{data:?} cut at {cut}");
+                    let asks = before.ends_with("6t") && !before.contains(';');
+                    assert_eq!(ev.len(), 1 + usize::from(asks), "{data:?} cut at {cut}");
+                }
+            }
         }
     }
 
