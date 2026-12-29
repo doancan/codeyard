@@ -150,6 +150,8 @@ fn it_is_shown_at_the_cursor_and_inside_the_grid(cx: &mut TestAppContext) {
 #[gpui::test]
 fn another_field_gets_the_keyboard_and_the_text_stays(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx);
+    // Only a window in front tells that the keyboard goes elsewhere.
+    cx.update(|window, _| window.activate_window());
     mark(&term, cx, "に");
     cx.run_until_parked();
     assert!(marked(&term, cx).is_some());
