@@ -431,8 +431,7 @@ impl RefactorPreview {
     fn open_change(&mut self, i: usize, ch: usize, cx: &mut Context<Self>) {
         let Some(Item::File(f)) = self.plan.items.get(i) else { return };
         let Some(change) = f.file.changes.get(ch) else { return };
-        let (old, _, range, _) = f.file.line_diff(ch, &[]);
-        let column = old.get(..range.start).map_or(0, |s| s.chars().count() as u32);
+        let column = f.file.column(change);
         cx.emit(RefactorEvent::Open { path: f.file.path.clone(), line: change.line, column, len: change.old.chars().count() as u32 });
     }
 
@@ -514,8 +513,8 @@ impl RefactorPreview {
             Row::Old(i, ch) => {
                 let Item::File(f) = &self.plan.items[i] else { return none };
                 let Some(change) = f.file.changes.get(ch) else { return none };
-                let (line, _, range, _) = f.file.line_diff(ch, &[]);
-                let column = line.get(..range.start).map_or(0, |s| s.chars().count()) + 1;
+                let (line, ..) = f.file.line_diff(ch, &[]);
+                let column = f.file.column(change) + 1;
                 let short = |text: &str| {
                     let flat = text.replace("\r\n", "↵").replace(['\n', '\r'], "↵");
                     if flat.chars().count() > SPOKEN_CHARS { format!("{}…", flat.chars().take(SPOKEN_CHARS).collect::<String>()) } else { flat }

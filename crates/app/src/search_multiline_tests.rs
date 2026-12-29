@@ -233,6 +233,20 @@ fn a_click_moves_the_caret_to_its_line_and_character(cx: &mut TestAppContext) {
     assert_eq!(text(cx), "0\n1\n2\na3\n4\n5\n6\nb7");
 }
 
+/// The row of a change that others join lines to starts on an earlier line; it still opens at its own match.
+#[gpui::test]
+fn a_change_on_joined_lines_opens_at_its_own_match(cx: &mut TestAppContext) {
+    let dir = folder("ml-joined", &[("a.txt", "a,\n  b,\n    c\n")]);
+    let (wb, cx) = setup(cx);
+    open(&wb, &dir, cx);
+    let ed = open_editor(&wb, r",\n\s*", true, "; ", cx);
+    send(&ed, SearchEditorEvent::Preview, cx);
+    let row = ed.read_with(cx, |e, _| e.rows_for_test().iter().position(|r| r.starts_with("Line 2:"))).expect("the second change");
+    ed.update(cx, |e, cx| e.activate_row(row, cx));
+    wait(cx, "a.txt", |cx| wb.read_with(cx, |wb, cx| wb.active_path(cx)).is_some_and(|p| p.ends_with("a.txt")));
+    assert_eq!(selected(&wb, cx).as_deref(), Some(",\n    "));
+}
+
 /// Stop ends a preview that is being made; the results stay and can be previewed again.
 #[gpui::test]
 fn a_preview_can_be_stopped(cx: &mut TestAppContext) {

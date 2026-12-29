@@ -580,10 +580,8 @@ impl SearchEditor {
         let Some(plan) = &self.plan else { return };
         let Some(file) = plan.files.get(f) else { return };
         let Some(change) = file.changes.get(ch) else { return };
-        let (old, _, range, _) = file.line_diff(ch, &[]);
-        let column = old.get(..range.start).map_or(0, |s| s.chars().count() as u32);
         let len = Extent::of(self.ran_query(cx), change.old.chars().count() as u32);
-        cx.emit(SearchEditorEvent::Open { path: file.path.clone(), line: change.line, column, len });
+        cx.emit(SearchEditorEvent::Open { path: file.path.clone(), line: change.line, column: file.column(change), len });
     }
 
     /// The query the shown results ran with (for one folder; which one does not matter to its matches).

@@ -321,6 +321,13 @@ impl FilePlan {
         out
     }
 
+    /// Where a change starts on its `line` in the file, in characters from 0. Not where it is in `line_diff`: that text can start on
+    /// an earlier line, or be cut.
+    pub fn column(&self, change: &Change) -> u32 {
+        let before = &self.text[..change.start];
+        before[before.rfind('\n').map_or(0, |i| i + 1)..].chars().count() as u32
+    }
+
     /// The line `n` lines before (`n < 0`) or after (`n > 0`) the lines a change covers, as it is in the file: its 1-based number
     /// and its text without the line break, cut to about `DIFF_WINDOW` bytes like `line_diff`. `None` past either end of the file.
     pub fn neighbour_line(&self, change: usize, n: isize) -> Option<(u32, String)> {
