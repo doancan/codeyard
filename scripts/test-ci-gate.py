@@ -130,6 +130,11 @@ class ProofTests(WithGitHub):
         self.github.other_runs[9]["conclusion"] = "success"
         self.assertEqual(self.proof(), 9)
 
+    def test_a_newer_run_that_was_cancelled_changes_nothing(self):
+        self.github.newer_run(conclusion="cancelled")
+        self.assertEqual(self.proof(), 7)
+        self.assertIn("run 9 does not count: it was cancelled", self.said.getvalue())
+
     def test_a_newer_run_that_says_nothing_about_the_tree_changes_nothing(self):
         self.github.newer_run(conclusion="failure", path=".github/workflows/fuzz.yml")
         self.assertEqual(self.proof(), 7)

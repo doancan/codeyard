@@ -111,6 +111,9 @@ def irrelevance(repo, tree, artifact, run, days):
         return "it ran for a fork"
     if run["path"].split("@")[0] != WORKFLOW:
         return f"it is a run of {run['path']}"
+    # It leaves its artifact too: in a job that runs `always()`, nothing tells that the run was cancelled.
+    if run["conclusion"] == "cancelled":
+        return "it was cancelled"
     age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(run["run_started_at"].replace("Z", "+00:00"))
     if age > datetime.timedelta(days=days):
         return f"it is {age.days} days old"
