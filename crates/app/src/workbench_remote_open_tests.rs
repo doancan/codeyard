@@ -539,6 +539,18 @@ fn a_file_does_not_follow_the_user_who_left(cx: &mut gpui::TestAppContext) {
     settle(cx);
     assert!(flagged(cx) && !there(cx, "second.txt"));
 
+    // A question that is drawn in the window, as on Linux, keeps the keyboard: the command's next file waits.
+    go_to(&term, cx);
+    ask(&wb, &term, cx, (4, f.path("other.txt")), |_, _, _| ());
+    cx.update(|window, cx| {
+        cx.set_prompt_builder(gpui::fallback_prompt_renderer);
+        crate::question::Question::new(gpui::PromptLevel::Warning, "Delete?").cancel("Cancel").button("Delete").ask(window, cx).detach();
+    });
+    let keyboard = cx.update(|window, cx| window.focused(cx));
+    ask(&wb, &term, cx, (5, f.path("ended.txt")), |_, _, _| ());
+    settle(cx);
+    assert!(!there(cx, "ended.txt") && cx.update(|window, cx| window.focused(cx)) == keyboard);
+
     drop((term, mine));
     quit_over_ssh(wb, cx);
 }

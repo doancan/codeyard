@@ -292,7 +292,7 @@ impl Workbench {
         if busy || !matches!(self.remote.conn, Conn::Connected { .. }) {
             return false;
         }
-        if self.asks_something() {
+        if self.asks_something(window) {
             return false;
         }
         let Some(next) = self.next_to_open(window, cx) else { return false };
@@ -317,7 +317,7 @@ impl Workbench {
     /// again instead of taking the keyboard there.
     pub(super) fn user_left_opening(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(i) = self.remote.opens.asked.iter().position(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path) else { return false };
-        let question = self.asks_something();
+        let question = self.asks_something(window);
         let asked = &mut self.remote.opens.asked[i];
         // It comes back behind the tab in front, wherever the user is.
         if asked.was_open {
@@ -440,8 +440,9 @@ impl Workbench {
     }
 
     /// A dialog, a picker or a menu waits for the user: opening a file would take the keyboard from it.
-    fn asks_something(&self) -> bool {
-        self.overlay.is_some()
+    fn asks_something(&self, window: &Window) -> bool {
+        window.has_active_prompt()
+            || self.overlay.is_some()
             || self.menu.is_some()
             || self.vcs.message_dialog.is_some()
             || self.cfg.exts.pending.is_some()
