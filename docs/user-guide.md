@@ -2846,7 +2846,8 @@ both halves of a split:
   nothing. The question when you quit says whether the terminals go on for a while (`terminal.persistentSessionTimeout`).
 - Pasted text cannot end bracketed paste early. Control characters, such as a Ctrl+C that would end the paste and run
   the next line, are removed too; tabs and line breaks stay (`terminal.sanitizePaste`: `auto` and `always` do the same, `off` keeps them).
-- A paste of several lines asks before it runs (`terminal.warnMultilinePaste`).
+- A paste of several lines asks before it runs (`terminal.warnMultilinePaste`). In a shell without bracketed paste, such as
+  the bash that macOS comes with, one line that ends with a line break asks too, since the break runs it at once.
 - Programs may write to the clipboard (OSC 52) only right after you copy in them: let go of a drag or a double-click, or
   press Ctrl+C (`terminal.allowClipboardWrite`: `copy`, `always` or `off`). Output on its own, such as a file printed with
   `cat`, cannot replace the clipboard. This setting and the two paste settings above are read only from your own
