@@ -5,6 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use crate::i18n::{t, tf, tr};
+use crate::texttools::is_unsafe;
 
 /// A path longer than this (characters) is shortened in the sentence; the whole path stays in the detail.
 const MAX_PATH_CHARS: usize = 160;
@@ -131,11 +132,6 @@ fn classify_code(code: i32) -> Cause {
         libc::EACCES => Cause::Permission,
         _ => Cause::Other,
     }
-}
-
-/// Characters that reorder, hide or break text (control characters, zero-width and bidirectional marks and overrides).
-fn is_unsafe(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 /// `text` with each unsafe character written out as `\u{202e}` so a file name cannot spoof what is shown (`evil\u{202e}txt.exe`).

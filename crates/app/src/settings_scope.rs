@@ -63,6 +63,8 @@ pub const USER_ONLY_KEYS: &[&str] = &[
     "terminal.warnMultilinePaste",
     // Whether programs may draw is the user's choice alone: a repository must not turn it back on.
     "terminal.images",
+    // Nor take keys from the programs in the user's terminals.
+    "terminal.commandsToSkipShell",
 ];
 
 /// Where an effective setting comes from. Precedence: user < workspace file < folder.

@@ -244,7 +244,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `terminal.allowClearHistory` | `true` / `false` | `false` | Let programs in the terminal erase its scrollback (some full-screen tools do on every redraw, and the history is lost) |
 | `terminal.allowClipboardWrite` | `copy`, `always`, `off` | `copy` | Let programs in the terminal write to the clipboard: right after you copy in them, always, or never |
-| `terminal.confirmOnClose` | `running`, `always`, `never` | `never` | Ask before closing a terminal |
+| `terminal.confirmOnClose` | `agent`, `running`, `always`, `never` | `agent` | Ask before closing a terminal, and before closing the window or quitting while a coding agent runs |
 | `terminal.copyOnSelection` | `agents`, `always`, `off` | `agents` | Copy text selected with the mouse: while Claude Code or Codex runs, always, or never |
 | `terminal.defaultProfile` | text | empty | Profile new terminals use |
 | `terminal.disconnectedSessionTimeout` | number 0–1440 | `180` | Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection) |
@@ -295,7 +295,7 @@ status bar reports it.
 
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `window.restoreSession` | `true` / `false` | `true` | Bring a folder's tabs and unsaved changes back when you open it |
+| `window.restoreSession` | `true` / `false` | `true` | Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit) |
 | `window.startup` | `welcome`, `continue`, `blank` | `welcome` | What opens at start: welcome (the start page), continue (where you left off, SSH hosts included) or blank (an empty window) |
 | `window.stopRuntimeOnQuit` | `true` / `false` | `false` | Stop Codeyard Runtime and its containers when quitting on Linux |
 
@@ -341,6 +341,7 @@ status bar reports it.
 | `editor.formatters` | object of language → formatter | `{}` | Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language. |
 | `terminal.profiles.macos` | object of name → profile | `{}` | Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file. |
 | `terminal.commands` | list of commands | `[]` | Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file. |
+| `terminal.commandsToSkipShell` | list of command ids | `[]` | While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read. |
 | `terminal.profiles.linux` | object of name → profile | `{}` | Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`. |
 | `terminal.profiles.windows` | object of name → profile | `{}` | Profiles for terminals on Windows, like `terminal.profiles.macos`. |
 | `ports.rules` | object of port or range → rule | `{}` | Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range. |

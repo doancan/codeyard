@@ -85,6 +85,55 @@ fn a_slice_writes_a_bounded_number_of_cells() {
     assert!((MOST_SLICE..MOST_SLICE + 8).contains(&taken) && *same == text.as_bytes()[..taken], "{taken}");
 }
 
+/// The history has room for so many rows past its limit until those that leave it are counted.
+#[test]
+fn a_slice_moves_a_bounded_number_of_rows() {
+    for (flood, moved) in [
+        ("\n", 1),
+        ("y\r\n", 1),
+        ("\x0b", 1),
+        ("\x1bD", 1),
+        ("\x1bE", 1),
+        ("\x1b[9S", 9),
+        ("\x1b[99S", 24),
+        ("\x1b[02J", 24),
+        ("\x1b[160b", 2),
+        ("\x1b[\n\nm", 2),
+    ] {
+        let output = flood.repeat(10_000);
+        let (taken, _) = cut(output.as_bytes(), MOST_SLICE, 80, 24);
+        assert_eq!(taken, flood.len() * rows::ROWS_AT_ONCE.div_ceil(moved), "{flood:?}");
+    }
+}
+
+/// The parser can drop the letter after a character that comes in two parts.
+#[gpui::test]
+fn no_slice_ends_inside_a_character(cx: &mut gpui::TestAppContext) {
+    let text = "aç€😀日ı\x1b[1mğ";
+    for most in 4..text.len() {
+        let (mut done, mut parts) = (0, String::new());
+        while done < text.len() {
+            let (taken, bytes) = cut(&text.as_bytes()[done..], most, 80, 24);
+            parts.push_str(std::str::from_utf8(&bytes).unwrap_or_else(|_| panic!("{most} bytes a slice: {bytes:x?}")));
+            done += taken;
+        }
+        assert_eq!(parts, text);
+    }
+    crate::qa_workbench_tests::globals(cx);
+    // The offsets put every character at every place around the ends of the slices, in an update too.
+    for (offset, (begin, end)) in (0..8).flat_map(|offset| [("", ""), ("\x1b[?2026h", "\x1b[?2026l")].map(|update| (offset, update))) {
+        let line = "çağı €ç 😀ğü";
+        let output = format!("{begin}{}{}{end}", "x".repeat(offset), format!("\r\n{line}").repeat(3000));
+        let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+        view.update(cx, |t, _| {
+            t.feed(output.as_bytes());
+            let text = t.scrollback_text();
+            let wrong = text.lines().skip(1).find(|shown| *shown != line);
+            assert_eq!(wrong, None, "{offset}");
+        });
+    }
+}
+
 #[test]
 fn repeat_counts_are_limited_to_what_is_of_use() {
     let limited = |sequence: &str| {
@@ -150,6 +199,28 @@ fn an_open_update_is_shown_when_nothing_ends_it(cx: &mut gpui::TestAppContext) {
         }
         drop(events);
     }
+}
+
+/// A terminal is taken back in the middle of an update: what the program asked before then is not answered, in however many
+/// turns it is shown, and what it asks after it is.
+#[gpui::test]
+fn output_from_before_the_connection_is_told_from_new_output(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let old = format!("\x1b[c\x1b[?2026h{}\x1b[6n", "\x1b#8".repeat(20_000));
+    let output = format!("{old}\x1b[?2026l\x1b[H\x1b[2Knew\x1b[5n");
+    let host = scroll_tests::ImagePasteHost::new(false);
+    let (events, received) = std::sync::mpsc::channel();
+    events.send(PtyEvent::Output(output.into_bytes())).unwrap();
+    let back = host::TakenBack { pty: host::Pty { id: 7, events: received }, dropped: 0, from: 0, replayed: old.len() as u64 };
+    let view = cx.new(|cx| TerminalView::reattached(host.clone(), back, &Default::default(), cx));
+    let started = Instant::now();
+    while host.inputs.lock().unwrap().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(60), "never answered: {}", view.read_with(cx, |t, _| t.screen_text()));
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    assert_eq!(*host.inputs.lock().unwrap(), [b"\x1b[0n"]);
+    assert!(view.read_with(cx, |t, _| t.screen_text().starts_with("new\n")));
 }
 
 /// However the output is split, what a program sends as one update appears at once, and the rest as it comes.

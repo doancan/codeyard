@@ -9,10 +9,9 @@
 //! (they take Ctrl+C for themselves), "always", or "off".
 
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::Line;
 use alacritty_terminal::selection::Selection;
 use alacritty_terminal::term::TermMode;
-use alacritty_terminal::term::cell::Flags;
 use gpui::{ClipboardItem, Context};
 
 use super::TerminalView;
@@ -36,9 +35,7 @@ pub(super) struct Kept {
 
 impl TerminalView {
     fn row_text(&self, line: Line) -> String {
-        let row = &self.term.grid()[line];
-        let text: String = (0..self.term.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect();
-        text.trim_end().to_string()
+        super::cells::row_text(&self.term.grid()[line], self.term.columns()).trim_end().to_string()
     }
 
     /// Note the selection before output is parsed (nothing to note without one, or when its rows are all blank: blank
@@ -136,11 +133,38 @@ impl TerminalView {
     }
 }
 
+impl TerminalView {
+    /// The program in front is a coding agent, by the command line it was started with. Surer than `runs_agent_here`: a title
+    /// can name an agent and be another program's.
+    pub(crate) fn runs_agent_program(&self) -> bool {
+        self.agent_program().is_some()
+    }
+
+    /// Its name, as people know it.
+    pub(super) fn agent_program(&self) -> Option<&'static str> {
+        let program = self.running_command().and_then(program_of).or(self.launched.0.as_deref())?;
+        agent_name(program.rsplit(['/', '\\']).next()?)
+    }
+}
+
+/// The program of a command line: its first word that is not a variable (`NAME=value`).
+pub(super) fn program_of(line: &str) -> Option<&str> {
+    line.split_whitespace().find(|word| !word.split_once('=').is_some_and(|(name, _)| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')))
+}
+
 /// `claude`, `codex` (with `.exe` or `.cmd` on Windows).
-pub(super) fn is_agent(word: &str) -> bool {
+pub(crate) fn is_agent(word: &str) -> bool {
+    agent_name(word).is_some()
+}
+
+fn agent_name(word: &str) -> Option<&'static str> {
     let word = word.to_ascii_lowercase();
     let stem = word.strip_suffix(".exe").or_else(|| word.strip_suffix(".cmd")).unwrap_or(&word);
-    stem == "claude" || stem == "codex"
+    match stem {
+        "claude" => Some("Claude Code"),
+        "codex" => Some("Codex"),
+        _ => None,
+    }
 }
 
 /// How many lines `data` may have scrolled a terminal of `screen_lines`: one per line feed, plus a screen for scroll

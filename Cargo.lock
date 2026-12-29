@@ -102,6 +102,8 @@ dependencies = [
  "portable-pty",
  "proto",
  "regex",
+ "regex-syntax",
+ "test-home",
  "windows-sys 0.61.2",
 ]
 
@@ -260,6 +262,7 @@ dependencies = [
  "syntax",
  "task-engine",
  "tempfile",
+ "test-home",
  "theme",
  "tokio",
  "toml 1.1.8+spec-1.1.0",
@@ -943,6 +946,7 @@ name = "buffer"
 version = "0.25.0"
 dependencies = [
  "ropey",
+ "test-home",
  "unicode-segmentation",
 ]
 
@@ -1274,6 +1278,7 @@ dependencies = [
  "ext-ui",
  "serde",
  "serde_json",
+ "test-home",
  "wit-bindgen 0.63.0",
 ]
 
@@ -1285,6 +1290,7 @@ dependencies = [
  "ext-manifest",
  "ext-ui",
  "serde_json",
+ "test-home",
 ]
 
 [[package]]
@@ -1831,6 +1837,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha2 0.11.1",
+ "test-home",
  "tokio",
  "toml_edit 0.25.17+spec-1.1.0",
  "yard",
@@ -2239,6 +2246,7 @@ dependencies = [
  "codeyard-extension",
  "ext-manifest",
  "serde",
+ "test-home",
  "wit-parser 0.261.0",
 ]
 
@@ -2255,6 +2263,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "test-home",
 ]
 
 [[package]]
@@ -2270,6 +2279,7 @@ dependencies = [
  "libc",
  "rustc-demangle",
  "sha2 0.11.1",
+ "test-home",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",
@@ -2282,6 +2292,7 @@ version = "0.25.0"
 dependencies = [
  "serde",
  "serde_json",
+ "test-home",
  "toml 1.1.8+spec-1.1.0",
 ]
 
@@ -2296,6 +2307,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "rustls",
+ "test-home",
  "tokio",
  "tokio-rustls",
 ]
@@ -2308,6 +2320,7 @@ dependencies = [
  "ext-manifest",
  "flate2",
  "sha2 0.11.1",
+ "test-home",
  "wasmparser 0.261.0",
  "wit-component 0.261.0",
  "wit-parser 0.261.0",
@@ -2321,6 +2334,7 @@ dependencies = [
  "ext-manifest",
  "postcard",
  "serde",
+ "test-home",
  "windows-sys 0.61.2",
 ]
 
@@ -2333,6 +2347,7 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
+ "test-home",
 ]
 
 [[package]]
@@ -3492,6 +3507,7 @@ dependencies = [
  "libc",
  "proto",
  "sha2 0.11.1",
+ "test-home",
 ]
 
 [[package]]
@@ -4098,9 +4114,9 @@ dependencies = [
 
 [[package]]
 name = "libgit2-sys"
-version = "0.18.8+1.9.7"
+version = "0.18.9+1.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f7c568b25d7489bc3fb2988ed69ab111d2944d2f5fec3d5c987fe545ea97b50"
+checksum = "a4315c5691563638d32059b225706b6c84ebff27805b2cdab83887371c4e5db3"
 dependencies = [
  "cc",
  "libc",
@@ -5463,6 +5479,7 @@ version = "0.25.0"
 dependencies = [
  "postcard",
  "serde",
+ "test-home",
  "xxhash-rust",
 ]
 
@@ -6348,6 +6365,7 @@ dependencies = [
  "jsonschema",
  "serde_json",
  "sha2 0.11.1",
+ "test-home",
  "yaml-rust2",
 ]
 
@@ -6803,6 +6821,7 @@ name = "spell"
 version = "0.25.0"
 dependencies = [
  "spellbook",
+ "test-home",
 ]
 
 [[package]]
@@ -6888,6 +6907,7 @@ name = "state"
 version = "0.25.0"
 dependencies = [
  "rusqlite",
+ "test-home",
 ]
 
 [[package]]
@@ -7154,6 +7174,7 @@ dependencies = [
  "libc",
  "libmimalloc-sys",
  "ropey",
+ "test-home",
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
@@ -7267,6 +7288,7 @@ version = "0.25.0"
 dependencies = [
  "fancy-regex",
  "serde_json",
+ "test-home",
  "theme",
 ]
 
@@ -7304,10 +7326,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-home"
+version = "0.25.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "theme"
 version = "0.25.0"
 dependencies = [
  "serde_json",
+ "test-home",
 ]
 
 [[package]]
@@ -9709,6 +9739,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "test-home",
  "tokio",
 ]
 

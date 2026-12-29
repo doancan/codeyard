@@ -1,5 +1,5 @@
 //! Sticky scroll: while the output of a command is on the screen and its prompt is above it, the command's row stays pinned
-//! over the first row (`terminal.stickyScroll.enabled`). A click scrolls to the prompt, as *Go to Previous Command* does.
+//! over the first row (`terminal.stickyScroll.enabled`). A click scrolls to the prompt, as *Go to Previous Command or Message* does.
 //!
 //! The row is found when the view is drawn, from the command marks alone, so output costs nothing more. It is shown only when
 //! the mark is known to be right: a wrong command over someone's output is worse than none.

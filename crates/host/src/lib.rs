@@ -28,8 +28,6 @@ mod terminals;
 pub mod transfer;
 
 use handshake::handshake;
-#[cfg(test)]
-use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
 pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
 use reconnect::{Reconnect, reader_loop};
@@ -183,6 +181,8 @@ pub struct TakenBack {
     /// Where `pty`'s output starts in all the terminal has written: a client that already has some of it can tell what is
     /// missing in between, whatever the reason.
     pub from: u64,
+    /// How many of its first bytes were written before it was taken back.
+    pub replayed: u64,
 }
 
 /// Piped process (language server): events have the same shape as a terminal's.
@@ -698,6 +698,37 @@ fn heartbeat_timing() -> (std::time::Duration, std::time::Duration) {
     }
 }
 
+/// Probes the connection every `every` for as long as it is there, and drops it after two misses in a row.
+fn heartbeat(connection: &std::sync::Weak<Shared>, every: std::time::Duration, deadline: std::time::Duration) {
+    let mut misses = 0;
+    let mut first = true;
+    loop {
+        // The first probe is at once: it is what the first round trip is measured by.
+        if !std::mem::take(&mut first) {
+            std::thread::sleep(every);
+        }
+        let Some(shared) = connection.upgrade() else { return };
+        if shared.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        if shared.broken().is_some() {
+            misses = 0;
+            continue;
+        }
+        let before = shared.traffic();
+        // Not answered in time, but the link moved data meanwhile: the reply waits behind a big frame.
+        if shared.ping(deadline) || shared.moved_since(before) {
+            misses = 0;
+        } else {
+            misses += 1;
+            if misses >= 2 {
+                shared.drop_unresponsive();
+                misses = 0;
+            }
+        }
+    }
+}
+
 impl Shared {
     /// Bytes received and sent so far, to tell later whether the link moved anything since.
     fn traffic(&self) -> (u64, u64) {
@@ -1123,38 +1154,7 @@ impl RemoteHost {
         if reconnects {
             let weak = Arc::downgrade(&shared);
             let (every, deadline) = heartbeat_timing();
-            std::thread::Builder::new()
-                .name("host-heartbeat".into())
-                .spawn(move || {
-                    let mut misses = 0;
-                    let mut first = true;
-                    loop {
-                        // The first probe is at once: it is what the first round trip is measured by.
-                        if !std::mem::take(&mut first) {
-                            std::thread::sleep(every);
-                        }
-                        let Some(shared) = weak.upgrade() else { return };
-                        if shared.closing.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        if shared.broken().is_some() {
-                            misses = 0;
-                            continue;
-                        }
-                        let before = shared.traffic();
-                        // Not answered in time, but the link moved data meanwhile: the reply waits behind a big frame.
-                        if shared.ping(deadline) || shared.moved_since(before) {
-                            misses = 0;
-                        } else {
-                            misses += 1;
-                            if misses >= 2 {
-                                shared.drop_unresponsive();
-                                misses = 0;
-                            }
-                        }
-                    }
-                })
-                .ok();
+            std::thread::Builder::new().name("host-heartbeat".into()).spawn(move || heartbeat(&weak, every, deadline)).ok();
         }
         Ok(RemoteHost { shared, info, label, remote: true })
     }
@@ -1438,3 +1438,5 @@ mod exec_cancel_tests;
 mod reconnect_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+test_home::isolate!();

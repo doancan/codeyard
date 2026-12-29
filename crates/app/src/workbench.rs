@@ -308,6 +308,8 @@ mod centered_glue;
 #[path = "workbench_editor_zoom.rs"]
 mod editor_zoom_glue;
 pub use editor_zoom_glue::{EditorFontZoomIn, EditorFontZoomOut, EditorFontZoomReset};
+#[path = "workbench_closing.rs"]
+mod closing_glue;
 #[cfg(test)]
 #[path = "workbench_feature_tests.rs"]
 mod feature_tests;
@@ -1152,7 +1154,7 @@ impl Workbench {
             cx.subscribe_in(&tree, window, |this, _, event: &TreeEvent, window, cx| this.on_tree_event(event, window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
                 SearchEvent::Open { path, line, column, len } => {
-                    this.tabs.pending_reveal = Some((path.clone(), *line, *column, *len));
+                    this.tabs.pending_reveal = Some((path.clone(), *line, *column, len.clone()));
                     this.open_file(path.clone(), window, cx);
                 }
                 SearchEvent::OpenInEditor(spec) => drop(this.open_search_editor(spec.clone(), None, window, cx)),
@@ -1708,7 +1710,7 @@ impl Workbench {
             .flex_col()
             .bg(c(p.bg))
             .border_color(c(p.border))
-            .map(|d| match (self.animated_panel_size(), max, beside) {
+            .map(|d| match (self.animated_panel_size(cx.background_executor().now()), max, beside) {
                 (Some(size), _, true) => d.w(px(size)).flex_none().h_full(),
                 (Some(size), _, false) => d.h(px(size)).flex_none().border_t_1(),
                 (None, true, _) => d.flex_1().min_h_0().min_w_0(),
@@ -2217,7 +2219,7 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            ed.update(cx, |e, cx| e.reveal(line as usize, col as usize, len as usize, window, cx));
+            ed.update(cx, |e, cx| e.reveal_match(line as usize, col as usize, &len, window, cx));
             self.persist_session(cx);
             cx.notify();
             return;
@@ -2444,6 +2446,15 @@ impl Workbench {
         if self.hold_quit_for_install(mode.clone(), window, cx) {
             return;
         }
+        // A restart brings the terminals back with what runs in them.
+        if matches!(mode, update_glue::QuitMode::Quit) && self.ask_before_ending_agents(closing_glue::Leaving::App(mode.clone()), window, cx) {
+            return;
+        }
+        self.quit_asking_about_changes(mode, window, cx);
+    }
+
+    /// Quits; asks first when that would lose changes.
+    fn quit_asking_about_changes(&mut self, mode: update_glue::QuitMode, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle();
         let mut ok = self.prepare_quit(cx);
         for w in cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>()) {

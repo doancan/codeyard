@@ -77,6 +77,7 @@ name = "codeyard"
 path = "src/main.rs"
 
 [dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }
 # Breaks the state database from outside, to see what the window says when saving fails (the `state` crate uses the same version).
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 accesskit_consumer = "0.39.1"

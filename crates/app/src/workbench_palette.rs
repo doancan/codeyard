@@ -550,8 +550,8 @@ impl Workbench {
             Command::action(MOVE_TERMINAL_LEFT_COMMAND, MoveTerminalUp),
             Command::action(MOVE_TERMINAL_RIGHT_COMMAND, MoveTerminalDown),
             Command::action("Terminal: Configure Terminal Settings", ConfigureTerminalSettings),
-            Command::action("Terminal: Go to Previous Command", crate::terminal::TermPrevCommand),
-            Command::action("Terminal: Go to Next Command", crate::terminal::TermNextCommand),
+            Command::action("Terminal: Go to Previous Command or Message", crate::terminal::TermPrevCommand),
+            Command::action("Terminal: Go to Next Command or Message", crate::terminal::TermNextCommand),
             Command::action("Terminal: Copy Last Command Output", crate::terminal::TermCopyLastOutput),
             Command::action("Terminal: Run Recent Command…", RunRecentCommand),
             Command::action("Terminal: Go to Recent Directory…", GoToRecentDirectory),
@@ -1413,7 +1413,7 @@ impl Workbench {
                         return self.compare_active_with(path, window, cx);
                     }
                     if let Some((line, col)) = goto {
-                        self.tabs.pending_reveal = Some((path.clone(), line as u32, col.unwrap_or(1).saturating_sub(1) as u32, 0));
+                        self.tabs.pending_reveal = Some((path.clone(), line as u32, col.unwrap_or(1).saturating_sub(1) as u32, 0.into()));
                     }
                     self.open_file(path, window, cx);
                 }

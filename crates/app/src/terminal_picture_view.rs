@@ -105,7 +105,7 @@ impl TerminalView {
             cursor.point.column = Column(first + cols).min(last);
         }
         self.keep_view_in_history();
-        self.update_mark_shift();
+        self.count_rows();
         self.forget_find_match();
     }
 
@@ -273,7 +273,7 @@ impl TerminalView {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
         let (mut reader, mut blocks) = (picture_cells::Reader::default(), picture_cells::Blocks::default());
-        // The place of each cell in its row's text (a wide character is one).
+        // The place of each cell in its row's text: a wide character is one, a letter with a mark is two.
         let mut column = 0;
         for cell in content.display_iter {
             if cell.point.column.0 == 0 {
@@ -285,7 +285,7 @@ impl TerminalView {
             if picture_cells::is_picture(cell.c) {
                 blocks.push((cell.point.line.0 + offset) as usize, column, reader.read(cell.point, &cell));
             }
-            column += 1;
+            column += 1 + cells::marks_of(&cell).len();
         }
         let mut said = std::collections::HashSet::new();
         for block in blocks.finish() {

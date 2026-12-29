@@ -4,7 +4,8 @@
 
 use host::Host;
 
-use super::{git, git_ok, has_unmerged, has_upstream, merge_in_progress, rebase_in_progress};
+use super::facts::{blocking_operation, current_branch};
+use super::{git_ok, has_unmerged, has_upstream};
 
 /// Why an automatic pull did nothing although the branch is behind (or may be).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,11 +54,6 @@ pub enum AutoPull {
     Skipped(Skip),
 }
 
-/// Whether a cherry-pick or a revert is half-done (their state files are not covered by the merge and rebase checks).
-fn sequencer_in_progress(host: &dyn Host, root: &str) -> bool {
-    ["CHERRY_PICK_HEAD", "REVERT_HEAD"].iter().any(|r| git(host, root, &["rev-parse", "-q", "--verify", r]).is_ok_and(|o| o.ok()))
-}
-
 /// (commits only here, commits only upstream) of the checked-out branch.
 fn ahead_behind(host: &dyn Host, root: &str) -> Result<(u32, u32), String> {
     let out = git_ok(host, root, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])?;
@@ -71,17 +67,17 @@ fn ahead_behind(host: &dyn Host, root: &str) -> Result<(u32, u32), String> {
 /// Fast-forwards the checked-out branch to its upstream when that is all a pull would do, with the fetch already done.
 /// `Err`: git refused the fast-forward, with its own words.
 pub fn auto_pull(host: &dyn Host, root: &str) -> Result<AutoPull, String> {
-    if !git(host, root, &["symbolic-ref", "-q", "HEAD"])?.ok() {
+    if current_branch(host, root)?.is_none() {
         return Ok(AutoPull::Skipped(Skip::DetachedHead));
     }
-    if !has_upstream(host, root) {
+    if !has_upstream(host, root)? {
         return Ok(AutoPull::Skipped(Skip::NoUpstream));
     }
     let (ahead, behind) = ahead_behind(host, root)?;
     if behind == 0 {
         return Ok(AutoPull::UpToDate);
     }
-    if merge_in_progress(host, root) || rebase_in_progress(host, root) || sequencer_in_progress(host, root) || has_unmerged(host, root) {
+    if blocking_operation(host, root)?.is_some() || has_unmerged(host, root)? {
         return Ok(AutoPull::Skipped(Skip::Busy));
     }
     if ahead > 0 {

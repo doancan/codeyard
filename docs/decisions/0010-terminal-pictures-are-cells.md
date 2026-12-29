@@ -44,6 +44,7 @@ emulator (`alacritty_terminal`) drops the commands and has no hook to say where 
 
 ## Alternatives
 
-- **Remembering the line a picture is on**, as command marks do: they find their line again by its text, which a picture lacks.
+- **Remembering the line a picture is on**, as command marks do: a mark has one line, and rows that leave the history are counted
+  and labelled for it (`terminal_rows.rs`). A picture has many, which are also overwritten, erased and moved one by one.
 - **A changed emulator with pictures in it:** a fork to maintain.
 - **iTerm2's images or Sixel:** every tool looked at can use Kitty's protocol too.

@@ -11,6 +11,9 @@
 //! assert_eq!(host.notices(), ["Hello, Ada!"]);
 //! ```
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod host;
 mod scm;
 

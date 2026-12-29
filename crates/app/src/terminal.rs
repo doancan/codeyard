@@ -46,18 +46,29 @@ actions!(
     ]
 );
 
+#[path = "terminal_agent.rs"]
+mod agent;
+pub use agent::state_text;
+#[path = "terminal_answers.rs"]
+mod answers;
 #[path = "terminal_attach.rs"]
 mod attach;
+#[path = "terminal_cells.rs"]
+mod cells;
 #[path = "terminal_clear.rs"]
 mod clear;
 #[path = "terminal_colors.rs"]
 mod colors;
+#[path = "terminal_compose.rs"]
+mod compose;
 #[path = "terminal_files.rs"]
 mod files;
 #[path = "terminal_find.rs"]
 mod find;
 #[path = "terminal_graphics.rs"]
 mod graphics;
+#[path = "terminal_input.rs"]
+mod input;
 #[path = "terminal_keys.rs"]
 mod keys;
 #[path = "terminal_links.rs"]
@@ -86,18 +97,23 @@ mod picture_view;
 mod pictures;
 #[path = "terminal_quick_fixes.rs"]
 mod quick_fixes;
+#[path = "terminal_rows.rs"]
+mod rows;
+#[path = "terminal_steps.rs"]
+mod steps;
 #[path = "terminal_sticky.rs"]
 mod sticky;
 #[cfg(test)]
 pub(crate) use sticky::sticky_bounds_for_test;
+#[path = "terminal_titles.rs"]
+mod titles;
 #[path = "terminal_typed.rs"]
 mod typed;
 #[path = "terminal_uploads.rs"]
 mod uploads;
 
-pub use keys::key_to_bytes;
 #[cfg(test)]
-use keys::macos_line_editing;
+use keys::{key_to_bytes, macos_line_editing};
 pub use marks::{Activity, Finished, QUIET_GAP};
 use picture_cells::text_char;
 
@@ -112,11 +128,15 @@ mod revival;
 mod scroll;
 #[path = "terminal_selection.rs"]
 mod selection;
+pub(crate) use selection::is_agent;
 
 #[cfg(test)]
 #[path = "terminal_scroll_tests.rs"]
 mod scroll_tests;
 
+#[cfg(test)]
+#[path = "terminal_keyboard_tests.rs"]
+mod keyboard_tests;
 #[cfg(test)]
 #[path = "terminal_redraw_tests.rs"]
 mod redraw_tests;
@@ -182,8 +202,6 @@ pub struct Launch {
 
 /// Upper bound (bytes) on terminal output not yet parsed.
 const MAX_BACKLOG: usize = 32 * 1024 * 1024;
-/// The window hears of a changed title at most this often.
-const TITLE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Pending-output counter between the bridge thread and the UI: a chunk over the limit is dropped (see `admit`).
 pub(crate) struct OutputBacklog {
@@ -279,6 +297,7 @@ pub struct TerminalView {
     /// title (a spinner) would otherwise rebuild the whole window for every frame of it.
     title_told: std::time::Instant,
     title_waiting: bool,
+    program_titles: titles::ProgramTitles,
     /// Program and arguments it was started with (`None`: the user's shell), kept so a restart can start the same.
     launched: (Option<String>, Option<Vec<String>>),
     /// The agent it was saved with, kept for the next save while no Agents panel runs it (`terminal_revival.rs`).
@@ -337,7 +356,25 @@ pub struct TerminalView {
     pub icon: Option<String>,
     /// Shell integration: sequences in the output and the commands they mark.
     osc: crate::terminal_osc::Scanner,
+    /// The parser is spared the rest of a sequence that is too long.
+    osc_cut: bool,
     marks: marks::Marks,
+    /// What the program asked for of the kitty keyboard protocol.
+    keyboard: crate::terminal_keyboard::KeyboardModes,
+    /// Keys whose press the program got and that are still down.
+    keys_down: Vec<String>,
+    /// Text of an input method or a dead key that is not finished.
+    composing: compose::Composing,
+    rewrap: rows::Rewrap,
+    told: answers::Told,
+    /// What the program says about its own work, and when that last caused a notice.
+    status: crate::terminal_status::AgentStatus,
+    status_told: Option<std::time::Instant>,
+    /// What to say about the program's state, not told yet.
+    notice_waiting: Option<String>,
+    notice_timer: bool,
+    /// Output from before this connection is being shown: what it asked was answered then, or by nobody (`feed_replayed`).
+    replaying: bool,
     focus_handle: FocusHandle,
 }
 
@@ -414,15 +451,15 @@ impl TerminalView {
     fn blank(host: Arc<dyn Host>, cwd: Option<String>, color: Option<String>, cx: &mut Context<Self>) -> Self {
         let size = TermSize { cols: 100, rows: 24 };
         let events = Listener::default();
+        cx.observe_global::<crate::ui::ActiveTheme>(Self::theme_changed).detach();
         // Scrollback from settings (default 2,000; 10,000 × 200 columns can reach ~45 MB).
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
-        let config = Config { scrolling_history: scrollback, ..Config::default() };
-        let term = Term::new(config, &size, events.clone());
+        let term = Term::new(rows::config(scrollback), &size, events.clone());
         let id = cx.entity_id();
         cx.on_release(move |t, cx| t.drop_pictures(id, cx)).detach();
         cx.observe_global::<crate::settings::Settings>(|t, cx| t.show_pictures(cx.global::<crate::settings::Settings>().terminal_images, cx)).detach();
         TerminalView {
-            title: "terminal".into(),
+            title: crate::terminal_naming::name(&crate::terminal_naming::Facts { folder: cwd.as_deref(), ..Default::default() }).into(),
             cwd,
             host,
             pty: None,
@@ -430,8 +467,9 @@ impl TerminalView {
             starting: false,
             pending_input: Vec::new(),
             title_locked: false,
-            title_told: std::time::Instant::now() - TITLE_EVERY,
+            title_told: std::time::Instant::now() - titles::TITLE_EVERY,
             title_waiting: false,
+            program_titles: Default::default(),
             launched: (None, None),
             agent: None,
             has_shell: false,
@@ -467,7 +505,18 @@ impl TerminalView {
             color,
             icon: None,
             osc: Default::default(),
+            osc_cut: false,
             marks: Default::default(),
+            keyboard: Default::default(),
+            keys_down: Vec::new(),
+            composing: Default::default(),
+            rewrap: Default::default(),
+            told: answers::Told::new(cx),
+            status: Default::default(),
+            status_told: None,
+            notice_waiting: None,
+            notice_timer: false,
+            replaying: false,
             focus_handle: cx.focus_handle(),
             size_lead: None,
         }
@@ -476,19 +525,28 @@ impl TerminalView {
     /// Bytes from the program. A full-screen clear (`CSI 2 J`) wipes the screen without pushing it into the history
     /// (terminal_clear.rs); everything else goes to the parser as it comes.
     fn feed_chunk(&mut self, data: &[u8]) {
+        self.note_place();
         // TUIs that redraw in place erase the selected lines; the selection follows its text (terminal_selection.rs).
         let kept = self.keep_selection();
         // Each shell-integration sequence is noted where it ends, with the cursor where the parser left it.
         let mut at = 0;
         for (end, ev) in self.osc.scan(data) {
-            self.advance_marked(&data[at..end]);
+            if !std::mem::replace(&mut self.osc_cut, ev == crate::terminal_osc::OscEvent::CutStart) {
+                if ev.is_ours_alone() {
+                    self.advance_marked(&data[at..end - 1]);
+                    self.advance_marked(b"\x18");
+                } else {
+                    self.advance_marked(&data[at..end]);
+                }
+            }
             at = end;
             self.on_osc(ev);
         }
-        self.advance_marked(&data[at..]);
+        if !self.osc_cut {
+            self.advance_marked(&data[at..]);
+        }
         self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
         self.keep_view_in_history();
-        self.update_mark_shift();
         // New output can push lines into the history, so a remembered match would point at the wrong cells.
         self.forget_find_match();
     }
@@ -503,39 +561,20 @@ impl TerminalView {
         }
     }
 
-    /// A title from the program: nothing happens when it is the same, and the window is told at most every `TITLE_EVERY`
-    /// (the first change at once, a quicker one after the pause).
-    fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
-        if self.title == title {
-            return;
-        }
-        self.title = title;
-        if self.title_told.elapsed() >= TITLE_EVERY {
-            self.title_told = std::time::Instant::now();
-            cx.emit(TerminalEvent::TitleChanged);
-        } else if !std::mem::replace(&mut self.title_waiting, true) {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TITLE_EVERY).await;
-                this.update(cx, |t, cx| {
-                    t.title_waiting = false;
-                    t.title_told = std::time::Instant::now();
-                    cx.emit(TerminalEvent::TitleChanged);
-                })
-                .ok();
-            })
-            .detach();
-        }
-    }
-
     fn drain_events(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.marks.activity_changed) {
             cx.emit(TerminalEvent::ActivityChanged);
+            if !self.title_locked && self.marks.started.is_some() {
+                self.name_after_a_while(cx);
+            }
         }
         self.report_marks(cx);
         self.work_on_pictures(cx);
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
         for ev in events {
             match ev {
+                TermEvent::PtyWrite(_) | TermEvent::ColorRequest(..) | TermEvent::TextAreaSizeRequest(_) | TermEvent::ClipboardStore(..) if self.replaying => {}
+                TermEvent::TextAreaSizeRequest(format) => self.write(format(self.pixel_size()).into_bytes()),
                 // The terminal is answering a query (like the cursor position): write it back to the shell.
                 TermEvent::PtyWrite(s) => self.write(s.into_bytes()),
                 TermEvent::ColorRequest(index, format) => {
@@ -543,9 +582,8 @@ impl TerminalView {
                         self.write(format(rgb).into_bytes());
                     }
                 }
-                TermEvent::Title(_) | TermEvent::ResetTitle if self.title_locked => {}
-                TermEvent::Title(t) => self.set_title(t.into(), cx),
-                TermEvent::ResetTitle => self.set_title("terminal".into(), cx),
+                TermEvent::Title(title) => self.on_program_title(Some(title)),
+                TermEvent::ResetTitle => self.on_program_title(None),
                 // OSC 52: as the setting says; by default right after a copy in the program (terminal_mouse.rs).
                 ev @ TermEvent::ClipboardStore(..) => {
                     let allowed = self.takes_clipboard_write(&cx.global::<crate::settings::Settings>().terminal_allow_clipboard_write);
@@ -557,6 +595,7 @@ impl TerminalView {
                 _ => {}
             }
         }
+        self.update_name(cx);
         // Always said: the flag on the terminal and the project shows whatever `terminal.notifications` says about notices.
         if std::mem::take(&mut self.marks.turn_complete)
             && cx.global::<crate::settings::Settings>().terminal_notifications
@@ -565,6 +604,7 @@ impl TerminalView {
             self.marks.unseen = Some(Finished::AgentTurn);
             cx.emit(TerminalEvent::AgentTurnComplete);
         }
+        self.tell_state(cx);
         if let Some(message) = self.marks.attention.take() {
             cx.emit(TerminalEvent::Attention(message));
         }
@@ -585,6 +625,9 @@ impl TerminalView {
             }
             self.selecting = false;
             self.exit = Some(code);
+            if code.is_some() {
+                self.status.clear(None);
+            }
             if code.is_some() || self.source.ended_unseen {
                 self.pty = None;
             }
@@ -596,6 +639,12 @@ impl TerminalView {
     /// Host and terminal id, to ask what runs in it (`None` until the shell has started).
     pub fn pty_handle(&self) -> Option<(Arc<dyn Host>, u32)> {
         self.pty.map(|id| (self.host.clone(), id))
+    }
+
+    /// The host its program runs (or ran) on; [`Self::pty_handle`] says it only while the program runs.
+    #[cfg(test)]
+    pub(crate) fn host_for_test(&self) -> Arc<dyn Host> {
+        self.host.clone()
     }
 
     fn write(&mut self, data: Vec<u8>) {
@@ -645,11 +694,8 @@ impl TerminalView {
         if (cols, rows) == (self.size.cols, self.size.rows) {
             return;
         }
-        if cols != self.size.cols {
-            self.marks.doubt();
-        }
         self.size = TermSize { cols, rows };
-        self.term.resize(self.size);
+        self.resize_rows(self.size);
         self.forget_find_match();
         if let Some(id) = self.pty {
             self.host.pty_resize(id, cols as u16, rows as u16);
@@ -672,13 +718,12 @@ impl TerminalView {
     /// output: a long compiler line must not be split).
     pub fn scrollback_text(&self) -> String {
         let grid = self.term.grid();
-        let cols = grid.columns();
+        let last = grid.last_column();
         let mut out = String::new();
         for i in grid.topmost_line().0..=grid.bottommost_line().0 {
             let row = &grid[Line(i)];
-            let text: String =
-                (0..cols).map(|c| &row[Column(c)]).filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|cell| text_char(cell.c)).collect();
-            if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            let text = cells::row_text(row, grid.columns());
+            if row[last].flags.contains(Flags::WRAPLINE) {
                 out.push_str(&text);
             } else {
                 out.push_str(text.trim_end());
@@ -720,7 +765,7 @@ impl TerminalView {
         for cell in content.display_iter {
             let row = (cell.point.line.0 + offset) as usize;
             if row < rows.len() && !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                rows[row].push(text_char(cell.c));
+                cells::push_text(&mut rows[row], &cell);
             }
         }
         self.describe_pictures(&mut rows);
@@ -760,65 +805,6 @@ impl TerminalView {
                 crate::painted::TextLine { start: *start, cells, end, top, bottom: top + line_h, line_break: px(0.) }
             })
             .collect()
-    }
-
-    fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Typing in the find bar: those keys bubble up here but are not for the shell.
-        if self.find_has_focus(window, cx) {
-            return;
-        }
-        let k = &ev.keystroke;
-        let bytes = key_to_bytes(k, *self.term.mode());
-        let printable = bytes.as_deref().and_then(|data| std::str::from_utf8(data).ok());
-        if crate::workbench::switching_terminal_input(window, printable, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        // On Windows and Linux, Ctrl+C copies selected terminal text. Without a
-        // selection it must still reach the program as the interrupt character.
-        if !cfg!(target_os = "macos")
-            && k.key == "c"
-            && k.modifiers.control
-            && !k.modifiers.shift
-            && !k.modifiers.alt
-            && !k.modifiers.platform
-            && let Some(text) = self.selection_text()
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.term.selection = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        // The shell is gone: a key closes the tab, except those that read the output left behind (the copy above, paging).
-        if self.exit.is_some() || self.error.is_some() {
-            let reading = matches!(k.key.as_str(), "pageup" | "pagedown" | "home" | "end");
-            if !k.modifiers.platform && !reading {
-                cx.stop_propagation();
-                cx.emit(TerminalEvent::CloseRequested);
-            }
-            return;
-        }
-        // A remote program cannot read the local image clipboard itself.
-        // Preserve Ctrl+V for programs when there is no picture on the clipboard.
-        if k.key == "v" && k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && !k.modifiers.platform && self.host.is_remote() {
-            let pictures = self.clipboard_pictures(cx);
-            if !pictures.is_empty() {
-                cx.stop_propagation();
-                self.paste_pictures(pictures, cx);
-                return;
-            }
-        }
-        let Some(bytes) = bytes else { return };
-        // Ctrl+C with a selection inside the program copies it there (Claude Code), over SSH through OSC 52.
-        if k.key == "c" && k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
-            self.program_mouse.note_copy_key();
-        }
-        cx.stop_propagation();
-        self.term.selection = None;
-        self.term.scroll_display(Scroll::Bottom);
-        self.write(bytes);
-        cx.notify();
     }
 
     /// Height of one terminal row.
@@ -882,6 +868,9 @@ impl TerminalView {
             self.hover_uri = uri;
             cx.notify();
         }
+        if !std::mem::replace(&mut self.marks.steps.pointer, true) {
+            cx.notify();
+        }
         // Drags and moves the program follows (Claude Code selects text this way).
         if !self.selecting && self.report_motion(ev) {
             return;
@@ -941,6 +930,10 @@ impl TerminalView {
         // The program wants the mouse: wheel buttons (64 up, 65 down).
         if mode.intersects(TermMode::MOUSE_MODE) {
             let button = if lines > 0 { 64 } else { 65 };
+            if lines > 0 {
+                self.note_program_scroll();
+                cx.notify();
+            }
             for _ in 0..lines.unsigned_abs().min(10) {
                 if let Some(bytes) = self.mouse_report(button, true, ev.position, &ev.modifiers) {
                     self.write(bytes);
@@ -961,43 +954,6 @@ impl TerminalView {
         }
         self.term.scroll_display(Scroll::Delta(lines));
         cx.notify();
-    }
-
-    fn paste(&mut self, _: &TermPaste, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::workbench::switching_terminal_input(window, None, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        let item = cx.read_from_clipboard();
-        if self.paste_files(item.as_ref().and_then(|item| item.text()).as_deref(), cx) {
-            return;
-        }
-        let Some(item) = item else { return };
-        // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text. A picture alone
-        // (a screenshot) is saved to a private temporary file and its path is pasted, which is how programs such as Claude Code
-        // take an image in a terminal. Locally Ctrl+V is left to the program, which reads the clipboard itself.
-        if item.text().is_none_or(|t| t.trim().is_empty())
-            && let Some(image) = crate::terminal_image_paste::from_clipboard(item.clone())
-        {
-            self.paste_image(image, cx);
-            return;
-        }
-        let Some(text) = item.text() else { return };
-        let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
-        let settings = cx.global::<crate::settings::Settings>();
-        let (policy, warn) = (settings.terminal_sanitize_paste, settings.terminal_warn_multiline);
-        let p = crate::terminal_paste::prepare(&text, bracketed, policy);
-        if crate::terminal_paste::needs_confirm(&p, bracketed, warn) {
-            cx.emit(TerminalEvent::ConfirmPaste { data: p.data, lines: p.lines });
-            return;
-        }
-        self.paste_confirmed(p.data);
-    }
-
-    /// Send a prepared paste.
-    pub fn paste_confirmed(&mut self, data: Vec<u8>) {
-        self.term.scroll_display(Scroll::Bottom);
-        self.write(data);
     }
 
     fn copy(&mut self, _: &TermCopy, _: &mut Window, cx: &mut Context<Self>) {
@@ -1037,7 +993,7 @@ impl TerminalView {
     }
 
     fn scroll_to_bottom(&mut self, _: &TermScrollToBottom, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_by(Scroll::Bottom, cx);
+        self.go_to_end(cx);
     }
 
     /// Clear scrollback and ask the shell to redraw the screen (Ctrl+L).
@@ -1061,11 +1017,11 @@ impl Render for TerminalView {
         // A changed `terminal.scrollback` applies to open terminals too.
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         if scrollback != self.scrollback {
-            self.scrollback = scrollback;
-            self.marks.doubt();
-            self.term.set_options(Config { scrolling_history: scrollback, ..Config::default() });
+            self.set_scrollback(scrollback);
             self.forget_find_match();
         }
+        self.watch_focus(window, cx);
+        self.note_place();
         let focused = self.focus_handle.is_focused(window);
         let find_focused = self.find_has_focus(window, cx);
         let find_bar = self.find_bar(&p, find_focused, cx);
@@ -1093,22 +1049,15 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::scroll_page_down))
             .on_action(cx.listener(Self::scroll_to_top))
             .on_action(cx.listener(Self::scroll_to_bottom))
-            .on_action(cx.listener(|this, _: &TermPrevCommand, _, cx| {
-                if this.jump_to_command(true) {
-                    cx.notify();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &TermNextCommand, _, cx| {
-                if this.jump_to_command(false) {
-                    cx.notify();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &TermPrevCommand, _, cx| this.step(true, cx)))
+            .on_action(cx.listener(|this, _: &TermNextCommand, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &TermCopyLastOutput, _, cx| {
                 if let Some(text) = this.last_output() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             // Middle click pastes; a program that reads the mouse gets it instead (Shift or ⌥ pastes anyway).
@@ -1138,7 +1087,9 @@ impl Render for TerminalView {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .when(self.hover_link.is_some(), |d| d.cursor(gpui::CursorStyle::PointingHand))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !*hovered && this.hover_uri.take().is_some() {
+                let pointed = std::mem::replace(&mut this.marks.steps.pointer, *hovered) != *hovered;
+                let left_link = !*hovered && this.hover_uri.take().is_some();
+                if pointed || left_link {
                     cx.notify();
                 }
             }))

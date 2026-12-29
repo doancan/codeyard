@@ -364,7 +364,7 @@ impl LargeFileView {
             window.focus(&f.field.focus_handle(cx));
             return;
         }
-        let field = cx.new(|cx| TextField::new(crate::i18n::tr("Find in file (searched on the host)"), cx));
+        let field = cx.new(|cx| TextField::new(crate::i18n::tr("Find in file, line by line (searched on the host)"), cx));
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Changed => this.schedule_search(cx),
             FieldEvent::Submit => this.step(true, window, cx),

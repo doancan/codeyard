@@ -442,3 +442,14 @@ fn a_profile_that_starts_tmux_is_not_told_of_pictures(cx: &mut TestAppContext) {
         assert_eq!(term.read_with(cx, |t, cx| t.with_picture_support(Vec::new(), cx)).len(), usize::from(told), "{shell}");
     }
 }
+
+/// A letter with its mark is two characters of the row's text and one cell; the marks of a picture's own cells are not text.
+#[gpui::test]
+fn a_picture_beside_a_letter_with_a_mark_is_said_over_its_own_cells(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    let cells = placeholders(7, 1, 1).replace("\x1b[39m", &picture_cells::PLACEHOLDER.to_string().repeat(29));
+    feed(&term, cx, &format!("s\u{327} {}{cells}\x1b[39m|", picture(7, 6, 4)));
+    let label = format!("{:30}", "Picture, 6 by 4 pixels");
+    assert_eq!(term.read_with(cx, |t, _| t.screen_text().trim_end().to_string()), format!("s\u{327} {label}|"));
+    assert_eq!(term.read_with(cx, |t, _| t.scrollback_text().trim_end().to_string()), format!("s\u{327} {:30}|", ""));
+}

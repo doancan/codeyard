@@ -221,38 +221,33 @@ pub(crate) fn first_use(title: &str, detail: &str) -> Question {
     Question::new(PromptLevel::Warning, title).detail(detail).button(t("Allow for this session")).cancel(t("Deny"))
 }
 
-/// A hard reset to `short`. With `leaving` (counted before asking) it says how many commits leave the branch, how many of
-/// them exist nowhere else and how many are pushed; without it, the general warning.
-pub(crate) fn hard_reset(short: &str, repository: Option<&str>, leaving: Option<&crate::git::Leaving>) -> Question {
+/// A hard reset to `short`. It says how many commits leave the branch (`l`, counted before asking), how many of
+/// them exist nowhere else and how many are pushed.
+pub(crate) fn hard_reset(short: &str, repository: Option<&str>, l: &crate::git::Leaving) -> Question {
     let mut lines = Vec::new();
     if let Some(root) = repository {
         lines.push(tf("Repository: {}", &[&root]));
     }
-    match leaving {
-        Some(l) => {
-            if l.count > 0 {
-                lines.push(tn("{} commit leaves this branch.", "{} commits leave this branch.", l.count, &[]));
-            }
-            if l.only_here > 0 {
-                lines.push(tn(
-                    "{} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.",
-                    "{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.",
-                    l.only_here,
-                    &[],
-                ));
-            }
-            if let (Some(up), true) = (&l.upstream, l.pushed > 0) {
-                lines.push(tn(
-                    "{0} of them is already on {1}: the next Sync brings it back.",
-                    "{0} of them are already on {1}: the next Sync brings them back.",
-                    l.pushed,
-                    &[up],
-                ));
-            }
-            lines.push(t("Every uncommitted change is lost. This can't be undone.").into());
-        }
-        None => lines.push(t("Commits after it leave this branch and every uncommitted change is lost. This can't be undone.").into()),
+    if l.count > 0 {
+        lines.push(tn("{} commit leaves this branch.", "{} commits leave this branch.", l.count, &[]));
     }
+    if l.only_here > 0 {
+        lines.push(tn(
+            "{} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.",
+            "{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.",
+            l.only_here,
+            &[],
+        ));
+    }
+    if let (Some(up), true) = (&l.upstream, l.pushed > 0) {
+        lines.push(tn(
+            "{0} of them is already on {1}: the next Sync brings it back.",
+            "{0} of them are already on {1}: the next Sync brings them back.",
+            l.pushed,
+            &[up],
+        ));
+    }
+    lines.push(t("Every uncommitted change is lost. This can't be undone.").into());
     confirm(PromptLevel::Warning, tf("Hard reset to {}?", &[&short]), lines.join("\n"), t("Reset"))
 }
 
@@ -356,6 +351,32 @@ pub(crate) fn close_terminals(busy: &[String]) -> Question {
         many => tf("{} terminals have programs running. Close them anyway?", &[&many.len()]),
     };
     confirm(PromptLevel::Warning, title, t("Closing a terminal ends the programs running in it.").into(), t("Close"))
+}
+
+/// Closing terminals in which `agents` coding agents run.
+pub(crate) fn close_agents(agents: usize) -> Question {
+    let title =
+        tn("{} coding agent is running in this terminal. Close it anyway?", "{} coding agents are running in these terminals. Close them anyway?", agents, &[]);
+    confirm(PromptLevel::Warning, title, t("Closing a terminal ends the programs running in it.").into(), t("Close"))
+}
+
+/// Closing a window in whose terminals `agents` coding agents run.
+pub(crate) fn close_window_with_agents(agents: usize) -> Question {
+    let detail = t("Closing the window ends their work.").into();
+    confirm(PromptLevel::Warning, agents_running(agents), detail, t("Close"))
+}
+
+/// Quitting while `agents` coding agents run; `kept_minutes`: how long their terminals go on without the app.
+pub(crate) fn quit_with_agents(agents: usize, kept_minutes: Option<u64>) -> Question {
+    let detail = match kept_minutes {
+        Some(minutes) => tf("Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.", &[&minutes]),
+        None => t("Quitting ends their work.").into(),
+    };
+    confirm(PromptLevel::Warning, agents_running(agents), detail, t("Quit"))
+}
+
+fn agents_running(agents: usize) -> String {
+    tn("{} coding agent is still running", "{} coding agents are still running", agents, &[])
 }
 
 /// A recent folder that cannot be opened: remove it from the list, or keep it.

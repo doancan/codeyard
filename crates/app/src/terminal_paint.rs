@@ -10,11 +10,13 @@ pub(super) struct Run {
     fg: u32,
     bold: bool,
     italic: bool,
-    underline: bool,
 }
 
 pub(super) struct Frame {
     rows: Vec<Vec<Run>>,
+    /// Underlines and lines through the text.
+    lines: Vec<cells::TextLine>,
+    line_places: cells::LinePlaces,
     backgrounds: Vec<(usize, usize, usize, u32)>, // (row, start column, end, color)
     cursor: Option<(usize, usize, CursorShape)>,
     /// Link to underline: (row, start column, end).
@@ -91,8 +93,10 @@ impl Element for TerminalElement {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let probe = TextRun { len: 1, font: style.font(), color: c(self.palette.text).into(), background_color: None, underline: None, strikethrough: None };
-        let cell_w = window.text_system().shape_line("0".into(), font_size, &[probe], None).width;
+        let zero = window.text_system().shape_line("0".into(), font_size, &[probe], None);
+        let cell_w = zero.width;
         let line_h = self.view.read(cx).line_h();
+        let line_places = cells::LinePlaces::new(font_size, zero.ascent, zero.descent, line_h);
         let cols = ((bounds.size.width - px(PAD_X * 2.)) / cell_w).floor().max(2.) as usize;
         let rows = ((bounds.size.height - px(PAD_Y * 2.)) / line_h).floor().max(1.) as usize;
         let origin = grid_origin(bounds);
@@ -100,7 +104,7 @@ impl Element for TerminalElement {
         let may_resize = self.view.read(cx).may_set_size(me, cx);
         self.view.update(cx, |v, cx| {
             if may_resize {
-                v.set_size(cols, rows);
+                v.fit(cols, rows, cx);
             }
             v.grid = (origin, cell_w);
             let scale = window.scale_factor();
@@ -127,6 +131,8 @@ impl Element for TerminalElement {
         let (found_bg, current_bg) = (mix(p.bg, p.warning, 0.22), mix(p.bg, p.warning, 0.45));
         let mut frame = Frame {
             rows: (0..rows).map(|_| Vec::new()).collect(),
+            lines: Vec::new(),
+            line_places,
             backgrounds: Vec::new(),
             cursor: None,
             link: view.hover_link.clone().map(|(r, c)| (r, c.start, c.end)),
@@ -184,12 +190,15 @@ impl Element for TerminalElement {
                 continue;
             }
             let ch = if cell.c == '\0' || cell.c == '\t' { ' ' } else { cell.c };
-            let (bold, italic, underline) =
-                (cell.flags.contains(Flags::BOLD), cell.flags.contains(Flags::ITALIC), cell.flags.intersects(Flags::ALL_UNDERLINES));
-            let wide = cell.flags.contains(Flags::WIDE_CHAR);
+            let (bold, italic) = (cell.flags.contains(Flags::BOLD), cell.flags.contains(Flags::ITALIC));
+            let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+            cells::add_lines(&mut frame.lines, (row, col, width), &cell, fg, |color| resolve(&p, color, colors));
+            // The marks of a decomposed letter are drawn with it.
+            let marks = cells::marks_of(&cell);
+            let alone = width == 2 || !marks.is_empty();
             let runs = &mut frame.rows[row];
-            // A wide character gets its own run: grid alignment must not break.
-            let extend = runs.last_mut().filter(|r| !wide && r.fg == fg && r.bold == bold && r.italic == italic && r.underline == underline && r.end == col);
+            // A wide or composed character gets its own run: grid alignment must not break.
+            let extend = runs.last_mut().filter(|r| !alone && r.fg == fg && r.bold == bold && r.italic == italic && r.end == col);
             match extend {
                 Some(r) => {
                     r.text.push(ch);
@@ -198,11 +207,12 @@ impl Element for TerminalElement {
                 None => {
                     let mut text = String::with_capacity(cols_hint.saturating_sub(col).min(RUN_ROOM));
                     text.push(ch);
-                    runs.push(Run { col, end: col + 1, text, fg, bold, italic, underline });
+                    text.extend(marks);
+                    runs.push(Run { col, end: col + 1, text, fg, bold, italic });
                 }
             }
-            if wide {
-                runs.push(Run { col: col + 2, end: col + 2, text: String::new(), fg, bold, italic, underline });
+            if alone {
+                runs.push(Run { col: col + width, end: col + width, text: String::new(), fg, bold, italic });
             }
         }
         frame.pictures = parts.finish(&view.pictures);
@@ -244,17 +254,25 @@ impl Element for TerminalElement {
                 if run.italic {
                     font.style = FontStyle::Italic;
                 }
-                let tr = TextRun {
-                    len: run.text.len(),
-                    font,
-                    color: c(run.fg).into(),
-                    background_color: None,
-                    underline: run.underline.then(|| gpui::UnderlineStyle { color: Some(c(run.fg).into()), thickness: px(1.), wavy: false }),
-                    strikethrough: None,
+                let shape = |text: SharedString, window: &Window| {
+                    let tr =
+                        TextRun { len: text.len(), font: font.clone(), color: c(run.fg).into(), background_color: None, underline: None, strikethrough: None };
+                    window.text_system().shape_line(text, font_size, &[tr], None)
                 };
-                let shaped = window.text_system().shape_line(run.text.into(), font_size, &[tr], None);
+                let text = SharedString::from(run.text);
+                let shaped = shape(text.clone(), window);
+                // A symbol from another font has another width: then each character goes to its own cell.
+                if cells::leaves_the_grid(run.end - run.col, shaped.width, frame.cell_w) {
+                    for (i, (at, ch)) in text.char_indices().enumerate().filter(|(_, (_, ch))| *ch != ' ') {
+                        let _ = shape(SharedString::from(text[at..at + ch.len_utf8()].to_string()), window).paint(cell(row, run.col + i), line_h, window, cx);
+                    }
+                    continue;
+                }
                 let _ = shaped.paint(cell(row, run.col), line_h, window, cx);
             }
+        }
+        for line in &frame.lines {
+            cells::paint_line(line, cell(line.row, line.start), frame.cell_w, frame.line_places, window);
         }
         // Command marks in the left margin: green when it succeeded, red when it failed, grey while it runs.
         for (row, state) in &frame.marks {
@@ -267,7 +285,8 @@ impl Element for TerminalElement {
             let at = cell(row, a);
             window.paint_quad(fill(Bounds::new(point(at.x, at.y + line_h - px(2.)), size(frame.cell_w * (b - a) as f32, px(1.))), c(p.accent)));
         }
-        if let Some((row, col, shape)) = frame.cursor {
+        let composing = self.paint_composing(bounds, window, cx);
+        if let Some((row, col, shape)) = frame.cursor.filter(|_| !composing) {
             let at = cell(row, col);
             let color = c(p.accent);
             let quad = match (shape, self.focused) {
@@ -280,3 +299,7 @@ impl Element for TerminalElement {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "terminal_paint_tests.rs"]
+mod tests;

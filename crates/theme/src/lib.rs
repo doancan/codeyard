@@ -1,5 +1,8 @@
 //! Design tokens, generated at build time from `design/tokens*.json`.
 
+#[cfg(test)]
+test_home::isolate!();
+
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 
 #[cfg(test)]

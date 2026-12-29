@@ -1,6 +1,8 @@
 //! codeyard-exthost as the app sees it: a child process speaking `ext-proto`, running testdata/probe.wasm
 //! (tests/guests/probe). Each test plays the app's side of the conversation.
 
+test_home::isolate!();
+
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};

@@ -10,6 +10,7 @@ use super::*;
 struct Daemon {
     dir: std::path::PathBuf,
     sock: std::path::PathBuf,
+    sessions: Arc<agent::daemon::Registry>,
 }
 
 impl Daemon {
@@ -17,14 +18,15 @@ impl Daemon {
         let dir = std::env::temp_dir().join(format!("cy-reconnect-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("d.sock");
-        let at = sock.clone();
-        std::thread::spawn(move || agent::daemon::run(&at));
+        let sessions = Arc::new(agent::daemon::Registry::default());
+        let (at, registry) = (sock.clone(), sessions.clone());
+        std::thread::spawn(move || agent::daemon::run_with(&at, registry));
         let deadline = Instant::now() + Duration::from_secs(10);
         while UnixStream::connect(&sock).is_err() {
             assert!(Instant::now() < deadline, "the daemon listens");
             std::thread::sleep(Duration::from_millis(20));
         }
-        Daemon { dir, sock }
+        Daemon { dir, sock, sessions }
     }
 
     /// Connects to the daemon as an ssh bridge does; counts the attempts in `made`.
@@ -322,7 +324,8 @@ fn leaving_waits_until_the_daemon_knows_and_never_long() {
         host.leave(secs);
         host.keep_session();
         network.cut();
-        std::thread::sleep(AWAY);
+        // That one that is not kept goes at once, not with the reaper's next round, is tested in the agent.
+        wait_for("the daemon sees the connection end", || if secs == 0 { daemon.sessions.is_empty() } else { !daemon.sessions.any_attached() });
         let again = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
         let resumed = again.info().resumed;
         again.end_session();
@@ -347,13 +350,26 @@ fn leaving_waits_until_the_daemon_knows_and_never_long() {
     assert!(started.elapsed() < terminals::LEAVE_LIMIT * 2);
 }
 
-/// The end of `pty`'s events within ten seconds, and the text before it.
-fn end_of(pty: &Pty) -> (String, Option<i32>) {
+/// The end of `pty`'s events within ten seconds, and the text before it. Without one the failure names the caller's line and
+/// tells what was known by then: which side lost the end.
+#[track_caller]
+fn end_of(host: &RemoteHost, pty: &Pty) -> (String, Option<i32>) {
     let mut text = Vec::new();
     loop {
-        match pty.events.recv_timeout(Duration::from_secs(10)).expect("the terminal's end") {
-            PtyEvent::Output(data) => text.extend(data),
-            PtyEvent::Exit(code) => return (String::from_utf8_lossy(&text).into_owned(), code),
+        match pty.events.recv_timeout(Duration::from_secs(10)) {
+            Ok(PtyEvent::Output(data)) => text.extend(data),
+            Ok(PtyEvent::Exit(code)) => return (String::from_utf8_lossy(&text).into_owned(), code),
+            Err(e) => {
+                let (shared, text) = (&host.shared, String::from_utf8_lossy(&text));
+                let (broken, listening) = (shared.broken(), shared.ptys.locked().contains_key(&pty.id));
+                let asked = shared.waiters.locked().values().filter(|w| matches!(w, Waiter::Ends(_))).count();
+                // Asked last: it waits for an answer.
+                let running = host.pty_list();
+                panic!(
+                    "no end of terminal {} ({e:?}); text so far: {text:?}; connection broken: {broken:?}; its events are still expected: {listening}; questions about ends without an answer: {asked}; the server runs: {running:?}",
+                    pty.id
+                );
+            }
         }
     }
 }
@@ -380,12 +396,12 @@ fn a_shell_that_ended_into_a_dead_connection_is_found_out() {
         std::thread::sleep(Duration::from_secs(1));
     });
     let opened = host.pty_spawn(80, 24, None, Some("/bin/sh".into())).unwrap();
-    assert_eq!(end_of(&unheard).1, None);
+    assert_eq!(end_of(&host, &unheard).1, None);
     let unseen = |pty: &Pty| host.pty_ended_unseen(pty.id);
     assert!(unseen(&unheard) && !unseen(&known) && !unseen(&alive) && !unseen(&opened));
     host.stat("/").unwrap();
     host.pty_input(opened.id, b"echo new-$((2+2)); exit 0\n".to_vec());
-    let (text, end) = end_of(&opened);
+    let (text, end) = end_of(&host, &opened);
     assert!(text.contains("new-4") && end == Some(0), "{end:?}");
     network.down.store(true, Ordering::SeqCst);
     network.cut();
@@ -393,11 +409,11 @@ fn a_shell_that_ended_into_a_dead_connection_is_found_out() {
     std::fs::write(&second, "").unwrap();
     std::thread::sleep(Duration::from_secs(1));
     network.down.store(false, Ordering::SeqCst);
-    let (text, end) = end_of(&known);
+    let (text, end) = end_of(&host, &known);
     assert!(text.contains("last-42") && end == Some(6), "{end:?}");
     std::fs::write(&third, "").unwrap();
     host.pty_input(alive.id, b"exit 7\n".to_vec());
-    let (text, end) = end_of(&alive);
+    let (text, end) = end_of(&host, &alive);
     assert!(text.contains("on-2") && end == Some(7), "{end:?}");
     host.end_session();
 }
@@ -470,7 +486,7 @@ impl NewSession {
         self.host.stat("/").unwrap();
         for pty in &self.new.shells {
             self.host.pty_input(pty.id, b"echo $((40+2)) `stty size`; exit 0\n".to_vec());
-            let (text, code) = end_of(pty);
+            let (text, code) = end_of(&self.host, pty);
             assert!(text.contains("42 24 80") && !text.contains("typed"), "{text}");
             assert_eq!(code, Some(0));
         }
@@ -531,7 +547,7 @@ fn a_terminal_of_the_next_session_is_saved_by_the_servers_number() {
     after.host.retire();
     let back = next.pty_adopt(saved, instance, secret).unwrap().pty;
     next.pty_input(back.id, b"echo back-$((1+1)); exit 3\n".to_vec());
-    let (text, code) = end_of(&back);
+    let (text, code) = end_of(&next, &back);
     assert!(text.contains("back-2") && code == Some(3), "{text}");
     next.end_session();
 }

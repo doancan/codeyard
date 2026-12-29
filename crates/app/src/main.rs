@@ -10,6 +10,9 @@
 // Tests build one-range inputs on purpose (`vec![0..5]` as "a single range").
 #![cfg_attr(test, allow(clippy::single_range_in_vec_init))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod access;
 mod agent_accounts;
 mod agent_limits;
@@ -258,6 +261,8 @@ mod search_doc;
 mod search_editor;
 #[cfg(test)]
 mod search_editor_tests;
+#[cfg(test)]
+mod search_multiline_tests;
 mod sections;
 mod settings;
 #[cfg(test)]
@@ -295,10 +300,14 @@ mod terminal;
 mod terminal_fixes;
 mod terminal_history;
 mod terminal_image_paste;
+mod terminal_keyboard;
+mod terminal_naming;
 mod terminal_osc;
 mod terminal_paste;
 mod terminal_profiles;
 mod terminal_session;
+mod terminal_shortcuts;
+mod terminal_status;
 #[cfg(all(test, unix))]
 mod test_files;
 #[cfg(test)]
@@ -429,6 +438,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", input::FieldRight, Some("TextField")),
         KeyBinding::new("up", input::FieldUp, Some("TextField && code_input")),
         KeyBinding::new("down", input::FieldDown, Some("TextField && code_input")),
+        KeyBinding::new("up", input::FieldUp, Some("TextField && query_input")),
+        KeyBinding::new("down", input::FieldDown, Some("TextField && query_input")),
         KeyBinding::new("shift-left", input::FieldSelectLeft, Some("TextField && code_input")),
         KeyBinding::new("shift-right", input::FieldSelectRight, Some("TextField && code_input")),
         KeyBinding::new("shift-up", input::FieldSelectUp, Some("TextField && code_input")),
@@ -838,9 +849,26 @@ pub fn apply_keymap(cx: &mut App, user_file: Option<&std::path::Path>) -> Vec<St
         Some(Err(e)) => warnings.push(format!("keymap.preset: {e}")),
     }
     warnings.extend(bind_extension_keys(cx));
+    warnings.extend(leave_keys_to_terminal(cx));
     if let Some(text) = user_file.and_then(|p| std::fs::read_to_string(p).ok()) {
         warnings.extend(bind_file(cx, &text, "keybindings.jsonc"));
     }
+    warnings
+}
+
+/// Shortcuts bound so far that a program in the terminal needs work everywhere else (`terminal_shortcuts`).
+fn leave_keys_to_terminal(cx: &mut App) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let mut kept = Vec::new();
+    for id in cx.try_global::<settings::Settings>().map(|s| s.terminal_commands_to_skip_shell.clone()).unwrap_or_default() {
+        match commands::action_by_id(&id) {
+            Some(action) => kept.push(action),
+            None => warnings.push(format!("terminal.commandsToSkipShell: {}", i18n::tf("unknown command “{}”", &[&id]))),
+        }
+    }
+    let bindings = cx.key_bindings().borrow().bindings().cloned().collect();
+    cx.clear_key_bindings();
+    cx.bind_keys(terminal_shortcuts::leave_to_program(bindings, &kept));
     warnings
 }
 
@@ -1130,18 +1158,7 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 let Some(wb) = entity.upgrade() else { return true };
-                // Not in the middle of swapping a new version in: the last window would end the app, another one would lose the result.
-                if wb.update(cx, |wb, cx| wb.hold_close_for_install(window, cx)) {
-                    return false;
-                }
-                // Hot exit: back up and close. If it's off and the buffer is dirty, ask.
-                if wb.update(cx, |wb, cx| wb.prepare_quit(cx)) {
-                    // The next project in the rail takes this window's place (else the screen would empty).
-                    wb.update(cx, |wb, cx| wb.rail_hand_over(window, cx));
-                    return true;
-                }
-                wb.update(cx, |wb, cx| wb.confirm_close(window, cx));
-                false
+                wb.update(cx, |wb, cx| wb.may_close_window(window, cx))
             });
         })
         .ok();

@@ -4,6 +4,9 @@
 //! respects grapheme cluster boundaries. Internally the line ending is always `\n`;
 //! the file's original format (CRLF, BOM) is written back on save.
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::ops::Range;
 
 pub use ropey::Rope;
@@ -123,6 +126,8 @@ pub struct Buffer {
     primary: usize,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    /// Identity of the content before the oldest kept step: 0 is the opened text, else the last step the history limit dropped.
+    base_version: u64,
     /// Identity to give to new steps (never repeats).
     next_id: u64,
     /// `None`: tracking is off (so nothing accumulates when nobody consumes it).
@@ -223,6 +228,7 @@ impl Buffer {
             primary: 0,
             undo: Vec::new(),
             redo: Vec::new(),
+            base_version: 0,
             next_id: 1,
             edits: None,
             lsp: None,
@@ -419,7 +425,7 @@ impl Buffer {
     /// Content identity: the step at the top of the undo stack. When undo returns to the
     /// saved state the same value comes back, so the file does not look "dirty".
     pub fn version(&self) -> u64 {
-        self.undo.last().map_or(0, |e| e.id)
+        self.undo.last().map_or(self.base_version, |e| e.id)
     }
 
     pub fn len_chars(&self) -> usize {
@@ -1656,8 +1662,7 @@ impl Buffer {
         }
         // Step limit: drop in bulk once slightly over, so we don't shift the front on every key.
         if self.undo.len() > MAX_UNDO_STEPS + UNDO_SLACK {
-            let drop = self.undo.len() - MAX_UNDO_STEPS;
-            self.undo.drain(..drop);
+            self.drop_oldest(self.undo.len() - MAX_UNDO_STEPS);
         }
         // Byte limit: measured every 64 steps, not on every key, and right away after a step that is big by itself
         // (a replace-all on a large file: waiting for the 64th step could hold gigabytes).
@@ -1675,8 +1680,14 @@ impl Buffer {
             keep += 1;
         }
         if keep < self.undo.len() {
-            let drop = self.undo.len() - keep;
-            self.undo.drain(..drop);
+            self.drop_oldest(self.undo.len() - keep);
+        }
+    }
+
+    /// Forget the oldest `count` steps; what they changed stays in the text, so the history now starts from the state after them.
+    fn drop_oldest(&mut self, count: usize) {
+        if let Some(last) = self.undo.drain(..count).next_back() {
+            self.base_version = last.id;
         }
     }
 

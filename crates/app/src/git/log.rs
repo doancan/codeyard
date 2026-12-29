@@ -89,7 +89,7 @@ pub fn blame_line(host: &dyn Host, root: &str, rel: &str, line: usize, contents:
     args.extend(["--", rel]);
     let out = super::exec(host, root, &args, contents.map(String::into_bytes))?;
     if !out.ok() {
-        return Err(out.stderr_str());
+        return Err(super::failure_text(&out));
     }
     parse_blame(&out.stdout_str(), rel).ok_or_else(|| crate::i18n::t("git blame gave no answer").into())
 }
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(entry().author_line(), "Ayşe Çelik · 3 gün önce · abc1234");
         assert_eq!(entry().pick_detail(), "abc1234 · Ayşe Çelik · 3 gün önce");
     }
-    use crate::git::{repo, show};
+    use crate::git::repo;
 
     /// `[ab].txt` is a glob for `a.txt` too: the history of one file must not contain the other's commits.
     #[test]
@@ -246,7 +246,7 @@ mod tests {
         }
         let host = host::local();
         let d = dir.to_string_lossy().into_owned();
-        assert_eq!(show(&host, &d, "HEAD", "f.txt").as_deref(), Some("base\n"), "raw content, not the converter's output");
+        assert_eq!(crate::git::show_checked(&host, &d, "HEAD", "f.txt").unwrap().as_deref(), Some("base\n"), "raw content, not the converter's output");
         let entry = blame_line(&host, &d, "f.txt", 0, None).unwrap();
         assert!(!entry.hash.is_empty());
         assert!(!marker.exists(), "a textconv program from the repository was executed");

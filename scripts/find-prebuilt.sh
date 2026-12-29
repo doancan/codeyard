@@ -7,7 +7,7 @@
 # --signed accepts only a signed rehearsal: a run that signed and notarized the macOS files and kept every release
 # artifact, so a tag can publish its files without building or verifying anything again.
 #   scripts/find-prebuilt.sh [--exact-revision] [--signed] [--wait-minutes N]
-# Exit status 3: a build of these sources exists but its full CI run failed (the release must stop).
+# Whether the sources passed their tests is another question: scripts/ci-gate.py find (release.yml asks it first).
 # Needs `gh` signed in (GH_TOKEN), `jq`, and the recent history of develop (`git fetch --depth 100 origin develop`): the head of a
 # pull request that was merged is in it as a parent of the merge.
 set -euo pipefail
@@ -64,12 +64,6 @@ while :; do
     [ "$(git rev-parse "$sha^{tree}")" = "$tree" ] || continue
     if [ "$status" = completed ]; then
       if [ "$conclusion" = success ]; then
-        # The full test run (ci.yml) of the same commit must not have failed. One that is still going is not waited for: a
-        # release should not sit behind the Windows tests; a failure of it is the signal not to release these sources.
-        if gh run list --workflow ci.yml --commit "$sha" --json conclusion -q '.[].conclusion' | grep -qx failure; then
-          echo "the full CI run of develop failed for the commit $sha (same sources): fix it and push again" >&2
-          exit 3
-        fi
         has_release_artifacts "$id" || continue
         echo "$id"
         exit 0

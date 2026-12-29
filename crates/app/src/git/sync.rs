@@ -3,7 +3,9 @@
 
 use host::Host;
 
-use super::{failure_text, git, git_ok, has_unmerged, merge_in_progress, plain_name, rebase_in_progress, remotes, split_remote_branch};
+use super::branch::branch_ref;
+use super::facts::{current_branch, setting};
+use super::{failure_text, git, git_ok, has_unmerged, has_upstream, merge_in_progress, plain_name, rebase_in_progress, remotes, split_remote_branch};
 
 /// One step of a sync. `Pull` follows `git.rebaseWhenSync`; `PullRebase` always rebases.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,10 +43,13 @@ pub struct ForceTarget {
 
 /// The upstream of the current branch as a force push target, with the commit it is at now.
 pub fn force_target(host: &dyn Host, root: &str) -> Result<ForceTarget, String> {
-    let upstream = git_ok(host, root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim().to_string();
+    let upstream = git_ok(host, root, &["rev-parse", "--symbolic-full-name", "@{upstream}"])?.trim().to_string();
     let list = remotes(host, root)?;
-    let (remote, branch) = split_remote_branch(&list, &upstream).ok_or_else(|| crate::i18n::tf("Cannot tell which remote {} belongs to", &[&upstream]))?;
-    let seen = git_ok(host, root, &["rev-parse", "--verify", &format!("refs/remotes/{upstream}")])?.trim().to_string();
+    let (remote, branch) = upstream
+        .strip_prefix("refs/remotes/")
+        .and_then(|name| split_remote_branch(&list, name))
+        .ok_or_else(|| crate::i18n::tf("Cannot tell which remote {} belongs to", &[&super::short_ref(&upstream)]))?;
+    let seen = git_ok(host, root, &["rev-parse", "--verify", &upstream])?.trim().to_string();
     let head = git_ok(host, root, &["rev-parse", "--verify", "HEAD"])?.trim().to_string();
     Ok(ForceTarget { remote: remote.to_string(), branch: branch.to_string(), seen, head })
 }
@@ -175,10 +180,6 @@ pub fn publish_branch(host: &dyn Host, root: &str) -> Result<String, String> {
     Ok(remote)
 }
 
-pub fn has_upstream(host: &dyn Host, root: &str) -> bool {
-    git(host, root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).is_ok_and(|o| o.ok())
-}
-
 fn fetch(host: &dyn Host, root: &str, all: bool, prune: bool) -> Result<(), String> {
     let mut args = vec!["fetch"];
     if all {
@@ -191,17 +192,17 @@ fn fetch(host: &dyn Host, root: &str, all: bool, prune: bool) -> Result<(), Stri
 }
 
 /// The options that say how `git pull` joins the branches. `--no-edit` always: nothing here can answer an editor.
-fn pull_flags(host: &dyn Host, root: &str, mode: PullMode) -> Vec<&'static str> {
-    match mode {
+fn pull_flags(host: &dyn Host, root: &str, mode: PullMode) -> Result<Vec<&'static str>, String> {
+    Ok(match mode {
         PullMode::Rebase => vec!["--rebase", "--no-edit"],
         PullMode::Merge => vec!["--no-rebase", "--no-edit"],
-        PullMode::Git => match configured_pull(host, root) {
+        PullMode::Git => match configured_pull(host, root)? {
             // An interactive rebase would wait for its todo list in an editor: the same rebase, without the list.
             Configured::Interactive => vec!["--rebase", "--no-edit"],
             Configured::Yes => vec!["--no-edit"],
             Configured::No => vec!["--no-rebase", "--no-edit"],
         },
-    }
+    })
 }
 
 enum Configured {
@@ -214,29 +215,31 @@ enum Configured {
 
 /// What the repository's and the user's git configuration say about pulling the current branch; the branch's own setting
 /// wins over `pull.rebase`, as it does for git.
-fn configured_pull(host: &dyn Host, root: &str) -> Configured {
-    let get = |key: &str| git(host, root, &["config", "--get", key]).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_lowercase());
-    let branch = git(host, root, &["symbolic-ref", "-q", "--short", "HEAD"]).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_string());
-    let rebase = branch.filter(|b| !b.is_empty()).and_then(|b| get(&format!("branch.{b}.rebase"))).or_else(|| get("pull.rebase"));
-    match rebase.as_deref() {
+fn configured_pull(host: &dyn Host, root: &str) -> Result<Configured, String> {
+    let of_branch = match current_branch(host, root)? {
+        Some(branch) => setting(host, root, &format!("branch.{branch}.rebase"))?,
+        None => None,
+    };
+    let rebase = if of_branch.is_some() { of_branch } else { setting(host, root, "pull.rebase")? };
+    Ok(match rebase.map(|value| value.to_lowercase()).as_deref() {
         Some("interactive" | "i") => Configured::Interactive,
         Some(_) => Configured::Yes,
-        None if get("pull.ff").is_some() => Configured::Yes,
+        None if setting(host, root, "pull.ff")?.is_some() => Configured::Yes,
         None => Configured::No,
-    }
+    })
 }
 
 /// `Ok(Some(_))`: the pull stopped on conflicts (a merge or a rebase is in progress; the caller says which to continue), with
-/// the files rerere resolved by itself. `from`: a remote and a branch to pull instead of the upstream.
+/// the files rerere resolved by itself. `from`: a remote and the full name of its branch, to pull instead of the upstream.
 fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Option<(&str, &str)>) -> Result<Option<Vec<super::Reused>>, String> {
-    if rebase_in_progress(host, root) {
+    if rebase_in_progress(host, root)? {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
     }
     if opts.fetch_on_pull {
         fetch(host, root, true, opts.prune)?;
     }
     let mut args = vec!["pull"];
-    args.extend(pull_flags(host, root, mode));
+    args.extend(pull_flags(host, root, mode)?);
     if opts.tags {
         args.push("--tags");
     }
@@ -254,7 +257,7 @@ fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Op
     }
     // Every conflict staged by rerere (`rerere.autoUpdate`) leaves nothing unmerged, but the merge or rebase still waits.
     let reused = super::reused_resolutions(&format!("{}\n{}", out.stdout_str(), out.stderr_str()));
-    if (merge_in_progress(host, root) || rebase_in_progress(host, root)) && (has_unmerged(host, root) || !reused.is_empty()) {
+    if (merge_in_progress(host, root)? || rebase_in_progress(host, root)?) && (has_unmerged(host, root)? || !reused.is_empty()) {
         return Ok(Some(reused));
     }
     Err(explain_pull_error(&failure_text(&out)))
@@ -274,7 +277,7 @@ fn push(host: &dyn Host, root: &str, remote: Option<&str>) -> Result<(), String>
         Some(remote) => {
             // Tracking is only set when there is none, so pushing to a second remote does not move an existing one.
             let mut args = vec!["push"];
-            if !has_upstream(host, root) {
+            if !has_upstream(host, root)? {
                 args.push("-u");
             }
             args.extend(["--", remote, "HEAD"]);
@@ -292,18 +295,20 @@ fn push(host: &dyn Host, root: &str, remote: Option<&str>) -> Result<(), String>
 /// Run one step.
 pub fn sync(host: &dyn Host, root: &str, op: &SyncOp, opts: SyncOptions) -> Result<SyncStep, String> {
     // Which one stopped is read from the repository: with `PullMode::Git` only git knew whether it would rebase.
-    let pulled = |stopped: Option<Vec<super::Reused>>| match stopped {
-        None => SyncStep::Done,
-        Some(reused) if rebase_in_progress(host, root) => SyncStep::RebaseConflicts(reused),
-        Some(reused) => SyncStep::Conflicts(reused),
+    let pulled = |stopped: Option<Vec<super::Reused>>| {
+        Ok(match stopped {
+            None => SyncStep::Done,
+            Some(reused) if rebase_in_progress(host, root)? => SyncStep::RebaseConflicts(reused),
+            Some(reused) => SyncStep::Conflicts(reused),
+        })
     };
     match op {
-        SyncOp::Pull => pull(host, root, opts.pull, opts, None).map(pulled),
-        SyncOp::PullRebase => pull(host, root, PullMode::Rebase, opts, None).map(pulled),
+        SyncOp::Pull => pull(host, root, opts.pull, opts, None).and_then(pulled),
+        SyncOp::PullRebase => pull(host, root, PullMode::Rebase, opts, None).and_then(pulled),
         SyncOp::PullFrom { remote, branch } => {
             plain_name(remote)?;
-            plain_name(branch)?;
-            pull(host, root, opts.pull, opts, Some((remote, branch))).map(pulled)
+            // The full name: a tag that is called the same there would be merged instead.
+            pull(host, root, opts.pull, opts, Some((remote, &branch_ref(branch)?))).and_then(pulled)
         }
         SyncOp::Push => push(host, root, None).map(|_| SyncStep::Done),
         SyncOp::PushTo { remote } => {
@@ -317,7 +322,7 @@ pub fn sync(host: &dyn Host, root: &str, op: &SyncOp, opts: SyncOptions) -> Resu
             if git_ok(host, root, &["rev-parse", "--verify", "HEAD"])?.trim() != target.head {
                 return Err(crate::i18n::t("The checked-out commit changed while you were asked. Nothing was pushed: try again.").into());
             }
-            let lease = format!("--force-with-lease={}:{}", target.branch, target.seen);
+            let lease = format!("--force-with-lease=refs/heads/{}:{}", target.branch, target.seen);
             let refspec = format!("HEAD:refs/heads/{}", target.branch);
             git_ok(host, root, &["push", &lease, "--", &target.remote, &refspec]).map(|_| SyncStep::Done)
         }
@@ -333,9 +338,9 @@ pub fn autofetch(host: &dyn Host, root: &str, opts: SyncOptions) -> Result<bool,
     if remotes(host, root)?.is_empty() {
         return Ok(false);
     }
-    let before = remote_branches(host, root);
+    let before = remote_branches(host, root)?;
     fetch(host, root, false, opts.prune)?;
-    Ok(before != remote_branches(host, root))
+    Ok(before != remote_branches(host, root)?)
 }
 
 /// Every remote branch with the commit it points at: what a fetch can change.
@@ -479,14 +484,14 @@ mod tests {
         let host = host::local();
         let root = r.root();
         (r.run)(&["checkout", "-q", "-b", "feature"]).unwrap();
-        assert!(!has_upstream(&host, &root));
+        assert!(!has_upstream(&host, &root).unwrap());
         assert_eq!(sync(&host, &root, &SyncOp::Publish, SyncOptions::default()), Ok(SyncStep::Published("origin".into())));
-        assert!(has_upstream(&host, &root));
+        assert!(has_upstream(&host, &root).unwrap());
         assert!((r.run)(&["--git-dir", r.bare.to_str().unwrap(), "rev-parse", "--verify", "-q", "feature"]).is_some(), "the branch is on the remote");
         // A plain push of an unpublished branch publishes it too.
         (r.run)(&["checkout", "-q", "-b", "second"]).unwrap();
         assert_eq!(sync(&host, &root, &SyncOp::Push, SyncOptions::default()), Ok(SyncStep::Done));
-        assert!(has_upstream(&host, &root));
+        assert!(has_upstream(&host, &root).unwrap());
     }
 
     #[test]
@@ -592,10 +597,10 @@ mod tests {
         r.commit("f.txt", "mine\n");
         r.push_from_elsewhere("f.txt", "theirs\n");
         assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts(Vec::new())));
-        assert!(merge_in_progress(&host, &root));
+        assert!(merge_in_progress(&host, &root).unwrap());
         crate::git::merge_abort(&host, &root).unwrap();
         assert_eq!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()), Ok(SyncStep::RebaseConflicts(Vec::new())));
-        assert!(rebase_in_progress(&host, &root));
+        assert!(rebase_in_progress(&host, &root).unwrap());
         // While it is stopped, another pull does not start a second rebase.
         assert!(sync(&host, &root, &SyncOp::PullRebase, SyncOptions::default()).unwrap_err().contains("already in progress"));
         crate::git::rebase_abort(&host, &root).unwrap();
@@ -619,7 +624,7 @@ mod tests {
         (r.run)(&["reset", "-q", "--hard", "HEAD~1"]).unwrap();
         let reused = vec![crate::git::Reused { path: "f.txt".into(), staged: true }];
         assert_eq!(sync(&host, &root, &SyncOp::Pull, SyncOptions::default()), Ok(SyncStep::Conflicts(reused)));
-        assert!(merge_in_progress(&host, &root) && !has_unmerged(&host, &root));
+        assert!(merge_in_progress(&host, &root).unwrap() && !has_unmerged(&host, &root).unwrap());
         assert_eq!(std::fs::read_to_string(r.dir.join("f.txt")).unwrap(), "both\n");
         crate::git::merge_abort(&host, &root).unwrap();
     }

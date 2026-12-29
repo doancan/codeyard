@@ -10,7 +10,7 @@ impl Workbench {
         // After the open: moving to the file's folder starts the window's tabs over, and with them any wish kept in them.
         if let Some((line, col)) = at.filter(|_| abs.is_file()) {
             self.tabs.pending_reveal =
-                Some((ui::local_path(&abs), u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col.saturating_sub(1)).unwrap_or(u32::MAX), 0));
+                Some((ui::local_path(&abs), u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col.saturating_sub(1)).unwrap_or(u32::MAX), 0.into()));
         }
     }
 
@@ -19,7 +19,12 @@ impl Workbench {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn open_from_command_line(&mut self, path: &str, at: Option<(usize, usize)>, wait: bool, window: &mut Window, cx: &mut Context<Self>) {
         let reveal = at.map(|(line, col)| {
-            (ui::local_path(std::path::Path::new(path)), u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col.saturating_sub(1)).unwrap_or(u32::MAX), 0)
+            (
+                ui::local_path(std::path::Path::new(path)),
+                u32::try_from(line).unwrap_or(u32::MAX),
+                u32::try_from(col.saturating_sub(1)).unwrap_or(u32::MAX),
+                0.into(),
+            )
         });
         // A folder is a project: the window that holds it, else a new one in the rail (in this window's place).
         if !wait && self.root(cx).is_some() && std::path::Path::new(path).is_dir() {

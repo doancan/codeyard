@@ -44,6 +44,17 @@ fn partial_erase_at_end(data: &[u8]) -> usize {
     }
 }
 
+/// How many bytes at the end of `data` begin a character that the next read completes. The parser would take them, but then it
+/// can drop the letter after that character (vte 0.15). Bytes that no character begins with are left to it.
+pub(super) fn partial_character_at_end(data: &[u8]) -> usize {
+    let tail = &data[data.len().saturating_sub(3)..];
+    let Some(start) = tail.iter().rposition(|byte| *byte >= 0xc0) else { return 0 };
+    match std::str::from_utf8(&tail[start..]) {
+        Err(error) if error.error_len().is_none() => tail.len() - start,
+        _ => 0,
+    }
+}
+
 impl TerminalView {
     /// Bytes from the program: graphics commands are taken out (terminal_graphics.rs), the text between them goes on.
     pub(super) fn feed_slice(&mut self, data: &[u8]) {

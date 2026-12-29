@@ -1,5 +1,7 @@
 //! Output on its way to the parser: synchronized updates (`CSI ? 2026 h` to `l`) are held back here until they are whole,
-//! and everything is parsed in slices of bounded work, so that a flood leaves the window time to draw.
+//! and everything is parsed in slices of bounded work, so that a flood leaves the window time to draw. `cut` is the one place
+//! that decides where a slice ends: before a character that is not whole, and before more rows move than `terminal_rows.rs`
+//! can count.
 //!
 //! The parser can hold updates back itself, but applies one in a single call: two megabytes of `ESC # 8`, which fills the
 //! screen, took it 24 seconds. It is told not to (`HoldsNothing`).
@@ -135,13 +137,28 @@ impl Updates {
 }
 
 /// How much of `data` one slice of about `most` bytes takes, and those bytes with repeat counts that are of use: a
-/// character is repeated for a screen of `cols` by `rows` at most, and tabs for a row.
+/// character is repeated for a screen of `cols` by `rows` at most, and tabs for a row. Not in the middle of a character, as
+/// far as `data` goes.
 fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u8]>) {
     let screen = cols * rows;
     let mut end = data.len().min(most);
+    if end < data.len() {
+        // A character has four bytes at most, so some of it is left.
+        end -= clear::partial_character_at_end(&data[..end]);
+    }
     let mut limited: Option<Vec<u8>> = None;
-    let (mut copied, mut at, mut cells) = (0, 0, 0);
-    while let Some(escape) = memchr::memchr(0x1b, &data[at..end]).map(|found| at + found) {
+    let (mut copied, mut at, mut cells, mut moved) = (0, 0, 0, 0);
+    loop {
+        let escape = memchr::memchr(0x1b, &data[at..end]).map(|found| at + found);
+        let text = at..escape.unwrap_or(end);
+        for feed in memchr::memchr3_iter(b'\n', 0x0b, 0x0c, &data[text.clone()]) {
+            moved += 1;
+            if moved >= rows::ROWS_AT_ONCE {
+                end = text.start + feed + 1;
+                break;
+            }
+        }
+        let Some(escape) = escape.filter(|&escape| escape < end) else { break };
         at = escape + 1;
         let cost = match data.get(at) {
             Some(b'#' | b'c') => {
@@ -149,6 +166,11 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
                 let more = data[at] == b'#' && data.get(at + 1).is_some_and(|&byte| byte != 0x1b);
                 at += 1 + usize::from(more);
                 screen
+            }
+            Some(b'D' | b'E') => {
+                at += 1;
+                moved += 1;
+                0
             }
             Some(b'[') => {
                 let Some(sequence) = Sequence::read(&data[escape..]) else { continue };
@@ -164,6 +186,7 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
                     sequence.write(most, &mut *out);
                     copied = at;
                 }
+                moved += sequence.rows(cols, rows);
                 sequence.cells(cols, screen)
             }
             // Cancelled by the next, like a control sequence.
@@ -176,7 +199,7 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
         };
         cells += cost;
         end = end.max(at);
-        if cells >= MOST_CELLS {
+        if cells >= MOST_CELLS || moved >= rows::ROWS_AT_ONCE {
             end = at;
             break;
         }
@@ -249,6 +272,17 @@ impl Sequence {
             b'J' | b'L' | b'M' | b'S' | b'T' => screen,
             _ => 0,
         }
+    }
+
+    /// How many rows it moves into the history at most, with those of the control characters in it.
+    fn rows(&self, cols: usize, rows: usize) -> usize {
+        let own = match self.last {
+            b'S' => self.count.clamp(1, rows),
+            b'J' if self.count == 2 => rows,
+            b'b' => (self.count / cols).min(rows),
+            _ => 0,
+        };
+        own + self.controls.len()
     }
 
     /// The sequence with its count limited to `most`; of a cancelled one only what was carried out before.

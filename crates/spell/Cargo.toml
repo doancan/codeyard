@@ -10,3 +10,6 @@ publish = false
 [dependencies]
 # Hunspell-compatible, pure-Rust spell checker.
 spellbook = "0.4.2"
+
+[dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }

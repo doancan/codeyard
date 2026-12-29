@@ -38,6 +38,9 @@ mod yard;
 #[cfg(test)]
 mod code_tests;
 #[cfg(test)]
+test_home::isolate!();
+
+#[cfg(test)]
 mod doc_tests;
 #[cfg(test)]
 mod tests;

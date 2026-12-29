@@ -7,6 +7,7 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, point, size};
 
+use super::scan::COUNT_ROWS_PER_TURN;
 use super::*;
 
 fn setup(cx: &mut TestAppContext) -> (Entity<TerminalView>, &mut VisualTestContext) {
@@ -206,4 +207,100 @@ fn every_visible_match_is_available_for_highlighting_beyond_the_first_five_hundr
     let found = visible_matches(&term, &mut compile("a").unwrap(), 0, 30);
     assert_eq!(found.len(), 80 * 30);
     assert!(found.last().unwrap().contains(&GridPoint::new(Line(29), Column(79))));
+}
+
+fn long_history(cx: &mut TestAppContext) -> (Entity<TerminalView>, &mut VisualTestContext) {
+    let (term, cx) = setup(cx);
+    let text = format!("Needle one\n{}Needle two\n{}", "nothing\n".repeat(3_000), "nothing\n".repeat(6_000));
+    term.update(cx, |term, cx| term.append(text.as_bytes(), cx));
+    (term, cx)
+}
+
+/// Runs the turns of a search to its end; how many there were.
+fn turns(term: &Entity<TerminalView>, cx: &mut VisualTestContext) -> usize {
+    (0..5_000)
+        .find(|_| {
+            settle(cx, 1);
+            term.read_with(cx, |term, _| term.find.as_ref().is_none_or(|find| find.walking.is_none() && find.pending.is_none()))
+        })
+        .expect("the search ends")
+}
+
+fn found(term: &Entity<TerminalView>, cx: &mut VisualTestContext) -> (usize, Option<String>) {
+    term.read_with(cx, |term, _| {
+        let current = term.find.as_ref().unwrap().current.clone();
+        (term.find.as_ref().unwrap().total, current.map(|m| term.line_text(i64::from(m.start().line.0) + term.history()).unwrap()))
+    })
+}
+
+#[gpui::test]
+fn a_long_history_is_searched_in_turns_while_output_arrives(cx: &mut TestAppContext) {
+    let (term, cx) = long_history(cx);
+    let (total, selected) = term.update_in(cx, |term, window, cx| term.find_for_test("Needle", window, cx));
+    assert_eq!((total, selected), (0, None), "nothing was read to the end at once");
+    assert!(term.read_with(cx, |term, _| term.find.as_ref().unwrap().counting), "and nothing is claimed about it");
+    settle(cx, 1);
+    term.update(cx, |term, cx| term.append("more\n".repeat(50).as_bytes(), cx));
+    turns(&term, cx);
+    assert_eq!(found(&term, cx), (2, Some("Needle two".into())));
+    // Up to the first one, around the end to the second one, and back.
+    for (down, text) in [(false, "Needle one"), (false, "Needle two"), (true, "Needle one"), (true, "Needle two")] {
+        term.update(cx, |term, cx| term.find_step_for_test(down, cx));
+        turns(&term, cx);
+        assert_eq!(found(&term, cx).1.as_deref(), Some(text), "down: {down}");
+    }
+}
+
+#[gpui::test]
+fn a_long_search_starts_again_at_another_width_and_ends_with_the_bar(cx: &mut TestAppContext) {
+    let (term, cx) = long_history(cx);
+    term.update_in(cx, |term, window, cx| term.find_for_test("Needle", window, cx));
+    settle(cx, 1);
+    cx.simulate_resize(size(px(70.), px(400.)));
+    turns(&term, cx);
+    assert!(term.read_with(cx, |term, _| term.term.columns()) < 9, "both matches wrap");
+    let (total, row) = found(&term, cx);
+    assert!(total == 2 && row.as_ref().is_some_and(|row| row.starts_with("Need")), "{total}, {row:?}");
+    term.update_in(cx, |term, window, cx| {
+        term.find_for_test("absent", window, cx);
+        term.close_find(window, cx);
+    });
+    settle(cx, 5);
+    assert!(term.read_with(cx, |term, _| term.find.is_none() && term.term.selection.is_none()));
+}
+
+#[gpui::test]
+fn a_long_search_goes_on_when_the_history_is_erased(cx: &mut TestAppContext) {
+    for erase in ["\x1b[3J", "\x1bc"] {
+        let (term, cx) = long_history(cx);
+        term.update_in(cx, |term, window, cx| term.find_for_test("absent", window, cx));
+        settle(cx, 1);
+        assert!(term.read_with(cx, |term, _| term.find.as_ref().unwrap().walking.is_some()));
+        term.update(cx, |term, cx| term.append(erase.as_bytes(), cx));
+        turns(&term, cx);
+        assert_eq!(found(&term, cx), (0, None));
+    }
+}
+
+#[test]
+fn a_walk_finds_what_a_search_of_everything_finds() {
+    let mut data = String::new();
+    for row in 0..400 {
+        data.push_str(if row % 97 == 5 { "ab needle needle cd" } else { "abcdefghij" });
+        data.push_str(if row % 3 == 0 { "" } else { "\r\n" });
+    }
+    let term = parser_term(9, 40, data.as_bytes());
+    let (top, bottom) = buffer_bounds(&term);
+    let all: Vec<Match> = RegexIter::new(top, bottom, Direction::Right, &term, &mut compile("needle").unwrap()).collect();
+    assert!(all.len() > 6, "{}", all.len());
+    let walked = |direction, from| {
+        let mut walk = Walk::new(&term, compile("needle").unwrap(), "needle", direction, from);
+        std::iter::repeat_with(|| walk.advance(&term)).find_map(|found| found).unwrap()
+    };
+    for (at, found) in all.iter().enumerate() {
+        assert_eq!(walked(Direction::Right, step(&term, *found.end(), true)), Some(all[(at + 1) % all.len()].clone()));
+        assert_eq!(walked(Direction::Left, step(&term, *found.start(), false)), Some(all[(at + all.len() - 1) % all.len()].clone()));
+    }
+    let mut absent = Walk::new(&term, compile("absent").unwrap(), "absent", Direction::Left, bottom);
+    assert_eq!(std::iter::repeat_with(|| absent.advance(&term)).find_map(|found| found), Some(None));
 }

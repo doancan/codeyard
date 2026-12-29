@@ -149,12 +149,12 @@ impl SearchQuery {
     }
 }
 
-/// One line [`Context::search`](crate::Context::search) found.
+/// A match [`Context::search`](crate::Context::search) found. It spans several lines only for a pattern that holds a line break.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchMatch {
     pub uri: Uri,
     pub range: Range,
-    /// The whole line the match is on.
+    /// The line the match is on, or the lines it spans with `\n` between them; long text is cut around the match.
     pub line: String,
 }
 

@@ -136,7 +136,7 @@ fn output(events: &std::sync::mpsc::Sender<host::PtyEvent>, text: &str) {
 
 fn taken(from: u64) -> (std::sync::mpsc::Sender<host::PtyEvent>, host::TakenBack) {
     let (tx, events) = std::sync::mpsc::channel();
-    (tx, host::TakenBack { pty: host::Pty { id: 7, events }, dropped: 0, from })
+    (tx, host::TakenBack { pty: host::Pty { id: 7, events }, dropped: 0, from, replayed: 0 })
 }
 
 fn view(host: &Arc<dyn Host>, back: host::TakenBack, cx: &mut gpui::VisualTestContext) -> Entity<TerminalView> {

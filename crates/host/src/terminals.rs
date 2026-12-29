@@ -148,9 +148,9 @@ impl RemoteHost {
             table.insert(pty, tx);
         }
         match self.pty_attach(pty, instance, secret) {
-            Ok((_, dropped)) => {
+            Ok((sequence, dropped)) => {
                 let from = self.shared.arrived.locked().get(&pty).map_or(0, |a| a.from);
-                Ok(TakenBack { pty: Pty { id: pty, events: rx }, dropped, from })
+                Ok(TakenBack { pty: Pty { id: pty, events: rx }, dropped, from, replayed: sequence.saturating_sub(from) })
             }
             Err(e) => {
                 self.shared.ptys.locked().remove(&pty);

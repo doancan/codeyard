@@ -69,7 +69,7 @@ fn revealing_a_tab_scrolls_it_clear_of_the_edges_and_the_fade() {
 #[test]
 fn the_more_button_takes_the_most_urgent_dot_of_the_hidden_tabs() {
     use crate::terminal::{Activity, Finished};
-    let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: None };
+    let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, agent: None, cwd: None };
     let running = row(Activity::Running("make".into()), None);
     let done = row(Activity::Idle, Some(Finished::Succeeded));
     let failed = row(Activity::Failed(1), None);
@@ -90,7 +90,7 @@ fn the_more_button_takes_the_most_urgent_dot_of_the_hidden_tabs() {
 fn the_overflow_menu_says_what_each_terminal_is_doing() {
     use crate::terminal::{Activity, Finished};
     let _en = crate::i18n::LangGuard::set("en");
-    let row = |activity, unseen| TermRow { label: "claude".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: None };
+    let row = |activity, unseen| TermRow { label: "claude".into(), mark: None, icon: None, exited: false, activity, unseen, agent: None, cwd: None };
     assert_eq!(row(Activity::Idle, None).menu_label(), "claude");
     assert_eq!(row(Activity::Running("claude".into()), Some(Finished::Attention)).menu_label(), "claude (asks for you)");
     assert_eq!(row(Activity::Failed(2), None).menu_label(), "claude (failed)");
@@ -110,7 +110,8 @@ fn a_long_profile_name_is_cut_for_the_menu() {
 #[test]
 fn a_row_shows_what_its_terminal_is_doing() {
     use crate::terminal::{Activity, Finished};
-    let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: Some("/srv/app".into()) };
+    let row =
+        |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, agent: None, cwd: Some("/srv/app".into()) };
     let p = theme::DARK;
     assert!(row(Activity::Idle, None).indicator(&p).is_none(), "nothing to say");
     assert!(row(Activity::Running("$ make".into()), None).indicator(&p).is_some());
@@ -125,4 +126,109 @@ fn a_row_shows_what_its_terminal_is_doing() {
     assert_eq!(row(Activity::Failed(2), None).accessible_description(), "zsh\n/srv/app\nThe last command exited with code 2");
     let gone = TermRow { exited: true, ..row(Activity::Idle, None) };
     assert_eq!(gone.accessible_description(), "zsh\n/srv/app\nThe shell has exited", "a closed shell says so, not only by its colour");
+}
+
+/// Hovers the element drawn as `selector` until its tooltip shows; whether it says `text`.
+fn hovered_says(cx: &mut gpui::VisualTestContext, selector: &'static str, text: &'static str) -> bool {
+    let at = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.tooltip_shown() && cx.debug_bounds(text).is_some()
+}
+
+/// Two terminals without a shell, "api" and "web", in the panel.
+fn two_terminals(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> [Entity<TerminalView>; 2] {
+    let terms = wb.update_in(cx, |wb, window, cx| {
+        let terms = ["api", "web"].map(|name| cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), name.into(), cx)));
+        for term in &terms {
+            wb.adopt_terminal(term, window, cx);
+            wb.terminals.push(term.clone());
+        }
+        wb.active_terminal = 1;
+        wb.chrome.bottom = Bottom::Terminal;
+        wb.chrome.panel_open = true;
+        cx.notify();
+        terms
+    });
+    cx.run_until_parked();
+    terms
+}
+
+const STATES: [&[u8]; 4] =
+    [b"\x1b]7501;state=working\x1b\\", b"\x1b]7501;state=blocked:kind=question\x1b\\", b"\x1b]7501;state=error\x1b\\", b"\x1b]7501;state=idle\x1b\\"];
+
+/// The dot and the bell come and go in a place of their own, and the tooltip has the whole name and the state in words.
+#[gpui::test]
+fn what_a_terminal_says_moves_no_tab(cx: &mut gpui::TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let [term, _] = two_terminals(&wb, cx);
+    let tabs = |cx: &mut gpui::VisualTestContext| ["term-tab-0", "term-tab-1"].map(|tab| cx.debug_bounds(tab).expect(tab));
+    let quiet = tabs(cx);
+    for state in STATES {
+        term.update(cx, |t, cx| t.feed_and_report_for_test(state, cx));
+        cx.run_until_parked();
+        assert_eq!(tabs(cx), quiet, "{:?}", String::from_utf8_lossy(state));
+    }
+    term.update(cx, |t, cx| t.feed_and_report_for_test(STATES[1], cx));
+    cx.run_until_parked();
+    assert!(hovered_says(cx, "term-tab-0", "tooltip:api\nHas a question for you"));
+}
+
+/// A tab in the editor area says it too, in the group it is in, whether it is in front or not.
+#[gpui::test]
+fn a_terminal_tab_of_the_editor_area_shows_what_its_agent_does(cx: &mut gpui::TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    let [term, _] = two_terminals(&wb, cx);
+    for ix in [0, 0] {
+        wb.update_in(cx, |wb, window, cx| {
+            wb.active_terminal = ix;
+            wb.move_terminal_into_editor(window, cx);
+        });
+        cx.run_until_parked();
+    }
+    let group = wb.read_with(cx, |wb, _| wb.tabs.layout.focused());
+    let tabs: [&'static str; 2] = [0, 1].map(|ix| &*format!("tab-terminal-{group}-{ix}").leak());
+    let place = |cx: &mut gpui::VisualTestContext| tabs.map(|tab| cx.debug_bounds(tab).expect(tab));
+    let quiet = place(cx);
+    for state in STATES {
+        term.update(cx, |t, cx| t.feed_and_report_for_test(state, cx));
+        cx.run_until_parked();
+        assert_eq!(place(cx), quiet);
+    }
+    for (state, tip) in [(STATES[0], "tooltip:api\nWorking"), (STATES[1], "tooltip:api\nHas a question for you")] {
+        term.update(cx, |t, cx| t.feed_and_report_for_test(state, cx));
+        cx.run_until_parked();
+        assert!(hovered_says(cx, tabs[0], tip), "{tip}");
+        cx.simulate_mouse_move(gpui::point(gpui::px(1.), gpui::px(1.)), None, gpui::Modifiers::default());
+        cx.run_until_parked();
+    }
+}
+
+/// A name too long for its tab ends in an ellipsis: the box of a tab is as wide as its content up to a maximum.
+#[gpui::test]
+fn a_long_name_ends_in_an_ellipsis(cx: &mut gpui::TestAppContext) {
+    struct Tabs(Vec<gpui::TextLayout>);
+    impl Render for Tabs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let names = ["Fix the login page that never ends", "api"].map(gpui::StyledText::new);
+            self.0 = names.iter().map(|name| name.layout().clone()).collect();
+            let tab = |name| {
+                let tab = div().flex().flex_none().items_center().h(px(TAB_H)).min_w(px(TAB_MIN_W)).max_w(px(TAB_MAX_W));
+                tab.child(div().size(px(20.)).flex_none()).child(tab_label(name)).child(div().size(px(40.)).flex_none())
+            };
+            div().size_full().flex().overflow_hidden().text_size(px(12.)).children(names.map(tab))
+        }
+    }
+    let (tabs, cx) = cx.add_window_view(|_, _| Tabs(Vec::new()));
+    cx.run_until_parked();
+    tabs.read_with(cx, |tabs, _| {
+        let long = &tabs.0[0];
+        assert!(long.text().starts_with("Fix the") && long.text().ends_with('…'), "{:?}", long.text());
+        let end = long.position_for_index(long.len()).expect("the end of the name").x;
+        assert!(end <= long.bounds().right(), "{:?} ends at {end:?}, outside {:?}", long.text(), long.bounds());
+        assert_eq!(tabs.0[1].text(), "api");
+    });
 }
