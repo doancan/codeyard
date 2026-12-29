@@ -260,8 +260,12 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           python3 -I scripts/ci-gate.py find "$(git rev-parse 'HEAD^{tree}')" --commit "$GITHUB_SHA" --wait-minutes 90 --most-days 35 || {
-            echo "::error::No full CI run tested the tree of $GITHUB_SHA successfully. Run the workflow 'ci' on this commit (or rerun its failed jobs), then rerun this job."
-            exit 1
+            status=$?
+            # Any other status: GitHub did not answer, and the script said so.
+            if [ "$status" = 3 ]; then
+              echo "::error::The newest full CI run of the tree of $GITHUB_SHA did not pass, or there is none. Run the workflow 'ci' on this commit (or rerun its failed jobs), then rerun this job."
+            fi
+            exit "$status"
           }
       - name: Find the prebuild run of these sources
         id: find

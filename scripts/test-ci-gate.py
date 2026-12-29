@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -35,17 +36,26 @@ class GitHub:
     def __init__(self):
         self.artifacts = [{"name": f"tested-tree-{TREE}", "expired": False, "created_at": ago(hours=1),
                            "workflow_run": {"id": 7, "repository_id": OWN, "head_repository_id": OWN}}]
-        self.run = {"path": gate.WORKFLOW, "status": "completed", "conclusion": "success", "head_sha": HEAD, "run_started_at": ago(hours=2)}
+        self.run = {"id": 7, "path": gate.WORKFLOW, "status": "completed", "conclusion": "success", "head_sha": HEAD, "run_started_at": ago(hours=2)}
         self.jobs = [{"name": "merge-ready", "conclusion": "success"}, {"name": "linux-app (rest)", "conclusion": "success"}]
         self.recorded = MERGE
         self.commits = {MERGE: {"tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}]},
                         HEAD: {"tree": {"sha": TREE}, "parents": [{"sha": BASE}]}}
         self.runs_of_commit = []
+        self.other_runs = {}
+        self.errors = []
         self.files = [{"filename": "crates/app/src/main.rs"}]
 
+    def newer_run(self, **changes):
+        """Run 9 of the same tree, newer than run 7."""
+        self.other_runs[9] = {**self.run, "id": 9, **changes}
+        self.artifacts.append({**self.artifacts[0], "created_at": ago(minutes=5), "workflow_run": {**self.artifacts[0]["workflow_run"], "id": 9}})
+
     def __call__(self, *args):
+        if self.errors and (error := self.errors.pop(0)):
+            raise error
         if args[:2] == ("run", "download"):
-            assert args[2] == "7" and args[args.index("--name") + 1] == f"tested-tree-{TREE}"
+            assert args[2] in ("7", "9") and args[args.index("--name") + 1] == f"tested-tree-{TREE}"
             (Path(args[args.index("--dir") + 1]) / "commit").write_text(self.recorded + "\n")
             return ""
         path = args[-1].removeprefix(f"repos/{REPO}/")
@@ -53,7 +63,9 @@ class GitHub:
             answer = {"artifacts": self.artifacts if f"name=tested-tree-{TREE}&" in path else []}
         elif path == "actions/runs/7":
             answer = self.run
-        elif path.startswith("actions/runs/7/jobs"):
+        elif path == "actions/runs/9":
+            answer = self.other_runs[9]
+        elif re.match("actions/runs/[79]/jobs", path):
             answer = {"jobs": self.jobs}
         elif path.startswith("git/commits/"):
             answer = self.commits[path.removeprefix("git/commits/")]
@@ -112,6 +124,20 @@ class ProofTests(WithGitHub):
         self.github.jobs[0].update(name="draft, not ready to merge", conclusion="success")
         self.refused("merge-ready did not succeed")
 
+    def test_the_newest_run_of_a_tree_decides(self):
+        self.github.newer_run(conclusion="failure")
+        self.refused("the newest full run of this tree, 9, did not pass: its result is failure")
+        self.github.other_runs[9]["conclusion"] = "success"
+        self.assertEqual(self.proof(), 9)
+
+    def test_a_newer_run_that_says_nothing_about_the_tree_changes_nothing(self):
+        self.github.newer_run(conclusion="failure", path=".github/workflows/fuzz.yml")
+        self.assertEqual(self.proof(), 7)
+        self.github.other_runs[9].update(path=gate.WORKFLOW, head_sha=OTHER_TREE)
+        self.assertEqual(self.proof(), 7)
+        self.github.artifacts[1]["workflow_run"]["head_repository_id"] = FORK
+        self.assertEqual(self.proof(), 7)
+
     def test_another_workflow_cannot_claim_a_tree(self):
         self.github.run["path"] = ".github/workflows/fuzz.yml"
         self.refused("fuzz.yml")
@@ -157,9 +183,52 @@ class FindTests(WithGitHub):
             self.assertIsNone(gate.find(REPO, TREE, 7, HEAD, 90))
         self.assertEqual(self.slept, [30, 30])
 
+    def test_an_error_of_github_does_not_end_the_wait(self):
+        self.github.errors = [gate.GitHubError("HTTP 502", True), None, gate.GitHubError("HTTP 503", True)]
+        self.assertEqual(gate.find(REPO, TREE, 7, HEAD, 90), 7)
+        self.assertEqual(len(self.slept), 2)
+
+    def test_an_error_that_stays_is_named_and_not_a_missing_run(self):
+        for arguments, error in ((["--wait-minutes", "0"], gate.GitHubError("HTTP 502", True)), (["--wait-minutes", "90"], gate.GitHubError("HTTP 404", False))):
+            self.github.errors = [error]
+            with mock.patch.object(gate.sys, "argv", ["ci-gate.py", "find", TREE, *arguments]), mock.patch.dict(os.environ, REPO=REPO):
+                self.assertEqual(gate.main(), 4)
+            self.assertIn(f"::error::{error}", self.said.getvalue())
+        self.assertNotIn("no successful full run", self.said.getvalue())
+
     def test_nothing_found_is_a_failure_of_its_own(self):
         with mock.patch.object(gate.sys, "argv", ["ci-gate.py", "find", OTHER_TREE]), mock.patch.dict(os.environ, REPO=REPO):
             self.assertEqual(gate.main(), 3)
+
+
+class QuestionTests(unittest.TestCase):
+    def ask(self, *answers):
+        slept = []
+        with mock.patch.object(gate.subprocess, "run", side_effect=answers) as asked, mock.patch.object(gate.time, "sleep", slept.append), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return gate.gh("api", "x"), slept
+            except gate.GitHubError as error:
+                return error, slept
+            finally:
+                self.assertEqual(asked.call_count, len(answers))
+
+    def error(self, text):
+        return subprocess.CalledProcessError(1, "gh", stderr=text)
+
+    def test_a_passing_error_is_asked_again_with_growing_pauses(self):
+        good = mock.Mock(stdout="{}")
+        self.assertEqual(self.ask(self.error("gh: HTTP 502"), subprocess.TimeoutExpired("gh", 60), self.error("HTTP 429"), good), ("{}", [5, 15, 45]))
+        error, slept = self.ask(*[self.error("connection reset")] * 5)
+        self.assertEqual(slept, [5, 15, 45, 120])
+        self.assertTrue(error.passing)
+        self.assertIn("connection reset", str(error))
+
+    def test_an_error_of_the_question_is_not_asked_again(self):
+        for text in ("gh: Not Found (HTTP 404)", "gh: Bad credentials (HTTP 401)"):
+            error, slept = self.ask(self.error(text))
+            self.assertEqual((slept, error.passing), ([], False))
+            self.assertIn(text, str(error))
 
 
 class PlanTests(WithGitHub):
@@ -181,7 +250,7 @@ class PlanTests(WithGitHub):
         self.assertEqual(self.plan(HEAD_REPO="someone/repo"), "full")
 
     def test_a_lookup_that_fails_tests_everything_and_says_so(self):
-        self.github.artifacts = [{"expired": False, "created_at": ago(hours=1)}]
+        self.github.errors = [gate.GitHubError("HTTP 502", True)]
         self.assertEqual(self.plan("push"), "full")
         self.assertIn("::warning::", self.said.getvalue())
 
@@ -254,7 +323,7 @@ class VerdictTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("- windows-tests: not run (a draft") for line in lines), lines)
         self.assertTrue(any("not run (the same tree passed the full run 7)" in line for line in gate.judge(self.needs("reuse"))[1]))
 
-    def test_only_a_full_run_that_passed_is_recorded(self):
+    def test_only_a_full_run_is_recorded_and_also_when_it_failed(self):
         with tempfile.TemporaryDirectory() as folder:
             def recorded(needs, only=None):
                 output = Path(folder) / "output"
@@ -264,7 +333,7 @@ class VerdictTests(unittest.TestCase):
                     status = gate.verdict(only)
                 return status, output.read_text()
             self.assertEqual(recorded(self.needs("full")), (0, "record=true\n"))
-            self.assertEqual(recorded(self.needs("full", macos_tests="failure")), (1, "record=false\n"))
+            self.assertEqual(recorded(self.needs("full", macos_tests="failure")), (1, "record=true\n"))
             for mode in ("quick", "docs", "reuse", "wait"):
                 self.assertEqual(recorded(self.needs(mode)), (0, "record=false\n"))
             partial = {name: self.needs("full")[name] for name in ("plan", "windows-check")}

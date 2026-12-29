@@ -5,12 +5,15 @@
     scripts/ci-gate.py find TREE [options]       prints the run that tested exactly TREE on all three systems
     scripts/ci-gate.py verdict [--jobs A,B]      fails unless the jobs the plan asked for (or A and B of them) succeeded
 
-A full run that succeeded leaves the artifact `tested-tree-<git tree>` with the commit it checked out. A later run of the same
-tree finds it and tests nothing twice. The artifact is only the way to the run; what counts is asked from GitHub: the run is
-one of this workflow in this repository (never a fork's), it succeeded with its `merge-ready` job, and the commit has that tree
-and is the run's own. The tree includes the workflow and these scripts, so a change to them is never covered by an older run.
+A full run that came to an end, whatever its result, leaves the artifact `tested-tree-<git tree>` with the commit it checked
+out. A later run of the same tree finds it and tests nothing twice. The artifact is only the way to the run; what counts is
+asked from GitHub: the run is one of this workflow in this repository (never a fork's), and the commit has that tree and is
+the run's own. The newest such run decides: it must have succeeded with its `merge-ready` job, and when it failed (at night,
+say) an older success counts no more. The tree includes the workflow and these scripts, so a change to them is never covered
+by an older run.
 
-`find` exits with 3 when there is no such run. --commit SHA --wait-minutes N: waits while a run for SHA is still going.
+`find` exits with 3 when there is no such run, and with 4 when GitHub did not say.
+--commit SHA --wait-minutes N: waits while a run for SHA is still going.
 Needs `gh` signed in (GH_TOKEN).
 """
 import argparse
@@ -31,6 +34,8 @@ VERDICT_JOB = "merge-ready"
 MOST_DAYS = 7
 # A run appears a moment after its push.
 APPEARS_WITHIN = 120
+# Seconds before asking GitHub again after an error.
+PAUSES = (5, 15, 45, 120)
 
 # Jobs that never depend on the plan: cheap, and the advisories they look up change without a commit.
 ALWAYS = {"fast-checks", "deny", "audit", "licenses"}
@@ -47,8 +52,28 @@ MODES = {
 JOBS = ALWAYS | LINUX | OTHER_SYSTEMS | {"develop-result"}
 
 
+class GitHubError(Exception):
+    """GitHub did not answer a question; `passing` when asking later may help."""
+
+    def __init__(self, text, passing):
+        super().__init__(text)
+        self.passing = passing
+
+
 def gh(*args):
-    return subprocess.run(["gh", *args], stdout=subprocess.PIPE, check=True, timeout=120, encoding="utf-8").stdout
+    for pause in (*PAUSES, None):
+        try:
+            return subprocess.run(["gh", *args], capture_output=True, check=True, timeout=60, encoding="utf-8").stdout
+        except subprocess.CalledProcessError as error:
+            text = error.stderr.strip() or f"status {error.returncode}"
+            # 403 and 429 are also the rate limits.
+            passing = not re.search(r"HTTP 4(?!03|08|29)\d\d", text)
+        except subprocess.TimeoutExpired:
+            text, passing = "no answer within 60 seconds", True
+        if pause is None or not passing:
+            raise GitHubError(f"GitHub API error for `gh {' '.join(args)}`: {text}", passing)
+        note(f"asking GitHub again in {pause} s: {text}")
+        time.sleep(pause)
 
 
 def api(path):
@@ -79,22 +104,16 @@ def tested_commit(repo, run, artifact):
         return (pathlib.Path(folder) / "commit").read_text(encoding="utf-8").strip()
 
 
-def doubt(repo, tree, artifact, days):
-    """Why the run that left `artifact` does not show that `tree` is good; None when it does."""
+def irrelevance(repo, tree, artifact, run, days):
+    """Why the run that left `artifact` says nothing about `tree`; None when it does."""
     origin = artifact["workflow_run"]
     if origin["head_repository_id"] != origin["repository_id"]:
         return "it ran for a fork"
-    run = api(f"repos/{repo}/actions/runs/{origin['id']}")
     if run["path"].split("@")[0] != WORKFLOW:
         return f"it is a run of {run['path']}"
-    if run["conclusion"] != "success":
-        return f"its result is {run['conclusion'] or run['status']}"
     age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(run["run_started_at"].replace("Z", "+00:00"))
     if age > datetime.timedelta(days=days):
         return f"it is {age.days} days old"
-    jobs = api(f"repos/{repo}/actions/runs/{origin['id']}/jobs?per_page=100")["jobs"]
-    if [job["conclusion"] for job in jobs if job["name"] == VERDICT_JOB] != ["success"]:
-        return f"its job {VERDICT_JOB} did not succeed"
     sha = tested_commit(repo, origin["id"], artifact["name"])
     if not re.fullmatch("[0-9a-f]{40}", sha):
         return "it names no commit"
@@ -107,24 +126,45 @@ def doubt(repo, tree, artifact, days):
     return None
 
 
+def failure(repo, run):
+    """What a run lacks to have passed; None when it passed."""
+    if run["conclusion"] != "success":
+        return f"its result is {run['conclusion'] or run['status']}"
+    jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    if [job["conclusion"] for job in jobs if job["name"] == VERDICT_JOB] != ["success"]:
+        return f"its job {VERDICT_JOB} did not succeed"
+    return None
+
+
 def proof_of(repo, tree, days):
-    """The newest run that tested `tree`, or None."""
+    """The newest full run of `tree` when it passed, or None."""
     artifacts = api(f"repos/{repo}/actions/artifacts?name=tested-tree-{tree}&per_page=100")["artifacts"]
     for artifact in sorted((a for a in artifacts if not a["expired"]), key=lambda a: a["created_at"], reverse=True):
-        reason = doubt(repo, tree, artifact, days)
-        if reason is None:
-            return artifact["workflow_run"]["id"]
-        note(f"run {artifact['workflow_run']['id']} does not count: {reason}")
+        run = api(f"repos/{repo}/actions/runs/{artifact['workflow_run']['id']}")
+        if reason := irrelevance(repo, tree, artifact, run, days):
+            note(f"run {run['id']} does not count: {reason}")
+            continue
+        if reason := failure(repo, run):
+            note(f"the newest full run of this tree, {run['id']}, did not pass: {reason}")
+            return None
+        return run["id"]
     return None
 
 
 def find(repo, tree, days, commit=None, wait_minutes=0):
     started = time.monotonic()
     while True:
-        # Asked first: a run that ends between the two questions has left its artifact by the next round.
-        runs = api(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={commit}&per_page=100")["workflow_runs"] if commit else []
-        if proof := proof_of(repo, tree, days):
-            return proof
+        try:
+            # Asked first: a run that ends between the two questions has left its artifact by the next round.
+            runs = api(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={commit}&per_page=100")["workflow_runs"] if commit else []
+            if proof := proof_of(repo, tree, days):
+                return proof
+        except GitHubError as error:
+            if not error.passing or time.monotonic() - started >= wait_minutes * 60:
+                raise
+            note(f"still waiting: {error}")
+            time.sleep(PAUSES[-1])
+            continue
         going = [run["id"] for run in runs if run["status"] != "completed"]
         waited = time.monotonic() - started
         if waited >= wait_minutes * 60 or not (going or (commit and not runs and waited < APPEARS_WITHIN)):
@@ -177,7 +217,7 @@ def plan(env, tree):
         return "full", ""
     try:
         proof = proof_of(repo, tree, MOST_DAYS)
-    except (subprocess.SubprocessError, OSError, KeyError, ValueError) as error:
+    except (GitHubError, KeyError, ValueError) as error:
         print(f"::warning::Looking for an earlier run of this tree failed ({error}): testing it")
         proof = None
     if proof:
@@ -238,11 +278,19 @@ def verdict(only):
     for problem in problems:
         print(f"::error::{problem}")
     if not only:
-        set_outputs(record=str(not problems and mode == "full").lower())
+        set_outputs(record=str(mode == "full").lower())
     return 1 if problems else 0
 
 
 def main():
+    try:
+        return run_command()
+    except GitHubError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return 4
+
+
+def run_command():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("plan")

@@ -41,7 +41,7 @@ jobs:
   # What this run has to test: see the top of this file.
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -599,12 +599,12 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           REPO: ${{ github.repository }}
-      # What a later run of the same tree looks for (scripts/ci-gate.py). Not for a fork, whose runs do not count.
+      # What a later run of the same tree looks for (scripts/ci-gate.py), also after a failure: the newest full run decides. Not for a fork, whose runs do not count.
       - name: Note the commit
-        if: steps.verdict.outputs.record == 'true'
+        if: ${{ !cancelled() && steps.verdict.outputs.record == 'true' }}
         run: git rev-parse HEAD > commit
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
-        if: steps.verdict.outputs.record == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: ${{ !cancelled() && steps.verdict.outputs.record == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         with:
           name: tested-tree-${{ needs.plan.outputs.tree }}
           path: commit

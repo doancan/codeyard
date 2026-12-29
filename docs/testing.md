@@ -168,10 +168,13 @@ its summary lists what was not run and why. No second, manual run is needed. `sc
 
 **The same tree is not tested twice.** A pull request's run tests the merge of its branch into the base, so the push of that merge to
 `develop` has the same tree, unless another pull request was merged in between: then the tree is new and everything runs. A full run
-that passed leaves the artifact `tested-tree-<tree>`; before it counts, GitHub is asked whether that run belongs to `ci.yml` and to this
-repository (never to a fork), succeeded, and checked out a commit with that tree. The nightly run always tests, because the compiler and
+leaves the artifact `tested-tree-<tree>`, whether it passed or not; before it counts, GitHub is asked whether that run belongs to `ci.yml`
+and to this repository (never to a fork), and checked out a commit with that tree. **The newest full run of a tree decides**: when the
+nightly run of a tree fails, the pull request run that passed before no longer counts, for a push or for a release. A run that was
+cancelled decides nothing. The nightly run always tests, because the compiler and
 the runner images change without a commit; **Actions → ci → Run workflow** with *fresh* does the same by hand. A tag needs such a result
-too (at most 35 days old, `release.yml`): a failed, cancelled or missing run stops the release.
+too (at most 35 days old, `release.yml`): a failed or missing run stops the release. An error of
+GitHub's API is tried again, also while waiting, and is reported as such, not as a missing run.
 
 **The tests run in parts** (`scripts/ci-tests.py`, tests: `scripts/test-ci-tests.py`), the same way on every system: `1/N` to `N/N` share
 the app crate's own tests, dealt out one by one, and `rest` is every other crate and the integration tests. A part fails when a test it
