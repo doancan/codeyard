@@ -251,8 +251,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Pasting: "auto" and "always" remove control characters (a pasted Ctrl+C would run the line behind it), "off" keeps
   // them; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
   // ("unbracketed": when the shell would run each line at once, "always" or "never").
-  // Closing a terminal never asks by default; "running" asks when a program other than the shell is in the foreground, "always" asks every time.
-  // "terminal.confirmOnClose": "never",
+  // Closing a terminal, its window or Codeyard asks first while a coding agent runs in it ("agent"). For a single terminal,
+  // "running" also asks when any program other than the shell is in the foreground, and "always" every time; "never" asks nothing.
+  // "terminal.confirmOnClose": "agent",
   // Profiles for new terminals, per operating system of the machine they run on; "args" replace the login flag.
   // "terminal.profiles.macos": { "zsh": { "path": "/bin/zsh" }, "bash": { "path": "/bin/bash", "args": ["-l"], "env": { "LANG": "en_US.UTF-8" }, "color": "info" } },
   // "terminal.defaultProfile": "zsh",

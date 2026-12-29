@@ -1149,18 +1149,7 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 let Some(wb) = entity.upgrade() else { return true };
-                // Not in the middle of swapping a new version in: the last window would end the app, another one would lose the result.
-                if wb.update(cx, |wb, cx| wb.hold_close_for_install(window, cx)) {
-                    return false;
-                }
-                // Hot exit: back up and close. If it's off and the buffer is dirty, ask.
-                if wb.update(cx, |wb, cx| wb.prepare_quit(cx)) {
-                    // The next project in the rail takes this window's place (else the screen would empty).
-                    wb.update(cx, |wb, cx| wb.rail_hand_over(window, cx));
-                    return true;
-                }
-                wb.update(cx, |wb, cx| wb.confirm_close(window, cx));
-                false
+                wb.update(cx, |wb, cx| wb.may_close_window(window, cx))
             });
         })
         .ok();

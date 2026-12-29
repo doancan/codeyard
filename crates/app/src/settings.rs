@@ -451,7 +451,7 @@ impl Default for Settings {
             panel_first_terminal_maximized: true,
             log_level: crate::diagnostics::log::Level::Info,
             refactor_preview: Default::default(),
-            terminal_confirm_close: "never".into(),
+            terminal_confirm_close: "agent".into(),
             terminal_profiles: Default::default(),
             terminal_default_profile: None,
             terminal_sanitize_paste: Default::default(),

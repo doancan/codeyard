@@ -2832,7 +2832,9 @@ both halves of a split:
 
 **Safety.**
 
-- Closing a terminal never asks by default. Set `terminal.confirmOnClose` to `running` to be asked when a program runs in it, or to `always`.
+- Closing a terminal, its window or Codeyard asks first while a coding agent works in it. For closing a terminal, set
+  `terminal.confirmOnClose` to `running` to be asked when any other program runs in it too, or to `always`; `never` asks
+  nothing. The question when you quit says whether the terminals go on for a while (`terminal.persistentSessionTimeout`).
 - Pasted text cannot end bracketed paste early. Control characters, such as a Ctrl+C that would end the paste and run
   the next line, are removed too; tabs and line breaks stay (`terminal.sanitizePaste`: `auto` and `always` do the same, `off` keeps them).
 - A paste of several lines asks before it runs (`terminal.warnMultilinePaste`).

@@ -127,7 +127,7 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     if let Some(v) = r.choice("terminal.copyOnSelection", &["agents", "always", "off"]) {
         s.terminal_copy_on_selection = v;
     }
-    if let Some(v) = r.choice("terminal.confirmOnClose", &["running", "always", "never"]) {
+    if let Some(v) = r.choice("terminal.confirmOnClose", &["agent", "running", "always", "never"]) {
         s.terminal_confirm_close = v;
     }
     s.terminal_default_profile = r.string("terminal.defaultProfile").filter(|p| !p.trim().is_empty());
@@ -158,8 +158,11 @@ mod confirm_close_default_tests {
     use crate::settings::Settings;
 
     #[test]
-    fn closing_a_terminal_asks_nothing_by_default() {
-        assert_eq!(Settings::default().terminal_confirm_close, "never");
+    fn closing_a_terminal_asks_for_a_coding_agent_by_default() {
+        assert_eq!(Settings::default().terminal_confirm_close, "agent");
+        for kept in ["running", "always", "never"] {
+            assert_eq!(crate::settings::parse(&format!(r#"{{ "terminal.confirmOnClose": "{kept}" }}"#)).0.terminal_confirm_close, kept);
+        }
     }
 }
 

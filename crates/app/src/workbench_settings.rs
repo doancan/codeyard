@@ -312,7 +312,11 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr("Copy text selected with the mouse: while Claude Code or Codex runs, always, or never"),
         Kind::Choice(&["agents", "always", "off"]),
     ),
-    e("terminal.confirmOnClose", crate::i18n::tr("Ask before closing a terminal"), Kind::Choice(&["running", "always", "never"])),
+    e(
+        "terminal.confirmOnClose",
+        crate::i18n::tr("Ask before closing a terminal, and before closing the window or quitting while a coding agent runs"),
+        Kind::Choice(&["agent", "running", "always", "never"]),
+    ),
     e("terminal.defaultProfile", crate::i18n::tr("Profile new terminals use"), Kind::Text),
     e("terminal.sanitizePaste", crate::i18n::tr("Remove control characters from pasted text"), Kind::Choice(&["auto", "always", "off"])),
     e("terminal.warnMultilinePaste", crate::i18n::tr("Ask before pasting several lines into the terminal"), Kind::Choice(&["unbracketed", "always", "never"])),

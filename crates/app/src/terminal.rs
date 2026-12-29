@@ -88,6 +88,7 @@ mod revival;
 mod scroll;
 #[path = "terminal_selection.rs"]
 mod selection;
+pub(crate) use selection::is_agent;
 
 #[cfg(test)]
 #[path = "terminal_scroll_tests.rs"]

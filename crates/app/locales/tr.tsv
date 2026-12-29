@@ -2544,7 +2544,13 @@ Ask before pasting several lines into the terminal	Terminale birden çok satır 
 Paste {} line into the terminal?|Paste {} lines into the terminal?	{} satır terminale yapıştırılsın mı?
 Remove control characters from pasted text	Yapıştırılan metinden denetim karakterlerini kaldır
 The shell may run each line as soon as it arrives.	Kabuk her satırı gelir gelmez çalıştırabilir.
-Ask before closing a terminal	Terminali kapatmadan önce sor
+Ask before closing a terminal, and before closing the window or quitting while a coding agent runs	Bir terminali kapatmadan ve kodlama ajanı çalışırken pencereyi kapatmadan ya da çıkmadan önce sor
+{} coding agent is running in this terminal. Close it anyway?|{} coding agents are running in these terminals. Close them anyway?	Bu terminallerde {} kodlama ajanı çalışıyor. Yine de kapatılsın mı?
+{} coding agent is still running|{} coding agents are still running	{} kodlama ajanı hâlâ çalışıyor
+Closing the window ends their work.	Pencereyi kapatmak işlerini sonlandırır.
+Quitting ends their work.	Çıkmak işlerini sonlandırır.
+Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	Codeyard kapandıktan sonra terminaller {} dk daha çalışır. Devam etmek için bu süre içinde yeniden açın; sonra sonlanırlar.
+Quit	Çık
 Change Color…	Rengi Değiştir…
 Close the terminal?	Terminal kapatılsın mı?
 Closing a terminal ends the programs running in it.	Terminali kapatmak içinde çalışan programları sonlandırır.

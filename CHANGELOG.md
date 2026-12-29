@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Closing a terminal, its window or Codeyard asks first while a coding agent works in it: `terminal.confirmOnClose` has the new value `agent`, now the default. A value you set stays; `never` asks nothing.
 - While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it instead of to a Codeyard shortcut: F10 in htop, Ctrl+B in tmux, Ctrl+W and Ctrl+P in the shell on Windows and Linux. ⌘K clears the terminal at once on macOS. List a command in `terminal.commandsToSkipShell` to keep its shortcut there.
 - SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
 - SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.

@@ -308,6 +308,8 @@ mod centered_glue;
 #[path = "workbench_editor_zoom.rs"]
 mod editor_zoom_glue;
 pub use editor_zoom_glue::{EditorFontZoomIn, EditorFontZoomOut, EditorFontZoomReset};
+#[path = "workbench_closing.rs"]
+mod closing_glue;
 #[cfg(test)]
 #[path = "workbench_feature_tests.rs"]
 mod feature_tests;
@@ -2444,6 +2446,15 @@ impl Workbench {
         if self.hold_quit_for_install(mode.clone(), window, cx) {
             return;
         }
+        // A restart brings the terminals back with what runs in them.
+        if matches!(mode, update_glue::QuitMode::Quit) && self.ask_before_ending_agents(closing_glue::Leaving::App(mode.clone()), window, cx) {
+            return;
+        }
+        self.quit_asking_about_changes(mode, window, cx);
+    }
+
+    /// Quits; asks first when that would lose changes.
+    fn quit_asking_about_changes(&mut self, mode: update_glue::QuitMode, window: &mut Window, cx: &mut Context<Self>) {
         let me = window.window_handle();
         let mut ok = self.prepare_quit(cx);
         for w in cx.windows().into_iter().filter(|w| *w != me).filter_map(|w| w.downcast::<Workbench>()) {

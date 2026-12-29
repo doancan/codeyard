@@ -583,49 +583,6 @@ impl Workbench {
         self.request_close(all, window, cx);
     }
 
-    /// Close terminals, asking first when a program other than the shell runs in one (`terminal.confirmOnClose`).
-    pub(super) fn request_close(&mut self, terms: Vec<Entity<TerminalView>>, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = cx.global::<Settings>().terminal_confirm_close.clone();
-        let handles: Vec<_> = terms.iter().filter(|t| !t.read(cx).has_exited()).filter_map(|t| t.read(cx).pty_handle()).collect();
-        let check = cx.background_executor().spawn(async move {
-            if mode == "never" {
-                return (mode, Vec::new());
-            }
-            let busy: Vec<String> = handles
-                .into_iter()
-                .filter_map(|(host, id)| {
-                    let s = host.pty_status(id);
-                    (s.busy == Some(true)).then(|| s.name.unwrap_or_else(|| crate::i18n::t("a program").into()))
-                })
-                .collect();
-            (mode, busy)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let (mode, busy) = check.await;
-            this.update_in(cx, |this, window, cx| {
-                let close = move |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
-                    for t in &terms {
-                        if let Some(ix) = this.terminals.iter().position(|x| x == t) {
-                            this.close_terminal(ix, window, cx);
-                        }
-                    }
-                };
-                if busy.is_empty() && mode != "always" {
-                    return close(this, window, cx);
-                }
-                let answer = crate::questions::close_terminals(&busy).ask(window, cx);
-                cx.spawn_in(window, async move |this, cx| {
-                    if answer.await == Some(0) {
-                        this.update_in(cx, |this, window, cx| close(this, window, cx)).ok();
-                    }
-                })
-                .detach();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// "Terminal: New Terminal with Profile…": the profiles, then the machine's other shells.
     pub(super) fn new_terminal_with_profile(&mut self, _: &NewTerminalWithProfile, window: &mut Window, cx: &mut Context<Self>) {
         let profiles = self.terminal_profiles(cx);

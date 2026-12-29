@@ -321,8 +321,13 @@ impl Workbench {
     /// disconnecting or closing it ends.
     pub(super) fn running_work(&self, cx: &gpui::App) -> usize {
         use crate::terminal::Activity;
-        self.terminals.iter().filter(|t| matches!(t.read(cx).activity(), Activity::Running(_)) && !t.read(cx).has_exited()).count()
-            + self.agent_terminal().filter(|t| !t.read(cx).has_exited()).map_or(0, |_| 1)
+        let launcher = self.agent_terminal();
+        // An agent that is the terminal's own program (a profile) is no command of a shell.
+        let works = |t: &gpui::Entity<crate::terminal::TerminalView>| {
+            let view = t.read(cx);
+            !view.has_exited() && (matches!(view.activity(), Activity::Running(_)) || launcher.as_ref() != Some(t) && view.runs_agent_program())
+        };
+        self.terminals.iter().filter(|t| works(t)).count() + launcher.as_ref().filter(|t| !t.read(cx).has_exited()).map_or(0, |_| 1)
     }
 
     /// Disconnect from the host, asking first while commands or an agent run in this project (they end with the connection).
