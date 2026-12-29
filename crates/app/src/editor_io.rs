@@ -62,9 +62,9 @@ impl EditorView {
         let (kinds, format_on_save, mode) = {
             let s = cx.global::<Settings>();
             (
-                self.folder.as_ref().and_then(|f| f.code_actions_on_save.clone()).unwrap_or_else(|| s.code_actions_on_save.clone()),
-                self.scoped(|f| f.format_on_save, s.format_on_save),
-                self.format_on_save_mode(s.format_on_save_mode),
+                self.scoped(s, |o| o.code_actions_on_save.clone(), s.code_actions_on_save.clone()),
+                self.scoped(s, |o| o.format_on_save, s.format_on_save),
+                self.scoped(s, |o| o.format_on_save_mode, s.format_on_save_mode),
             )
         };
         let ext_format = self.ext.save_formatter.clone().filter(|_| format_on_save);
@@ -515,10 +515,10 @@ impl EditorView {
         }
         let s = cx.global::<Settings>();
         let ec = s.editorconfig;
-        let trim_end = self.scoped(|f| f.trim_final_newlines, s.trim_final_newlines);
+        let trim_end = self.scoped(s, |o| o.trim_final_newlines, s.trim_final_newlines);
         let (trim, final_nl) = (
-            ec.then_some(self.rules.trim_trailing_whitespace).flatten().unwrap_or(self.scoped(|f| f.trim_trailing_whitespace, s.trim_trailing_whitespace)),
-            ec.then_some(self.rules.insert_final_newline).flatten().unwrap_or(self.scoped(|f| f.insert_final_newline, s.insert_final_newline)),
+            ec.then_some(self.rules.trim_trailing_whitespace).flatten().unwrap_or(self.scoped(s, |o| o.trim_trailing_whitespace, s.trim_trailing_whitespace)),
+            ec.then_some(self.rules.insert_final_newline).flatten().unwrap_or(self.scoped(s, |o| o.insert_final_newline, s.insert_final_newline)),
         );
         if let Some(eol) = ec.then_some(self.rules.eol).flatten()
             && self.buffer.line_ending() != eol
@@ -710,7 +710,8 @@ impl EditorView {
                         this.encoding = encoding;
                         this.rules = rules;
                         this.apply_language_override();
-                        this.indent = indent_with_rules(&this.buffer, &this.rules, cx.global::<Settings>().editorconfig, this.indent_prefs(cx));
+                        this.indent =
+                            indent_with_rules(&this.buffer, &this.rules, cx.global::<Settings>().editorconfig, this.indent_prefs(cx.global::<Settings>()));
                         this.column = None;
                         this.column_drag = false;
                         this.reset_lsp_data();

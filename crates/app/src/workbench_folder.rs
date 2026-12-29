@@ -632,21 +632,38 @@ impl Workbench {
     /// Read the additional folder's settings files (in the background), parse them and apply to that folder's open files.
     pub(super) fn load_folder_settings(&mut self, root: String, cx: &mut Context<Self>) {
         let (host, paths) = (self.remote.host.clone(), super::folder_settings_paths(&root));
-        let task = cx
-            .background_executor()
-            .spawn(async move { paths.iter().filter_map(|p| host.read(p).ok()).map(|(d, _)| String::from_utf8_lossy(&d).into_owned()).collect::<Vec<_>>() });
+        let task = cx.background_executor().spawn(async move {
+            paths.iter().filter_map(|p| Some((p.clone(), String::from_utf8_lossy(&host.read(p).ok()?.0).into_owned()))).collect::<Vec<_>>()
+        });
         cx.spawn(async move |this, cx| {
             let texts = task.await;
             this.update(cx, |this, cx| {
                 if !this.roots.extra_roots.contains(&root) && !this.roots.pending_extra_roots.contains(&root) {
                     return;
                 }
+                let before = this.added_folder_warnings();
                 this.cfg.folder_texts.insert(root, texts);
+                // Given (or taken back) with the other settings warnings, by reading the settings again.
+                this.cfg.dirty |= this.added_folder_warnings() != before;
                 this.resolve_folder_settings(cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// What is wrong in the language blocks of the extra folders' settings files, each named with its folder.
+    pub(super) fn added_folder_warnings(&self) -> Vec<String> {
+        let roots = self.roots.extra_roots.iter().chain(&self.roots.pending_extra_roots);
+        let files = roots.filter_map(|root| Some((root, self.cfg.folder_texts.get(root)?)));
+        files
+            .flat_map(|(root, texts)| texts.iter().map(move |file| (root, file)))
+            .flat_map(|(root, (path, text))| {
+                let name = format!("{}{}", ui::file_name(root), path.strip_prefix(root.as_str()).unwrap_or(path));
+                // `.vscode` files are shared with other programs, which know other languages and settings.
+                crate::settings::language_warnings(&name, text, !path.ends_with(".vscode/settings.json"))
+            })
+            .collect()
     }
 
     /// Settings of every extra folder from its files, the workspace file and the user file (user < workspace < folder),
@@ -656,7 +673,7 @@ impl Workbench {
         self.cfg.folder_texts.retain(|root, _| self.roots.extra_roots.contains(root) || self.roots.pending_extra_roots.contains(root));
         self.cfg.folders.clear();
         for (root, texts) in &self.cfg.folder_texts {
-            let layers: Vec<&str> = texts.iter().map(String::as_str).collect();
+            let layers: Vec<&str> = texts.iter().map(|(_, text)| text.as_str()).collect();
             // Without a user settings file (tests), unset values fall back to the global settings as before.
             let resolved = match (&self.cfg.user_text, self.cfg.dir.is_some()) {
                 (user, true) => crate::folder_settings::FolderSettings::resolve(user.as_deref().unwrap_or("{}"), workspace.as_deref(), &layers),

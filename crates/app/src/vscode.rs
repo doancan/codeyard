@@ -45,12 +45,19 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
     };
     let mut set = |k: &str, v: Value| out.settings.push((k.to_string(), v));
     for (key, v) in &obj {
+        if let Some(languages) = crate::settings::block_languages(key) {
+            let (blocks, skipped) = convert_language_block(&languages, v);
+            blocks.into_iter().for_each(|(key, block)| set(&key, block));
+            out.skipped += skipped;
+            continue;
+        }
         let handled = match key.as_str() {
             "editor.fontSize"
             | "editor.tabSize"
             | "editor.insertSpaces"
             | "editor.formatOnSave"
             | "editor.mouseWheelZoom"
+            | "editor.dragAndDrop"
             | "files.trimTrailingWhitespace"
             | "files.insertFinalNewline"
             | "files.autoSaveDelay"
@@ -182,6 +189,20 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
         }
     }
     out
+}
+
+/// A language block with what can be set for one language here, one per language known here; and how much of it has no
+/// equivalent (each setting left out; the whole block, counted once, when nothing is left).
+fn convert_language_block(languages: &[&str], block: &Value) -> (Vec<(String, Value)>, usize) {
+    let known: Vec<&&str> = languages.iter().filter(|id| crate::language_ids::is_known(id)).collect();
+    let Some(block) = block.as_object().filter(|_| !known.is_empty()) else { return (Vec::new(), 1) };
+    let kept: serde_json::Map<String, Value> =
+        block.iter().filter(|(key, _)| crate::settings::Overrides::KEYS.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let skipped = block.len() - kept.len();
+    if kept.is_empty() {
+        return (Vec::new(), 1);
+    }
+    (known.into_iter().map(|id| (format!("[{id}]"), Value::Object(kept.clone()))).collect(), skipped)
 }
 
 /// "Menlo, 'Courier New', monospace" → "Menlo".
@@ -618,6 +639,24 @@ mod tests {
         assert!(c.settings.is_empty() && c.skipped == 1, "an unknown mode is not carried over");
         let c = convert_settings(r#"{"workbench.colorTheme": "Monokai"}"#, &themes);
         assert!(c.settings.is_empty() && c.notes[0].contains("Monokai"));
+    }
+
+    #[test]
+    fn converts_language_blocks() {
+        let vs = r#"{
+            "[python]": { "editor.tabSize": 4, "editor.formatOnType": true, "editor.defaultFormatter": "ms-python.black" },
+            "[javascript][typescript]": { "editor.formatOnSave": true }, "[brainfuck]": { "editor.tabSize": 2 }, "[go]": { "editor.wordWrap": "on" },
+        }"#;
+        let c = convert_settings(vs, &[]);
+        assert_eq!(
+            c.settings,
+            [
+                ("[python]".to_string(), json!({ "editor.tabSize": 4, "editor.formatOnType": true })),
+                ("[javascript]".to_string(), json!({ "editor.formatOnSave": true })),
+                ("[typescript]".to_string(), json!({ "editor.formatOnSave": true })),
+            ]
+        );
+        assert_eq!(c.skipped, 3, "the formatter, the unknown language and a block with nothing to keep");
     }
 
     #[test]

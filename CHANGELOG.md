@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings for one language: `"[rust]": { "editor.tabSize": 4 }` in your settings, a workspace file or a project's settings sets indentation, formatting, saving and rulers for that language's files. *Preferences: Configure Language Settings…* opens the block, the settings files complete the names of settings and languages, and the VS Code import brings the blocks along.
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - SSH: `codeyard FILE[:LINE[:COLUMN]]` works in a terminal on the server and opens the file in the window the terminal belongs to; `--wait` returns when its tab is closed, also after a dropped connection or *Reload Window*. Containers and WSL have it too. A file opens at once only for the terminal you are in; another terminal is marked and its file waits until you go there (30 seconds at most without `--wait`).
 - Command line: `codeyard FILE:LINE[:COLUMN]` no longer needs `-g`, unless a file has that whole name.
 - SSH: `git commit` and Git's other editor calls open in Codeyard in these terminals, unless you have chosen an editor (`GIT_EDITOR`, `core.editor`, `VISUAL`, `EDITOR`).
+- Selected text can be dragged to another place, also into another editor: it moves, or is copied while Option (macOS) or Ctrl (Windows, Linux) is held. `"editor.dragAndDrop": false` turns it off.
+- Go, Python, JavaScript and TypeScript test files have a run icon beside each test the Testing view finds: run it, debug it (Go and Python) or run the whole file.
 - Find in Files and Replace in Files find text that spans lines: press ⇧↵ in the search field, paste several lines, or use `\n` in a
   regular expression. A line break matches LF and CRLF files alike, a result shows it as "↵", and opening the result selects the whole
   match. The replacement field takes several lines too. Queries without a line break still match line by line.

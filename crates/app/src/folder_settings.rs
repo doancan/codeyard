@@ -3,96 +3,54 @@
 //! vary by the file's folder. The first folder's settings are already layered over the global ones;
 //! extra folders affect only their own files.
 //!
-//! Scope: indentation (`editor.tabSize`, `editor.insertSpaces`), saving
-//! (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`, `files.trimTrailingWhitespace`,
-//! `files.insertFinalNewline`), paste / type (`editor.formatOnPaste`, `editor.formatOnType`)
-//! and rulers (`editor.rulers`). `None`: the folder doesn't set it, the global setting applies.
+//! Scope: the settings in `Overrides` (indentation, saving, formatting while pasting and typing, rulers), plain and in
+//! language blocks. `None`: the folder doesn't set it, the global setting applies.
 
-use serde_json::Value;
+use crate::settings::{Languages, Overrides, read_overrides};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FolderSettings {
-    pub tab_size: Option<usize>,
-    pub insert_spaces: Option<bool>,
-    pub format_on_save: Option<bool>,
-    pub format_on_save_mode: Option<crate::save_format::FormatOnSaveMode>,
-    pub code_actions_on_save: Option<Vec<String>>,
-    pub format_on_paste: Option<bool>,
-    pub format_on_type: Option<bool>,
-    pub trim_trailing_whitespace: Option<bool>,
-    pub insert_final_newline: Option<bool>,
-    pub trim_final_newlines: Option<bool>,
-    pub rulers: Option<Vec<usize>>,
+    pub plain: Overrides,
+    /// What the language blocks set: over `plain`, whichever file each comes from.
+    pub languages: Languages,
     /// Resolved from the user file and the workspace file as well (`resolve`): nothing falls back to the global
     /// settings, which carry the first folder's own values.
     pub isolated: bool,
 }
 
 impl FolderSettings {
-    /// The settings of a folder that is not the first one: user < workspace file < this folder's own files. Every value is
-    /// filled in, so the first folder's settings never leak into this folder's files.
+    /// The settings of a folder that is not the first one: user < workspace file < this folder's own files. Every plain value
+    /// is filled in, so the first folder's settings never leak into this folder's files.
     pub fn resolve(user: &str, workspace: Option<&str>, folder: &[&str]) -> Self {
         let mut layers = vec![user];
         layers.extend(workspace);
         layers.extend_from_slice(folder);
-        let mut s = FolderSettings::parse(&layers);
+        let FolderSettings { plain, languages, .. } = FolderSettings::parse(&layers);
         let d = crate::settings::Settings::default();
-        s.format_on_save.get_or_insert(d.format_on_save);
-        s.format_on_save_mode.get_or_insert(d.format_on_save_mode);
-        s.format_on_paste.get_or_insert(d.format_on_paste);
-        s.format_on_type.get_or_insert(d.format_on_type);
-        s.trim_trailing_whitespace.get_or_insert(d.trim_trailing_whitespace);
-        s.insert_final_newline.get_or_insert(d.insert_final_newline);
-        s.trim_final_newlines.get_or_insert(d.trim_final_newlines);
-        s.code_actions_on_save.get_or_insert(d.code_actions_on_save);
-        s.rulers.get_or_insert(d.rulers);
-        // `tab_size` / `insert_spaces` stay `None` when nobody sets them: the file's own indentation is guessed.
-        s.tab_size = s.tab_size.or(d.tab_size);
-        s.insert_spaces = s.insert_spaces.or(d.insert_spaces);
-        s.isolated = true;
-        s
+        let defaults = Overrides {
+            // `tab_size` / `insert_spaces` stay `None` when nobody sets them: the file's own indentation is guessed.
+            tab_size: d.tab_size,
+            insert_spaces: d.insert_spaces,
+            format_on_save: Some(d.format_on_save),
+            format_on_save_mode: Some(d.format_on_save_mode),
+            code_actions_on_save: Some(d.code_actions_on_save),
+            format_on_paste: Some(d.format_on_paste),
+            format_on_type: Some(d.format_on_type),
+            trim_trailing_whitespace: Some(d.trim_trailing_whitespace),
+            insert_final_newline: Some(d.insert_final_newline),
+            trim_final_newlines: Some(d.trim_final_newlines),
+            rulers: Some(d.rulers),
+        };
+        FolderSettings { plain: plain.or(defaults), languages, isolated: true }
     }
 
     /// Layers in order (later overrides earlier): `.vscode/settings.json`, then `.codeyard/settings.jsonc`.
     /// A broken layer is skipped; values of the wrong type are ignored (the global setting stays).
     pub fn parse(layers: &[&str]) -> Self {
         let mut s = FolderSettings::default();
-        for text in layers {
-            let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) else { continue };
-            let boolean = |k: &str| o.get(k).and_then(Value::as_bool);
-            let number = |k: &str, min: u64, max: u64| o.get(k).and_then(Value::as_u64).filter(|n| (min..=max).contains(n)).map(|n| n as usize);
-            s.tab_size = number("editor.tabSize", 1, 16).or(s.tab_size);
-            s.insert_spaces = boolean("editor.insertSpaces").or(s.insert_spaces);
-            s.format_on_save = boolean("editor.formatOnSave").or(s.format_on_save);
-            s.format_on_save_mode =
-                o.get("editor.formatOnSaveMode").and_then(Value::as_str).and_then(crate::save_format::FormatOnSaveMode::parse).or(s.format_on_save_mode);
-            s.format_on_paste = boolean("editor.formatOnPaste").or(s.format_on_paste);
-            s.format_on_type = boolean("editor.formatOnType").or(s.format_on_type);
-            s.trim_trailing_whitespace = boolean("files.trimTrailingWhitespace").or(s.trim_trailing_whitespace);
-            s.insert_final_newline = boolean("files.insertFinalNewline").or(s.insert_final_newline);
-            s.trim_final_newlines = boolean("files.trimFinalNewlines").or(s.trim_final_newlines);
-            if let Some(Value::Array(a)) = o.get("editor.rulers")
-                && a.iter().all(|v| v.as_u64().is_some_and(|n| (1..=500).contains(&n)))
-            {
-                let mut v: Vec<usize> = a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect();
-                v.sort_unstable();
-                v.dedup();
-                s.rulers = Some(v);
-            }
-            match o.get("editor.codeActionsOnSave") {
-                Some(Value::Object(m)) => {
-                    s.code_actions_on_save = Some(
-                        m.iter()
-                            .filter(|(k, v)| k.starts_with("source") && !matches!(v, Value::Bool(false)) && v.as_str() != Some("never"))
-                            .map(|(k, _)| k.clone())
-                            .collect(),
-                    )
-                }
-                Some(Value::Array(a)) if a.iter().all(Value::is_string) => {
-                    s.code_actions_on_save = Some(a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                }
-                _ => {}
-            }
+        for (plain, languages) in layers.iter().filter_map(|text| read_overrides(text)) {
+            s.plain = plain.or(s.plain);
+            s.languages.put_over(languages);
         }
         s
     }
@@ -111,7 +69,7 @@ mod tests {
         let vscode = r#"{ "editor.tabSize": 2, "editor.insertSpaces": true, "editor.formatOnSave": true, "files.trimTrailingWhitespace": true, "editor.rulers": [100, 80] }"#;
         let ours = r#"{ // yorum
             "editor.tabSize": 8, "editor.formatOnSave": "yes", "editor.codeActionsOnSave": { "source.organizeImports": "explicit", "source.fixAll": false } }"#;
-        let s = FolderSettings::parse(&[vscode, ours]);
+        let s = FolderSettings::parse(&[vscode, ours]).plain;
         assert_eq!(s.tab_size, Some(8), "later layer overrides");
         assert_eq!(s.insert_spaces, Some(true));
         assert_eq!(s.format_on_save, Some(true), "a wrongly typed value is ignored, the earlier one stays");
@@ -125,17 +83,31 @@ mod tests {
     fn format_on_save_mode_is_a_folder_setting() {
         use crate::save_format::FormatOnSaveMode;
         let first = r#"{ "editor.formatOnSaveMode": "modifications" }"#;
-        assert_eq!(FolderSettings::parse(&[first]).format_on_save_mode, Some(FormatOnSaveMode::Modifications));
+        assert_eq!(FolderSettings::parse(&[first]).plain.format_on_save_mode, Some(FormatOnSaveMode::Modifications));
         let unknown = r#"{ "editor.formatOnSaveMode": "lines" }"#;
-        assert_eq!(FolderSettings::parse(&[first, unknown]).format_on_save_mode, Some(FormatOnSaveMode::Modifications), "an unknown value is ignored");
-        assert_eq!(FolderSettings::resolve("{}", None, &[]).format_on_save_mode, Some(FormatOnSaveMode::File), "the default fills in");
+        assert_eq!(FolderSettings::parse(&[first, unknown]).plain.format_on_save_mode, Some(FormatOnSaveMode::Modifications), "an unknown value is ignored");
+        assert_eq!(FolderSettings::resolve("{}", None, &[]).plain.format_on_save_mode, Some(FormatOnSaveMode::File), "the default fills in");
     }
 
     #[test]
     fn broken_or_empty_input_gives_no_overrides() {
         assert!(FolderSettings::parse(&[]).is_empty());
         assert!(FolderSettings::parse(&["{ not json", "[1]", "{}"]).is_empty());
-        let s = FolderSettings::parse(&[r#"{ "editor.tabSize": 99, "editor.rulers": [0, 5] }"#]);
+        let s = FolderSettings::parse(&[r#"{ "editor.tabSize": 99, "editor.rulers": [0, 5] }"#]).plain;
         assert_eq!((s.tab_size, s.rulers), (None, None), "out-of-range values are dropped");
+    }
+
+    /// Two layers each with a part of a block: setting by setting, and a language's value stays over every plain one.
+    #[test]
+    fn language_blocks_merge_across_layers() {
+        let user = r#"{ "[rust]": { "editor.tabSize": 3, "editor.formatOnSave": true } }"#;
+        let folder = r#"{ "editor.tabSize": 8, "[rust]": { "editor.formatOnSave": false }, "[go]": { "editor.insertSpaces": false } }"#;
+        let s = FolderSettings::resolve(user, None, &[folder]);
+        let rust = s.languages.get("rust").unwrap();
+        assert_eq!((rust.tab_size, rust.format_on_save), (Some(3), Some(false)));
+        assert_eq!(rust.rulers, None, "defaults fill in below the blocks, never inside one");
+        assert_eq!(s.languages.get("go").unwrap().insert_spaces, Some(false));
+        assert_eq!(s.plain.tab_size, Some(8));
+        assert!(!FolderSettings::parse(&[user]).is_empty(), "a folder with only a block has settings");
     }
 }

@@ -460,6 +460,7 @@ impl Workbench {
             Command::action("Preferences: Apply Rust Setup…", settings_ui::ApplyRustSetup),
             Command::action("Preferences: Reset Rust Setup…", settings_ui::ResetRustSetup),
             Command::action("Preferences: Reset Settings to Defaults…", settings_ui::ResetSettings),
+            Command::action("Preferences: Configure Language Settings…", language_settings_ui::ConfigureLanguageSettings),
             Command::action("View: Problems", ShowProblems),
             Command::action("Problems: Copy Full Diagnostic", CopyFullDiagnostic),
             Command::action("Problems: Copy All", panels_glue::CopyAllProblems),
@@ -1003,6 +1004,11 @@ impl Workbench {
                 self.close_overlay(window, cx);
                 self.profile_picked(action, name, window, cx);
             }
+            (OverlayKind::LanguageSettings(languages), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let language = languages[*index].clone();
+                self.close_overlay(window, cx);
+                self.open_language_block(&language, window, cx);
+            }
             (OverlayKind::SettingChoice { key, options }, PickerEvent::Confirm(Pick::Item { index, .. })) => {
                 let (key, value) = (*key, options[*index]);
                 self.close_overlay(window, cx);
@@ -1365,6 +1371,8 @@ impl Workbench {
                 | OverlayKind::CommitFiles { .. }
                 | OverlayKind::Switcher(_)
                 | OverlayKind::LspQuestion(_)
+                | OverlayKind::LanguageSettings(_)
+                | OverlayKind::TestMark(_)
                 | OverlayKind::SettingChoice { .. }
                 | OverlayKind::Profile { .. },
                 PickerEvent::Dismiss,
@@ -1372,6 +1380,12 @@ impl Workbench {
                 self.close_overlay(window, cx);
             }
             (OverlayKind::RustChoice(_), _) => self.on_rust_choice_event(event, window, cx),
+            (OverlayKind::TestMark(_), PickerEvent::Confirm(Pick::Item { index, .. })) => {
+                let index = *index;
+                if let Some(Overlay { kind: OverlayKind::TestMark(mark), .. }) = self.close_overlay(window, cx) {
+                    self.chose_test_action(mark, index, window, cx);
+                }
+            }
             (OverlayKind::TerminalPick(_), _) => self.on_terminal_pick_event(event, window, cx),
             (OverlayKind::ExtPick { .. } | OverlayKind::Input { purpose: InputPurpose::ExtInput { .. }, .. }, _) => {
                 self.on_extension_overlay_event(event, window, cx);

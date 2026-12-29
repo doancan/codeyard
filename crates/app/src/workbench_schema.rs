@@ -17,7 +17,24 @@ impl schema::store::FileSource for HostFiles {
     }
 }
 
+/// One of Codeyard's own settings files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsFile {
+    /// The user's (of the profile in use).
+    User,
+    /// A folder's `.codeyard/settings.jsonc`.
+    Project,
+}
+
 impl Workbench {
+    fn settings_file_kind(&self, ed: &Entity<EditorView>, cx: &App) -> Option<SettingsFile> {
+        let ed = ed.read(cx);
+        if ed.uses_host(&self.remote.local_host) && self.config_paths().is_some_and(|(settings, _)| ui::local_path(&settings) == ed.path) {
+            return Some(SettingsFile::User);
+        }
+        self.all_roots(cx).iter().any(|root| ui::join(root, PROJECT_SETTINGS) == ed.path).then_some(SettingsFile::Project)
+    }
+
     pub(super) fn schema_service(&mut self, cx: &App) -> Arc<schema::ide::Service> {
         if let Some(s) = &self.lsp.schema {
             return s.clone();
@@ -34,6 +51,8 @@ impl Workbench {
     pub(super) fn schedule_schema(&mut self, ed: &Entity<EditorView>, delay: Duration, cx: &mut Context<Self>) {
         // A `Cargo.toml` has no schema; its dependency hints follow the same triggers (workbench_cargo.rs).
         self.schedule_cargo(ed, delay, cx);
+        // So do the marks that run its tests (workbench_test_marks.rs).
+        self.schedule_test_marks(ed, delay, cx);
         let path = ed.read(cx).path.clone();
         let Some(format) = schema::ide::format_of(&path) else { return };
         let settings = cx.global::<Settings>();
@@ -59,6 +78,7 @@ impl Workbench {
         // A `$schema` in an untrusted folder must not make us fetch from an arbitrary server.
         svc.store.set_restricted(root.as_deref().is_some_and(|r| !self.is_trusted_root(r, cx)));
         svc.store.gate().set_mode(schema::gate::Confirm::parse(&settings.http_confirm).unwrap_or_default());
+        let settings_file = self.settings_file_kind(ed, cx);
         let service = svc.clone();
         let weak = ed.downgrade();
         let path_key = path.clone();
@@ -75,7 +95,24 @@ impl Workbench {
             };
             let p = path.clone();
             let t = text.clone();
-            let analysis = cx.background_executor().spawn(async move { svc.analyze(&p, &t, format, &user, root.as_deref(), files) }).await;
+            let analysis = cx
+                .background_executor()
+                .spawn(async move {
+                    match settings_file {
+                        // Our own settings: suggestions and hovers. The settings reader says what is wrong in them.
+                        Some(file) => schema::ide::Analysis {
+                            diags: schema::ide::diagnose(&t, format, None),
+                            set: Some(schema::validate::SchemaSet::from_value(
+                                crate::settings_schema::schema(file == SettingsFile::Project),
+                                "codeyard://settings",
+                                &svc.store,
+                            )),
+                            source: None,
+                        },
+                        None => svc.analyze(&p, &t, format, &user, root.as_deref(), files),
+                    }
+                })
+                .await;
             this.update(cx, |this, cx| {
                 let Some(ed) = weak.upgrade() else { return };
                 // Edited meanwhile: this result is stale, a newer run is already scheduled.
