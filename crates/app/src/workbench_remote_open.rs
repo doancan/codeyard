@@ -356,6 +356,10 @@ impl Workbench {
                 continue;
             }
             if asked.was_open {
+                // Not in place of a file the user has just clicked, which is still being read.
+                if self.tabs.opening.is_some() {
+                    continue;
+                }
                 return Some(i);
             }
             // A terminal that is still coming back after a restart has no view to go to yet.

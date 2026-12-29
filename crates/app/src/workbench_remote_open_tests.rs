@@ -471,7 +471,7 @@ fn a_file_does_not_follow_the_user_who_left(cx: &mut gpui::TestAppContext) {
 
     let flagged = |cx: &mut gpui::VisualTestContext| term.read_with(cx, |t, _| t.unseen_finish()) == Some(crate::terminal::Finished::Attention);
     let mine_handle = cx.update(|_, cx| mine.focus_handle(cx));
-    for name in ["late.txt", "ended.txt", "second.txt", "other.txt"] {
+    for name in ["late.txt", "ended.txt", "second.txt", "other.txt", "clicked.txt"] {
         std::fs::write(f.dir.join(name), "").unwrap();
     }
     let there = |cx: &mut gpui::VisualTestContext, name: &str| editor(&wb, cx, &f.path(name)).is_some();
@@ -505,6 +505,22 @@ fn a_file_does_not_follow_the_user_who_left(cx: &mut gpui::TestAppContext) {
         window.focus(&mine_handle);
     });
     opened(&wb, cx, &f.path("late.txt"));
+    // Nor does it take the place of a file the user has just clicked.
+    wb.update_in(cx, |wb, window, cx| {
+        wb.reopen_asked(cx);
+        let late = wb.tabs.editors.iter().position(|e| e.read(cx).path == f.path("late.txt")).unwrap();
+        wb.close_editor_at(late, window, cx);
+        wb.open_file_on(wb.remote.host.clone(), f.path("clicked.txt"), window, cx);
+        wb.step_opens(window, cx);
+        window.focus(&mine_handle);
+    });
+    opened(&wb, cx, &f.path("clicked.txt"));
+    opened(&wb, cx, &f.path("late.txt"));
+    close(&wb, cx, &f.path("clicked.txt"));
+    wb.update_in(cx, |wb, window, cx| {
+        let mine = wb.tabs.editors.iter().position(|e| e.read(cx).path == f.path("mine.txt")).unwrap();
+        wb.activate(mine, window, cx);
+    });
     assert!(typing_in_mine(cx) && wb.read_with(cx, |wb, cx| wb.active_editor().unwrap().read(cx).path == f.path("mine.txt")));
     assert!(!shown(&term, cx).contains("late-0"), "it still waits");
     close(&wb, cx, &f.path("late.txt"));

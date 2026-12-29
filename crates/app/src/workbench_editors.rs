@@ -204,7 +204,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// `workbench.editor.limit.enabled`: a file was just opened in front; close the tabs that no longer fit in this group.
     /// A tab that is there again after a reload: the user may be typing by now, so it takes neither the front nor the keyboard.
     fn show_behind(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.tabs.active.get_or_insert(ix);
@@ -214,6 +213,7 @@ impl Workbench {
         cx.notify();
     }
 
+    /// `workbench.editor.limit.enabled`: a file was just opened in front; close the tabs that no longer fit in this group.
     fn enforce_editor_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         if !settings.editor_limit_enabled {
