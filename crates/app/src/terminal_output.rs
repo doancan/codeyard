@@ -145,7 +145,9 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
         at = escape + 1;
         let cost = match data.get(at) {
             Some(b'#' | b'c') => {
-                at = data.len().min(escape + if data[at] == b'#' { 3 } else { 2 });
+                // With the byte that says what to fill, unless that begins another sequence.
+                let more = data[at] == b'#' && data.get(at + 1).is_some_and(|&byte| byte != 0x1b);
+                at += 1 + usize::from(more);
                 screen
             }
             Some(b'[') => {
@@ -221,7 +223,7 @@ impl Sequence {
                     sequence.last = byte;
                     return Some(sequence);
                 }
-                b'?' if sequence.len == 3 => sequence.private = true,
+                b'?' if sequence.len == 3 + sequence.controls.len() => sequence.private = true,
                 0x18 | 0x1a | b' '..=b'/' | b'<'..=b'?' => return None,
                 0..0x20 => sequence.controls.push(byte),
                 // The parser passes over the others.

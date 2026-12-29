@@ -73,6 +73,7 @@ fn a_slice_writes_a_bounded_number_of_cells() {
         ("\x1b[9L", SCREEN),
         ("\x1bc", SCREEN),
         ("\x1b[?3h", SCREEN),
+        ("\x1b[\r?3h", SCREEN),
         ("\x1b[?25;1049l", SCREEN),
     ] {
         let output = flood.repeat(10_000);
@@ -99,6 +100,7 @@ fn repeat_counts_are_limited_to_what_is_of_use() {
         ("\x1b[65535:7b", "\x1b[1920:7b"),
         ("\x1b[655\r35b", "\r\x1b[1920b"),
         ("\x1b[655\x7f35b", "\x1b[1920b"),
+        ("\x1b#\x1b[65535b", "\x1b#\x1b[1920b"),
         ("\x1b[65535I", "\x1b[80I"),
         ("\x1b[65535Z", "\x1b[80Z"),
     ] {
