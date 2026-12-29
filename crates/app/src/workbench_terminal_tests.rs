@@ -124,6 +124,12 @@ fn a_row_shows_what_its_terminal_is_doing() {
     );
     assert_eq!(row(Activity::Running("$ make".into()), None).accessible_description(), "zsh\n/srv/app\nRunning: $ make");
     assert_eq!(row(Activity::Failed(2), None).accessible_description(), "zsh\n/srv/app\nThe last command exited with code 2");
+    // The bell and the green dot of a terminal out of sight are said too, once.
+    let asks = |agent| TermRow { agent, ..row(Activity::Running("claude".into()), Some(Finished::Attention)) }.accessible_description();
+    assert_eq!(asks(None), "zsh\n/srv/app\nWaiting for you\nRunning: claude");
+    let need = crate::terminal_status::Need::Permission;
+    assert_eq!(asks(Some(AgentState::Waiting(need))), "zsh\n/srv/app\nWaiting for your permission\nRunning: claude");
+    assert_eq!(row(Activity::Idle, Some(Finished::Succeeded)).accessible_description(), "zsh\n/srv/app\nDone");
     let gone = TermRow { exited: true, ..row(Activity::Idle, None) };
     assert_eq!(gone.accessible_description(), "zsh\n/srv/app\nThe shell has exited", "a closed shell says so, not only by its colour");
 }
@@ -231,4 +237,23 @@ fn a_long_name_ends_in_an_ellipsis(cx: &mut gpui::TestAppContext) {
         assert!(end <= long.bounds().right(), "{:?} ends at {end:?}, outside {:?}", long.text(), long.bounds());
         assert_eq!(tabs.0[1].text(), "api");
     });
+}
+
+#[gpui::test]
+fn the_first_terminal_opens_maximized_and_later_ones_keep_the_size(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
+    assert!(wb.read_with(cx, |wb, _| wb.chrome.panel_max), "the window's first terminal fills the editor area");
+    wb.update_in(cx, |wb, window, cx| wb.toggle_maximized_panel(window, cx));
+    assert!(!wb.read_with(cx, |wb, _| wb.chrome.panel_max));
+    wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
+    assert!(!wb.read_with(cx, |wb, _| wb.chrome.panel_max), "a second terminal does not maximize again");
+}
+
+#[gpui::test]
+fn the_setting_turns_it_off(cx: &mut gpui::TestAppContext) {
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    cx.update(|_, cx| cx.global_mut::<Settings>().panel_first_terminal_maximized = false);
+    wb.update_in(cx, |wb, window, cx| wb.new_terminal(&NewTerminal, window, cx));
+    assert!(!wb.read_with(cx, |wb, _| wb.chrome.panel_max));
 }
