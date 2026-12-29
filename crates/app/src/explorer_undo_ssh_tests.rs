@@ -84,7 +84,10 @@ fn deletes_on_the_server_come_back(cx: &mut TestAppContext) {
     event(&wb, TreeEvent::Delete(s(&dir.join("klasör")), true), cx);
     let (title, detail) = cx.pending_prompt().unwrap();
     assert_eq!(title, format!("Delete “klasör” on {ALIAS}?"));
-    assert_eq!(detail, format!("Undo in the Explorer brings it back while this window is open. {ALIAS} keeps deleted files for up to 7 days."));
+    assert_eq!(
+        detail,
+        format!("Undo in the Explorer brings it back while this window is open. {ALIAS} keeps deleted files for up to 7 days, at most 1 GB in all.")
+    );
     cx.simulate_prompt_answer("Delete");
     settle(&wb, cx);
     assert!(!dir.join("klasör").exists());

@@ -1,16 +1,19 @@
-//! Deleted entries kept for a while (`Request::SetAside`): a delete over SSH moves them to `<folder>/<id>/<name>`, so it can be
-//! undone. The folder is `~/.cache/codeyard/deleted` (`CODEYARD_DELETED_DIR` names another). See
+//! Entries kept for a while instead of being deleted: a delete over SSH (`Request::SetAside`) and the undo of a create or a copy
+//! (`Request::DeleteUnchanged`) move them to `<folder>/<id>/<name>`. The folder is `~/.cache/codeyard/deleted` (`CODEYARD_DELETED_DIR` names another). See
 //! docs/decisions/0007-deleted-files-on-ssh-hosts.md.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use cap_fs_ext::DirExt;
+use cap_std::fs::Dir;
 use proto::Error;
 
-use super::fileops::{remove_tree, rename_exclusive};
+use super::fileops::{remove_in, rename_exclusive};
 use super::{map_err, protect};
 
 /// Limits of what is kept: older entries go, then the oldest ones until the rest fits.
@@ -22,6 +25,8 @@ const GRACE: Duration = Duration::from_secs(10 * 60);
 const PURGE: &str = "purge-";
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+/// When this process first kept an entry.
+static STARTED: OnceLock<Instant> = OnceLock::new();
 
 pub(super) fn folder(home: &Path) -> PathBuf {
     std::env::var_os("CODEYARD_DELETED_DIR").filter(|dir| !dir.is_empty()).map_or_else(|| home.join(".cache/codeyard/deleted"), PathBuf::from)
@@ -36,6 +41,7 @@ pub(super) fn now() -> Duration {
 /// what is in it and what holds it. Nothing changes on failure (another disk, no permission).
 pub(super) fn keep(path: &Path, home: &Path, folder: &Path, now: Duration) -> Result<PathBuf, Error> {
     protect(path, home)?;
+    STARTED.get_or_init(Instant::now);
     let name = path.file_name().ok_or_else(|| Error::PermissionDenied(path.display().to_string()))?;
     make_folder(folder).map_err(|e| map_err(folder, e))?;
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -64,59 +70,67 @@ pub(super) fn keep(path: &Path, home: &Path, folder: &Path, now: Duration) -> Re
     Err(Error::Other("could not make a place for the deleted files".into()))
 }
 
+/// How long this process has been keeping entries, by a clock that is never set; the longest time if it has not.
+pub(super) fn running() -> Duration {
+    STARTED.get().map_or(Duration::MAX, Instant::elapsed)
+}
+
 /// Remove what is past the limits, oldest first. Another client may be doing the same: what is already gone is no error.
 /// Only entries named as `keep` names them are looked at, no link is followed, and nothing outside `folder` is touched.
-pub(super) fn clean(folder: &Path, now: Duration) -> Result<(), Error> {
-    match is_ours(folder) {
-        Ok(()) => {}
+/// `running` (see there) is the most an entry of this process can have aged, however far the clock was put forward.
+pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(), Error> {
+    let dir = match open_ours(folder) {
+        Ok(dir) => dir,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(map_err(folder, e)),
-    }
+    };
     let mut kept = Vec::new();
-    for entry in fs::read_dir(folder).map_err(|e| map_err(folder, e))? {
+    for entry in dir.entries().map_err(|e| map_err(folder, e))? {
         let Ok(entry) = entry else { continue };
         let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
-        let path = entry.path();
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
+        let path = folder.join(&name);
         if name.strip_prefix(PURGE).and_then(stamp).is_some() {
             // Left by a cleaning that was cut off.
-            remove_tree(&path).map_err(|e| map_err(&path, e))?;
-        } else if let Some(at) = stamp(&name) {
-            kept.push((at, name, path));
+            remove_in(&dir, &path).map_err(|e| map_err(&path, e))?;
+        } else if let Some(stamp) = stamp(&name) {
+            kept.push((stamp, name, size(&path)));
         }
     }
     kept.sort();
-    let sizes: Vec<u64> = kept.iter().map(|(_, _, path)| size(path)).collect();
-    let mut total = sizes.iter().fold(0u64, |sum, size| sum.saturating_add(*size));
+    // One that is over the limit alone is not counted: it goes itself instead of pushing out all the others.
+    let mut total = kept.iter().map(|(_, _, size)| *size).filter(|size| *size <= MAX_BYTES).fold(0u64, u64::saturating_add);
     let mut first_error = None;
-    for ((at, name, path), size) in kept.into_iter().zip(sizes) {
-        let age = now.saturating_sub(at);
-        let restored = age > GRACE && fs::read_dir(&path).is_ok_and(|mut inside| inside.next().is_none());
-        if !(age > MAX_AGE || restored || total > MAX_BYTES && age > GRACE) {
+    for ((at, process), name, size) in kept {
+        let age = now.saturating_sub(at).min(if process == u64::from(std::process::id()) { running } else { Duration::MAX });
+        let restored = age > GRACE && fs::read_dir(folder.join(&name)).is_ok_and(|mut inside| inside.next().is_none());
+        let too_much = age > GRACE && (size > MAX_BYTES || total > MAX_BYTES);
+        if !(age > MAX_AGE || restored || too_much) {
             continue;
         }
-        let going = folder.join(format!("{PURGE}{name}"));
-        let removed = match rename_exclusive(&path, &going) {
-            Ok(()) => remove_tree(&going),
+        let going = format!("{PURGE}{name}");
+        let removed = match dir.rename(&name, &dir, &going) {
+            Ok(()) => remove_in(&dir, &folder.join(going)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         };
         match removed {
-            Ok(()) => total = total.saturating_sub(size),
+            Ok(()) if size <= MAX_BYTES => total = total.saturating_sub(size),
+            Ok(()) => {}
             // One that cannot be removed does not keep the others.
-            Err(e) => first_error = first_error.or(Some(map_err(&path, e))),
+            Err(e) => first_error = first_error.or(Some(map_err(&folder.join(name), e))),
         }
     }
     first_error.map_or(Ok(()), Err)
 }
 
-/// The time in a name `keep` made: `<milliseconds>-<process>-<count>`.
-fn stamp(name: &str) -> Option<Duration> {
+/// The time and the process in a name `keep` made: `<milliseconds>-<process>-<count>`.
+fn stamp(name: &str) -> Option<(Duration, u64)> {
     let mut parts = name.split('-').map(|part| part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse::<u64>().ok()).flatten());
-    let (at, _process, _count) = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then(|| Duration::from_millis(at))
+    let (at, process, _count) = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then(|| (Duration::from_millis(at), process))
 }
 
 /// Bytes under `path`, no link followed; what cannot be read counts for nothing.
@@ -137,36 +151,43 @@ fn make_folder(folder: &Path) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
         _ => {}
     }
-    is_ours(folder)?;
+    let dir = open_ours(folder)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if fs::symlink_metadata(folder)?.permissions().mode() & 0o777 != 0o700 {
-            fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-        }
-    }
+    dir.into_std_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    #[cfg(not(unix))]
+    drop(dir);
     Ok(())
 }
 
-/// A real folder, not a link to one, that belongs to this user.
-fn is_ours(folder: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(folder)?;
+/// Open `folder`, which has to be a real folder, not a link to one, that belongs to this user.
+fn open_ours(folder: &Path) -> io::Result<Dir> {
+    let refused = || io::Error::new(io::ErrorKind::PermissionDenied, "not a folder of this user");
+    let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else { return Err(refused()) };
+    let parent = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
+    if !parent.symlink_metadata(name)?.is_dir() {
+        return Err(refused());
+    }
+    let dir = parent.open_dir_nofollow(name)?;
     #[cfg(unix)]
-    let own = {
-        use std::os::unix::fs::MetadataExt;
+    {
+        use cap_std::fs::MetadataExt;
         // SAFETY: geteuid has no preconditions.
-        meta.uid() == unsafe { libc::geteuid() }
-    };
-    #[cfg(not(unix))]
-    let own = true;
-    if meta.is_dir() && own { Ok(()) } else { Err(io::Error::new(io::ErrorKind::PermissionDenied, "not a folder of this user")) }
+        if dir.dir_metadata()?.uid() != unsafe { libc::geteuid() } {
+            return Err(refused());
+        }
+    }
+    Ok(dir)
 }
 
+#[cfg(unix)]
 fn private_dir(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)
+    std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(path)
+}
+
+/// Windows: a folder in the user's profile is the user's own.
+#[cfg(not(unix))]
+fn private_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir(path)
 }
 
 #[cfg(test)]

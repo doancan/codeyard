@@ -59,16 +59,13 @@ impl Workbench {
         .detach();
     }
 
-    /// Remove what the server has kept of deleted files for too long. Nobody waits for it; a failure is only written down.
-    pub(super) fn clean_set_aside(&self, cx: &mut Context<Self>) {
-        if !self.remote.host.is_remote() {
-            return;
-        }
+    /// Remove what the folder of deleted files has kept for too long. Nobody waits for it; a failure is only written down.
+    pub(crate) fn clean_set_aside(&self, cx: &mut Context<Self>) {
         let host = self.remote.host.clone();
         let task = cx.background_executor().spawn(async move { host.clean_set_aside() });
         cx.spawn(async move |this, cx| {
             if let Err(error) = task.await {
-                this.update(cx, |this, _| this.log_output(format!("Deleted files kept on the server were not cleaned up: {error}"))).ok();
+                this.update(cx, |this, _| this.log_output(format!("The folder of deleted files was not cleaned up: {error}"))).ok();
             }
         })
         .detach();
@@ -85,7 +82,8 @@ impl Workbench {
             return cx.notify();
         };
         if step.changes.is_empty() {
-            self.notify(NoticeSource::Files, Notice::Info(step.lost.map(Lost::text).unwrap_or_default().into()));
+            let trash = cx.global::<Settings>().enable_trash;
+            self.notify(NoticeSource::Files, Notice::Info(step.lost.map(|lost| lost.text(trash)).unwrap_or_default().into()));
             return cx.notify();
         }
         let progress = Arc::new(Progress { total: step.changes.len(), ..Default::default() });
@@ -118,6 +116,10 @@ impl Workbench {
 
     fn after_undo(&mut self, result: crate::file_undo::Outcome, lost: Option<Lost>, window: &mut Window, cx: &mut Context<Self>) {
         let unreached = !result.remaining.is_empty();
+        let whereabouts = crate::file_undo::whereabouts(&result);
+        if result.kept_in.is_some() {
+            self.clean_set_aside(cx);
+        }
         for (change, edits) in &result.undone {
             match change {
                 Change::Moved { from, to, .. } => {
@@ -143,6 +145,7 @@ impl Workbench {
         if !undone.is_empty() {
             text.push(summary(&undone));
         }
+        text.extend(whereabouts);
         if let Some(first) = problems.first() {
             text.push(first.clone());
         }
@@ -152,7 +155,7 @@ impl Workbench {
         if unreached {
             text.push(crate::i18n::t("The rest was not reached; undo again to go on.").into());
         }
-        text.extend(lost.map(|lost| lost.text().to_string()));
+        text.extend(lost.map(|lost| lost.text(cx.global::<Settings>().enable_trash)));
         let text = text.join("\n");
         self.notify(NoticeSource::Files, if problems.is_empty() { Notice::Info(text.into()) } else { Notice::Error(text.into()) });
         self.schedule_backup(cx);

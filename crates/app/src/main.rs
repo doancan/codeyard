@@ -1304,6 +1304,7 @@ fn main() {
                 }
                 wb.sync_dock_menu(cx);
                 wb.announce_previous_crash(cx);
+                wb.clean_set_aside(cx);
                 if let Some(name) = args.panel.clone() {
                     wb.show_panel_named(&name, window, cx);
                 }

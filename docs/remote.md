@@ -113,9 +113,11 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
   never read more than `MAX_FILE` bytes even if the file grows after the size check.
 - `Delete` and `SetAside` refuse the root, the home folder **and its parents** (`/home`, `/Users`).
 - **Deleted files.** With `files.enableTrash` on, a deleted entry is renamed to `~/.cache/codeyard/deleted/<id>/<name>` (0700; a link
-  or another user's folder in its place is refused), never copied: on another disk the app asks before deleting for good. On
-  connect and after deletes the agent removes entries older than 7 days by its own clock, then the oldest ones over 1 GB, except
-  those of the last 10 minutes. It follows no link and touches only entries it named itself.
+  or another user's folder in its place is refused), never copied: on another disk the app asks before deleting for good. The undo
+  of a create or a copy moves the entry there too, whatever the setting, and compares it again after the move; on another disk it
+  deletes it for good. On connect and after deletes the agent removes entries older than 7 days by its own clock, then the oldest
+  ones over 1 GB (one that is over it alone goes itself), except those of the last 10 minutes. It reaches what it removes by folder
+  handles, follows no link and touches only entries it named itself. See docs/decisions/0007-deleted-files-on-ssh-hosts.md.
 - `Exec` and `ProcSpawn` fail when the given working directory does not exist; they never fall back to the agent's own folder.
 - A response larger than one frame (`MAX_FRAME`, 64 MB) becomes an error for that request; the link stays up. Reconnect
   replays buffered pty output, exits and file changes only after they were written successfully.

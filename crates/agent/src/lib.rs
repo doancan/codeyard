@@ -64,16 +64,20 @@ pub fn handle(req: Request) -> Response {
         Request::CreateFile { path } => create_file(&expand(&path)).map(|_| Response::Done),
         Request::CreateDir { path } => create_dir(&expand(&path)).map(|_| Response::Done),
         Request::Rename { from, to } => rename(&expand(&from), &expand(&to)).map(|_| Response::Done),
-        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(|_| Response::Done),
+        Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(Response::Fingerprint),
         Request::Delete { path } => delete(&expand(&path)).map(|_| Response::Done),
         Request::Fingerprint { path } => fingerprint::of(&expand(&path)).map(Response::Fingerprint),
-        Request::DeleteUnchanged { path, fingerprint } => fingerprint::delete_unchanged(&expand(&path), fingerprint, &home()).map(|_| Response::Done),
+        Request::DeleteUnchanged { path, fingerprint } => {
+            let home = home();
+            fingerprint::take_back(&expand(&path), fingerprint, &home, &set_aside::folder(&home), set_aside::now())
+                .map(|kept| kept.map_or(Response::Done, |to| Response::SetAside { path: to.to_string_lossy().into_owned() }))
+        }
         Request::SetAside { path } => {
             let home = home();
             set_aside::keep(&expand(&path), &home, &set_aside::folder(&home), set_aside::now())
                 .map(|to| Response::SetAside { path: to.to_string_lossy().into_owned() })
         }
-        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now()).map(|_| Response::Done),
+        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now(), set_aside::running()).map(|_| Response::Done),
         // Streaming requests are handled inside `serve`; here only one-shot responses.
         Request::Search(_)
         | Request::HashTree { .. }
@@ -312,7 +316,7 @@ impl Session {
                 self.pool.run(move || {
                     let result = fileops::copy_cancellable(&expand(&from), &expand(&to), &flag);
                     cancels.locked().remove(&id);
-                    let _ = send(&out, id, result.map_or_else(Response::Error, |()| Response::Done));
+                    let _ = send(&out, id, result.map_or_else(Response::Error, Response::Fingerprint));
                 });
                 Ok(())
             }

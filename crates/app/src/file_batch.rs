@@ -150,8 +150,8 @@ pub fn run(host: &dyn Host, paths: &[String], op: &Operation, progress: &Progres
         }
         let mut edits = Vec::new();
         let result = match op {
-            Operation::Copy(dir) => copy(host, source, dir, &progress.cancel).map(|target| {
-                let undo = crate::file_undo::added(host, &target);
+            Operation::Copy(dir) => copy(host, source, dir, &progress.cancel).map(|(target, as_left)| {
+                let undo = crate::file_undo::added(&target, as_left);
                 (Some(target), undo)
             }),
             Operation::Move(dir) => {
@@ -218,6 +218,17 @@ pub fn will_rename(clients: &[Arc<crate::lsp::Client>], from: &str, to: &str, wa
     edits
 }
 
+/// Create `path` with the folders it is missing; all of them are taken back together.
+pub fn create_entry(host: &dyn Host, path: &str, is_dir: bool) -> host::Result<Step> {
+    let first = crate::file_undo::first_missing(host, path);
+    if is_dir {
+        host.create_dir(path)?
+    } else {
+        host.create_file(path)?
+    }
+    Ok(crate::file_undo::created(host, &first, path))
+}
+
 /// Move or rename one entry.
 pub fn move_entry(host: &dyn Host, from: &str, to: &str) -> host::Result<Step> {
     let was = Identity::from(&host.lstat(from)?);
@@ -256,14 +267,14 @@ pub fn can_delete_for_good(error: &HostError) -> bool {
     !matches!(error, HostError::Disconnected(_) | HostError::Uncertain(_) | HostError::Op(proto::Error::NotFound(_)))
 }
 
-fn copy(host: &dyn Host, source: &str, dir: &str, cancel: &AtomicBool) -> Result<String, Failure> {
+fn copy(host: &dyn Host, source: &str, dir: &str, cancel: &AtomicBool) -> Result<(String, u64), Failure> {
     if dir == source || dir.starts_with(&format!("{source}/")) {
         return Err(Failure::message(crate::i18n::t("Can't copy a folder into itself.").into()));
     }
     let name = crate::ui::file_name(source);
     for target in std::iter::once(crate::ui::join(dir, name)).chain((0..1000).map(|n| crate::ui::join(dir, &crate::workbench::copy_name(name, n)))) {
         match host.copy_path_cancellable(source, &target, cancel) {
-            Ok(()) => return Ok(target),
+            Ok(as_left) => return Ok((target, as_left)),
             Err(HostError::Op(proto::Error::AlreadyExists(_))) => continue,
             Err(e) => return Err(Failure::from(e)),
         }

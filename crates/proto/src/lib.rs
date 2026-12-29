@@ -200,6 +200,7 @@ pub enum Request {
     },
     /// Copy a file, directory or symlink without following links. Publishes atomically;
     /// `AlreadyExists` if the destination is occupied. Failed copies leave no destination.
+    /// Answers the copy's `Fingerprint`, taken before it had its name.
     Copy {
         from: String,
         to: String,
@@ -253,7 +254,9 @@ pub enum Request {
     Fingerprint {
         path: String,
     },
-    /// Delete the path for good if its `Fingerprint` is still this one; `Conflict`, with nothing touched, if not.
+    /// Take the path away if its `Fingerprint` is still this one: into the folder of `SetAside` (which is also the answer), or for
+    /// good (`Done`) where it cannot be moved there. If not, `Conflict` with the path where it is now: its own, or another if that
+    /// was taken meanwhile.
     DeleteUnchanged {
         path: String,
         fingerprint: u64,

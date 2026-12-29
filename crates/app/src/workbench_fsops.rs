@@ -248,7 +248,7 @@ impl Workbench {
                 let (t, parent) = (target.clone(), parent_of(&target));
                 self.fs_op_on(
                     Some((target.clone(), Verb::Create)),
-                    move |h| create(h, &t, false),
+                    move |h| crate::file_batch::create_entry(h, &t, false),
                     move |this, window, cx| {
                         this.roots.primary.update(cx, |t, cx| t.reload(&parent, cx));
                         this.roots.file_index = None;
@@ -341,7 +341,7 @@ impl Workbench {
                 let t = target.clone();
                 self.fs_op_on(
                     Some((target.clone(), Verb::Create)),
-                    move |h| create(h, &t, is_dir),
+                    move |h| crate::file_batch::create_entry(h, &t, is_dir),
                     move |this, window, cx| {
                         this.roots.primary.update(cx, |t, cx| t.reload(&dir, cx));
                         this.roots.file_index = None;
@@ -522,19 +522,20 @@ impl Workbench {
         } else {
             let what = if is_dir { crate::i18n::t("The folder and everything in it will be deleted.") } else { "" };
             let sep_what = if what.is_empty() { "" } else { " " };
+            let hint = crate::file_undo::undoable_hint();
             match self.remote.host.is_remote() {
                 // The question names the host and the button says it is permanent.
                 true => {
                     let host = self.file_host_name();
                     (
                         crate::i18n::tf("Permanently delete “{0}” on {1}?", &[&name, &host]),
-                        format!("{what}{sep_what}{}{sep}{unsaved}", crate::i18n::tf("It is deleted from {} at once and can't be restored.", &[&host])),
+                        format!("{what}{sep_what}{} {hint}{sep}{unsaved}", crate::i18n::tf("It is deleted from {} at once and can't be restored.", &[&host])),
                         crate::i18n::t("Delete Permanently"),
                     )
                 }
                 false => (
                     crate::i18n::tf("Delete “{}” permanently?", &[&name]),
-                    format!("{what}{sep_what}{}{sep}{unsaved}", crate::i18n::t("This can't be undone.")),
+                    format!("{what}{sep_what}{} {hint}{sep}{unsaved}", crate::i18n::t("This can't be undone.")),
                     crate::i18n::t("Delete"),
                 ),
             }
@@ -728,17 +729,6 @@ impl Workbench {
         self.favorites_moved(&path, None, cx);
         self.breakpoints_moved(&path, None, cx);
     }
-}
-
-/// Create `path` with the folders it is missing; all of them are taken back together.
-fn create(host: &dyn Host, path: &str, is_dir: bool) -> host::Result<Step> {
-    let first = crate::file_undo::first_missing(host, path);
-    if is_dir {
-        host.create_dir(path)?
-    } else {
-        host.create_file(path)?
-    }
-    Ok(crate::file_undo::added(host, &first))
 }
 
 /// Why `name` cannot be the new name of a file or folder in its own place: a rename never moves the entry (that is

@@ -6,7 +6,6 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const T: Duration = Duration::from_millis(1_790_000_000_123);
 
 struct Place {
-    dir: PathBuf,
     home: PathBuf,
     folder: PathBuf,
 }
@@ -16,7 +15,7 @@ impl Place {
         let dir = tmpdir(name);
         let home = dir.join("users/me");
         fs::create_dir_all(home.join("project")).unwrap();
-        Self { folder: home.join(".cache/codeyard/deleted"), home, dir }
+        Self { folder: home.join(".cache/codeyard/deleted"), home }
     }
 
     fn file(&self, name: &str, text: &str) -> PathBuf {
@@ -83,14 +82,14 @@ fn the_folder_is_private_and_a_link_in_its_place_is_refused() {
     p.keep(&p.file("b", ""), T).unwrap();
     assert_eq!(mode(&p.folder), 0o700, "narrowed again");
 
-    let elsewhere = p.dir.join("elsewhere");
+    let elsewhere = p.home.ancestors().nth(2).unwrap().join("elsewhere");
     fs::create_dir_all(elsewhere.join("1-1-1")).unwrap();
     fs::write(elsewhere.join("1-1-1/keep"), "keep").unwrap();
     fs::remove_dir_all(&p.folder).unwrap();
     symlink(&elsewhere, &p.folder).unwrap();
     let file = p.file("c", "c");
     assert!(matches!(p.keep(&file, T), Err(Error::PermissionDenied(_))));
-    assert!(clean(&p.folder, T).is_err());
+    assert!(clean(&p.folder, T, Duration::MAX).is_err());
     assert!(file.exists() && elsewhere.join("1-1-1/keep").exists());
 }
 
@@ -99,7 +98,7 @@ fn the_folder_is_private_and_a_link_in_its_place_is_refused() {
 fn a_link_is_kept_as_a_link_and_cleaning_does_not_follow_it() {
     use std::os::unix::fs::symlink;
     let p = Place::new("aside-links");
-    let outside = p.dir.join("outside");
+    let outside = p.home.ancestors().nth(2).unwrap().join("outside");
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("keep"), "keep").unwrap();
     let link = p.home.join("project/link");
@@ -108,7 +107,7 @@ fn a_link_is_kept_as_a_link_and_cleaning_does_not_follow_it() {
     assert_eq!(fs::read_link(&kept).unwrap(), outside);
     // A link among the entries, with a name like theirs.
     symlink(&outside, p.folder.join("1-1-1")).unwrap();
-    clean(&p.folder, T + DAY * 30).unwrap();
+    clean(&p.folder, T + DAY * 30, Duration::MAX).unwrap();
     assert!(!kept.exists());
     assert_eq!(p.names(), ["1-1-1"]);
     assert_eq!(fs::read_to_string(outside.join("keep")).unwrap(), "keep");
@@ -133,14 +132,14 @@ fn a_failed_move_changes_nothing_and_a_read_only_tree_is_cleaned() {
     let tree = p.home.join("project");
     let kept = p.keep(&tree, T).unwrap();
     assert!(kept.join("locked/file").exists());
-    clean(&p.folder, T + DAY * 8).unwrap();
+    clean(&p.folder, T + DAY * 8, Duration::MAX).unwrap();
     assert_eq!(p.names(), Vec::<String>::new());
 }
 
 #[test]
 fn old_entries_go_and_nothing_else_does() {
     let p = Place::new("aside-age");
-    clean(&p.folder, T).expect("nothing was ever deleted");
+    clean(&p.folder, T, Duration::MAX).expect("nothing was ever deleted");
     let old = p.keep(&p.file("old", ""), T - DAY * 7 - Duration::from_secs(1)).unwrap();
     let week = p.keep(&p.file("week", ""), T - DAY * 7).unwrap();
     // By a clock that was ahead.
@@ -155,7 +154,7 @@ fn old_entries_go_and_nothing_else_does() {
     fs::create_dir(p.folder.join(format!("{}-1-1", T.as_millis()))).unwrap();
     // A cleaning that was cut off.
     fs::create_dir_all(p.folder.join("purge-5-5-5/x")).unwrap();
-    clean(&p.folder, T).unwrap();
+    clean(&p.folder, T, Duration::MAX).unwrap();
     assert!(!old.parent().unwrap().exists() && week.exists() && ahead.exists());
     assert!(!restored.parent().unwrap().exists());
     let ours = |name: &String| ![&week, &ahead].iter().any(|path| path.parent().unwrap().ends_with(name));
@@ -177,13 +176,11 @@ fn over_the_size_the_oldest_go_first_and_a_fresh_one_stays() {
     let oldest = big("oldest", DAY * 3, half);
     let older = big("older", DAY * 2, half);
     let newer = big("newer", DAY, half);
-    clean(&p.folder, T).unwrap();
+    clean(&p.folder, T, Duration::MAX).unwrap();
     assert!(!oldest.exists() && older.exists() && newer.exists(), "exactly the limit fits");
-    let huge = big("huge", Duration::from_secs(60), MAX_BYTES * 2);
-    clean(&p.folder, T).unwrap();
-    assert!(!older.exists() && !newer.exists() && huge.exists(), "what was just deleted can still be undone");
-    clean(&p.folder, T + GRACE).unwrap();
-    assert!(!huge.exists());
+    let fresh = big("fresh", Duration::from_secs(60), MAX_BYTES);
+    clean(&p.folder, T, Duration::MAX).unwrap();
+    assert!(!older.exists() && !newer.exists() && fresh.exists());
 }
 
 #[test]
@@ -202,7 +199,7 @@ fn clients_cleaning_at_once_do_not_get_in_each_others_way() {
             for _ in 0..4 {
                 scope.spawn(|| {
                     barrier.wait();
-                    clean(&p.folder, T).unwrap();
+                    clean(&p.folder, T, Duration::MAX).unwrap();
                 });
             }
         });
@@ -218,7 +215,7 @@ fn another_disk_is_refused_and_the_entry_stays() {
     use std::os::unix::fs::MetadataExt;
     let p = Place::new("aside-disk");
     let build = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    if fs::metadata(&build).unwrap().dev() == fs::metadata(&p.dir).unwrap().dev() {
+    if fs::metadata(&build).unwrap().dev() == fs::metadata(p.home.ancestors().nth(2).unwrap()).unwrap().dev() {
         return;
     }
     let folder = build.join(format!("codeyard-aside-{}", std::process::id()));
@@ -228,4 +225,77 @@ fn another_disk_is_refused_and_the_entry_stays() {
     fs::remove_dir_all(&folder).unwrap();
     assert!(matches!(result, Err(Error::Other(_))), "{result:?}");
     assert_eq!((fs::read_to_string(&file).unwrap().as_str(), left), ("text", 0));
+}
+
+/// A folder in a kept tree is swapped for a link while it is being emptied: what the link points to is not touched.
+#[cfg(unix)]
+#[test]
+fn a_link_swapped_in_while_cleaning_leads_nowhere() {
+    use std::os::unix::fs::symlink;
+    const FILES: usize = 4000;
+    let p = Place::new("aside-swap");
+    let (tree, outside) = (p.home.join("project/tree"), p.home.ancestors().nth(2).unwrap().join("outside"));
+    for dir in [&tree.join("in"), &outside] {
+        fs::create_dir_all(dir).unwrap();
+        (0..FILES).for_each(|i| fs::write(dir.join(i.to_string()), "").unwrap());
+    }
+    let kept = p.keep(&tree, T - DAY * 8).unwrap();
+    let place = kept.parent().unwrap().file_name().unwrap().to_str().unwrap().to_string();
+    let going = p.folder.join(format!("{PURGE}{place}/tree"));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !fs::read_dir(going.join("in")).is_ok_and(|files| files.count() < FILES) {}
+            fs::rename(going.join("in"), going.join("moved")).unwrap();
+            symlink(&outside, going.join("in")).unwrap();
+        });
+        let _ = clean(&p.folder, T, Duration::MAX);
+    });
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), FILES, "files outside the folder were deleted");
+    clean(&p.folder, T, Duration::MAX).unwrap();
+    assert_eq!((p.names(), fs::read_dir(&outside).unwrap().count()), (Vec::<String>::new(), FILES));
+}
+
+/// Whatever the folders allow, they are the user's own and go.
+#[cfg(unix)]
+#[test]
+fn folders_without_any_permission_are_cleaned() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Place::new("aside-modes");
+    let tree = p.home.join("project/tree");
+    for mode in [0o000, 0o300, 0o400, 0o500] {
+        let dir = tree.join(format!("{mode:o}"));
+        fs::create_dir_all(dir.join("in")).unwrap();
+        fs::write(dir.join("in/file"), "").unwrap();
+        fs::set_permissions(dir.join("in"), fs::Permissions::from_mode(mode)).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    p.keep(&tree, T - DAY * 8).unwrap();
+    clean(&p.folder, T, Duration::MAX).unwrap();
+    assert_eq!(p.names(), Vec::<String>::new());
+}
+
+/// One entry over the whole limit is not worth all the others: it goes itself, once it is no longer fresh.
+#[test]
+fn an_entry_over_the_limit_does_not_push_the_others_out() {
+    let p = Place::new("aside-huge");
+    let small = p.keep(&p.file("small", "text"), T - DAY * 6).unwrap();
+    let path = p.file("huge", "");
+    fs::File::options().write(true).open(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();
+    let huge = p.keep(&path, T - Duration::from_secs(60)).unwrap();
+    clean(&p.folder, T, Duration::MAX).unwrap();
+    assert!(small.exists() && huge.exists(), "what was just deleted can still be undone");
+    clean(&p.folder, T + GRACE, Duration::MAX).unwrap();
+    assert!(small.exists() && !huge.exists());
+}
+
+/// The clock is put forward by a year: what this process keeps is no older than the process.
+#[test]
+fn a_clock_put_forward_does_not_age_the_entries_of_this_process() {
+    let p = Place::new("aside-clock");
+    let kept = p.keep(&p.file("a", "text"), T).unwrap();
+    assert!(running() < DAY, "it keeps entries since a moment ago");
+    clean(&p.folder, T + DAY * 365, running()).unwrap();
+    assert!(kept.exists());
+    clean(&p.folder, T + DAY * 365, DAY * 8).unwrap();
+    assert!(!kept.exists());
 }

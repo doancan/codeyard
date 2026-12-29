@@ -22,6 +22,9 @@ pub(crate) fn root() -> PathBuf {
             .and_then(|()| std::fs::write(root.join(MARK), ""))
             .unwrap_or_else(|e| panic!("cannot create the test folder {}: {e}", root.display()));
         remove_at_exit();
+        // What an undo takes away goes here, not to the folder of deleted files in the home of whoever runs the tests.
+        // SAFETY: set once, before any test of an undo; only the agent in this process reads it.
+        unsafe { std::env::set_var("CODEYARD_DELETED_DIR", root.join("deleted")) };
         root
     })
     .clone()

@@ -475,11 +475,15 @@ pub trait Host: Send + Sync + 'static {
         self.done(Request::Rename { from: from.into(), to: to.into() })
     }
 
-    fn copy_path(&self, from: &str, to: &str) -> Result<()> {
-        self.done(Request::Copy { from: from.into(), to: to.into() })
+    /// Copy; answers the copy's `fingerprint` as it was before anyone else could change it.
+    fn copy_path(&self, from: &str, to: &str) -> Result<u64> {
+        match self.call(Request::Copy { from: from.into(), to: to.into() })? {
+            Response::Fingerprint(value) => Ok(value),
+            other => Err(unexpected(other)),
+        }
     }
 
-    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<()> {
+    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<u64> {
         if cancel.load(Ordering::Acquire) {
             return Err(HostError::Op(proto::Error::Cancelled));
         }
@@ -498,9 +502,14 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
-    /// Delete `path` if its fingerprint is still this one; `Conflict` if not.
-    fn delete_unchanged(&self, path: &str, fingerprint: u64) -> Result<()> {
-        self.done(Request::DeleteUnchanged { path: path.into(), fingerprint })
+    /// Take `path` away if its fingerprint is still this one; `Conflict`, with where it is, if not. Returns where the machine's
+    /// folder of deleted files keeps it, or `None` when it could not be moved there and is deleted for good.
+    fn delete_unchanged(&self, path: &str, fingerprint: u64) -> Result<Option<String>> {
+        match self.call(Request::DeleteUnchanged { path: path.into(), fingerprint })? {
+            Response::SetAside { path } => Ok(Some(path)),
+            Response::Done => Ok(None),
+            other => Err(unexpected(other)),
+        }
     }
 
     /// Move `path` to the machine's folder of deleted files; returns where it is now.
@@ -1298,9 +1307,9 @@ impl Host for RemoteHost {
         }
     }
 
-    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<()> {
+    fn copy_path_cancellable(&self, from: &str, to: &str, cancel: &AtomicBool) -> Result<u64> {
         match self.copy_call(Request::Copy { from: from.into(), to: to.into() }, Some(cancel))? {
-            Response::Done => Ok(()),
+            Response::Fingerprint(value) => Ok(value),
             Response::Error(e) => Err(HostError::Op(e)),
             other => Err(unexpected(other)),
         }

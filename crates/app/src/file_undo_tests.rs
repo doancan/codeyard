@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::*;
-use crate::file_batch::{Operation, delete_entry, move_entry};
+use crate::file_batch::{Operation, create_entry, move_entry};
 use crate::qa_workbench_tests::fresh;
 
 fn s(path: &Path) -> String {
@@ -16,6 +16,11 @@ fn write(path: &Path, text: &str) -> String {
 
 fn read(path: PathBuf) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// As an operation leaves it.
+fn as_it_is(host: &dyn Host, path: &str) -> Step {
+    added(path, host.fingerprint(path).unwrap())
 }
 
 fn undo(host: &dyn Host, step: Step) -> Outcome {
@@ -100,7 +105,7 @@ fn a_link_is_moved_back_itself() {
     assert_eq!(std::fs::read_link(dir.join("link")).unwrap(), Path::new("target"));
     let copy = host.copy_path(&s(&dir.join("link")), &s(&dir.join("copy")));
     copy.unwrap();
-    assert_eq!(undo(&host, added(&host, &s(&dir.join("copy")))).undone.len(), 1);
+    assert_eq!(undo(&host, as_it_is(&host, &s(&dir.join("copy")))).undone.len(), 1);
     assert_eq!(read(dir.join("target/keep")), "keep");
 }
 
@@ -113,7 +118,7 @@ fn what_was_created_or_copied_is_removed_only_while_it_is_as_it_was_left() {
     assert_eq!(first, s(&dir.join("new")), "the folders made for it go with it");
     assert_eq!(first_missing(&host, &s(&dir.join("other.txt"))), s(&dir.join("other.txt")));
     host.create_file(&path).unwrap();
-    let step = added(&host, &first);
+    let step = as_it_is(&host, &first);
     let out = run(&host, step.changes.clone(), std::slice::from_ref(&path), &Progress::default(), &[]);
     assert_eq!(kept(&out), "“new” has unsaved changes in a tab.");
     write(&dir.join("new/note"), "");
@@ -122,7 +127,7 @@ fn what_was_created_or_copied_is_removed_only_while_it_is_as_it_was_left() {
     std::fs::remove_file(dir.join("new/note")).unwrap();
     assert_eq!(undo(&host, step.clone()).undone.len(), 1);
     assert!(!dir.join("new").exists());
-    assert_eq!(undo(&host, step).undone.len(), 1, "gone already is as good");
+    assert_eq!(refused(&undo(&host, step)), "“new” is no longer there.");
 }
 
 #[cfg(unix)]
@@ -137,7 +142,7 @@ fn a_read_only_folder_is_reported_and_the_step_stays() {
     let home = dir.join("home");
     std::fs::create_dir(&home).unwrap();
     let step = move_entry(&host, &write(&home.join("a"), "a"), &s(&dir.join("a"))).unwrap();
-    let made = added(&host, &write(&home.join("b"), "b"));
+    let made = as_it_is(&host, &write(&home.join("b"), "b"));
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o555)).unwrap();
     let out = undo(&host, step);
     let made = undo(&host, made);
@@ -174,6 +179,7 @@ fn a_batch_undoes_what_was_done_and_says_what_is_left() {
 #[cfg(not(windows))]
 #[test]
 fn a_file_comes_back_from_the_trash() {
+    use crate::file_batch::delete_entry;
     let (host, dir) = (host::local(), fresh("undo-trash"));
     let name = "undo trash ğ.txt";
     let one = delete_entry(&host, &write(&dir.join(name), "one"), true).unwrap();
@@ -195,6 +201,8 @@ struct Dropping {
     local: host::RemoteHost,
     at: Mutex<Option<usize>>,
     done: bool,
+    /// Runs after a request was carried out, before its answer is back.
+    after: fn(&proto::Request),
 }
 
 impl Host for Dropping {
@@ -210,7 +218,11 @@ impl Host for Dropping {
     fn call(&self, request: proto::Request) -> host::Result<proto::Response> {
         let mut at = self.at.lock().unwrap();
         match at.as_mut() {
-            None => self.local.call(request),
+            None => {
+                let answer = self.local.call(request.clone());
+                (self.after)(&request);
+                answer
+            }
             Some(0) => Err(HostError::Disconnected("gone".into())),
             Some(1) if matches!(request, proto::Request::Rename { .. } | proto::Request::DeleteUnchanged { .. }) => {
                 *at = Some(0);
@@ -261,10 +273,10 @@ fn an_undo_cut_off_by_the_connection_goes_on_where_it_stopped() {
     for done in [true, false] {
         let dir = fresh(&format!("undo-dropped-{done}"));
         std::fs::create_dir(dir.join("dest")).unwrap();
-        let host = Dropping { local: host::local(), at: Mutex::new(None), done };
+        let host = Dropping { local: host::local(), at: Mutex::new(None), done, after: |_| {} };
         let mut step: Step =
             ["a", "b", "c"].map(|name| move_entry(&host, &write(&dir.join(name), name), &s(&dir.join("dest").join(name))).unwrap()).into_iter().collect();
-        step.changes.extend(added(&host, &write(&dir.join("new"), "")).changes);
+        step.changes.extend(as_it_is(&host, &write(&dir.join("new"), "")).changes);
         // The new file and c are back; b's answer is lost; a is not reached.
         *host.at.lock().unwrap() = Some(3);
         let out = undo(&host, step);
@@ -279,6 +291,34 @@ fn an_undo_cut_off_by_the_connection_goes_on_where_it_stopped() {
         assert_eq!(["a", "b", "c", "new"].map(|name| read(dir.join(name))), ["a", "b", "c", ""]);
         assert!(!dir.join("new").exists());
     }
+}
+
+/// Another program writes to what a copy, a paste or a new file made as soon as it is there: that is not how it was left.
+#[test]
+fn an_edit_right_after_the_operation_is_kept() {
+    let after = |request: &proto::Request| {
+        let written = match request {
+            proto::Request::Copy { to: path, .. } | proto::Request::CreateFile { path } | proto::Request::WriteNew { path, .. } => path.clone(),
+            proto::Request::CreateDir { path } => format!("{path}/note"),
+            _ => return,
+        };
+        std::fs::write(written, "edited").unwrap();
+    };
+    let dir = fresh("undo-edited-at-once");
+    std::fs::create_dir(dir.join("dest")).unwrap();
+    let host = Dropping { local: host::local(), at: Mutex::new(None), done: true, after };
+    let copied = crate::file_batch::run(&host, &[write(&dir.join("a"), "a")], &Operation::Copy(s(&dir.join("dest"))), &Progress::default(), &[]);
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, b"\x89PNG\r\n\x1a\nbytes".to_vec());
+    let (pasted, paste) = crate::explorer_image_paste::save_into(&host, &s(&dir), image).unwrap();
+    let steps = [
+        (dir.join("dest/a"), copied.completed[0].undo.clone()),
+        (PathBuf::from(pasted), paste),
+        (dir.join("new/file"), create_entry(&host, &s(&dir.join("new/file")), false).unwrap()),
+        (dir.join("folders/in/note"), create_entry(&host, &s(&dir.join("folders/in")), true).unwrap()),
+    ];
+    let lost: Vec<_> =
+        steps.into_iter().filter(|(path, step)| !undo(&host, step.clone()).undone.is_empty() || read(path.clone()) != "edited").map(|(path, _)| path).collect();
+    assert_eq!(lost, Vec::<PathBuf>::new(), "taken away with the edit in it");
 }
 
 #[test]

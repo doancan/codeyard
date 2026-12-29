@@ -5,6 +5,9 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+#[cfg(unix)]
+use cap_fs_ext::DirExt;
+use cap_std::fs::Dir;
 use proto::Error;
 
 use super::map_err;
@@ -60,11 +63,13 @@ pub fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn copy(from: &Path, to: &Path) -> Result<(), Error> {
+pub(super) fn copy(from: &Path, to: &Path) -> Result<u64, Error> {
     copy_cancellable(from, to, &AtomicBool::new(false))
 }
 
-pub(super) fn copy_cancellable(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<(), Error> {
+/// Copy without replacing anything; answers the `fingerprint` of the copy. It is taken before the copy has its name, so nobody
+/// else's change can be in it.
+pub(super) fn copy_cancellable(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<u64, Error> {
     let source = fs::symlink_metadata(from).map_err(|e| map_err(from, e))?;
     match fs::symlink_metadata(to) {
         Ok(_) => return Err(Error::AlreadyExists(to.display().to_string())),
@@ -91,7 +96,8 @@ pub(super) fn copy_cancellable(from: &Path, to: &Path, cancel: &AtomicBool) -> R
         let mut remaining = MAX_ENTRIES;
         let result = populate(from, &stage, &source, file, 0, &mut remaining, cancel).and_then(|()| {
             check_cancel(cancel)?;
-            rename_exclusive(&stage, to)
+            let as_left = super::fingerprint::compute(&stage)?;
+            rename_exclusive(&stage, to).map(|()| as_left)
         });
         if result.is_err() {
             // Only our exclusively reserved staging entry is removed. In particular,
@@ -184,40 +190,67 @@ fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
 /// Remove `path` and what is in it, read-only folders too, following no link. What is gone already, removed by someone else at
 /// the same time, is no error.
 pub(super) fn remove_tree(path: &Path) -> io::Result<()> {
-    match remove_entries(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    remove_in(&Dir::open_ambient_dir(parent, cap_std::ambient_authority())?, path)
 }
 
-fn remove_entries(path: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = meta.permissions();
-            permissions.set_mode(permissions.mode() | 0o700);
-            fs::set_permissions(path, permissions)?;
+/// `remove_tree` for an entry of the open folder `parent`. Each folder is opened as itself, never through a link, and everything
+/// in it is reached from that handle: a folder swapped for a link meanwhile cannot lead the removal out of the tree.
+#[cfg(unix)]
+pub(super) fn remove_in(parent: &Dir, path: &Path) -> io::Result<()> {
+    let name = path.file_name().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    gone_is_removed(remove_entry(parent, name))
+}
+
+#[cfg(unix)]
+fn remove_entry(parent: &Dir, name: &std::ffi::OsStr) -> io::Result<()> {
+    use cap_std::fs::PermissionsExt;
+    if !parent.symlink_metadata(name)?.is_dir() {
+        return parent.remove_file(name);
+    }
+    let owner_only = || cap_std::fs::Permissions::from_mode(0o700);
+    let dir = match parent.open_dir_nofollow(name) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            // It cannot be opened to be changed by its handle. Neither call leaves `parent`; the first one is not there on
+            // older Linux kernels, the second needs /proc.
+            parent.set_symlink_permissions(name, owner_only()).or_else(|_| parent.set_permissions(name, owner_only()))?;
+            parent.open_dir_nofollow(name)?
         }
-        #[cfg(windows)]
-        make_stage_writable(path, meta.permissions())?;
-        for child in fs::read_dir(path)? {
-            remove_tree(&child?.path())?;
-        }
-        fs::remove_dir(path)
-    } else {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileTypeExt;
-            if meta.file_type().is_symlink_dir() {
-                return fs::remove_dir(path);
-            }
+        opened => opened?,
+    };
+    let dir = dir.into_std_file();
+    dir.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let dir = Dir::from_std_file(dir);
+    let names: Vec<_> = dir.entries()?.map(|entry| entry.map(|e| e.file_name())).collect::<io::Result<_>>()?;
+    for child in names {
+        gone_is_removed(remove_entry(&dir, &child))?;
+    }
+    drop(dir);
+    parent.remove_dir(name)
+}
+
+/// Windows: the standard library removes a folder by handles, follows no link and ignores the read-only attribute.
+#[cfg(windows)]
+pub(super) fn remove_in(_parent: &Dir, path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::FileTypeExt;
+    gone_is_removed(fs::symlink_metadata(path).and_then(|meta| {
+        if meta.file_type().is_symlink_dir() {
+            fs::remove_dir(path)
+        } else if meta.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
             if !meta.file_type().is_symlink() {
                 make_stage_writable(path, meta.permissions())?;
             }
+            fs::remove_file(path)
         }
-        fs::remove_file(path)
+    }))
+}
+
+fn gone_is_removed(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
     }
 }
 
