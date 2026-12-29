@@ -22,7 +22,7 @@ fn conn(wb: &gpui::Entity<Workbench>, cx: &mut VisualTestContext) -> String {
 }
 
 /// Process ids of the server-side bridge processes (`agent --attach`) of this fixture's sshd.
-fn bridge_pids(sshd: &crate::test_sshd::Sshd) -> Vec<String> {
+pub(crate) fn bridge_pids(sshd: &crate::test_sshd::Sshd) -> Vec<String> {
     let pattern = format!("{}/remote/agent.*--attach", sshd.dir.display());
     let out = std::process::Command::new("pgrep").arg("-f").arg(pattern).output().map(|o| o.stdout).unwrap_or_default();
     String::from_utf8_lossy(&out).split_whitespace().map(String::from).collect()
@@ -31,11 +31,20 @@ fn bridge_pids(sshd: &crate::test_sshd::Sshd) -> Vec<String> {
 /// Kills the bridge and waits until the app is connected again through a new one. The "Reconnected" notice cannot be
 /// the signal: anything that reports right after it (a language server that is not installed) replaces it, and on a
 /// slow runner the poll never sees it.
-fn drop_the_bridge_and_wait_for_the_reconnect(wb: &gpui::Entity<Workbench>, cx: &mut VisualTestContext, sshd: &crate::test_sshd::Sshd) {
+pub(crate) fn drop_the_bridge_and_wait_for_the_reconnect(wb: &gpui::Entity<Workbench>, cx: &mut VisualTestContext, sshd: &crate::test_sshd::Sshd) {
+    kill_the_bridge_and_wait_for_the_reconnect(wb, cx, sshd, "-TERM");
+}
+
+pub(crate) fn kill_the_bridge_and_wait_for_the_reconnect(
+    wb: &gpui::Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    sshd: &crate::test_sshd::Sshd,
+    signal: &str,
+) {
     let before = bridge_pids(sshd);
     assert!(!before.is_empty(), "no bridge process to kill: the pattern matches nothing");
     for pid in &before {
-        let _ = std::process::Command::new("kill").arg(pid).status();
+        let _ = std::process::Command::new("kill").args([signal, pid]).status();
     }
     wait_secs(cx, 60, "reconnected through a new bridge", |cx| {
         tick(cx);
@@ -80,10 +89,10 @@ fn an_authentication_failure_says_permission_denied(cx: &mut TestAppContext) {
 }
 
 /// Shortens the reconnect window, restored at test end (process-wide env var).
-struct ShortReconnectWindow;
+pub(crate) struct ShortReconnectWindow;
 
 impl ShortReconnectWindow {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         // SAFETY: sshd tests run sequentially (test_sshd::TURN); the variable exists only for the duration of this test.
         unsafe { std::env::set_var("CODEYARD_RECONNECT_WINDOW_SECS", "4") };
         Self

@@ -258,6 +258,13 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr("Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)"),
         Kind::Number { min: 0., max: 1_440. },
     ),
+    e(
+        "terminal.disconnectedSessionTimeout",
+        crate::i18n::tr(
+            "Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection)",
+        ),
+        Kind::Number { min: 0., max: 1_440. },
+    ),
     e("terminal.scrollSensitivity", crate::i18n::tr("Mouse wheel and trackpad scroll speed multiplier"), Kind::Number { min: 0.1, max: 10. }),
     e("terminal.shellIntegration", crate::i18n::tr("Mark prompts, commands and the folder in zsh, bash, fish and PowerShell"), Kind::Bool),
     e(
@@ -604,6 +611,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.scrollback" => json!(s.terminal_scrollback),
         "terminal.persistentScrollback" => json!(s.terminal_persistent_scrollback),
         "terminal.persistentSessionTimeout" => json!(s.terminal_persistent_session_timeout),
+        "terminal.disconnectedSessionTimeout" => json!(s.terminal_disconnected_session_timeout),
         "terminal.scrollSensitivity" => json!(s.terminal_scroll_sensitivity),
         "terminal.sanitizePaste" => json!(s.terminal_sanitize_paste.as_str()),
         "terminal.confirmOnClose" => json!(s.terminal_confirm_close),

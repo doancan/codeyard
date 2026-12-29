@@ -177,7 +177,11 @@ fn a_restarted_client_takes_its_terminal_back_with_its_token_only() {
     let (mut c3, resumed) = Conn::open(&sock, "window-a");
     assert!(resumed);
     let stale = dir.join("from-the-replaced-connection");
-    c2.input(pty, &format!("touch {}\n", stale.display()));
+    // The daemon closes the replaced connection, so writing to it may already fail.
+    let typed = Request::PtyInput { pty, data: format!("touch {}\n", stale.display()).into_bytes() };
+    if let Err(e) = proto::write_frame(&mut c2.w, &Frame { id: 0, body: typed }) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     let fresh = dir.join("from-the-owner");
     c3.input(pty, &format!("touch {}\n", fresh.display()));
     let deadline = Instant::now() + Duration::from_secs(5);

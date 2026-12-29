@@ -236,6 +236,10 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // Minutes the terminals of a window keep running after Codeyard quits, crashes or is killed, so the next start takes
   // them back (0: they end with the app; at most 1440).
   // "terminal.persistentSessionTimeout": 5,
+  // Minutes an SSH project's terminals keep running on the server when the connection drops, and Codeyard keeps trying to
+  // reconnect (at least 5). The server cannot tell a lost network from a crash of this computer, so what you ran goes on
+  // that long after one too (0: terminals end when the connection drops; at most 1440).
+  // "terminal.disconnectedSessionTimeout": 180,
   "terminal.scrollSensitivity": 2,
   // When programs in the terminal may write to the clipboard (OSC 52). "copy": only right after you copy in the program (let go
   // of a drag or a double-click in it, or press Ctrl+C), as Claude Code does over SSH; a file you cat cannot replace what you

@@ -345,7 +345,8 @@ tokens and rules apply.
   a switch to an SSH folder (`close_all_terminals` drops the session).
 - **Bounds:** a kept session no window takes back is ended after `terminal.persistentSessionTimeout` minutes (default 5,
   at most 1440): the window sends `KeepFor` when it opens the session and again at quit, and the daemon applies it to
-  that session instead of its default grace period; 0 ends the session as soon as its connection does. The local daemon
+  that session instead of its default grace period; 0 ends the session as soon as its connection does. An SSH window sends `terminal.disconnectedSessionTimeout` (default 180)
+  while it is open and this one only at quit (docs/remote.md). The local daemon
   exits 10 minutes after its last session.
 - **Protocol:** version 16 added `PtyToken`, `PtyAttach` and `PtyList`; version 17 adds `KeepFor`, and version 18 `RealPaths`
   for the extension broker (docs/plugin-architecture.md §6.2). The static Linux agent

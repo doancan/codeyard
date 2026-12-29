@@ -1933,6 +1933,7 @@ Minified
 Minimize	
 Minimize window	
 Minimum root disk (GiB)	
+Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection)	
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	
 Miri is slow and cannot call foreign code. Its first run also builds its own copy of the standard library.	
 Missing value for Cargo option {}	
@@ -2711,7 +2712,7 @@ Reconnect All on {}
 Reconnect to this container using Docker on your Mac.	
 Reconnect to {}	
 Reconnected to terminal session	
-Reconnected, but the server session had expired: terminals were closed.	
+Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.	
 Reconnected. Terminals kept running.	
 Reconnecting to {0} (attempt {1})	
 Reconnecting to {}… (attempt {})	
@@ -3681,9 +3682,11 @@ The server wants credentials that were not given: try again and enter them when 
 The server's edit is for version {0} of this file, the editor has version {1}.	
 The server's host key changed. If you did not reinstall it, do not connect; otherwise remove the old key with: ssh-keygen -R {}	
 The server's runnable cannot be run or debugged here.	
+The session on the server had ended: this is a new shell	
 The settings file is not {} any more (another profile?). Nothing was written.	
 The settings folder is gone. Nothing was changed.	
 The shared connection was stale. Try again.	
+The shell ended while the connection was away: its exit code is not known, and output may be missing	
 The shell has exited	
 The shell may run each line as soon as it arrives.	
 The signature{} does not match the commit	
@@ -4089,6 +4092,7 @@ WSL Targets
 WSL distribution	
 Wait for the file operation to finish, or cancel it from the status bar.	
 Waiting for enough samples to draw history…	
+Waiting for the connection to this terminal's shell.	
 Waiting for usage	
 Warning	
 Watch	

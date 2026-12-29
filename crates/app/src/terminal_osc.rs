@@ -52,6 +52,8 @@ impl Scanner {
         }
         for (i, &b) in data.iter().enumerate() {
             self.state = match (self.state, b) {
+                // CAN and SUB end a sequence for the parser too.
+                (_, 0x18 | 0x1a) => State::Ground,
                 (State::Ground, 0x1b) => State::Esc,
                 (State::Ground, _) => State::Ground,
                 (State::Esc, b']') => {
