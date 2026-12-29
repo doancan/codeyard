@@ -29,7 +29,7 @@ pub enum OscEvent {
     /// OSC 133;D[;code]: it finished.
     CommandEnd(Option<i32>),
     /// OSC 9;text (iTerm2, Windows Terminal) or OSC 777;notify;title;body (urxvt, kitty): a program wants the user,
-    /// like Claude Code or Codex waiting for an answer. Control characters are removed.
+    /// like Claude Code or Codex waiting for an answer. Control characters and hidden ones are removed.
     Notify { title: Option<String>, body: String },
     /// `CSI … u` with a marker: the keyboard protocol.
     Keyboard(KeyboardRequest),
@@ -286,9 +286,9 @@ fn parse_osc9(rest: &str) -> Option<OscEvent> {
     (!body.is_empty()).then_some(OscEvent::Notify { title: None, body })
 }
 
-/// Control characters become spaces, runs of white space one space, and the text is capped.
+/// Control characters become spaces, runs of white space one space, what hides or reorders text goes, and the text is capped.
 fn clean(text: &str) -> String {
-    let words: Vec<&str> = text.split(|c: char| c.is_control() || c.is_whitespace()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = text.split(|c: char| c.is_control() || c.is_whitespace()).map(crate::texttools::strip_unsafe).filter(|w| !w.is_empty()).collect();
     words.join(" ").chars().take(MAX_NOTIFY).collect()
 }
 
@@ -349,6 +349,14 @@ mod tests {
             ev.extend(s.scan(&data[cut..]).into_iter().map(|(i, e)| (i + cut, e)));
             assert_eq!(ev, vec![(12, OscEvent::CommandEnd(Some(0))), (data.len(), OscEvent::Cwd("/tmp".into()))], "cut at {cut}");
         }
+    }
+
+    #[test]
+    fn a_notification_holds_no_character_that_reorders_or_hides_text() {
+        let mut s = Scanner::default();
+        let ev = s.scan("\x1b]777;notify;\u{202e}Claude;İzin\u{200b} ver\u{2069} \u{feff} 👩‍💻\x07\x1b]9;\u{200e}\u{200b}\x07".as_bytes());
+        let events: Vec<_> = ev.into_iter().map(|(_, e)| e).collect();
+        assert_eq!(events, [OscEvent::Notify { title: Some("Claude".into()), body: "İzin ver 👩‍💻".into() }]);
     }
 
     /// What a program draws with is skipped, and nothing that follows it is missed, wherever the output is cut.
