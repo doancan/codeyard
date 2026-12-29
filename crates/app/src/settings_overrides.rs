@@ -84,10 +84,6 @@ impl Languages {
         self.0.get(language)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// `layer`'s values over these, setting by setting.
     pub fn put_over(&mut self, layer: Languages) {
         for (language, over) in layer.0 {
