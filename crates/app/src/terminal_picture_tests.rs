@@ -428,3 +428,12 @@ fn the_placeholder_character_is_copied_where_no_picture_was(cx: &mut TestAppCont
     feed(&term, cx, &picture(7, 6, 4));
     assert_eq!(copied(cx), "ab");
 }
+
+#[gpui::test]
+fn a_profile_that_starts_tmux_is_not_told_of_pictures(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    for (shell, told) in [("/bin/zsh", true), ("/opt/homebrew/bin/tmux", false), ("screen", false)] {
+        term.update(cx, |t, _| t.launched = (Some(shell.into()), None));
+        assert_eq!(term.read_with(cx, |t, cx| t.with_picture_support(Vec::new(), cx)).len(), usize::from(told), "{shell}");
+    }
+}

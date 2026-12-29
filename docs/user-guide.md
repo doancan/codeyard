@@ -2725,8 +2725,9 @@ out of copied and saved text.
   together 320 MB. Over the memory, the picture not seen for the longest time becomes an empty frame, as does a broken one; over
   the number it goes, and its place is blank.
 - After a restart of the app the pictures are gone and their place stays blank until the program draws again.
-- Inside tmux or screen pictures do not show. Programs there inherit the variable: `unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES`
-  gives you Claude Code's text instead of blank lines. Typing `ssh host` in a local terminal does not pass it on.
+- Inside tmux or screen pictures do not show. A profile that starts one of them does not set the variable. One started from a
+  shell inherits it, and hands it to every shell in it: put `[ -n "$TMUX" ] && unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES` in the
+  shell's startup file to get Claude Code's text instead of blank lines. Typing `ssh host` in a local terminal does not pass it on.
 - On a Windows host the variable is not set.
 
 `"terminal.images": false` turns pictures off: their place stays blank, and new terminals do not set the variable.

@@ -59,10 +59,11 @@ impl TerminalView {
 
     /// The environment of a new shell: programs are told that pictures work, unless they are off or the profile says
     /// otherwise. Not on a Windows host: whether its console passes graphics commands on is not known, and a program would
-    /// leave out the text it prints instead of a picture.
+    /// leave out the text it prints instead of a picture. Not in `tmux` or `screen` either: they do not pass pictures on.
     pub(super) fn with_picture_support(&self, mut env: Vec<(String, String)>, cx: &App) -> Vec<(String, String)> {
         let told = env.iter().any(|(name, _)| name == CLAUDE_CODE_DRAWS);
-        if cx.global::<crate::settings::Settings>().terminal_images && !told && self.host.info().os != "windows" {
+        let multiplexer = self.shell().is_some_and(|shell| matches!(crate::ui::file_name(shell), "tmux" | "screen"));
+        if cx.global::<crate::settings::Settings>().terminal_images && !told && !multiplexer && self.host.info().os != "windows" {
             env.push((CLAUDE_CODE_DRAWS.into(), "1".into()));
         }
         env
