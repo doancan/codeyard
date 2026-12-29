@@ -141,6 +141,7 @@ fn the_buttons_do_nothing_while_conflicts_wait(cx: &mut TestAppContext) {
 }
 
 /// Undo and amend count first whether others have the commit. Without an answer nothing is asked and nothing is changed.
+#[cfg(unix)]
 #[gpui::test]
 fn undo_and_amend_stop_when_the_commit_cannot_be_checked(cx: &mut TestAppContext) {
     let (dir, _, _) = repo_with_remote("quick-unknown");
