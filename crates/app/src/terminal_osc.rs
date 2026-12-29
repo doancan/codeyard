@@ -1,10 +1,15 @@
-//! Shell-integration sequences in terminal output: OSC 7 (the shell's folder), OSC 133 (prompt, command start and
-//! end with its exit code) and the notifications programs send (OSC 9 and OSC 777;notify). The scanner only watches the bytes, which all still go to the terminal parser; it reports
-//! where in the stream each sequence ended, so the caller can note the cursor's line at that moment. Sequences may be
-//! split across chunks. Payloads are capped, and anything else (other OSC numbers, broken sequences) is ignored.
+//! Sequences in terminal output that the parser does not know: OSC 7 (the shell's folder), OSC 133 (prompt, command start and
+//! end with its exit code), the notifications programs send (OSC 9 and OSC 777;notify) and the keyboard protocol (`CSI … u`).
+//! The scanner only watches the bytes, which all still go to the terminal parser; it reports where in the stream each
+//! sequence ended, so the caller can note the cursor's line at that moment. Sequences may be split across chunks. Payloads
+//! are capped, and anything else (other numbers, broken sequences) is ignored.
+
+use crate::terminal_keyboard::KeyboardRequest;
 
 /// Longest OSC payload looked at.
 const MAX_PAYLOAD: usize = 4096;
+/// Longest CSI looked at.
+const MAX_CSI: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OscEvent {
@@ -22,6 +27,10 @@ pub enum OscEvent {
     /// OSC 9;text (iTerm2, Windows Terminal) or OSC 777;notify;title;body (urxvt, kitty): a program wants the user,
     /// like Claude Code or Codex waiting for an answer. Control characters are removed.
     Notify { title: Option<String>, body: String },
+    /// `CSI … u` with a marker: the keyboard protocol.
+    Keyboard(KeyboardRequest),
+    /// `ESC c`: a full reset.
+    Reset,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +42,8 @@ enum State {
     Osc,
     /// `ESC` inside an OSC (maybe the start of `ESC \`).
     OscEsc,
+    /// Inside `ESC [`.
+    Csi,
 }
 
 #[derive(Debug, Default)]
@@ -50,50 +61,87 @@ impl Scanner {
         if self.state == State::Ground && memchr::memchr(0x1b, data).is_none() {
             return out;
         }
-        for (i, &b) in data.iter().enumerate() {
+        let mut i = 0;
+        while let Some(&b) = data.get(i) {
+            if self.state == State::Ground {
+                // Text: on to the next sequence.
+                let Some(at) = memchr::memchr(0x1b, &data[i..]) else { break };
+                self.state = State::Esc;
+                i += at + 1;
+                continue;
+            }
+            i += 1;
             self.state = match (self.state, b) {
                 // CAN and SUB end a sequence for the parser too.
                 (_, 0x18 | 0x1a) => State::Ground,
-                (State::Ground, 0x1b) => State::Esc,
-                (State::Ground, _) => State::Ground,
-                (State::Esc, b']') => {
-                    self.payload.clear();
-                    self.overflow = false;
-                    State::Osc
+                (State::Esc | State::OscEsc, b']') => self.begin(State::Osc),
+                (State::Esc | State::OscEsc, b'[') => self.begin(State::Csi),
+                (State::OscEsc, b'\\') => {
+                    out.extend(self.finish().map(|e| (i, e)));
+                    State::Ground
                 }
-                (State::Esc, 0x1b) => State::Esc,
-                (State::Esc, _) => State::Ground,
+                (State::Esc | State::OscEsc, b'c') => {
+                    out.push((i, OscEvent::Reset));
+                    State::Ground
+                }
+                (State::Esc | State::OscEsc | State::Csi, 0x1b) => State::Esc,
+                // The parser acts on a control character inside a sequence and goes on with it.
+                (State::Esc | State::Csi, 0..=0x1f | 0x7f) => self.state,
+                (State::Csi, 0x40..=0x7e) => {
+                    out.extend(self.finish_csi(b).map(|e| (i, e)));
+                    State::Ground
+                }
+                (State::Csi, b) => {
+                    self.push(b, MAX_CSI);
+                    State::Csi
+                }
                 (State::Osc, 0x07) => {
-                    out.extend(self.finish().map(|e| (i + 1, e)));
+                    out.extend(self.finish().map(|e| (i, e)));
                     State::Ground
                 }
                 (State::Osc, 0x1b) => State::OscEsc,
                 (State::Osc, b) => {
-                    self.push(b);
+                    self.push(b, MAX_PAYLOAD);
                     State::Osc
                 }
-                (State::OscEsc, b'\\') => {
-                    out.extend(self.finish().map(|e| (i + 1, e)));
-                    State::Ground
-                }
-                // A new ESC ] inside a broken OSC: start over.
-                (State::OscEsc, b']') => {
-                    self.payload.clear();
-                    self.overflow = false;
-                    State::Osc
-                }
-                (State::OscEsc, _) => State::Ground,
+                (State::Ground | State::Esc | State::OscEsc, _) => State::Ground,
             };
         }
         out
     }
 
-    fn push(&mut self, b: u8) {
-        if self.payload.len() < MAX_PAYLOAD {
+    fn begin(&mut self, state: State) -> State {
+        self.payload.clear();
+        self.overflow = false;
+        state
+    }
+
+    fn push(&mut self, b: u8, max: usize) {
+        if self.payload.len() < max {
             self.payload.push(b);
         } else {
             self.overflow = true;
         }
+    }
+
+    /// The CSI in `payload` that ends with `last`.
+    fn finish_csi(&mut self, last: u8) -> Option<OscEvent> {
+        if self.overflow || last != b'u' {
+            return None;
+        }
+        let (marker, rest) = self.payload.split_first()?;
+        let mut numbers = std::str::from_utf8(rest).ok()?.split(';').map(|n| if n.is_empty() { Some(None) } else { n.parse::<u16>().ok().map(Some) });
+        // A missing number has its default; anything that is not a number is another sequence.
+        let mut number = |default: u16| numbers.next().unwrap_or(Some(None)).map(|n| n.unwrap_or(default));
+        // Bits above the known ones are for later versions of the protocol.
+        let flags = |n: u16| (n & 0xff) as u8;
+        Some(OscEvent::Keyboard(match marker {
+            b'>' => KeyboardRequest::Push(flags(number(0)?)),
+            b'<' => KeyboardRequest::Pop(number(1)?.into()),
+            b'=' => KeyboardRequest::Set { flags: flags(number(0)?), how: number(1)? },
+            b'?' if rest.is_empty() => KeyboardRequest::Query,
+            _ => return None,
+        }))
     }
 
     fn finish(&mut self) -> Option<OscEvent> {
@@ -229,6 +277,39 @@ mod tests {
         assert_eq!(parse_cwd("file://PC/C:x").as_deref(), Some("/C:x"), "not a drive: a Unix name with a colon");
         assert_eq!(parse_cwd("file://PC/ab:/x").as_deref(), Some("/ab:/x"));
         assert_eq!(parse_cwd("file://PC/C:/a%0Ab"), None, "no control characters");
+    }
+
+    #[test]
+    fn keyboard_requests_are_read_like_the_parser_reads_a_sequence() {
+        use KeyboardRequest::{Pop, Push, Query, Set};
+        let read = |data: &[u8]| Scanner::default().scan(data).into_iter().map(|(_, e)| e).collect::<Vec<_>>();
+        for (data, want) in [
+            (b"\x1b[>5u".as_slice(), Push(5)),
+            (b"\x1b[>u", Push(0)),
+            (b"\x1b[<u", Pop(1)),
+            (b"\x1b[<3u", Pop(3)),
+            (b"\x1b[=5;2u", Set { flags: 5, how: 2 }),
+            (b"\x1b[=5u", Set { flags: 5, how: 1 }),
+            (b"\x1b[?u", Query),
+            (b"\x1b[>\n5u", Push(5)),
+            (b"\x1b]0;cut\x1b[>5u", Push(5)),
+        ] {
+            assert_eq!(read(data), [OscEvent::Keyboard(want)], "{:?}", String::from_utf8_lossy(data));
+        }
+        for other in [b"\x1b[u".as_slice(), b"\x1b[>5m", b"\x1b[>4;2m", b"\x1b[?1u", b"\x1b[>5\x18u", b"\x1b[> u", b"\x1b(cu", b"\x1b[>x"] {
+            assert_eq!(read(other), [], "{:?}", String::from_utf8_lossy(other));
+        }
+        assert_eq!(read(b"text\x1bcmore"), [OscEvent::Reset]);
+        let long = format!("\x1b[>{}u", "1;".repeat(200));
+        assert_eq!(read(long.as_bytes()), []);
+        // Split anywhere.
+        let data = b"a\x1b[31mb\x1b[>5uc";
+        for cut in 0..data.len() {
+            let mut s = Scanner::default();
+            let mut ev = s.scan(&data[..cut]);
+            ev.extend(s.scan(&data[cut..]).into_iter().map(|(i, e)| (i + cut, e)));
+            assert_eq!(ev, [(12, OscEvent::Keyboard(Push(5)))], "cut at {cut}");
+        }
     }
 
     #[test]

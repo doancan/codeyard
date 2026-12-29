@@ -2689,6 +2689,11 @@ the old frames into the history, and it cannot erase the history with `CSI 3 J` 
 **Font.** The terminal uses the editor's font (`editor.fontFamily`) unless `terminal.fontFamily` names another one, for
 example a patched font such as `MesloLGS NF` that draws the icons of a shell prompt. The change applies to open terminals at once.
 
+Programs that ask for the kitty keyboard protocol, such as Claude Code, Codex, Neovim and fish, tell keys apart that are the
+same to other programs: Shift+Enter makes a new line in Claude Code and Codex, and Ctrl+I is not Tab. Codeyard reports key
+repeats and releases and the shifted character too, but not every key as an escape code. If a program that was killed
+leaves the shell with keys like `^[[99;5u`, use *Reset Terminal*; with shell integration this happens by itself.
+
 **Images over SSH.** Copy an image and press Ctrl+V in a remote terminal (⌘V on macOS). Codeyard saves it as a
 private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
 limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.

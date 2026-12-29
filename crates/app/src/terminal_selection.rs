@@ -136,6 +136,20 @@ impl TerminalView {
     }
 }
 
+impl TerminalView {
+    /// The program in front is a coding agent, by the command line it was started with. Surer than `runs_agent_here`: a title
+    /// can name an agent and be another program's.
+    pub(super) fn runs_agent_program(&self) -> bool {
+        let program = self.running_command().and_then(program_of).or(self.launched.0.as_deref());
+        program.is_some_and(|program| program.rsplit(['/', '\\']).next().is_some_and(is_agent))
+    }
+}
+
+/// The program of a command line: its first word that is not a variable (`NAME=value`).
+pub(super) fn program_of(line: &str) -> Option<&str> {
+    line.split_whitespace().find(|word| !word.split_once('=').is_some_and(|(name, _)| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')))
+}
+
 /// `claude`, `codex` (with `.exe` or `.cmd` on Windows).
 pub(super) fn is_agent(word: &str) -> bool {
     let word = word.to_ascii_lowercase();

@@ -57,6 +57,8 @@ pub(super) struct Marks {
     pub history_seen: i64,
     /// The command whose text could not be found above the screen: not looked for again before the next command.
     pub shift_missed: Option<i64>,
+    /// The keyboard modes when the running command started.
+    pub keyboard_before: Option<crate::terminal_keyboard::KeyboardModes>,
     /// Folder from OSC 7.
     pub cwd: Option<String>,
     /// Where the shell is, as OSC 133 last said. Kept apart from `list`, which a clear empties.
@@ -188,6 +190,8 @@ impl TerminalView {
         self.update_mark_shift();
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
+            OscEvent::Keyboard(request) => self.on_keyboard_request(request),
+            OscEvent::Reset => self.keyboard = Default::default(),
             OscEvent::Cwd(path) => self.note_cwd(path),
             OscEvent::Notify { title, body } => {
                 // Explicit signals only. A quiet TUI may still be running a tool.
@@ -214,6 +218,7 @@ impl TerminalView {
             OscEvent::PromptEnd => self.on_prompt_end(),
             OscEvent::CommandStart => {
                 self.judge_bells();
+                self.marks.keyboard_before = Some(self.keyboard.clone());
                 if self.marks.prompt != PromptState::Unknown {
                     self.marks.prompt = PromptState::Running;
                 }
@@ -233,6 +238,10 @@ impl TerminalView {
             }
             // Only a command seen starting has an end (bash reports one after every prompt).
             OscEvent::CommandEnd(code) => {
+                // A program that crashed leaves its keyboard mode on, and the shell would get escape codes for keys.
+                if let Some(keyboard) = self.marks.keyboard_before.take() {
+                    self.keyboard = keyboard;
+                }
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_some() && m.end.is_none()) {
                     m.end = Some((at, code));
                     self.marks.activity_changed = true;
@@ -370,6 +379,11 @@ impl TerminalView {
             (_, Some((_, Some(code)))) if code != 0 && !INTERRUPTED.contains(&code) => Activity::Failed(code),
             _ => Activity::Idle,
         }
+    }
+
+    /// The command running now, as typed (shell integration); `None` when none runs or its text is not sure.
+    pub(super) fn running_command(&self) -> Option<&str> {
+        self.marks.list.iter().rev().find(|m| m.output.is_some()).filter(|m| m.end.is_none())?.command.as_deref()
     }
 
     /// The bell. At the prompt it is the shell's own beep (a completion with no match), not a program asking for the user.

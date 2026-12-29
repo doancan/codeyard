@@ -440,6 +440,7 @@ impl TerminalView {
         // The command that ran did not finish: it ends without a result, and nobody is told that it is done.
         self.marks.started = None;
         self.feed(LEAVE_PROGRAM);
+        self.keyboard = Default::default();
     }
 
     /// Say that another shell follows.

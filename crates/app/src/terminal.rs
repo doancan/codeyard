@@ -73,9 +73,8 @@ pub(crate) use sticky::sticky_bounds_for_test;
 #[path = "terminal_typed.rs"]
 mod typed;
 
-pub use keys::key_to_bytes;
 #[cfg(test)]
-use keys::macos_line_editing;
+use keys::{key_to_bytes, macos_line_editing};
 pub use marks::{Activity, Finished, QUIET_GAP};
 
 #[path = "terminal_mouse.rs"]
@@ -94,6 +93,9 @@ mod selection;
 #[path = "terminal_scroll_tests.rs"]
 mod scroll_tests;
 
+#[cfg(test)]
+#[path = "terminal_keyboard_tests.rs"]
+mod keyboard_tests;
 #[cfg(test)]
 #[path = "terminal_redraw_tests.rs"]
 mod redraw_tests;
@@ -306,6 +308,10 @@ pub struct TerminalView {
     /// Shell integration: sequences in the output and the commands they mark.
     osc: crate::terminal_osc::Scanner,
     marks: marks::Marks,
+    /// What the program asked for of the kitty keyboard protocol.
+    keyboard: crate::terminal_keyboard::KeyboardModes,
+    /// Keys whose press the program got and that are still down.
+    keys_down: Vec<String>,
     focus_handle: FocusHandle,
 }
 
@@ -428,6 +434,8 @@ impl TerminalView {
             icon: None,
             osc: Default::default(),
             marks: Default::default(),
+            keyboard: Default::default(),
+            keys_down: Vec::new(),
             focus_handle: cx.focus_handle(),
             size_lead: None,
         }
@@ -1252,6 +1260,7 @@ impl Render for TerminalView {
                 }
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             // Middle click pastes; a program that reads the mouse gets it instead (Shift or ⌥ pastes anyway).

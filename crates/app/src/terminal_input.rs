@@ -1,6 +1,8 @@
 //! What the person sends to the program: keys and pastes.
 
+use super::keys::{self, KeyAction, key_to_bytes};
 use super::*;
+use crate::terminal_keyboard::KeyboardRequest;
 
 impl TerminalView {
     pub(super) fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -9,7 +11,8 @@ impl TerminalView {
             return;
         }
         let k = &ev.keystroke;
-        let bytes = key_to_bytes(k, *self.term.mode());
+        let action = if ev.is_held { KeyAction::Repeat } else { KeyAction::Press };
+        let bytes = self.key_bytes(k, action);
         let printable = bytes.as_deref().and_then(|data| std::str::from_utf8(data).ok());
         if crate::workbench::switching_terminal_input(window, printable, cx) {
             cx.stop_propagation();
@@ -63,8 +66,50 @@ impl TerminalView {
         cx.stop_propagation();
         self.term.selection = None;
         self.term.scroll_display(Scroll::Bottom);
+        if !self.keys_down.contains(&k.key) {
+            self.keys_down.push(k.key.clone());
+        }
         self.write(bytes);
         cx.notify();
+    }
+
+    /// A key let go, told to a program that asked for it when it got the press.
+    pub(super) fn on_key_up(&mut self, ev: &gpui::KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        let Some(at) = self.keys_down.iter().position(|key| *key == ev.keystroke.key) else { return };
+        self.keys_down.swap_remove(at);
+        if let Some(bytes) = self.key_bytes(&ev.keystroke, KeyAction::Release) {
+            self.write(bytes);
+        }
+    }
+
+    /// What the program gets for a key.
+    fn key_bytes(&self, k: &gpui::Keystroke, action: KeyAction) -> Option<Vec<u8>> {
+        let mode = *self.term.mode();
+        let flags = self.keyboard.flags(mode.contains(TermMode::ALT_SCREEN));
+        if flags != 0 {
+            return keys::kitty_key(k, action, mode, flags);
+        }
+        if action == KeyAction::Release {
+            return None;
+        }
+        // Without the protocol Shift+Enter is Enter everywhere. Coding agents take Alt+Enter as a new line; anything else could
+        // take it for something else, so only they get it.
+        if k.key == "enter" && k.modifiers.shift && !k.modifiers.control && !k.modifiers.platform && self.runs_agent_program() {
+            return Some(b"\x1b\r".to_vec());
+        }
+        key_to_bytes(k, mode)
+    }
+
+    /// The program's request about the keyboard protocol, once everything before it has been applied.
+    pub(super) fn on_keyboard_request(&mut self, request: KeyboardRequest) {
+        // What came before may wait for the end of a synchronized update, a change of screen among it.
+        if self.parser.sync_timeout().sync_timeout().is_some() {
+            self.parser.stop_sync(&mut self.term);
+        }
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        if let Some(answer) = self.keyboard.apply(request, alternate) {
+            self.events.send_event(TermEvent::PtyWrite(answer));
+        }
     }
 
     pub(super) fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
