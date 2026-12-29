@@ -57,8 +57,7 @@ impl Session {
             Request::PtyAttach { pty, instance: given, secret } => {
                 let known = self.secrets.locked().get(&pty).cloned();
                 if same(&given, instance()) && known.is_some_and(|k| same(&k, &secret)) {
-                    let (sequence, dropped) = self.out.take_counts(pty);
-                    Response::PtyAttached { pty, sequence, dropped }
+                    return if id == 0 { Ok(()) } else { self.out.send_attached(id, pty) };
                 } else {
                     Response::Error(Error::PermissionDenied(format!("terminal {pty}: the token is not this session's")))
                 }
