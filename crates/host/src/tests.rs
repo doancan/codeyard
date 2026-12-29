@@ -242,7 +242,7 @@ fn dropping_a_host_ends_the_agent_session_immediately() {
 }
 
 /// Two pipes and a thread instead of a real process: end-to-end protocol test.
-fn piped_agent() -> RemoteHost {
+pub(crate) fn piped_agent() -> RemoteHost {
     let (req_r, req_w) = std::io::pipe().unwrap();
     let (resp_r, resp_w) = std::io::pipe().unwrap();
     std::thread::spawn(move || agent::serve(req_r, resp_w));

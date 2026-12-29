@@ -544,19 +544,21 @@ impl Workbench {
     /// Split the active terminal: a new terminal in the folder its shell is in now goes next to it.
     pub(super) fn split_terminal(&mut self, _: &SplitTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let prev = self.terminals.get(self.active_terminal).cloned();
-        let start = prev.as_ref().and_then(|t| t.read(cx).start_dir()).or_else(|| self.roots.primary.read(cx).root().map(str::to_string));
+        // Where it started, for a shell that says nothing or has ended.
+        let start = prev.as_ref().and_then(|t| t.read(cx).start_dir());
+        let root = self.roots.primary.read(cx).root().map(str::to_string);
         // The folder the shell last reported (shell integration), else the one its process is in.
         let said = prev.as_ref().and_then(|t| t.read(cx).live_cwd());
         let handle = prev.as_ref().and_then(|t| t.read(cx).pty_handle());
+        let machine = handle.as_ref().map_or_else(|| self.terminal_host().0, |(host, _)| host.clone());
         // What a shell reports is not always a folder of this terminal's machine (a shell inside `ssh` names the other
-        // machine's): it is used only where the machine has such a folder.
+        // machine's), and any folder may be gone by now: one is used only where the machine has it.
         let ask = cx.background_executor().spawn(async move {
-            let exists =
-                |dir: &str| handle.as_ref().is_none_or(|(host, _)| host.stat(dir).is_ok_and(|m| matches!(m.kind, proto::Kind::Dir | proto::Kind::Symlink)));
-            said.filter(|dir| exists(dir)).or_else(|| handle.and_then(|(host, id)| host.pty_status(id).cwd))
+            let exists = |dir: &String| machine.stat(dir).is_ok_and(|m| matches!(m.kind, proto::Kind::Dir | proto::Kind::Symlink));
+            said.filter(exists).or_else(|| handle.and_then(|(host, id)| host.pty_status(id).cwd)).or_else(|| start.filter(exists))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let cwd = ask.await.or(start);
+            let cwd = ask.await.or(root);
             this.update_in(cx, |this, window, cx| {
                 let before = this.terminals.len();
                 this.new_terminal_in(cwd, window, cx);
