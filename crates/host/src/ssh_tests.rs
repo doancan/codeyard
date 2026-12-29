@@ -119,7 +119,7 @@ fn the_server_download_script_verifies_the_hash_and_quotes_everything() {
     let script = remote_download_script("/home/a b/.cache/codeyard", "/home/a b/.cache/codeyard/agent-v1-abc", SHA, "https://example.com/x'y");
     assert!(script.contains("command -v curl") && script.contains("command -v wget"), "{script}");
     assert!(script.contains(&format!("[ \"$h\" = '{SHA}' ]")), "{script}");
-    assert!(script.contains(r#"u='https://example.com/x'\''y'"#), "the URL can never break out of its quotes: {script}");
+    assert!(script.contains(r#"u='https://example.com/x'"'"'y'"#), "the URL can never break out of its quotes: {script}");
     assert!(script.contains("'/home/a b/.cache/codeyard/agent-v1-abc' --version"), "{script}");
     assert!(script.matches("rm -f \"$t\"").count() >= 3, "a failed download or a wrong hash leaves nothing behind: {script}");
 }
