@@ -94,7 +94,7 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
         let path = folder.join(&name);
         if name.strip_prefix(PURGE).and_then(stamp).is_some() {
             // Left by a cleaning that was cut off.
-            remove_in(&dir, &path).map_err(|e| map_err(&path, e))?;
+            retry_while_busy(|| remove_in(&dir, &path)).map_err(|e| map_err(&path, e))?;
         } else if let Some(stamp) = stamp(&name) {
             kept.push((stamp, name, size(&path)));
         }
@@ -111,8 +111,8 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
             continue;
         }
         let going = format!("{PURGE}{name}");
-        let removed = match retry_while_open(|| dir.rename(&name, &dir, &going)) {
-            Ok(()) => remove_in(&dir, &folder.join(going)),
+        let removed = match retry_while_busy(|| dir.rename(&name, &dir, &going)) {
+            Ok(()) => retry_while_busy(|| remove_in(&dir, &folder.join(&going))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         };
@@ -126,19 +126,22 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
     first_error.map_or(Ok(()), Err)
 }
 
-/// Windows does not rename a folder while anything in it is open, as another client that measures it has it for a moment.
-fn retry_while_open(rename: impl Fn() -> io::Result<()>) -> io::Result<()> {
+/// Windows does not rename a folder while another client that measures it has something in it open. Two clients can also claim the
+/// same entry there, as a rename that has found it goes on after the other's; the one that removes it second is refused until it
+/// is gone.
+fn retry_while_busy(change: impl Fn() -> io::Result<()>) -> io::Result<()> {
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_DIR_NOT_EMPTY: i32 = 145;
     for _ in 0..50 {
-        match rename() {
-            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) => {
+        match change() {
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_DIR_NOT_EMPTY)) => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             other => return other,
         }
     }
-    rename()
+    change()
 }
 
 /// The time and the process in a name `keep` made: `<milliseconds>-<process>-<count>`.
