@@ -8,6 +8,10 @@ use crate::terminal_keyboard::KeyboardRequest;
 
 /// Longest OSC payload looked at.
 const MAX_PAYLOAD: usize = 4096;
+/// Longest OSC the parser gets: it keeps the whole of one until it ends, and one that never ends would take all memory.
+const MAX_PARSED: usize = 1 << 20;
+/// The same for a clipboard write (OSC 52), which carries the whole text.
+const MAX_PARSED_CLIPBOARD: usize = 16 << 20;
 /// Longest CSI looked at.
 const MAX_CSI: usize = 64;
 
@@ -31,6 +35,10 @@ pub enum OscEvent {
     Keyboard(KeyboardRequest),
     /// `ESC c`: a full reset.
     Reset,
+    /// The OSC got too long: the parser must leave it here (CAN) and see nothing more of it.
+    CutStart,
+    /// The end of what the parser must not see.
+    CutEnd,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +59,9 @@ pub struct Scanner {
     state: State,
     payload: Vec<u8>,
     overflow: bool,
+    /// Bytes of the OSC so far.
+    length: usize,
+    cut: bool,
 }
 
 impl Scanner {
@@ -71,6 +82,9 @@ impl Scanner {
                 continue;
             }
             i += 1;
+            if self.state == State::Osc {
+                self.watch_length(b, i, &mut out);
+            }
             self.state = match (self.state, b) {
                 // CAN and SUB end a sequence for the parser too.
                 (_, 0x18 | 0x1a) => State::Ground,
@@ -110,9 +124,28 @@ impl Scanner {
         out
     }
 
+    /// `b`, ending at `at`, is part of the OSC or ends it.
+    fn watch_length(&mut self, b: u8, at: usize, out: &mut Vec<(usize, OscEvent)>) {
+        self.length += 1;
+        if self.cut {
+            // An ESC starts something the parser needs; the other ends are dropped with the rest.
+            let end = match b {
+                0x1b => at - 1,
+                0x07 | 0x18 | 0x1a => at,
+                _ => return,
+            };
+            self.cut = false;
+            out.push((end, OscEvent::CutEnd));
+        } else if self.length > if self.payload.starts_with(b"52;") { MAX_PARSED_CLIPBOARD } else { MAX_PARSED } {
+            self.cut = true;
+            out.push((at, OscEvent::CutStart));
+        }
+    }
+
     fn begin(&mut self, state: State) -> State {
         self.payload.clear();
         self.overflow = false;
+        self.length = 0;
         state
     }
 
@@ -310,6 +343,23 @@ mod tests {
             ev.extend(s.scan(&data[cut..]).into_iter().map(|(i, e)| (i + cut, e)));
             assert_eq!(ev, [(12, OscEvent::Keyboard(Push(5)))], "cut at {cut}");
         }
+    }
+
+    #[test]
+    fn an_endless_sequence_is_cut_until_it_ends() {
+        let mut s = Scanner::default();
+        let start = b"a\x1b]0;";
+        assert_eq!(s.scan(start), []);
+        let filler = vec![b'x'; MAX_PARSED - 1];
+        assert_eq!(s.scan(&filler), [(MAX_PARSED - 1, OscEvent::CutStart)]);
+        assert_eq!(s.scan(&filler), [], "said once");
+        assert_eq!(s.scan(b"xx\x07b\x1b]133;A\x07"), [(3, OscEvent::CutEnd), (12, OscEvent::PromptStart)]);
+        s.scan(start);
+        s.scan(&filler);
+        assert_eq!(s.scan(b"x\x1b\\"), [(1, OscEvent::CutEnd)], "the parser sees the ESC");
+        s.scan(b"\x1b]52;c;");
+        assert_eq!(s.scan(&filler), [], "a long copy is kept");
+        assert_eq!(s.scan(b"\x07"), []);
     }
 
     #[test]

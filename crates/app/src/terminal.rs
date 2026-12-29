@@ -160,6 +160,8 @@ pub struct Launch {
 
 /// Upper bound (bytes) on terminal output not yet parsed.
 const MAX_BACKLOG: usize = 32 * 1024 * 1024;
+/// Longest title taken from a program, in bytes.
+const MAX_TITLE: usize = 1024;
 /// The window hears of a changed title at most this often.
 const TITLE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -308,6 +310,8 @@ pub struct TerminalView {
     pub icon: Option<String>,
     /// Shell integration: sequences in the output and the commands they mark.
     osc: crate::terminal_osc::Scanner,
+    /// The parser is spared the rest of a sequence that is too long.
+    osc_cut: bool,
     marks: marks::Marks,
     /// What the program asked for of the kitty keyboard protocol.
     keyboard: crate::terminal_keyboard::KeyboardModes,
@@ -434,6 +438,7 @@ impl TerminalView {
             color,
             icon: None,
             osc: Default::default(),
+            osc_cut: false,
             marks: Default::default(),
             keyboard: Default::default(),
             keys_down: Vec::new(),
@@ -450,11 +455,15 @@ impl TerminalView {
         // Each shell-integration sequence is noted where it ends, with the cursor where the parser left it.
         let mut at = 0;
         for (end, ev) in self.osc.scan(data) {
-            self.advance_marked(&data[at..end]);
+            if !std::mem::replace(&mut self.osc_cut, ev == crate::terminal_osc::OscEvent::CutStart) {
+                self.advance_marked(&data[at..end]);
+            }
             at = end;
             self.on_osc(ev);
         }
-        self.advance_marked(&data[at..]);
+        if !self.osc_cut {
+            self.advance_marked(&data[at..]);
+        }
         self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
         // Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
         // parser's view offset past the end of the history, and drawing that panics: bring it back inside.
@@ -489,6 +498,7 @@ impl TerminalView {
     /// A title from the program: nothing happens when it is the same, and the window is told at most every `TITLE_EVERY`
     /// (the first change at once, a quicker one after the pause).
     fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
+        let title: SharedString = if title.len() > MAX_TITLE { title[..title.floor_char_boundary(MAX_TITLE)].to_string().into() } else { title };
         if self.title == title {
             return;
         }

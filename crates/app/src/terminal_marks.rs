@@ -190,6 +190,8 @@ impl TerminalView {
         self.update_mark_shift();
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
+            OscEvent::CutStart => self.advance_marked(b"\x18"),
+            OscEvent::CutEnd => {}
             OscEvent::Keyboard(request) => self.on_keyboard_request(request),
             OscEvent::Reset => self.keyboard = Default::default(),
             OscEvent::Cwd(path) => self.note_cwd(path),
