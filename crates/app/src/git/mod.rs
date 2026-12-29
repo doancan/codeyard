@@ -10,6 +10,7 @@ mod branch;
 mod coauthor;
 mod diff;
 mod explain;
+mod facts;
 mod gate;
 mod ignore;
 mod layout;
@@ -34,6 +35,8 @@ pub use branch::*;
 pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
+pub(crate) use facts::{ask, blocking_operation, exists, located};
+pub use facts::{has_unmerged, has_upstream, head, merge_in_progress, rebase_in_progress};
 #[cfg(test)]
 pub(crate) use gate::AS_IN_THE_APP;
 pub use gate::{set_workspace_trust, trust_withdrawn};
@@ -87,17 +90,6 @@ fn git_stdin(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) 
     Ok(out)
 }
 
-/// What the repository is in the middle of, when that blocks starting another operation: a merge, a rebase, a cherry-pick or a
-/// revert waiting for the user ("Merge in progress"). A bisect does not block, and nothing else is read from here.
-pub(crate) fn blocking_operation(host: &dyn Host, root: &str) -> Option<&'static str> {
-    use crate::repos::OpState;
-    let dir = git_ok(host, root, &["rev-parse", "--absolute-git-dir"]).ok()?;
-    match OpState::read(host, dir.trim()) {
-        OpState::Bisecting | OpState::Idle => None,
-        state => state.label(),
-    }
-}
-
 /// The sentence for an operation refused because `blocking_operation` found one.
 pub(crate) fn finish_first(label: &str) -> String {
     crate::i18n::tf("{}: finish or abort it first, then try again.", &[&label])
@@ -146,6 +138,10 @@ fn repo(name: &str) -> Option<(std::path::PathBuf, impl Fn(&[&str]) -> Option<St
 #[cfg(test)]
 #[path = "gate_tests.rs"]
 mod gate_tests;
+
+#[cfg(test)]
+#[path = "unknown_tests.rs"]
+pub(crate) mod unknown_tests;
 
 #[cfg(test)]
 #[path = "states_tests.rs"]

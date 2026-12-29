@@ -4,7 +4,8 @@
 
 use host::Host;
 
-use super::{git, git_ok};
+use super::facts::{ask, current_branch, parents, upstream};
+use super::{git_ok, head};
 use crate::i18n::t;
 
 /// The commits a reset or an undo would take off the current branch.
@@ -28,12 +29,50 @@ pub fn leaving(host: &dyn Host, root: &str, target: &str) -> Result<Leaving, Str
 
 /// The commits *Undo Last Commit* takes off the branch: `HEAD` alone, or with a merge the commits it brought in.
 pub fn undoing(host: &dyn Host, root: &str) -> Result<Leaving, String> {
-    let has_parent = git(host, root, &["rev-parse", "--verify", "-q", "HEAD~1"]).is_ok_and(|o| o.ok());
-    if has_parent { count(host, root, &["HEAD", "^HEAD~1"]) } else { count(host, root, &["HEAD"]) }
+    let _action = super::gate::Action::begin();
+    match commit_before(host, root, &last_commit(host, root)?)? {
+        Some(before) => count(host, root, &["HEAD", &format!("^{before}")]),
+        None => count(host, root, &["HEAD"]),
+    }
+}
+
+fn last_commit(host: &dyn Host, root: &str) -> Result<String, String> {
+    head(host, root)?.ok_or_else(|| t("There is no commit to undo").into())
+}
+
+/// The checked-out commit, and whether a remote branch has it: replacing it changes what others may have.
+pub fn tip(host: &dyn Host, root: &str) -> Result<(String, bool), String> {
+    let _action = super::gate::Action::begin();
+    let head = head(host, root)?.ok_or_else(|| t("There is no commit to amend").to_string())?;
+    let shared = git_ok(host, root, &["for-each-ref", "--count=1", "--format=%(refname)", "--contains", &head, "refs/remotes"])?;
+    Ok((head, !shared.trim().is_empty()))
+}
+
+/// The first parent of `commit`. `None`: it is the first commit of the repository, and not only the end of a shallow clone.
+fn commit_before(host: &dyn Host, root: &str, commit: &str) -> Result<Option<String>, String> {
+    let Some(before) = parents(host, root, commit)?.into_iter().next() else { return Ok(None) };
+    match ask(host, root, &["cat-file", "-e", &before], 1)? {
+        Some(_) => Ok(Some(before)),
+        None => Err(t("The commit before the last one is not in this shallow clone, so the last commit cannot be undone.").into()),
+    }
+}
+
+/// Undo the last commit, `expected`: changes stay staged, and the message is returned (so it can be written back into the box).
+/// The first commit has none before it: the branch ref is deleted (VS Code does the same).
+pub fn undo_last_commit(host: &dyn Host, root: &str, expected: &str) -> Result<String, String> {
+    let _action = super::gate::Action::begin();
+    head_is(host, root, expected)?;
+    let message = git_ok(host, root, &["log", "-1", "--format=%B", expected])?;
+    match commit_before(host, root, expected)? {
+        Some(before) => git_ok(host, root, &["reset", "-q", "--soft", &before])?,
+        None => git_ok(host, root, &["update-ref", "-d", "HEAD", expected])?,
+    };
+    Ok(message.trim_end().to_string())
 }
 
 fn count(host: &dyn Host, root: &str, range: &[&str]) -> Result<Leaving, String> {
-    let head = git_ok(host, root, &["rev-parse", "--verify", "-q", "HEAD"]).map_err(|_| t("There is no commit to undo").to_string())?.trim().to_string();
+    let _action = super::gate::Action::begin();
+    let head = last_commit(host, root)?;
     let n = |extra: &[&str]| -> Result<usize, String> {
         let mut args = vec!["rev-list", "--count"];
         args.extend_from_slice(range);
@@ -41,16 +80,12 @@ fn count(host: &dyn Host, root: &str, range: &[&str]) -> Result<Leaving, String>
         git_ok(host, root, &args)?.trim().parse::<usize>().map_err(|e| e.to_string())
     };
     let count = n(&[])?;
-    let upstream_ref = git(host, root, &["rev-parse", "--symbolic-full-name", "@{upstream}"])
-        .ok()
-        .filter(|o| o.ok())
-        .map(|o| o.stdout_str().trim().to_string())
-        .filter(|r| !r.is_empty());
+    let upstream_ref = upstream(host, root)?;
     let pushed = match &upstream_ref {
         Some(r) => count - n(&[&format!("^{r}")])?,
         None => 0,
     };
-    let branch = git(host, root, &["symbolic-ref", "-q", "--short", "HEAD"]).ok().filter(|o| o.ok()).map(|o| o.stdout_str().trim().to_string());
+    let branch = current_branch(host, root)?;
     let exclude = branch.as_ref().map(|b| format!("--exclude={b}"));
     let mut elsewhere = vec!["--not", "--remotes", "--tags"];
     elsewhere.extend(exclude.as_deref());
@@ -62,17 +97,16 @@ fn count(host: &dyn Host, root: &str, range: &[&str]) -> Result<Leaving, String>
 
 /// `HEAD` is still `expected` (the commit the question was about), or nothing may run.
 pub fn head_is(host: &dyn Host, root: &str, expected: &str) -> Result<(), String> {
-    let now = git_ok(host, root, &["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_default();
-    if now.trim() == expected { Ok(()) } else { Err(moved_message()) }
+    if head(host, root)?.as_deref() == Some(expected) { Ok(()) } else { Err(moved_message()) }
 }
 
 pub fn moved_message() -> String {
     t("The branch moved while the question was open. Nothing was changed.").into()
 }
 
-/// The short hash of `HEAD`, for "the branch was at …" (empty without a commit).
-pub fn short_head(host: &dyn Host, root: &str) -> String {
-    git_ok(host, root, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default()
+/// The short hash of `HEAD`, for "the branch was at …".
+pub fn short_head(host: &dyn Host, root: &str) -> Result<String, String> {
+    Ok(git_ok(host, root, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
 
 #[cfg(test)]

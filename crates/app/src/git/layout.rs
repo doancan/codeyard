@@ -15,19 +15,39 @@ pub(super) struct Place {
     common: String,
 }
 
-/// The repository around `dir`; `None` when git finds none, and then says so itself.
-pub(super) fn place(host: &dyn Host, dir: &str) -> Result<Option<Place>, String> {
-    let out = super::git(host, dir, &["rev-parse", "--absolute-git-dir", "--git-common-dir", "--show-toplevel"])?;
-    let text = out.stdout_str();
-    let lines: Vec<&str> = text.lines().collect();
-    let (git_dir, common, top) = match (out.ok(), lines.as_slice()) {
-        (true, [git_dir, common, top]) => (git_dir, common, Some(top.trim_end_matches('/').to_string())),
+/// The repository around `dir`. When git finds none, its words are the error: they can also mean one that is damaged or belongs
+/// to another user.
+pub(super) fn place(host: &dyn Host, dir: &str) -> Result<Place, String> {
+    let out = super::gate::exec_to_judge(host, dir, &["rev-parse", "--absolute-git-dir", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
+    // Written the same way it is the same folder, and is looked at once.
+    let common = |own: &str, common: &str, git_dir: &str| if common == own { git_dir.to_string() } else { joined(dir, common) };
+    match (out.ok(), places(&out.stdout)?.as_slice()) {
+        (true, [git_dir, own, shared, top]) => {
+            Ok(Place { top: Some(top.trim_end_matches('/').to_string()), git_dir: git_dir.to_string(), common: common(own, shared, git_dir) })
+        }
         // There is no work tree to show.
-        (false, [git_dir, common]) => (git_dir, common, None),
-        (false, []) => return Ok(None),
-        _ => return Err(t("the path of its Git folder has a line break").into()),
-    };
-    Ok(Some(Place { top, git_dir: git_dir.to_string(), common: joined(dir, common) }))
+        (false, [git_dir, own, shared]) => Ok(Place { top: None, git_dir: git_dir.to_string(), common: common(own, shared, git_dir) }),
+        (false, []) => Err(tf("its Git folder could not be read: {}", &[&super::failure_text(&out)])),
+        _ => Err(strange_path()),
+    }
+}
+
+/// The paths in the output of `git rev-parse`, one per line.
+fn places(out: &[u8]) -> Result<Vec<&str>, String> {
+    let Some(lines) = out.strip_suffix(b"\n") else { return if out.is_empty() { Ok(Vec::new()) } else { Err(strange_path()) } };
+    lines.split(|b| *b == b'\n').map(plain).collect()
+}
+
+/// A path that names one folder only, however it is read. Other bytes, a control character or a space at the end can get lost on
+/// the way, and then the folder that is looked at is not the one git uses.
+fn plain(path: &[u8]) -> Result<&str, String> {
+    let path = std::str::from_utf8(path).map_err(|_| strange_path())?;
+    let strange = path.is_empty() || path.contains(|c: char| c.is_control() || c == char::REPLACEMENT_CHARACTER) || path.ends_with(char::is_whitespace);
+    if strange { Err(strange_path()) } else { Ok(path) }
+}
+
+fn strange_path() -> String {
+    t("the path of its Git folder has characters that can be misread").into()
 }
 
 /// `path` as seen from `dir`.
@@ -46,18 +66,33 @@ fn is_among_the_files(path: &str, top: &str) -> bool {
     parts(path).strip_prefix(parts(top).as_slice()).is_some_and(|below| !below.contains(&".git"))
 }
 
-/// Why the control files of the repository at `dir` cannot be relied on. `top` is the work tree git changes, around `dir` when
-/// that is a submodule; `worktree` is the repository's `core.worktree`; `going_on` adds the files of an operation in progress.
-pub(super) fn reasons(host: &dyn Host, dir: &str, place: &Place, top: &str, worktree: Option<&str>, going_on: bool) -> Vec<String> {
-    let real = |paths: Vec<String>| -> Result<Vec<String>, String> {
-        let asked = paths.clone();
-        let answers = host.real_paths(paths).map_err(|e| e.to_string())?;
-        asked.iter().zip(answers).map(|(path, real)| real.map_err(|e| unreadable(path, &e.to_string()))).collect()
-    };
+/// What is known about the files that control a repository.
+pub(super) struct Control {
+    /// Why they cannot be relied on; empty when nothing speaks against it.
+    pub(super) reasons: Vec<String>,
+    /// Whether the file `also` is there.
+    pub(super) has_also: bool,
+}
+
+/// Looks at the control files of the repository at `dir`. `top` is the work tree git changes, around `dir` when that is a
+/// submodule; `worktree` is the repository's `core.worktree`; `going_on` adds the files of an operation in progress.
+pub(super) fn control(host: &dyn Host, dir: &str, place: &Place, top: &str, worktree: Option<&str>, going_on: bool, also: String) -> Control {
+    let asked = vec![top.to_string(), place.git_dir.clone(), place.common.clone()];
+    // Side by side: over a connection each question is a round trip.
+    let (answers, links, has_also) = std::thread::scope(|s| {
+        let links = s.spawn(|| links(host, place, going_on));
+        let has_also = s.spawn(|| super::facts::exists(host, &also));
+        (host.real_paths(asked.clone()), links.join().unwrap_or_else(|_| Err(lost())), has_also.join().unwrap_or_else(|_| Err(lost())))
+    });
     let found = || -> Result<Vec<String>, String> {
-        let [top, git_dir, common] = real(vec![top.to_string(), place.git_dir.clone(), place.common.clone()])?.try_into().map_err(|_| lost())?;
-        let mut control = vec![git_dir.clone(), common.clone()];
-        control.extend(real(links(host, place, going_on)?)?);
+        let answers = answers.map_err(|e| e.to_string())?;
+        let [top, git_dir, common] = resolved(&asked, answers)?.try_into().map_err(|_| lost())?;
+        let mut control = vec![git_dir.clone(), common];
+        let links = links?;
+        if !links.is_empty() {
+            let answers = host.real_paths(links.clone()).map_err(|e| e.to_string())?;
+            control.extend(resolved(&links, answers)?);
+        }
         if let Some(path) = control.iter().find(|path| is_among_the_files(path, &top)) {
             return Ok(vec![tf("its Git folder is among its own files, which Git changes while it runs: {}", &[path])]);
         }
@@ -68,7 +103,17 @@ pub(super) fn reasons(host: &dyn Host, dir: &str, place: &Place, top: &str, work
             _ => Ok(Vec::new()),
         }
     };
-    found().unwrap_or_else(|e| vec![e])
+    let mut reasons = found().unwrap_or_else(|e| vec![e]);
+    let has_also = has_also.unwrap_or_else(|e| {
+        reasons.push(e);
+        false
+    });
+    Control { reasons, has_also }
+}
+
+/// The answers of `real_paths` to `asked`, all of which have to be there.
+fn resolved(asked: &[String], answers: Vec<Result<String, proto::Error>>) -> Result<Vec<String>, String> {
+    asked.iter().zip(answers).map(|(path, real)| real.map_err(|e| unreadable(path, &e.to_string()))).collect()
 }
 
 fn unreadable(path: &str, why: &str) -> String {
@@ -103,12 +148,11 @@ fn links(host: &dyn Host, place: &Place, going_on: bool) -> Result<Vec<String>, 
 /// of the parent's linked worktree, and belongs to the folder git takes the files from, which is around `dir`.
 fn is_submodule(host: &dyn Host, dir: &str, place: &Place, git_dir: &str) -> Result<bool, String> {
     let Some(top) = &place.top else { return Ok(false) };
-    let text = match host.read(&format!("{top}/.git")) {
-        Ok((text, _)) => String::from_utf8_lossy(&text).into_owned(),
-        Err(_) => return Ok(false),
-    };
-    let Some(named) = text.strip_prefix("gitdir: ") else { return Ok(false) };
-    let asked = vec![joined(top, named.trim_end_matches(['\n', '\r'])), top.clone(), dir.to_string()];
+    let Ok((text, _)) = host.read(&format!("{top}/.git")) else { return Ok(false) };
+    let Some(named) = text.strip_prefix(b"gitdir: ") else { return Ok(false) };
+    // As git does: line ends are no part of the path.
+    let end = named.iter().rposition(|b| !matches!(b, b'\n' | b'\r')).map_or(0, |last| last + 1);
+    let asked = vec![joined(top, plain(&named[..end])?), top.clone(), dir.to_string()];
     let real: Vec<String> = host.real_paths(asked).map_err(|e| e.to_string())?.into_iter().flatten().collect();
     let [named, top, dir] = real.as_slice() else { return Ok(false) };
     Ok(named == git_dir && parts(git_dir).contains(&"modules") && parts(dir).starts_with(&parts(top)))
@@ -128,11 +172,7 @@ pub(super) fn submodules(list: &[u8]) -> Result<Vec<String>, String> {
 
 /// Whether git has a repository in the submodule at `dir`; it leaves the others alone.
 pub(super) fn is_checked_out(host: &dyn Host, dir: &str) -> Result<bool, String> {
-    match host.lstat(&format!("{dir}/.git")) {
-        Ok(_) => Ok(true),
-        Err(HostError::Op(proto::Error::NotFound(_))) => Ok(false),
-        Err(e) => Err(unreadable(dir, &e.to_string())),
-    }
+    super::facts::exists(host, &format!("{dir}/.git")).map_err(|e| unreadable(dir, &e))
 }
 
 /// The folders below `top` that hold a `.git`, relative to it, on the disk: a branch, a stash or a commit that is applied can
@@ -145,6 +185,10 @@ pub(super) fn repositories_inside(host: &dyn Host, top: &str) -> Result<Vec<Stri
     loop {
         match files.next() {
             Some(HashEvent::Records(records)) => {
+                // Another folder can have the name this one is shown with.
+                if let Some(record) = records.iter().find(|r| r.path.contains(char::REPLACEMENT_CHARACTER)) {
+                    return Err(unreadable(&record.path, t("its name is not UTF-8")));
+                }
                 if let Some((path, why)) = records.iter().find_map(|r| Some((&r.path, r.error.as_ref()?))) {
                     return Err(unreadable(path, why));
                 }
@@ -183,6 +227,16 @@ mod tests {
             assert_eq!(is_among_the_files(path, "/w"), among, "{path}");
         }
         assert!(is_among_the_files(r"C:\w\gd", r"C:\w") && !is_among_the_files(r"C:\w\.git\worktrees\a", r"C:\w"));
+    }
+
+    /// `gd\r` and `gd` are two folders: the one git uses must be the one that is looked at.
+    #[test]
+    fn a_path_that_can_be_misread_is_refused() {
+        assert_eq!(places(b"/w/.git\n.git\n/w\n").unwrap(), ["/w/.git", ".git", "/w"]);
+        assert_eq!(places(b"").unwrap(), Vec::<&str>::new());
+        for out in [&b"/w/gd\r\n"[..], b"/w/gd \n", b"/w/gd\xff\n", b"/w/gd\xef\xbf\xbd\n", b"/w/g\td\n", b"/w/gd", b"/w/gd\n\n", b"/w/gd\xc2\xa0\n"] {
+            assert!(places(out).is_err(), "{:?}", String::from_utf8_lossy(out));
+        }
     }
 
     #[test]

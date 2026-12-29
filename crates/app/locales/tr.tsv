@@ -527,7 +527,6 @@ Delete branch {}?	{} dalı silinsin mi?
 The branch is fully merged into the current branch.	Dal, geçerli dalla tamamen birleştirilmiş.
 {0} commit{1} only exist on this branch and will be lost (the reflog keeps them for a while).	{0} commit yalnızca bu dalda var ve kaybolacak (reflog onları bir süre saklar).
 Could not read the runtime sign-in preference.	Konteyner motorunun oturum açılışı tercihi okunamadı.
-Could not tell whether it is merged ({}): git will refuse if commits would be lost.	Birleştirilip birleştirilmediği anlaşılamadı ({}): commit kaybolacaksa git silmeyi reddeder.
 Remove remote {}?	{} uzak deposu kaldırılsın mı?
 Only the connection is removed; the remote repository itself is untouched.	Yalnızca bağlantı kaldırılır; uzak depoya dokunulmaz.
 Abort the merge?	Birleştirme iptal edilsin mi?
@@ -539,7 +538,6 @@ Discard changes in {} files?	{} dosyadaki değişiklikler atılsın mı?
 Untracked files will be deleted. This can't be undone.	İzlenmeyen dosyalar silinecek. Bu işlem geri alınamaz.
 This can't be undone.	Bu işlem geri alınamaz.
 Hard reset to {}?	{} noktasına hard reset yapılsın mı?
-Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	Ondan sonraki commit'ler bu daldan çıkar ve commit edilmemiş her değişiklik kaybolur. Bu işlem geri alınamaz.
 App: Quit	Uygulama: Çık
 
 # ---- Source Control panel: rows, buttons, messages ----
@@ -1340,7 +1338,6 @@ its Git settings name another folder for its files: {}	Git ayarları, dosyaları
 its {0} has settings that are not known to be harmless: {1}	{0} dosyasında zararsız olduğu bilinmeyen ayarlar var: {1}
 its {0} could not be read: {1}	{0} dosyası okunamadı: {1}
 its Git folder is among its own files, which Git changes while it runs: {}	Git klasörü, Git'in çalışırken değiştirdiği kendi dosyalarının arasında: {}
-the path of its Git folder has a line break	Git klasörünün yolunda satır sonu var
 the list is too long	liste çok uzun
 the list is not complete	liste eksik
 {0} could not be read: {1}	{0} okunamadı: {1}
@@ -1892,6 +1889,13 @@ git {} failed	git {} başarısız oldu
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	Git bu sunucuda kim olduğunuzu bilmiyor. Terminalde şunları çalıştırın: {0} ve {1}
 git commit failed	git commit başarısız oldu
 There is no commit to undo	Geri alınacak commit yok
+Could not tell whether {0} is merged: {1}	{0} birleştirilmiş mi, anlaşılamadı: {1}
+The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	Son commit'ten önceki commit bu sığ klonda yok; bu yüzden son commit geri alınamaz.
+The file check failed	Dosya denetimi başarısız oldu
+There is no commit to amend	Değiştirilecek commit yok
+its Git folder could not be read: {}	Git klasörü okunamadı: {}
+the path of its Git folder has characters that can be misread	Git klasörünün yolunda yanlış okunabilecek karakterler var
+{} changed in the meantime: nothing was deleted.	{} bu arada değişti: hiçbir şey silinmedi.
 There are no local changes to stash	Stash'lenecek yerel değişiklik yok
 git blame gave no answer	git blame yanıt vermedi
 A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase	Zaten bir rebase sürüyor: Git: Rebase'e Devam Et ya da Git: Rebase'i İptal Et komutunu kullanın

@@ -14,10 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restricted Mode: the Git commands Codeyard runs accept only settings known to be harmless from an untrusted repository, so
   they start no program on this computer that it brings or names. Before, only the status refresh was covered, and not for
   every filter: blame, diff, staging, commits, stashes and checkouts ran its `core.fsmonitor` and its hooks, its submodules'
-  filters ran too, and a push to a path ran the hooks there. One way is left: a push to an `ssh` address that leads back to
-  this computer runs the hooks of the repository there.
+  filters ran too, and a push to a path ran the hooks there. One way is left: a push to an address that leads back to this
+  computer (`ssh`, or a git server you run) runs the hooks of the repository there.
+- Git: when a command is refused, takes too long or loses its connection, Codeyard stops with the error instead of taking it for
+  "no". Undo Last Commit could then delete the branch, Unstage could stage the file as deleted, and Stash, Amend, Push, Reset and
+  Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone.
+- *Git: Commit (Amend)* asks before it changes a commit that is already on a remote, like the Amend button, and Delete Branch
+  deletes nothing when the number of commits that would be lost cannot be counted or has changed since you were asked.
 - Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a
-  `file://` address are refused. With any other setting Git is paused, and the message names the setting. Trust the folder to
+  `file://` address are refused. With any other setting, a rewritten address (`url.*.insteadOf`) too,
+  Git is paused, and the message names the setting. Commits are signed only when your own settings say so. Trust the folder to
   use them.
 - Save in the close dialog no longer loses what was typed while an autosave was still on its way to a slow host, and keeps the
   file open when more is typed or the save fails. A save asked for during another save is now done after it instead of being dropped.

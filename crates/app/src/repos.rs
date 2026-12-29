@@ -75,27 +75,28 @@ fn trim(path: &str) -> &str {
     if t.is_empty() { "/" } else { t }
 }
 
-/// Which repository `dir` belongs to. `Ok(None)`: none. `Err`: the host could not run Git at all.
+/// Which repository `dir` belongs to. `Ok(None)`: none. `Err`: that is not known, or Git cannot use the one that is there.
 fn probe(host: &dyn Host, dir: &str) -> Result<Option<Probe>, String> {
-    let out = crate::git::exec(host, dir, &["rev-parse", "--show-toplevel", "--show-prefix", "--absolute-git-dir"], None)?;
+    Ok(crate::git::located(host, dir, &ask(host, dir)?)?.and_then(|text| read_probe(dir, &text)))
+}
+
+fn ask(host: &dyn Host, dir: &str) -> Result<host::ExecOutput, String> {
+    let out = crate::git::exec(host, dir, &["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"], None)?;
     if out.code == Some(127) {
         return Err(crate::i18n::t("git is not installed on this host").into());
     }
-    if !out.ok() {
-        return Ok(None);
-    }
-    let text = out.stdout_str();
-    let mut lines = text.lines();
-    let toplevel = lines.next().unwrap_or_default().trim().to_string();
-    let prefix = lines.next().unwrap_or_default().trim().trim_end_matches('/').to_string();
-    let Some(git_dir) = lines.next().map(|l| trim(l.trim()).to_string()).filter(|l| !l.is_empty()) else { return Ok(None) };
-    if toplevel.is_empty() {
-        return Ok(None);
-    }
+    Ok(out)
+}
+
+fn read_probe(dir: &str, text: &str) -> Option<Probe> {
+    let mut lines = text.split('\n');
+    let git_dir = lines.next().filter(|l| !l.is_empty()).map(|l| trim(l).to_string())?;
+    let toplevel = lines.next().filter(|l| !l.is_empty())?.to_string();
+    let prefix = lines.next().unwrap_or_default().trim_end_matches('/').to_string();
     // Like `git::status_for`: the worktree is derived from the opened path, since --show-toplevel resolves symlinks.
     let dir = trim(dir);
     let worktree = if prefix.is_empty() { dir.to_string() } else { dir.strip_suffix(&format!("/{prefix}")).map(str::to_string).unwrap_or(toplevel) };
-    Ok(Some(Probe { worktree, git_dir, top: prefix.is_empty() }))
+    Some(Probe { worktree, git_dir, top: prefix.is_empty() })
 }
 
 /// A value that changes when the git directory is created again (a repository deleted and initialized or cloned at the
@@ -138,7 +139,12 @@ const PARALLEL_PROBES: usize = 8;
 /// Check candidate folders with Git at the same time (one chunk); results keep the candidates' order.
 fn probe_some(host: &dyn Host, dirs: &[String]) -> Vec<Result<Option<(Probe, i64)>, String>> {
     let check = |dir: &String| -> Result<Option<(Probe, i64)>, String> {
-        match probe(host, dir)? {
+        const NOT_USABLE: i32 = 128;
+        let out = ask(host, dir)?;
+        if !out.ok() && out.code != Some(NOT_USABLE) {
+            return Err(out.stderr_str());
+        }
+        match out.ok().then(|| out.stdout_str()).and_then(|text| read_probe(dir, &text)) {
             Some(p) if p.top => {
                 let fp = fingerprint(host, &p.git_dir)?;
                 Ok(Some((p, fp)))
@@ -269,10 +275,11 @@ pub enum OpState {
 }
 
 impl OpState {
-    pub fn read(host: &dyn Host, git_dir: &str) -> OpState {
-        let Ok(entries) = host.read_dir(git_dir) else { return OpState::Idle };
+    /// An error leaves it unknown whether an operation is waiting.
+    pub fn read(host: &dyn Host, git_dir: &str) -> Result<OpState, String> {
+        let entries = host.read_dir(git_dir).map_err(|e| e.to_string())?;
         let has = |name: &str| entries.iter().any(|e| e.name == name);
-        if has("rebase-merge") || has("rebase-apply") {
+        Ok(if has("rebase-merge") || has("rebase-apply") {
             OpState::Rebasing
         } else if has("MERGE_HEAD") {
             OpState::Merging
@@ -284,7 +291,7 @@ impl OpState {
             OpState::Bisecting
         } else {
             OpState::Idle
-        }
+        })
     }
 
     pub fn label(self) -> Option<&'static str> {
@@ -321,10 +328,14 @@ impl RepoId {
 
 /// The repository is still there and is still the same one (not deleted, not created again at the same path).
 pub fn revalidate(host: &dyn Host, id: &RepoId) -> Result<(), String> {
-    match probe(host, &id.worktree) {
-        Ok(Some(p)) if p.top && p.git_dir == id.git_dir && fingerprint(host, &p.git_dir) == Ok(id.fingerprint) => Ok(()),
-        _ => Err(crate::i18n::tf("Repository is no longer available: {}", &[&id.worktree])),
-    }
+    let same = match probe(host, &id.worktree) {
+        Ok(Some(p)) => p.top && p.git_dir == id.git_dir && fingerprint(host, &p.git_dir)? == id.fingerprint,
+        Ok(None) => false,
+        // Git does not start in a folder that is gone; every other failure leaves it unknown.
+        Err(e) if crate::git::exists(host, &id.worktree)? => return Err(e),
+        Err(_) => false,
+    };
+    if same { Ok(()) } else { Err(crate::i18n::tf("Repository is no longer available: {}", &[&id.worktree])) }
 }
 
 #[derive(Clone, Debug)]

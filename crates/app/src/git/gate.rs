@@ -2,7 +2,9 @@
 //! every command, so no caller has to know. The window says what the user trusts (`set_workspace_trust`) and which folders it
 //! has open; a folder nothing is known about is not trusted.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use host::{Host, HostError};
@@ -124,7 +126,7 @@ fn known_trust(host: &dyn Host, cwd: &str) -> Option<bool> {
 fn is_worktree_of_a_trusted_one(host: &dyn Host, cwd: &str) -> bool {
     let Ok(out) = super::run_logged(host, cwd, &["rev-parse", "--absolute-git-dir"], None) else { return false };
     let git_dir = out.stdout_str();
-    let shared = shared_git_dir(git_dir.trim_end_matches(['\n', '\r']));
+    let shared = shared_git_dir(git_dir.strip_suffix('\n').unwrap_or(&git_dir));
     out.ok() && trust().get(&host.label()).is_some_and(|known| known.folders.values().any(|f| f.trusted && f.shared.as_deref() == Some(shared)))
 }
 
@@ -157,7 +159,7 @@ const LOCATIONS: [&str; 6] = ["--show-toplevel", "--show-prefix", "--absolute-gi
 
 /// Commands that leave submodules alone, some with an option of their own for it. All others can look at the files of a
 /// submodule, also one that only the branch they switch to has.
-const LEAVE_SUBMODULES_ALONE: [(&str, Option<&str>); 21] = [
+const LEAVE_SUBMODULES_ALONE: [(&str, Option<&str>); 23] = [
     // Only the submodule's commit is compared, not its files.
     ("status", Some("--ignore-submodules=dirty")),
     ("diff", Some("--ignore-submodules=dirty")),
@@ -173,6 +175,8 @@ const LEAVE_SUBMODULES_ALONE: [(&str, Option<&str>); 21] = [
     ("ls-remote", None),
     ("ls-tree", None),
     ("remote", None),
+    ("rev-parse", None),
+    ("show-ref", None),
     ("rev-list", None),
     ("show", None),
     ("symbolic-ref", None),
@@ -190,7 +194,7 @@ const GO_ON: [&str; 3] = ["rebase", "cherry-pick", "revert"];
 
 /// Whether the command changes the index but no file: it looks only into the submodules the index has. All others can bring in
 /// a submodule while they run.
-fn leaves_the_files(command: &str, options: &[&str]) -> bool {
+fn changes_no_file(command: &str, options: &[&str]) -> bool {
     match command {
         "add" | "commit" | "rm" => true,
         "reset" => options.iter().take_while(|o| **o != "--").all(|o| !o.starts_with('-') || matches!(*o, "-q" | "--soft" | "--mixed")),
@@ -209,19 +213,23 @@ pub(super) fn restrict(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<Vec<
         return Ok(with_overrides(args, &[]));
     }
     let going_on = GO_ON.contains(&command) && !args.contains(&"--abort");
-    let Judged { mut reasons, transports, top } = judge(host, cwd, None, going_on);
+    let judged = known(host, cwd).filter(|_| !going_on).unwrap_or_else(|| Rc::new(judge(host, cwd, None, going_on)));
+    let mut reasons = judged.reasons.clone();
     let mut option = None;
+    let mut leaves_the_files = true;
     match LEAVE_SUBMODULES_ALONE.iter().find(|(name, _)| *name == command) {
         Some((_, with)) => option = *with,
         None if PARTS_LEAVE_SUBMODULES_ALONE.contains(&(command, part)) => {}
         None => {
+            leaves_the_files = changes_no_file(command, options);
             // A repository that is refused already is not looked through.
-            if let Some(top) = top.filter(|_| reasons.is_empty()) {
-                let inside = if leaves_the_files(command, options) { reasons_in_submodules(host, &top, &transports) } else { reasons_inside(host, &top) };
+            if let Some(top) = judged.top.as_ref().filter(|_| reasons.is_empty()) {
+                let inside = if leaves_the_files { reasons_in_submodules(host, top, &judged.values) } else { reasons_inside(host, top) };
                 reasons = inside.unwrap_or_else(|e| vec![e]);
             }
         }
     }
+    keep(host, cwd, leaves_the_files.then(|| judged.clone()));
     if !reasons.is_empty() {
         const SHOWN: usize = 3;
         reasons.truncate(SHOWN);
@@ -231,21 +239,74 @@ pub(super) fn restrict(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<Vec<
         ));
     }
     let args: Vec<&str> = args[..after].iter().copied().chain(option).chain(options.iter().copied()).collect();
-    Ok(with_overrides(&args, &transports))
+    Ok(with_overrides(&args, &judged.values))
 }
 
 /// `args` after the settings every command gets.
-fn with_overrides(args: &[&str], transports: &[String]) -> Vec<String> {
-    let values = programs::OVERRIDES.iter().map(|value| value.to_string()).chain(transports.iter().cloned());
+fn with_overrides(args: &[&str], more: &[String]) -> Vec<String> {
+    let values = programs::OVERRIDES.iter().map(|value| value.to_string()).chain(more.iter().cloned());
     values.flat_map(|value| ["-c".to_string(), value]).chain(args.iter().map(|a| a.to_string())).collect()
+}
+
+/// A question git answers without running a program of the repository, asked to judge it. Whether the folder is trusted is not
+/// looked up again: that led here.
+pub(super) fn exec_to_judge(host: &dyn Host, dir: &str, args: &[&str]) -> Result<host::ExecOutput, String> {
+    let args = with_overrides(args, &[]);
+    super::run_logged(host, dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)
+}
+
+type Kept = Option<Vec<((String, String), Rc<Judged>)>>;
+
+thread_local! {
+    /// What `Action` keeps: by host and folder.
+    static KEPT: RefCell<Kept> = const { RefCell::new(None) };
+}
+
+/// While this is held, a repository is judged once for all the git commands of this thread, up to one that can change its files:
+/// one action of the user asks git several things in a row, and over a connection each look at the repository takes time. It is
+/// for commands that follow each other at once, never for the time in which the user is asked something.
+pub(super) struct Action {
+    outermost: bool,
+}
+
+impl Action {
+    pub(super) fn begin() -> Self {
+        Action { outermost: KEPT.with_borrow_mut(|kept| kept.is_none() && kept.insert(Vec::new()).is_empty()) }
+    }
+}
+
+impl Drop for Action {
+    fn drop(&mut self) {
+        if self.outermost {
+            KEPT.set(None);
+        }
+    }
+}
+
+fn known(host: &dyn Host, cwd: &str) -> Option<Rc<Judged>> {
+    let at = (host.label(), cwd.to_string());
+    KEPT.with_borrow(|kept| kept.as_ref()?.iter().find(|(known, _)| *known == at).map(|(_, judged)| judged.clone()))
+}
+
+/// Keeps `judged` for the rest of the action; `None`: the command can change files, and nothing known before it counts after it.
+fn keep(host: &dyn Host, cwd: &str, judged: Option<Rc<Judged>>) {
+    KEPT.with_borrow_mut(|kept| {
+        let Some(kept) = kept else { return };
+        let at = (host.label(), cwd.to_string());
+        match judged {
+            Some(judged) if kept.iter().all(|(known, _)| *known != at) => kept.push((at, judged)),
+            Some(_) => {}
+            None => kept.clear(),
+        }
+    });
 }
 
 /// What is known about a repository without running anything it names.
 struct Judged {
     /// Why git does not run there; empty when nothing speaks against it.
     reasons: Vec<String>,
-    /// The values that restrict its transports.
-    transports: Vec<String>,
+    /// The settings every command gets there besides `OVERRIDES`.
+    values: Vec<String>,
     /// The top of its work tree.
     top: Option<String>,
 }
@@ -254,20 +315,19 @@ struct Judged {
 /// are. `outer` is the work tree it is inside of. What cannot be read is a reason too.
 fn judge(host: &dyn Host, dir: &str, outer: Option<&str>, going_on: bool) -> Judged {
     const LFS: &str = ".lfsconfig";
-    let mut judged = Judged { reasons: Vec::new(), transports: Vec::new(), top: None };
-    let worktree = match programs::settings(host, dir) {
-        Ok(settings) => {
-            (judged.reasons, judged.transports) = (settings.reasons, settings.transports);
-            settings.worktree
-        }
-        Err(e) => {
-            judged.reasons.push(e);
-            return judged;
-        }
-    };
-    let place = match layout::place(host, dir) {
-        Ok(Some(place)) => place,
-        Ok(None) => return judged,
+    let mut judged = Judged { reasons: Vec::new(), values: Vec::new(), top: None };
+    // Side by side: over a connection each question is a round trip.
+    let (settings, place) = std::thread::scope(|s| {
+        let place = s.spawn(|| layout::place(host, dir));
+        (programs::settings(host, dir), place.join().unwrap_or_else(|_| Err("the look at the repository panicked".into())))
+    });
+    let mut worktree = None;
+    match settings {
+        Ok(settings) => (judged.reasons, judged.values, worktree) = (settings.reasons, settings.of_the_user, settings.worktree),
+        Err(e) => judged.reasons.push(e),
+    }
+    let place = match place {
+        Ok(place) => place,
         Err(e) => {
             judged.reasons.push(e);
             return judged;
@@ -278,11 +338,10 @@ fn judge(host: &dyn Host, dir: &str, outer: Option<&str>, going_on: bool) -> Jud
     }
     // Without a work tree git writes no file.
     if let Some(top) = &place.top {
-        judged.reasons.extend(layout::reasons(host, dir, &place, outer.unwrap_or(top), worktree.as_deref(), going_on));
-        match host.lstat(&format!("{top}/{LFS}")) {
-            Err(HostError::Op(proto::Error::NotFound(_))) => {}
-            Err(e) => judged.reasons.push(e.to_string()),
-            Ok(_) => judged.reasons.extend(programs::reasons_in_lfs_file(host, top, LFS)),
+        let control = layout::control(host, dir, &place, outer.unwrap_or(top), worktree.as_deref(), going_on, format!("{top}/{LFS}"));
+        judged.reasons.extend(control.reasons);
+        if control.has_also {
+            judged.reasons.extend(programs::reasons_in_lfs_file(host, top, LFS));
         }
     }
     judged.top = place.top;
@@ -313,14 +372,14 @@ fn reasons_inside(host: &dyn Host, top: &str) -> Result<Vec<String>, String> {
 }
 
 /// The reasons of the submodules in the index of the repository at `top`, and of theirs.
-fn reasons_in_submodules(host: &dyn Host, top: &str, transports: &[String]) -> Result<Vec<String>, String> {
-    let submodules_of = |dir: &str, transports: &[String]| {
-        let args = with_overrides(&["ls-files", "-s", "-z"], transports);
+fn reasons_in_submodules(host: &dyn Host, top: &str, values: &[String]) -> Result<Vec<String>, String> {
+    let submodules_of = |dir: &str, values: &[String]| {
+        let args = with_overrides(&["ls-files", "-s", "-z"], values);
         let out = super::run_logged(host, dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
         if out.ok() { layout::submodules(&out.stdout) } else { Err(super::failure_text(&out)) }
     };
     let (mut reasons, mut seen) = (Vec::new(), 0);
-    let mut left = submodules_of(top, transports)?;
+    let mut left = submodules_of(top, values)?;
     while let Some(dir) = left.pop() {
         let at = format!("{top}/{dir}");
         if !layout::is_checked_out(host, &at)? {
@@ -332,7 +391,7 @@ fn reasons_in_submodules(host: &dyn Host, top: &str, transports: &[String]) -> R
         }
         let judged = judge_inside(host, top, &dir);
         if judged.reasons.is_empty() {
-            left.extend(submodules_of(&at, &judged.transports)?.iter().map(|inner| format!("{dir}/{inner}")));
+            left.extend(submodules_of(&at, &judged.values)?.iter().map(|inner| format!("{dir}/{inner}")));
         }
         reasons.extend(judged.reasons);
     }
@@ -370,12 +429,16 @@ fn reasons_in_operation(host: &dyn Host, git_dir: &str) -> Vec<String> {
     ];
     // Other lines are comments, whatever character the user has for them.
     let unknown_step = |line: &str| line.split_whitespace().next().is_some_and(|step| step.starts_with(char::is_alphanumeric) && !STEPS.contains(&step));
-    let other_strategy = |text: &str| !matches!(text.trim(), "" | "ort" | "recursive");
+    // Git takes one line end off the name, and nothing else.
+    let other_strategy = |text: &str| {
+        let line = text.strip_suffix('\n').unwrap_or(text);
+        !matches!(line.strip_suffix('\r').unwrap_or(line), "" | "ort" | "recursive")
+    };
     let states: [(&str, &dyn Fn(&str) -> bool); 5] = [
-        ("rebase-merge/git-rebase-todo", &|text| text.lines().any(unknown_step)),
+        ("rebase-merge/git-rebase-todo", &|text| text.split('\n').any(unknown_step)),
         ("rebase-merge/strategy", &other_strategy),
         ("rebase-apply/strategy", &other_strategy),
-        ("sequencer/todo", &|text| text.lines().any(unknown_step)),
+        ("sequencer/todo", &|text| text.split('\n').any(unknown_step)),
         // A settings file; git writes the strategy only when one was asked for.
         ("sequencer/opts", &|text| text.to_lowercase().contains("strategy")),
     ];

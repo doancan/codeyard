@@ -41,7 +41,7 @@ const COMMANDS: &[Command] = &[
     ("blame of unsaved text", |h, r| drop(blame_line(h, r, "f.txt", 0, Some("x\n".into())))),
     ("file history", |h, r| drop(file_log(h, r, "f.txt", 5))),
     ("graph", |h, r| drop(crate::graph::log(h, r, 5, Default::default()))),
-    ("show", |h, r| drop(show(h, r, "", "f.txt"))),
+    ("show", |h, r| drop(show_checked(h, r, "", "f.txt"))),
     ("changes patch", |h, r| drop(changes_patch(h, r))),
     ("stage", |h, r| drop(stage(h, r, &["f.txt".into()]))),
     ("unstage", |h, r| drop(unstage(h, r, &["f.txt".into()]))),
@@ -137,7 +137,7 @@ fn continuing_a_rebase_of_an_untrusted_repository_does_not_run_its_commands() {
     let list = format!("sh -c 'printf \"break\\nexec {} </dev/null\\n\" > \"$1\"' -", program.path);
     run(&["-c", &format!("sequence.editor={list}"), "rebase", "-q", "-i", "HEAD~1"]).unwrap();
     let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
-    assert!(rebase_in_progress(&host, &root), "the fixture stops in the middle");
+    assert!(rebase_in_progress(&host, &root).unwrap(), "the fixture stops in the middle");
     assert!(status_for(&host, &root, false).unwrap().is_some());
     assert!(rebase_continue(&host, &root).unwrap_err().contains("git-rebase-todo"));
     assert!(!program.ran());
@@ -317,7 +317,9 @@ fn an_untrusted_repository_reaches_no_repository_on_the_disk() {
         for (name, value) in case {
             run(&["config", name, value]).unwrap();
         }
-        assert!(status_for(&host, &root, false).unwrap().is_some(), "{case:?}");
+        // An address the repository rewrites is paused before it is used.
+        let rewritten = case.iter().any(|(name, _)| name.starts_with("url."));
+        assert_eq!(status_for(&host, &root, false).is_err(), rewritten, "{case:?}");
         // Named and not named: both ways lead through the settings above. An address that does not exist fails at once.
         for args in
             [&["push", "origin", "HEAD:refs/heads/new"][..], &["push", "-u", "origin", "HEAD"], &["push"], &["fetch", "origin"], &["ls-remote", "origin"]]
@@ -334,6 +336,52 @@ fn an_untrusted_repository_reaches_no_repository_on_the_disk() {
     run(&["config", "remote.origin.url", "./evil.git"]).unwrap();
     git_ok(&host, &root, &["push", "origin", "HEAD:refs/heads/new"]).unwrap();
     assert!(program.ran(), "trusted: as in a terminal");
+}
+
+/// `gd\r` is another folder than `gd`: git goes on with the operation in the first one, whatever the second one holds.
+#[test]
+fn a_git_folder_whose_name_can_be_misread_is_not_used() {
+    let Some((dir, run)) = repo("gate-misread") else { return };
+    let program = Program::new(&dir, "misread");
+    for n in ["one", "two"] {
+        std::fs::write(dir.join("f.txt"), n).unwrap();
+        run(&["commit", "-q", "-am", n]).unwrap();
+    }
+    let list = format!("sh -c 'printf \"break\\nexec {} </dev/null\\n\" > \"$1\"' -", program.path);
+    run(&["-c", &format!("sequence.editor={list}"), "rebase", "-q", "-i", "HEAD~1"]).unwrap();
+    // The folder git uses, and beside it a harmless one with nearly the same name.
+    let beside = dir.with_extension("folders");
+    let _ = std::fs::remove_dir_all(&beside);
+    std::fs::create_dir_all(beside.join("gd/x")).unwrap();
+    std::fs::rename(dir.join(".git"), beside.join("x")).unwrap();
+    let used = beside.join("gd\r");
+    std::fs::create_dir_all(&used).unwrap();
+    for name in ["HEAD", "index", "rebase-merge", "ORIG_HEAD"] {
+        std::fs::rename(beside.join("x").join(name), used.join(name)).unwrap();
+    }
+    std::fs::write(beside.join("x/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(used.join("commondir"), "../x\n").unwrap();
+    std::fs::write(dir.join(".git"), format!("gitdir: {}/gd\r/.\n", beside.display())).unwrap();
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    assert!(status_for(&host, &root, false).is_err());
+    assert!(rebase_continue(&host, &root).is_err());
+    assert!(!program.ran());
+    assert!(status_for(&host, &root, true).is_ok());
+    let _ = rebase_continue(&host, &root);
+    assert!(program.ran(), "trusted: as in a terminal, so the fixture is one git goes on with");
+}
+
+/// Git's "not a repository" is also what it says of one it cannot use, so it is no reason to look away.
+#[test]
+fn a_repository_git_does_not_open_is_not_taken_for_none() {
+    let Some((dir, _)) = repo("gate-unusable") else { return };
+    let (host, root) = (host::local(), dir.to_string_lossy().into_owned());
+    let plain = dir.with_extension("no-repository");
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(status_for(&host, &plain.to_string_lossy(), false), Ok(None), "there is none");
+    std::fs::remove_file(dir.join(".git/HEAD")).unwrap();
+    assert!(status_for(&host, &root, false).is_err());
+    assert!(git_ok(&host, &root, &["checkout", "-q", "--", "f.txt"]).unwrap_err().contains("could not be read"));
 }
 
 /// What a half-done operation brings along is judged like the settings, and what cannot be read is not run.

@@ -5,7 +5,6 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::git::{Change, Mark};
-use crate::graph::RefLabel;
 use crate::qa_integration_tests::{git_in, repo, repo_with_remote, setup_with, wait_ticking};
 use crate::settings::Settings;
 use crate::workbench::Workbench;
@@ -37,17 +36,6 @@ fn commit_count(dir: &std::path::Path) -> usize {
 
 fn refresh(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |wb, cx| wb.refresh_git(0, cx));
-}
-
-#[test]
-fn a_commit_is_shared_when_a_remote_branch_or_the_upstream_has_it() {
-    let status = |upstream: Option<&str>| Status { upstream: upstream.map(str::to_string), ..Default::default() };
-    let commit = |outgoing: bool, refs: Vec<RefLabel>| GraphCommit { outgoing, refs, ..Default::default() };
-    let remote = RefLabel { name: "origin/main".into(), kind: RefKind::Remote };
-    assert!(is_shared(&status(Some("origin/main")), &commit(false, vec![])), "on the upstream: not counted as unpushed");
-    assert!(!is_shared(&status(Some("origin/main")), &commit(true, vec![])), "ahead of the upstream: only here");
-    assert!(is_shared(&status(None), &commit(true, vec![remote])), "a remote branch points at it");
-    assert!(!is_shared(&status(None), &commit(false, vec![])), "no upstream, no remote branch: only here");
 }
 
 #[gpui::test]
@@ -150,4 +138,27 @@ fn the_buttons_do_nothing_while_conflicts_wait(cx: &mut TestAppContext) {
     assert_eq!(stash_count(&dir), 0);
     assert!(!cx.has_pending_prompt());
     let _ = wb;
+}
+
+/// Undo and amend count first whether others have the commit. Without an answer nothing is asked and nothing is changed.
+#[gpui::test]
+fn undo_and_amend_stop_when_the_commit_cannot_be_checked(cx: &mut TestAppContext) {
+    let (dir, _, _) = repo_with_remote("quick-unknown");
+    let (_, scm, cx) = open(cx, &dir);
+    let head = git_in(&dir, &["rev-parse", "HEAD"]);
+    type Press = fn(&mut ScmPanel, &mut gpui::Window, &mut Context<ScmPanel>);
+    let actions: [(Press, &'static str); 3] =
+        [(ScmPanel::undo_last_commit, "rev-parse"), (ScmPanel::undo_last_commit, "for-each-ref"), (ScmPanel::commit_amend, "for-each-ref")];
+    for (press, question) in actions {
+        let host = std::sync::Arc::new(crate::git::unknown_tests::Dropping::new().before(&[question]));
+        scm.update_in(cx, |s, window, cx| {
+            s.host = host.clone();
+            s.result = None;
+            press(s, window, cx);
+        });
+        wait_ticking(cx, "the answer", |cx| scm.read_with(cx, |s, _| s.result.is_some()));
+        assert!(host.dropped(), "{question}");
+        assert!(scm.read_with(cx, |s, _| s.result.as_ref().is_some_and(|(_, failed)| *failed)), "{question}");
+        assert_eq!(git_in(&dir, &["rev-parse", "HEAD"]), head, "{question}");
+    }
 }

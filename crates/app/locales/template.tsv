@@ -531,7 +531,6 @@ Commit on GitHub
 Commit or stash your changes first	
 Commit {}	
 Commits	
-Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	
 Commits are signed with SSH (gpg.format ssh), but no key is set: set user.signingkey to your public key file, or turn commit.gpgsign off.	
 Commits as {0} <{1}>	
 Commits can only be rewritten on a branch, and HEAD is detached.	
@@ -810,7 +809,7 @@ Could not switch the Antigravity account: {}
 Could not switch to {0}: {1}	
 Could not take back the change in {}: it was edited since. Undo it in the editor.	
 Could not take back {0}: {1}. Check it before going on.	
-Could not tell whether it is merged ({}): git will refuse if commits would be lost.	
+Could not tell whether {0} is merged: {1}	
 Could not write {0}: {1}	
 Could not write {}.	
 Could not write {}: {}	
@@ -3529,6 +3528,7 @@ The checked-out commit changed while you were asked. Nothing was pushed: try aga
 The chosen commits are not one run of this branch.	
 The classic set with the widest coverage of file names	
 The clipboard has no text.	
+The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	
 The commit stays on {}: the next Sync brings it back. To remove it there too, push with force after undoing (Git: Push (Force)…).	
 The complete file list is available in Output.	
 The connection closed before it finished.	
@@ -3572,6 +3572,7 @@ The file changed meanwhile. Try again.
 The file changed on disk while you were editing. Nothing was saved.	
 The file changed on disk; resolve the conflict first.	
 The file changed since this diff was shown. It has been reloaded: pick the lines again.	
+The file check failed	
 The file could not be read.	
 The file is empty.	
 The file is not open any more.	
@@ -3741,6 +3742,7 @@ There is no agent session in this project to mark.
 There is no breakpoint on this line (F9 adds one).	
 There is no commit above to swap with	
 There is no commit below to swap with	
+There is no commit to amend	
 There is no commit to undo	
 There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	
 There is no fixup! or squash! commit to fold into a commit that is not pushed.	
@@ -4345,6 +4347,7 @@ it is a file on one side and a folder or link on the other
 it is not a list	
 it is not a regular file or folder	
 it used {0} MB of memory, over the limit of {1} MB, and was stopped	
+its Git folder could not be read: {}	
 its Git folder is among its own files, which Git changes while it runs: {}	
 its Git settings are not all known to be harmless: {}	
 its Git settings could not be read: {}	
@@ -4538,7 +4541,7 @@ the list is not complete
 the list is too long	
 the operation in progress can run a command or a merge program of its own: {}	
 the path is now a folder, not a file	
-the path of its Git folder has a line break	
+the path of its Git folder has characters that can be misread	
 the pattern cannot be evaluated	
 the regular expression is invalid ({})	
 the repository may be private: sign in with `gh auth login` or set GITHUB_TOKEN	
@@ -4784,6 +4787,7 @@ your words
 {} cannot be rounded	
 {} cannot receive native programs	
 {} cannot run: codeyard-exthost is missing beside Codeyard.	
+{} changed in the meantime: nothing was deleted.	
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	

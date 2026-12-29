@@ -924,11 +924,12 @@ programs. Until you trust a folder, its project settings cannot set `terminal.sh
 associations (the status bar says which keys were ignored), **language servers do not start** (a notice says so once;
 they can run the project's build scripts), `$schema` addresses are only downloaded from SchemaStore, and running a task,
 a test or the debugger first asks "Do you trust the authors of this folder?". In a repository
-Git accepts only settings that are known to be harmless, such as remotes, branches, line endings and your name. With any other
-one in its own settings or its `.lfsconfig` (a filter, a diff or merge program, an ssh or credential command, another settings
-file, or a setting Codeyard does not know) it gets **no Git at all** until it is trusted: `git status` alone would run its
+Git accepts only settings that are known to be harmless, such as remotes, branches, line endings, colors and your name. With any
+other one in its own settings or its `.lfsconfig` (a filter, a diff or merge program, an ssh or credential command, a rewritten
+address (`url.*.insteadOf`), an alias, another settings file, or a setting Codeyard does not know) it gets **no Git at all** until it is trusted: `git status` alone would run its
 filters. A message names the setting and how to trust the folder. The same happens when the folder's Git data is among the files
-Git itself changes. Commands that change files (stash, switch, merge, pull, …) also stop when a repository inside the folder, such
+Git itself changes, when the path of that data has characters that can be misread, and when Git cannot open the repository (a
+damaged one, or one that belongs to another user). Commands that change files (stash, switch, merge, pull, …) also stop when a repository inside the folder, such
 as a submodule, has such a setting, when a folder in it cannot be listed, or when there are more than 300,000 files to look
 through, ignored ones included; staging and committing only look at the submodules. In every other untrusted repository Git works,
 with these limits:
@@ -937,9 +938,12 @@ with these limits:
   `pre-push` hook of Git LFS. So a commit is not checked by a pre-commit hook, and a push does not upload LFS files. Only hooks
   your own settings name as commands (`hook.<name>.command`) still run.
 - Fetch, pull and push reach `https`, `http`, `ssh` and `git` addresses only. A path or `file://` address is refused, since a push
-  to it would run the hooks of the repository there. An `ssh` address that leads back to your own computer is not recognized: if
-  your keys open it, a push there does run the hooks of the repository it names. Look at the address before you push from a
-  folder you do not trust.
+  to it would run the hooks of the repository there. An address that leads back to your own computer is not recognized: with an
+  `ssh` address your keys open, or a git server you run yourself, a push there does run the hooks of the repository it names.
+  Before you push from a folder you do not trust, run `git config --get-regexp '^remote|remote$'` in a terminal: it lists every
+  address the repository can name, those of its branches too, which `git remote -v` leaves out.
+- Commits and tags are signed only when your own settings say so (`commit.gpgSign`, `tag.gpgSign`); the repository can choose
+  the key (`user.signingKey`), but not switch signing on.
 - Git does not clean up by itself (`gc.auto`); it does so again once the folder is trusted.
 - The changes inside a submodule are not shown, only that it is at another commit.
 
@@ -1616,7 +1620,7 @@ pick is added to the message as a `Co-authored-by:` trailer, below a `Signed-off
 
 Under the Commit button two quick buttons sit side by side. **Amend** adds the staged changes to the last commit and, when the
 message box has text, gives the commit that message (the same as *Git: Commit (Amend)*); when that commit is already on the
-upstream or a remote branch it asks first, because the branch then differs from the remote and needs a force push. **Stash**
+upstream or a remote branch it asks first (the command does too), because the branch then differs from the remote and needs a force push. **Stash**
 puts the changes aside (*Git: Stash*): new files stay unless you hold Shift, or they are all there is; the Stashes section
 lists the result. Neither runs while conflicts wait or another operation of the panel is running.
 

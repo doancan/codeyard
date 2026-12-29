@@ -2,7 +2,7 @@
 
 use host::Host;
 
-use super::{failure_text, git, git_ok};
+use super::{failure_text, git, git_ok, has_unmerged, merge_in_progress, rebase_in_progress};
 
 /// (local branches, remote branches "origin/x"); `HEAD` aliases excluded.
 pub fn branches(host: &dyn Host, root: &str) -> Result<(Vec<String>, Vec<String>), String> {
@@ -65,7 +65,7 @@ pub fn rebase(host: &dyn Host, root: &str, onto: &str) -> Result<bool, String> {
 /// `rebase`, with the conflicts rerere resolved by itself (see `merge_with_reused`).
 pub fn rebase_with_reused(host: &dyn Host, root: &str, onto: &str) -> Result<(bool, Vec<super::Reused>), String> {
     plain_name(onto)?;
-    if rebase_in_progress(host, root) {
+    if rebase_in_progress(host, root)? {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
     }
     let out = git(host, root, &["-c", "core.editor=true", "rebase", onto])?;
@@ -74,7 +74,7 @@ pub fn rebase_with_reused(host: &dyn Host, root: &str, onto: &str) -> Result<(bo
     }
     let reused = super::reused_resolutions(&format!("{}\n{}", out.stdout_str(), out.stderr_str()));
     // Conflict: a half-done rebase + an unresolved file (independent of the language of git's output).
-    if rebase_in_progress(host, root) && (has_unmerged(host, root) || !reused.is_empty()) {
+    if rebase_in_progress(host, root)? && (has_unmerged(host, root)? || !reused.is_empty()) {
         return Ok((true, reused));
     }
     Err(failure_text(&out))
@@ -85,28 +85,14 @@ pub fn rebase_continue(host: &dyn Host, root: &str) -> Result<bool, String> {
     if out.ok() {
         return Ok(false);
     }
-    if rebase_in_progress(host, root) && has_unmerged(host, root) {
+    if rebase_in_progress(host, root)? && has_unmerged(host, root)? {
         return Ok(true);
     }
     Err(failure_text(&out))
 }
 
-/// Whether there is an unresolved (conflicted) file.
-pub fn has_unmerged(host: &dyn Host, root: &str) -> bool {
-    git_ok(host, root, &["diff", "--name-only", "--diff-filter=U"]).is_ok_and(|o| !o.trim().is_empty())
-}
-
 pub fn rebase_abort(host: &dyn Host, root: &str) -> Result<(), String> {
     git_ok(host, root, &["rebase", "--abort"]).map(|_| ())
-}
-
-pub fn rebase_in_progress(host: &dyn Host, root: &str) -> bool {
-    ["rebase-merge", "rebase-apply"].iter().any(|d| {
-        git_ok(host, root, &["rev-parse", "--git-path", d])
-            .ok()
-            .map(|p| p.trim().to_string())
-            .is_some_and(|p| host.stat(&if p.starts_with('/') { p } else { format!("{}/{p}", root.trim_end_matches('/')) }).is_ok())
-    })
 }
 
 /// Worktree paths and branches for the command palette.
@@ -140,7 +126,7 @@ pub fn merge_with_reused(host: &dyn Host, root: &str, branch: &str) -> Result<(b
         return Ok((false, Vec::new()));
     }
     let reused = super::reused_resolutions(&format!("{}\n{}", out.stdout_str(), out.stderr_str()));
-    if merge_in_progress(host, root) && (has_unmerged(host, root) || !reused.is_empty()) {
+    if merge_in_progress(host, root)? && (has_unmerged(host, root)? || !reused.is_empty()) {
         return Ok((true, reused));
     }
     Err(failure_text(&out))
@@ -176,14 +162,13 @@ pub fn merge_abort(host: &dyn Host, root: &str) -> Result<(), String> {
     git_ok(host, root, &["merge", "--abort"]).map(|_| ())
 }
 
-/// Whether `.git/MERGE_HEAD` exists (merge half-done).
-pub fn merge_in_progress(host: &dyn Host, root: &str) -> bool {
-    git(host, root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok_and(|o| o.ok())
-}
-
-/// Delete a local branch. Without `force` an unmerged branch is not deleted (git `-d`).
-pub fn delete_branch(host: &dyn Host, root: &str, branch: &str, force: bool) -> Result<(), String> {
-    git_ok(host, root, &["branch", if force { "-D" } else { "-d" }, "--", branch]).map(|_| ())
+/// Delete a local branch, merged or not. `lost` is the number of commits the user agreed to lose (`unmerged_commits`): with
+/// another number, or when git cannot count them, nothing is deleted.
+pub fn delete_branch(host: &dyn Host, root: &str, branch: &str, lost: usize) -> Result<(), String> {
+    if unmerged_commits(host, root, branch)? != lost {
+        return Err(crate::i18n::tf("{} changed in the meantime: nothing was deleted.", &[&branch]));
+    }
+    git_ok(host, root, &["branch", "-D", "--", branch]).map(|_| ())
 }
 
 /// Number of commits on `branch` that are not on the current branch (for the delete confirmation).
@@ -296,16 +281,16 @@ mod tests {
         assert_eq!(merge(&host, &root, "feature"), Ok(false));
         assert!(dir.join("g.txt").exists());
         // A merged branch is deleted with -d; the current branch cannot be deleted.
-        assert!(delete_branch(&host, &root, "main", false).is_err());
-        assert_eq!(delete_branch(&host, &root, "feature", false), Ok(()));
+        assert!(delete_branch(&host, &root, "main", 0).is_err());
+        assert_eq!(delete_branch(&host, &root, "feature", 0), Ok(()));
         // Unmerged branch: -d refuses, -D deletes.
         run(&["checkout", "-q", "-b", "wip"]).unwrap();
         std::fs::write(dir.join("w.txt"), "w\n").unwrap();
         run(&["add", "-A"]).unwrap();
         run(&["commit", "-q", "-m", "w"]).unwrap();
         run(&["checkout", "-q", "main"]).unwrap();
-        assert!(delete_branch(&host, &root, "wip", false).unwrap_err().contains("not fully merged"));
-        assert_eq!(delete_branch(&host, &root, "wip", true), Ok(()));
+        assert!(delete_branch(&host, &root, "wip", 0).unwrap_err().contains("in the meantime"));
+        assert_eq!(delete_branch(&host, &root, "wip", 1), Ok(()));
         // Rename.
         run(&["branch", "old"]).unwrap();
         assert_eq!(rename_branch(&host, &root, "old", "new"), Ok(()));
@@ -318,9 +303,9 @@ mod tests {
         std::fs::write(dir.join("f.txt"), "two\n").unwrap();
         run(&["commit", "-qam", "two"]).unwrap();
         assert_eq!(merge(&host, &root, "c1"), Ok(true));
-        assert!(merge_in_progress(&host, &root));
+        assert!(merge_in_progress(&host, &root).unwrap());
         assert_eq!(merge_abort(&host, &root), Ok(()));
-        assert!(!merge_in_progress(&host, &root));
+        assert!(!merge_in_progress(&host, &root).unwrap());
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "two\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -400,7 +385,7 @@ mod tests {
         run(&["checkout", "-q", "feat"]).unwrap();
         assert_eq!(rebase(&host, &root, "main"), Ok(false));
         assert!(dir.join("b.txt").exists() && dir.join("a.txt").exists());
-        assert!(!rebase_in_progress(&host, &root));
+        assert!(!rebase_in_progress(&host, &root).unwrap());
         // Conflicting rebase: Ok(true) → abort puts everything back.
         run(&["checkout", "-q", "-b", "c1", "main"]).unwrap();
         std::fs::write(dir.join("f.txt"), "one\n").unwrap();
@@ -410,9 +395,9 @@ mod tests {
         run(&["commit", "-qam", "two"]).unwrap();
         run(&["checkout", "-q", "c1"]).unwrap();
         assert_eq!(rebase(&host, &root, "main"), Ok(true));
-        assert!(rebase_in_progress(&host, &root));
+        assert!(rebase_in_progress(&host, &root).unwrap());
         assert_eq!(rebase_abort(&host, &root), Ok(()));
-        assert!(!rebase_in_progress(&host, &root));
+        assert!(!rebase_in_progress(&host, &root).unwrap());
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n");
         // Worktree: a new branch and an existing branch.
         let wt = crate::test_tmp::root().join("wt");
@@ -439,7 +424,7 @@ mod tests {
         std::fs::write(dir.join("f.txt"), "dirty\n").unwrap();
         let err = merge(&host, &root, "other").unwrap_err();
         assert!(!err.starts_with("Updating"), "{err}");
-        assert!(!merge_in_progress(&host, &root));
+        assert!(!merge_in_progress(&host, &root).unwrap());
         std::fs::write(dir.join("f.txt"), "base\n").unwrap();
         // Count: a number on a normal branch, an error on an unborn HEAD.
         assert_eq!(unmerged_commits(&host, &root, "other"), Ok(1));
@@ -467,7 +452,7 @@ mod tests {
         std::fs::write(dir.join("f.txt"), "resolved\n").unwrap();
         run(&["add", "f.txt"]).unwrap();
         assert_eq!(rebase_continue(&host, &root), Ok(false));
-        assert!(!rebase_in_progress(&host, &root));
+        assert!(!rebase_in_progress(&host, &root).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

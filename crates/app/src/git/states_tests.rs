@@ -91,7 +91,7 @@ fn a_repository_without_commits_has_an_empty_graph_and_no_head() {
     assert_eq!(graph::log(&host, &root, 50, graph::Scope::Current), Ok(Vec::new()));
     let status = crate::git::status_for(&host, &root, true).expect("the status of a repository without commits reads").expect("it is a repository");
     assert!(status.changes.is_empty() && status.head.is_none_or(|h| h.is_empty()), "an empty repository is clean and has no head commit");
-    assert_eq!(crate::git::short_head(&host, &root), "", "and there is no head to name");
+    assert_eq!(crate::git::head(&host, &root), Ok(None), "and there is no head to name");
 }
 
 /// What the app shows for the failure of `git <args>` run in `dir`: git's own text through `explain`.

@@ -347,7 +347,7 @@ impl Workbench {
         let (r, s) = (root.clone(), stash.clone());
         let task = cx.background_executor().spawn(async move {
             let files = git::stash_files(host.as_ref(), &r, &s)?;
-            let subject = git::stash_list(host.as_ref(), &r).unwrap_or_default().into_iter().find(|(x, _)| *x == s).map(|(_, m)| m).unwrap_or_default();
+            let subject = git::stash_list(host.as_ref(), &r)?.into_iter().find(|(x, _)| *x == s).map(|(_, m)| m).unwrap_or_default();
             Ok::<_, String>((files, subject))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -400,14 +400,18 @@ impl Workbench {
         let Some((root, rel)) = self.repo_rel(&path, cx) else { return };
         let host = self.remote.host.clone();
         let r = rel.clone();
-        let task = cx.background_executor().spawn(async move { git::show(host.as_ref(), &root, "HEAD", &r) });
+        let task = cx.background_executor().spawn(async move { git::show_checked(host.as_ref(), &root, "HEAD", &r) });
         cx.spawn_in(window, async move |this, cx| {
             let text = task.await;
             this.update_in(cx, |this, window, cx| match text {
-                Some(text) => {
+                Ok(Some(text)) => {
                     this.create_scratch_with(head_copy_name(crate::ui::file_name(&rel)), &text, window, cx);
                 }
-                None => {
+                Err(e) => {
+                    this.notify(NoticeSource::App, Notice::Error(e.into()));
+                    cx.notify();
+                }
+                Ok(None) => {
                     this.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("{} is not in HEAD yet.", &[&crate::ui::file_name(&rel)]).into()));
                     cx.notify();
                 }
@@ -426,11 +430,18 @@ impl Workbench {
         };
         let host = self.remote.host.clone();
         // A file that did not exist there compares as empty, like the first commit of a history.
-        let task = cx.background_executor().spawn(async move { git::show(host.as_ref(), &root, &rev, &rev_path).unwrap_or_default() });
+        let task = cx.background_executor().spawn(async move { git::show_checked(host.as_ref(), &root, &rev, &rev_path) });
         cx.spawn_in(window, async move |this, cx| {
             let old = task.await;
-            this.update_in(cx, |this, window, cx| {
-                this.open_compare(format!("{name} ({rev_label}) ↔ {name}"), crate::i18n::t("Compare"), &old, &current, window, cx);
+            this.update_in(cx, |this, window, cx| match old {
+                Ok(old) => {
+                    let title = format!("{name} ({rev_label}) ↔ {name}");
+                    this.open_compare(title, crate::i18n::t("Compare"), &old.unwrap_or_default(), &current, window, cx);
+                }
+                Err(e) => {
+                    this.notify(NoticeSource::App, Notice::Error(e.into()));
+                    cx.notify();
+                }
             })
             .ok();
         })

@@ -32,15 +32,15 @@ pub(super) const OVERRIDES: [&str; 9] = [
 pub(super) struct Settings {
     /// Why git does not run with them; empty when all of them are harmless.
     pub(super) reasons: Vec<String>,
-    /// `-c` values that leave only the network transports, as far as the user's own settings allow them.
-    pub(super) transports: Vec<String>,
+    /// `-c` values the user's own settings decide: the network transports, no other, and whether commits are signed.
+    pub(super) of_the_user: Vec<String>,
     /// `core.worktree`, which only a submodule has: whether it is one is for the caller to see.
     pub(super) worktree: Option<String>,
 }
 
 /// The settings in force in `dir`. Reading them runs nothing. An error is the reason why they cannot be judged.
 pub(super) fn settings(host: &dyn Host, dir: &str) -> Result<Settings, String> {
-    let list = |args: &[&str]| super::git(host, dir, args).map_err(|e| unreadable(&e));
+    let list = |args: &[&str]| super::gate::exec_to_judge(host, dir, args).map_err(|e| unreadable(&e));
     let out = list(&["config", "--includes", "--show-scope", "--null", "--list"])?;
     if out.ok() {
         return parse(&out.stdout, true);
@@ -56,7 +56,7 @@ pub(super) fn settings(host: &dyn Host, dir: &str) -> Result<Settings, String> {
 
 /// Why git does not run because of `.lfsconfig` in `dir`, which Git LFS reads.
 pub(super) fn reasons_in_lfs_file(host: &dyn Host, dir: &str, file: &str) -> Vec<String> {
-    let read = super::git(host, dir, &["config", "--file", file, "--null", "--list"])
+    let read = super::gate::exec_to_judge(host, dir, &["config", "--file", file, "--null", "--list"])
         .and_then(|out| if out.ok() { entries(&out.stdout, false) } else { Err(super::failure_text(&out)) });
     match read {
         Ok(entries) => {
@@ -100,7 +100,8 @@ fn entries(list: &[u8], scoped: bool) -> Result<Vec<Entry>, String> {
     while let Some(first) = parts.next() {
         let (own, setting) = if scoped { (!matches!(first, b"system" | b"global" | b"command"), parts.next().ok_or_else(cut_off)?) } else { (true, first) };
         let mut halves = setting.splitn(2, |b| *b == b'\n');
-        let mut text = || String::from_utf8_lossy(halves.next().unwrap_or_default()).into_owned();
+        // Without a value a setting is true.
+        let mut text = || String::from_utf8_lossy(halves.next().unwrap_or(b"true")).into_owned();
         entries.push(Entry { own, name: text(), value: text() });
     }
     Ok(entries)
@@ -108,7 +109,7 @@ fn entries(list: &[u8], scoped: bool) -> Result<Vec<Entry>, String> {
 
 fn parse(list: &[u8], scoped: bool) -> Result<Settings, String> {
     let (own, users): (Vec<Entry>, Vec<Entry>) = entries(list, scoped).map_err(|e| unreadable(&e))?.into_iter().partition(|e| e.own);
-    let mut settings = Settings { transports: transports(&users), ..Default::default() };
+    let mut settings = Settings { of_the_user: of_the_user(&users), ..Default::default() };
     let (mut files, mut unknown) = (Vec::new(), Vec::new());
     for Entry { name, value, .. } in own {
         let lower = name.to_ascii_lowercase();
@@ -130,9 +131,10 @@ fn parse(list: &[u8], scoped: bool) -> Result<Settings, String> {
     Ok(settings)
 }
 
-/// Everything but the network transports is refused: a path or `file://` address runs the hooks of the repository there, which
+/// Everything but the network transports is refused, and a repository does not switch on signing (the key it names would be
+/// used): a path or `file://` address runs the hooks of the repository there, which
 /// can be a folder of this one, and any other transport is a program. What the user forbids stays forbidden.
-fn transports(users: &[Entry]) -> Vec<String> {
+fn of_the_user(users: &[Entry]) -> Vec<String> {
     let set = |name: &str| users.iter().rev().find(|e| e.name.eq_ignore_ascii_case(name)).map(|e| e.value.as_str());
     let mut values = vec!["protocol.allow=never".to_string(), "protocol.file.allow=never".to_string(), "protocol.ext.allow=never".to_string()];
     for transport in NETWORK {
@@ -140,13 +142,16 @@ fn transports(users: &[Entry]) -> Vec<String> {
         let policy = set(&name).or_else(|| set("protocol.allow")).unwrap_or("always");
         values.push(format!("{name}={policy}"));
     }
+    for name in ["commit.gpgSign", "tag.gpgSign"] {
+        values.push(format!("{name}={}", set(name).unwrap_or("false")));
+    }
     values
 }
 
 /// Whether every command gets a value of its own for the setting `name` (in lower case).
 fn is_overridden(name: &str) -> bool {
     let given = |value: &str| value.split_once('=').is_some_and(|(given, _)| given.eq_ignore_ascii_case(name));
-    OVERRIDES.iter().any(|value| given(value)) || transports(&[]).iter().any(|value| given(value))
+    OVERRIDES.iter().any(|value| given(value)) || of_the_user(&[]).iter().any(|value| given(value))
 }
 
 /// Whether the setting is known to run nothing, whatever git command reads it. As in git, the section and the last part of the
@@ -158,7 +163,6 @@ fn is_harmless(name: &str, value: &str) -> bool {
     let (section, key) = (section.to_ascii_lowercase(), key.to_ascii_lowercase());
     let no_option = |text: &str| !text.starts_with('-');
     let one_of = |known: &[&str]| known.iter().any(|k| value.eq_ignore_ascii_case(k));
-    // Without a value a setting is true.
     let yes_or_no = || one_of(&["", "true", "false", "yes", "no", "on", "off", "1", "0"]);
     let how_to_rebase = || yes_or_no() || one_of(&["merges", "m"]);
     if !named.is_none_or(no_option) {
@@ -177,14 +181,14 @@ fn is_harmless(name: &str, value: &str) -> bool {
         ("extensions", false, "partialclone") => no_option(value),
         ("index", false, "version" | "threads" | "sparse" | "skiphash") | ("feature", false, "manyfiles") => true,
         ("user" | "author" | "committer", false, "name" | "email") | ("user", false, "useconfigonly") => true,
-        ("commit" | "tag", false, "gpgsign") => yes_or_no(),
+        // Signing is the user's to switch on (`of_the_user`); then this only chooses among the user's keys.
+        ("user", false, "signingkey") => no_option(value),
         // Where to fetch and push. An address is limited by its transport; a refspec only moves refs.
         ("remote", true, "url" | "pushurl" | "fetch" | "push" | "partialclonefilter") => no_option(value),
         ("remote", true, "tagopt") => one_of(&["--tags", "--no-tags"]),
         ("remote", true, "prune" | "prunetags" | "mirror" | "promisor" | "skipdefaultupdate" | "skipfetchall") => yes_or_no(),
         ("remote", true, "followremotehead") => no_option(value),
         ("remote", false, "pushdefault") => no_option(value),
-        ("url", true, "insteadof" | "pushinsteadof") => no_option(value),
         ("branch", true, "remote" | "pushremote") => no_option(value),
         ("branch", true, "merge") => value.starts_with("refs/"),
         ("branch", true, "rebase") | ("pull", false, "rebase") => how_to_rebase(),
@@ -211,8 +215,12 @@ fn is_harmless(name: &str, value: &str) -> bool {
         ("lfs", false, "repositoryformatversion" | "locksverify" | "fetchinclude" | "fetchexclude" | "allowincompletepush" | "skipdownloaderrors") => true,
         ("lfs", false, "url" | "pushurl") => ["https://", "http://", "ssh://"].iter().any(|start| value.to_ascii_lowercase().starts_with(start)),
         ("lfs", true, "access" | "locksverify") => true,
-        // Notes of other tools, which git does not read: VS Code, GitHub CLI and its editor extension, git-gui.
-        ("branch", true, "vscode-merge-base" | "gh-merge-base" | "github-pr-owner-number") | ("remote", true, "gh-resolved") => true,
+        ("color", ..) => true,
+        // Notes of other tools, which git does not read: VS Code, GitHub CLI and its editor extension, GitKraken, GitLab CLI,
+        // git-flow, git-gui.
+        ("branch", true, "vscode-merge-base" | "gh-merge-base" | "github-pr-owner-number") => true,
+        ("branch", true, key) if key.starts_with("gk-") => true,
+        ("remote", true, "gh-resolved" | "glab-resolved") | ("gitflow", ..) => true,
         ("gui", false, "wmstate" | "geometry") => true,
         _ => false,
     }
@@ -297,9 +305,9 @@ mod tests {
         }
     }
 
-    /// The settings of git 2.54 that are accepted with the value `true`, each judged by its documentation.
+    /// The settings of git 2.54, and of Git for Windows, that are accepted with the value `true`, each judged by its documentation.
     /// `core.worktree` is judged in `layout`.
-    const HARMLESS_OF_GIT: [&str; 110] = [
+    const HARMLESS_OF_GIT: [&str; 117] = [
         "author.email",
         "author.name",
         "branch.autoSetupMerge",
@@ -320,11 +328,13 @@ mod tests {
         "core.compression",
         "core.eol",
         "core.fileMode",
+        "core.fscache",
         "core.fsmonitor",
         "core.hideDotFiles",
         "core.hooksPath",
         "core.ignoreCase",
         "core.logAllRefUpdates",
+        "core.longpaths",
         "core.looseCompression",
         "core.multiPackIndex",
         "core.precomposeUnicode",
@@ -349,6 +359,12 @@ mod tests {
         "diff.noPrefix",
         "diff.renames",
         "diff.submodule",
+        "extensions.compatObjectFormat",
+        "extensions.noop",
+        "extensions.objectFormat",
+        "extensions.partialClone",
+        "extensions.preciousObjects",
+        "extensions.relativeWorktrees",
         "feature.manyFiles",
         "fetch.prune",
         "fetch.pruneTags",
@@ -403,30 +419,37 @@ mod tests {
         "submodule.x.branch",
         "submodule.x.url",
         "tag.gpgSign",
-        "url.x.insteadOf",
-        "url.x.pushInsteadOf",
         "user.email",
         "user.name",
+        "user.signingKey",
         "user.useConfigOnly",
         "worktree.guessRemote",
         "worktree.useRelativePaths",
     ];
 
-    /// Every setting the installed git knows. One that is not listed here pauses git, so a new one does until it is judged.
-    #[test]
-    fn every_setting_of_git_is_known_to_be_harmless_or_pauses_it() {
-        let Ok(out) = crate::test_git::git().args(["help", "-c"]).output() else { return };
-        let known = String::from_utf8_lossy(&out.stdout).into_owned();
-        // `branch.<name>.merge`, `advice.*`; the text after the list has spaces.
+    /// The settings in `known`, a list as `git help -c` writes it, that are accepted without being in the reviewed list.
+    fn accepted_unreviewed(known: &str) -> Vec<String> {
+        // `branch.<name>.merge`, `advice.*`, `color.*`; the text after the list has spaces.
         let names = known.lines().filter(|line| line.contains('.') && !line.contains(' '));
         let named = |name: &str| name.split('.').map(|part| if part.contains(['<', '*']) { "x" } else { part }).collect::<Vec<_>>().join(".");
-        let accepted = |name: &str| parse(format!("local\0{name}\ntrue\0").as_bytes(), true).unwrap().reasons.is_empty();
-        let mut found: Vec<String> = names.map(named).filter(|name| !name.starts_with("advice.") && accepted(name)).collect();
-        found.sort();
-        found.dedup();
-        // An older git knows fewer.
-        let judged = HARMLESS_OF_GIT;
-        assert_eq!(found.iter().filter(|name| !judged.contains(&name.as_str())).collect::<Vec<_>>(), Vec::<&String>::new());
+        let reviewed =
+            |name: &str| name.starts_with("advice.") || name.starts_with("color.") || HARMLESS_OF_GIT.iter().any(|judged| judged.eq_ignore_ascii_case(name));
+        names.map(named).filter(|name| accepted(name, "true") && !reviewed(name)).collect()
+    }
+
+    /// Which settings git lists depends on its version and on the system. One that nobody judged may be there, as long as it
+    /// pauses git; one that is accepted has to be in the reviewed list.
+    #[test]
+    fn every_accepted_setting_of_git_is_reviewed() {
+        // Of Git for Windows only, of a later git, and no setting.
+        let elsewhere = "core.fscache\ncore.longpaths\ncore.virtualFilesystem\ncore.futureProgram\nfuture.<name>.command\nsee git help config\n";
+        assert_eq!(accepted_unreviewed(elsewhere), Vec::<String>::new());
+        // Accepted for Git LFS: a git that lists it as its own setting has to be looked at.
+        assert_eq!(accepted_unreviewed("core.fscache\nlfs.locksVerify\n"), ["lfs.locksVerify"]);
+        let outdated: Vec<_> = HARMLESS_OF_GIT.into_iter().filter(|name| *name != "core.worktree" && !accepted(name, "true")).collect();
+        assert_eq!(outdated, Vec::<&str>::new());
+        let Ok(out) = crate::test_git::git().args(["help", "-c"]).output() else { return };
+        assert_eq!(accepted_unreviewed(&String::from_utf8_lossy(&out.stdout)), Vec::<String>::new());
     }
 
     #[test]
@@ -445,7 +468,14 @@ mod tests {
             ("remote.origin.tagOpt", "--no-tags"),
             ("submodule.lib/x.url", "../x.git"),
             ("submodule.active", "."),
-            ("url.https://x/.insteadOf", "x:"),
+            ("branch.main.gk-merge-target", "origin/main"),
+            ("remote.origin.glab-resolved", "base"),
+            ("gitflow.branch.master", "main"),
+            ("gitflow.prefix.feature", "feature/"),
+            ("color.ui", "auto"),
+            ("color.status.added", "green"),
+            ("user.signingKey", "ABCD"),
+            ("commit.gpgSign", "true"),
             ("protocol.file.allow", "always"),
             ("pull.ff", "only"),
             ("lfs.https://x/info/lfs.access", "basic"),
@@ -464,6 +494,10 @@ mod tests {
             ("branch.main.merge", "--evil"),
             ("branch.main.rebase", "interactive"),
             ("submodule.x.update", "!evil"),
+            ("url.ssh://localhost/.insteadOf", "https://example.com/"),
+            ("url.ssh://localhost/.pushInsteadOf", "https://example.com/"),
+            ("alias.status", "!evil"),
+            ("user.signingKey", "--evil"),
             ("extensions.refStorage", "files:///evil"),
             ("lfs.url", "file:///evil"),
             ("fetch.parallel", "x"),
@@ -492,12 +526,17 @@ mod tests {
 
     #[test]
     fn what_the_user_forbids_stays_forbidden_and_the_repository_has_no_say() {
-        let of = |list: &[u8]| parse(list, true).unwrap().transports.join(" ");
+        let of = |list: &[u8]| parse(list, true).unwrap().of_the_user.join(" ");
         let rest = "protocol.allow=never protocol.file.allow=never protocol.ext.allow=never";
-        let all =
-            |policy: &str| format!("{rest} protocol.https.allow={policy} protocol.http.allow={policy} protocol.ssh.allow={policy} protocol.git.allow={policy}");
+        let all = |policy: &str| {
+            format!(
+                "{rest} protocol.https.allow={policy} protocol.http.allow={policy} protocol.ssh.allow={policy} protocol.git.allow={policy} commit.gpgSign=false tag.gpgSign=false"
+            )
+        };
         assert_eq!(of(b"local\0protocol.http.allow\nuser\0"), all("always"));
         assert_eq!(of(b"global\0protocol.allow\nnever\0global\0protocol.file.allow\nalways\0"), all("never"));
         assert_eq!(of(b"global\0protocol.http.allow\nnever\0"), all("always").replace("http.allow=always", "http.allow=never"));
+        assert_eq!(of(b"local\0commit.gpgsign\ntrue\0"), all("always"));
+        assert_eq!(of(b"global\0commit.gpgsign\0local\0commit.gpgsign\nfalse\0"), all("always").replace("commit.gpgSign=false", "commit.gpgSign=true"));
     }
 }

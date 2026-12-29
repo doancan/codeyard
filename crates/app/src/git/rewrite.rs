@@ -10,7 +10,8 @@
 
 use host::Host;
 
-use super::{git, git_ok, git_stdin};
+use super::facts::{current_branch, has_staged, upstream};
+use super::{failure_text, git, git_ok, git_stdin, head};
 use crate::i18n::{t, tf, tn};
 
 /// Most commits one rewrite replays.
@@ -96,8 +97,7 @@ pub fn commit_fixup(host: &dyn Host, root: &str, hash: &str) -> Result<String, S
     if hash.len() < 4 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(t("The graph does not show the current branch's latest commit. Reload it and try again.").into());
     }
-    let staged = git(host, root, &["diff", "--cached", "--quiet"])?;
-    if staged.ok() {
+    if !has_staged(host, root)? {
         return Err(t("There is nothing to commit: no change is staged.").into());
     }
     let out = git(host, root, &["commit", "-q", "--no-edit", &format!("--fixup={hash}")])?;
@@ -161,15 +161,13 @@ fn tree_of(host: &dyn Host, root: &str, commit: &str) -> Result<String, String> 
 
 /// Check everything that can be checked without writing, and decide the steps.
 fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: usize) -> Result<Plan, String> {
-    let branch = git(host, root, &["symbolic-ref", "-q", "--short", "HEAD"])?;
-    let branch = branch.ok().then(|| branch.stdout_str().trim().to_string()).filter(|b| !b.is_empty());
-    let Some(branch) = branch else { return Err(t("Commits can only be rewritten on a branch, and HEAD is detached.").into()) };
-    let old_tip = git_ok(host, root, &["rev-parse", "--verify", "-q", "HEAD"]).map_err(|_| super::moved_message())?.trim().to_string();
+    let Some(branch) = current_branch(host, root)? else { return Err(t("Commits can only be rewritten on a branch, and HEAD is detached.").into()) };
+    let old_tip = head(host, root)?.ok_or_else(super::moved_message)?;
     if old_tip != expected_tip {
         return Err(super::moved_message());
     }
     // A merge, cherry-pick or revert waiting for the user: moving the branch under it would leave it pointing at the wrong place.
-    if let Some(label) = super::blocking_operation(host, root) {
+    if let Some(label) = super::blocking_operation(host, root)? {
         return Err(super::finish_first(label));
     }
     if checked_out_elsewhere(host, root, &branch)? {
@@ -177,8 +175,7 @@ fn plan(host: &dyn Host, root: &str, expected_tip: &str, what: &Rewrite, limit: 
     }
     // The commits that are not on the upstream and not on any remote branch, newest first along the branch: a commit that went to
     // a second remote (a fork) is shared too, whatever the upstream says.
-    let upstream = git(host, root, &["rev-parse", "--symbolic-full-name", "@{upstream}"])?;
-    let upstream = upstream.ok().then(|| upstream.stdout_str().trim().to_string()).filter(|r| !r.is_empty());
+    let upstream = upstream(host, root)?;
     let mut exclude: Vec<String> = upstream.iter().map(|r| format!("^{r}")).collect();
     exclude.extend(["--not".into(), "--remotes".into()]);
     let range = |extra: &[&str]| -> Vec<String> {
@@ -324,6 +321,10 @@ fn build(host: &dyn Host, dir: &str, plan: &Plan) -> Result<String, String> {
         let mut args = vec!["cherry-pick", "--no-commit"];
         args.extend(&hashes);
         let applied = git(host, dir, &args)?;
+        const CONFLICT: i32 = 1;
+        if !applied.ok() && applied.code != Some(CONFLICT) {
+            return Err(failure_text(&applied));
+        }
         if !applied.ok() {
             return Err(match (step, &plan.swapped) {
                 (Step::Pick(_), Some((moved, other))) => tf("Moving {0} would conflict with {1}: nothing was changed", &[&short(moved), &short(other)]),
@@ -355,13 +356,16 @@ fn build(host: &dyn Host, dir: &str, plan: &Plan) -> Result<String, String> {
 
 /// Move the branch to `new_tip` if it is still at the old tip, and `HEAD` is still on it.
 fn install(host: &dyn Host, root: &str, plan: &Plan, new_tip: &str) -> Result<(), String> {
-    let head = git(host, root, &["symbolic-ref", "-q", "--short", "HEAD"])?;
-    if !head.ok() || head.stdout_str().trim() != plan.branch {
+    if current_branch(host, root)?.as_ref() != Some(&plan.branch) {
         return Err(super::moved_message());
     }
     let reference = format!("refs/heads/{}", plan.branch);
     let moved = git(host, root, &["update-ref", "-m", "codeyard: rewrite unpushed commits", &reference, new_tip, &plan.old_tip])?;
-    if moved.ok() { Ok(()) } else { Err(super::moved_message()) }
+    if moved.ok() {
+        return Ok(());
+    }
+    // Moved by someone else, or refused for a reason of git's own.
+    Err(if head(host, root)?.as_ref() == Some(&plan.old_tip) { failure_text(&moved) } else { super::moved_message() })
 }
 
 #[cfg(test)]
