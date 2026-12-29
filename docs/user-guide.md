@@ -130,7 +130,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Toggle breakpoint (or click the gutter) | F9 | F9 |
 | Step over / into / out | F10, F11, ⇧F11 | F10, Ctrl+F11, Shift+F11 |
 | Pause the program | F6 | F6 |
-| Terminal: previous / next command (shell integration) | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
+| Terminal: previous / next command or message | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Shift+↑ / ↓ |
 | Split terminal (in the terminal) | ⌘\ | Ctrl+Shift+5 |
 | Next / previous terminal (in the terminal) | ⇧⌘] / ⇧⌘[ | Ctrl+Shift+] / Ctrl+Shift+[ |
 | Run and Debug view | ⌃⇧D | Alt+Shift+D |
@@ -2723,10 +2723,18 @@ program, and Shift or ⌥ then opens the menu.
 **Shell integration.** zsh, bash, fish and PowerShell mark each prompt and command, with no setup:
 
 - A dot beside each command shows how it ended: green for success, red for failure.
-- ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓) jump between commands. ⌘↑ / ⌘↓ scroll to the top and bottom of the history.
+- ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓) jump between commands (see *Moving through commands and messages*). ⌘↑ / ⌘↓ scroll to the top and bottom of the history.
 - *Terminal: Copy Last Command Output* copies what the last command printed.
 - *Reset Terminal* (right-click menu) switches off a mouse mode or full-screen mode that a dropped SSH connection or a killed program left on.
 - A split opens in the folder the shell is in.
+
+**Moving through commands and messages.** ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), or *Terminal: Go to Previous / Next Command or
+Message*, step through the commands of a shell and through the messages you sent to a coding agent in it. While you are
+scrolled up, buttons at the lower right do the same and go back to the end; they say how many new lines have come below. At the
+end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
+what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
+agent that says nothing has none. Claude Code's fullscreen view keeps its text to itself. After you scroll up in it, the button
+for the end presses its own key for that (Ctrl+End).
 
 **Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
 first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click
@@ -2752,7 +2760,7 @@ Only the last 8 KB of the failed command's output is looked at. `"terminal.quick
 While you read a long output, the command it belongs to stays pinned over the first row; click it to scroll to its prompt
 (`"terminal.stickyScroll.enabled"`, on by default). It is left out where it would be in the way or could be wrong: in full-screen
 programs and programs that read the mouse, while the find bar is open, for commands of more than one row, and for commands from
-before the terminal's width changed, the screen was cleared or output was lost while the connection was away.
+before the screen was cleared or output was lost while the connection was away.
 
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell

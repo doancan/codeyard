@@ -22,8 +22,8 @@ impl TerminalView {
                 return self.events.send_event(TermEvent::PtyWrite(SUPPORTED.into()));
             }
             StatusReport::Clear { id } => self.status.clear(id.as_deref()),
-            StatusReport::State { id, state, message: said } => {
-                self.status.set(id, state);
+            StatusReport::State { id, state, message: said, app } => {
+                self.status.set(id, state, app);
                 message = said;
             }
         }
@@ -50,6 +50,12 @@ impl TerminalView {
             return;
         }
         self.marks.activity_changed = true;
+        match (before, now) {
+            // It goes on after an answer: that was no new message.
+            (Some(AgentState::Waiting(_)), Some(AgentState::Working)) => {}
+            (_, Some(AgentState::Working)) => self.note_message(),
+            _ => self.drop_draft(),
+        }
         let waits = |state: Option<AgentState>| matches!(state, Some(AgentState::Waiting(_)));
         // It goes on: the call was answered, the result read.
         let over = match self.marks.unseen {

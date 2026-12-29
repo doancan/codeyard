@@ -77,6 +77,8 @@ use paint::{PAD_X, PAD_Y, TerminalElement, metrics};
 mod quick_fixes;
 #[path = "terminal_rows.rs"]
 mod rows;
+#[path = "terminal_steps.rs"]
+mod steps;
 #[path = "terminal_sticky.rs"]
 mod sticky;
 #[cfg(test)]
@@ -471,6 +473,7 @@ impl TerminalView {
     /// Bytes from the program. A full-screen clear (`CSI 2 J`) wipes the screen without pushing it into the history
     /// (terminal_clear.rs); everything else goes to the parser as it comes.
     fn feed_chunk(&mut self, data: &[u8]) {
+        self.note_place();
         // TUIs that redraw in place erase the selected lines; the selection follows its text (terminal_selection.rs).
         let kept = self.keep_selection();
         // Each shell-integration sequence is noted where it ends, with the cursor where the parser left it.
@@ -819,6 +822,9 @@ impl TerminalView {
             self.hover_uri = uri;
             cx.notify();
         }
+        if !std::mem::replace(&mut self.marks.steps.pointer, true) {
+            cx.notify();
+        }
         // Drags and moves the program follows (Claude Code selects text this way).
         if !self.selecting && self.report_motion(ev) {
             return;
@@ -878,6 +884,10 @@ impl TerminalView {
         // The program wants the mouse: wheel buttons (64 up, 65 down).
         if mode.intersects(TermMode::MOUSE_MODE) {
             let button = if lines > 0 { 64 } else { 65 };
+            if lines > 0 {
+                self.note_program_scroll();
+                cx.notify();
+            }
             for _ in 0..lines.unsigned_abs().min(10) {
                 if let Some(bytes) = self.mouse_report(button, true, ev.position, &ev.modifiers) {
                     self.write(bytes);
@@ -937,7 +947,7 @@ impl TerminalView {
     }
 
     fn scroll_to_bottom(&mut self, _: &TermScrollToBottom, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_by(Scroll::Bottom, cx);
+        self.go_to_end(cx);
     }
 
     /// Clear scrollback and ask the shell to redraw the screen (Ctrl+L).
@@ -965,6 +975,7 @@ impl Render for TerminalView {
             self.forget_find_match();
         }
         self.watch_focus(window, cx);
+        self.note_place();
         let focused = self.focus_handle.is_focused(window);
         let find_focused = self.find_has_focus(window, cx);
         let find_bar = self.find_bar(&p, find_focused, cx);
@@ -990,16 +1001,8 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::scroll_page_down))
             .on_action(cx.listener(Self::scroll_to_top))
             .on_action(cx.listener(Self::scroll_to_bottom))
-            .on_action(cx.listener(|this, _: &TermPrevCommand, _, cx| {
-                if this.jump_to_command(true) {
-                    cx.notify();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &TermNextCommand, _, cx| {
-                if this.jump_to_command(false) {
-                    cx.notify();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &TermPrevCommand, _, cx| this.step(true, cx)))
+            .on_action(cx.listener(|this, _: &TermNextCommand, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &TermCopyLastOutput, _, cx| {
                 if let Some(text) = this.last_output() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1036,7 +1039,9 @@ impl Render for TerminalView {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .when(self.hover_link.is_some(), |d| d.cursor(gpui::CursorStyle::PointingHand))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !*hovered && this.hover_uri.take().is_some() {
+                let pointed = std::mem::replace(&mut this.marks.steps.pointer, *hovered) != *hovered;
+                let left_link = !*hovered && this.hover_uri.take().is_some();
+                if pointed || left_link {
                     cx.notify();
                 }
             }))

@@ -51,8 +51,8 @@ impl AgentState {
 pub enum StatusReport {
     /// `?`: does the terminal understand reports?
     Query,
-    /// Part `id` of the program (empty: the whole) is in `state`.
-    State { id: String, state: AgentState, message: Option<String> },
+    /// Part `id` of the program (empty: the whole) is in `state`; `app` is how the program names itself.
+    State { id: String, state: AgentState, message: Option<String>, app: Option<String> },
     /// Part `id` and what is below it is gone; without an id, everything.
     Clear { id: Option<String> },
 }
@@ -63,7 +63,7 @@ impl StatusReport {
         if text == "?" {
             return Some(StatusReport::Query);
         }
-        let (mut state, mut kind, mut id, mut message) = (None, None, None, None);
+        let (mut state, mut kind, mut id, mut message, mut app) = (None, None, None, None, None);
         for (key, value) in text.split(':').filter_map(|pair| pair.split_once('=')) {
             if !value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.,+/=-".contains(&b)) {
                 continue;
@@ -73,6 +73,7 @@ impl StatusReport {
                 "kind" => kind = Some(value),
                 "id" if is_id(value) => id = Some(value.to_string()),
                 "msg" => message = Some(value),
+                "app" if value.len() <= MAX_ID => app = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -95,7 +96,7 @@ impl StatusReport {
             Some(encoded) => Some(decode_message(encoded)?).filter(|m| !m.is_empty()),
             None => None,
         };
-        Some(StatusReport::State { id: id.unwrap_or_default(), state, message })
+        Some(StatusReport::State { id: id.unwrap_or_default(), state, message, app })
     }
 }
 
@@ -117,6 +118,7 @@ fn decode_message(encoded: &str) -> Option<String> {
 pub struct AgentStatus {
     /// Oldest report first.
     parts: Vec<(String, AgentState)>,
+    app: Option<String>,
 }
 
 impl AgentStatus {
@@ -125,7 +127,13 @@ impl AgentStatus {
         self.parts.iter().map(|(_, state)| *state).max()
     }
 
-    pub fn set(&mut self, id: String, state: AgentState) {
+    /// The program that reports, by its own name.
+    pub fn app(&self) -> Option<&str> {
+        self.app.as_deref()
+    }
+
+    pub fn set(&mut self, id: String, state: AgentState, app: Option<String>) {
+        self.app = app.or(self.app.take());
         self.parts.retain(|(part, _)| *part != id);
         if self.parts.len() == MAX_RECORDS {
             self.parts.remove(0);
@@ -138,11 +146,15 @@ impl AgentStatus {
             Some(id) => self.parts.retain(|(part, _)| part.strip_prefix(id).is_none_or(|below| !below.is_empty() && !below.starts_with('/'))),
             None => self.parts.clear(),
         }
+        if self.parts.is_empty() {
+            self.app = None;
+        }
     }
 
     /// The program is gone without a word (it was killed): nothing works or waits any more. A result stays to be read.
     pub fn program_ended(&mut self) {
         self.parts.retain(|(_, state)| matches!(state, AgentState::Done | AgentState::Failed));
+        self.app = None;
     }
 
     /// The person typed: a result was read. Whether there was one.
@@ -202,11 +214,11 @@ mod tests {
     fn the_most_urgent_part_decides() {
         let mut status = AgentStatus::default();
         assert_eq!(status.state(), None);
-        status.set("main".into(), AgentState::Working);
-        status.set("main/a".into(), AgentState::Waiting(Need::Question));
-        status.set("mainly".into(), AgentState::Idle);
+        status.set("main".into(), AgentState::Working, Some("claude-code".into()));
+        status.set("main/a".into(), AgentState::Waiting(Need::Question), None);
+        status.set("mainly".into(), AgentState::Idle, None);
         assert_eq!(status.state(), Some(AgentState::Waiting(Need::Question)));
-        status.set("main/a".into(), AgentState::Done);
+        status.set("main/a".into(), AgentState::Done, None);
         assert_eq!(status.state(), Some(AgentState::Done));
         status.clear(Some("main"));
         assert_eq!(status.state(), Some(AgentState::Idle), "what is below goes too, a longer name does not");
@@ -217,8 +229,8 @@ mod tests {
     #[test]
     fn an_ended_program_leaves_only_its_result_until_the_person_types() {
         let mut status = AgentStatus::default();
-        status.set("a".into(), AgentState::Waiting(Need::Permission));
-        status.set("b".into(), AgentState::Failed);
+        status.set("a".into(), AgentState::Waiting(Need::Permission), None);
+        status.set("b".into(), AgentState::Failed, None);
         status.program_ended();
         assert_eq!(status.state(), Some(AgentState::Failed));
         assert!(status.answered());
@@ -230,7 +242,7 @@ mod tests {
     fn a_hostile_program_cannot_grow_it() {
         let mut status = AgentStatus::default();
         for n in 0..10_000 {
-            status.set(n.to_string(), AgentState::Working);
+            status.set(n.to_string(), AgentState::Working, None);
         }
         assert_eq!(status.parts.len(), MAX_RECORDS);
         for id in ["x".repeat(33), "a/".repeat(9) + "a", "a//b".into(), "a/".into(), String::new()] {

@@ -1740,7 +1740,6 @@ JavaScript debugger installed: F5 now works for Node.
 JavaScript debugging needs Microsoft's js-debug adapter: run “Debug: Install JavaScript Debugger” (a one-time download, MIT licensed), or install an editor that ships it (its copy is used).	
 JavaScript tests can be run here, not debugged: add a launch configuration for the runner.	
 Jul	
-Jump to Bottom	
 Jump to Cursor	
 Jump to Cursor moves a paused program: start debugging and pause it first.	
 Jump to latest and follow	
@@ -2028,6 +2027,7 @@ New name of the remote
 New {} Session	
 Newer versions of extensions from a registry: install (by themselves; versions that run code 48 hours after they are published; a version that asks for more permissions waits for your OK), notify (shown in the Extensions view; you install them) or off (nothing is downloaded until you ask). A withdrawn version is still replaced and a revoked one still stopped. Your own settings only; a folder cannot change it	
 Next	
+Next Command or Message	
 Next Match	
 Next Problem	
 Next Problem in Files	
@@ -2535,6 +2535,7 @@ Preview URL copied.
 Preview of {}	
 Preview port (0: choose a free port automatically)	
 Preview {}	
+Previous Command or Message	
 Previous Match	
 Previous Problem	
 Previous Problem in Files	
@@ -3469,8 +3470,8 @@ Terminal: Configure Terminal Settings
 Terminal: Copy Last Command Output	
 Terminal: Focus Next Terminal	
 Terminal: Focus Previous Terminal	
-Terminal: Go to Next Command	
-Terminal: Go to Previous Command	
+Terminal: Go to Next Command or Message	
+Terminal: Go to Previous Command or Message	
 Terminal: Go to Recent Directory…	
 Terminal: Kill All Terminals	
 Terminal: Kill Other Terminals	
@@ -3862,6 +3863,8 @@ Thursday
 Timeline	
 Title bar	
 To customize Run and Debug, create a launch configuration.	
+To the End	
+To the End: {} new line|To the End: {} new lines	
 Toggle Bookmark	
 Toggle Breakpoint	
 Toggle Line Comment	
@@ -4909,6 +4912,7 @@ your words
 {} needs a file operation that is not selected.	
 {} needs you	
 {} nested file|{} nested files	
+{} new line|{} new lines	
 {} no longer exists, so it was not reopened.	
 {} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.|{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.	
 {} of {}	

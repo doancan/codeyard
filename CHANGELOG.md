@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
 - Explorer: ⌘Z (Ctrl+Z) or *File: Undo File Operation* takes back the last delete, move, rename, new file, copy or paste, up to 50 steps per window. Nothing is ever overwritten, and a file that was changed or replaced since is left alone. A delete can be undone when `files.enableTrash` is on.
 - SSH: with `files.enableTrash` on, deleted files are kept on the server in `~/.cache/codeyard/deleted` for up to 7 days (at most 1 GB), so a delete there can be undone. Off, the default, they are deleted for good as before.
+- Terminal: step to the previous or next command, or to your previous or next message to Claude Code, with small buttons at the lower right or with ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), and back to the end, with the number of lines that came meanwhile. They replace *Jump to Bottom*, which was white on white in light themes.
 
 ### Changed
 
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Terminal: the dots beside commands, the pinned command and the jumps between commands stay on their rows when the terminal's size changes, also behind a full-screen program, and once the history is full. Growing the panel no longer forgets them.
 - Terminal: Ctrl+6 (Ctrl+^), Ctrl+3 to Ctrl+8, Ctrl+?, Ctrl+Alt+letter, Alt+Escape, Alt+Enter, F13 to F20 and F1 to F4 with Shift, Ctrl or Alt reach the program.
 - Windows: characters typed with AltGr (`@`, `{`, `[`, `\`, `€` on a Turkish Q keyboard) reach the terminal instead of the letter on the key.
 - Terminal: a title or another sequence that never ends no longer takes memory without limit.

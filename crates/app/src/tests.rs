@@ -3202,7 +3202,7 @@ fn command_marks_survive_hostile_output(cx: &mut TestAppContext) {
         term.update(cx, |t, _| t.feed_for_test(chunk.as_bytes()));
         match next(6) {
             0 => drop(term.read_with(cx, |t, _| t.last_output_for_test())),
-            1 => term.update(cx, |t, _| t.jump_for_test(next(2) == 0)),
+            1 => term.update(cx, |t, cx| t.jump_for_test(next(2) == 0, cx)),
             2 => drop(term.read_with(cx, |t, _| t.visible_marks_for_test())),
             3 => drop(term.read_with(cx, |t, _| t.scrollback_text())),
             4 => drop(term.read_with(cx, |t, _| (t.screen_text(), t.live_cwd()))),

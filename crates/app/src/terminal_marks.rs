@@ -79,6 +79,7 @@ pub(super) struct Marks {
     pub recorded: Vec<crate::terminal_history::Entry>,
     /// The prompt line of a command that failed since the app was last told.
     pub failed: Option<i64>,
+    pub steps: super::steps::Steps,
     /// Quick fixes the app found for the command that failed at this prompt line.
     pub fixes: Option<(i64, Vec<crate::terminal_fixes::Fix>)>,
 }
@@ -96,6 +97,7 @@ impl Marks {
             m.output.iter_mut().for_each(|(line, _)| visit(line));
             m.end.iter_mut().for_each(|(line, _)| visit(line));
         }
+        self.steps.each_line(&mut visit);
         self.failed.iter_mut().for_each(&mut visit);
         self.fixes.iter_mut().for_each(|(line, _)| visit(line));
     }
@@ -106,6 +108,7 @@ impl Marks {
         self.each_line(|line| *line = place(*line).unwrap_or(GONE));
         self.list.retain(|m| m.prompt != GONE && m.output.as_ref().is_none_or(|(line, _)| *line != GONE));
         self.list.iter_mut().for_each(|m| m.end = m.end.filter(|(line, _)| *line != GONE));
+        self.steps.forget(|line| line == GONE);
         self.failed = self.failed.filter(|line| *line != GONE);
         self.fixes = self.fixes.take().filter(|(line, _)| *line != GONE);
         // What was typed so far is not where it was.
@@ -117,6 +120,8 @@ impl Marks {
         while self.list.front().is_some_and(|m| m.prompt < self.shift) {
             self.list.pop_front();
         }
+        let top = self.shift;
+        self.steps.forget(|line| line < top);
     }
 
     /// The rows from recorded line `line` on were erased: the output that reached them is not whole any more.
@@ -256,6 +261,7 @@ impl TerminalView {
             OscEvent::CommandStart => {
                 self.judge_bells();
                 self.settle_titles();
+                self.drop_draft();
                 self.marks.keyboard_before = Some(self.keyboard.clone());
                 self.command_started();
                 if self.marks.prompt != PromptState::Unknown {
@@ -304,6 +310,7 @@ impl TerminalView {
     /// The recorded lines no longer exist (the history was erased): marks, shift and what hangs on them start again.
     pub(super) fn forget_marks(&mut self) {
         self.marks.list.clear();
+        self.marks.steps.forget(|_| true);
         self.marks.shift = 0;
         self.marks.history_seen = self.history();
         self.marks.typing = None;
@@ -328,17 +335,6 @@ impl TerminalView {
                 (0..rows as i64).contains(&row).then_some((row as usize, state))
             })
             .collect()
-    }
-
-    /// Scroll so the previous (or next) command's prompt is at the top. Returns whether there was one.
-    pub(super) fn jump_to_command(&mut self, previous: bool) -> bool {
-        let offset = self.term.grid().display_offset() as i64;
-        let top = self.history() - offset + self.marks.shift;
-        let prompts = self.marks.list.iter().filter(|m| m.output.is_some()).map(|m| m.prompt);
-        let target = if previous { prompts.filter(|p| *p < top).max() } else { prompts.filter(|p| *p > top).min() };
-        let Some(target) = target else { return false };
-        self.scroll_to_recorded(target);
-        true
     }
 
     /// Scroll so recorded line `line` is at the top, as far as the history and the screen allow.
@@ -473,8 +469,8 @@ impl TerminalView {
     }
 
     #[cfg(test)]
-    pub fn jump_for_test(&mut self, previous: bool) {
-        self.jump_to_command(previous);
+    pub fn jump_for_test(&mut self, previous: bool, cx: &mut gpui::Context<Self>) {
+        self.step(previous, cx);
     }
 
     #[cfg(test)]

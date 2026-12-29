@@ -66,6 +66,10 @@ impl TerminalView {
         cx.stop_propagation();
         self.term.selection = None;
         self.term.scroll_display(Scroll::Bottom);
+        self.note_typed(k.key == "enter" && !k.modifiers.modified());
+        if k.key == "pageup" && !k.modifiers.modified() {
+            self.note_program_scroll();
+        }
         if !self.keys_down.contains(&k.key) {
             self.keys_down.push(k.key.clone());
         }
@@ -84,7 +88,7 @@ impl TerminalView {
     }
 
     /// What the program gets for a key.
-    fn key_bytes(&self, k: &gpui::Keystroke, action: KeyAction) -> Option<Vec<u8>> {
+    pub(super) fn key_bytes(&self, k: &gpui::Keystroke, action: KeyAction) -> Option<Vec<u8>> {
         let mode = *self.term.mode();
         let flags = self.keyboard.flags(mode.contains(TermMode::ALT_SCREEN));
         if flags != 0 {
@@ -176,6 +180,7 @@ impl TerminalView {
     /// Send a prepared paste.
     pub fn paste_confirmed(&mut self, data: Vec<u8>) {
         self.term.scroll_display(Scroll::Bottom);
+        self.note_typed(false);
         self.write(data);
     }
 }
