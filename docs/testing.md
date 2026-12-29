@@ -194,7 +194,7 @@ with `merge-ready`. `develop` asks for none, so there a person has to look at `m
 
 CI uses separate Rust dependency caches for macOS tests, macOS lint, Windows, Linux library tests, the Linux app and
 coverage. Workspace crates are rebuilt normally; Cargo invalidates changed dependencies, manifests,
-features, compiler versions and flags. Cache writes happen on `develop`, `main` and explicit manual runs; pull request jobs
+features, compiler versions and flags. Cache writes happen on `develop` and `main` only: no other branch can read what a branch saves, and GitHub keeps 10 GB in all. Pull request jobs
 restore the cache of their base branch (`develop`) without saving a separate copy, so a pull request that does not touch
 `Cargo.lock` starts from a warm build. Coverage artifacts use a separate key.
 
