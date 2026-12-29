@@ -416,6 +416,7 @@ impl TerminalView {
         let term = Term::new(config, &size, events.clone());
         let id = cx.entity_id();
         cx.on_release(move |t, cx| t.drop_pictures(id, cx)).detach();
+        cx.observe_global::<crate::settings::Settings>(|t, cx| t.show_pictures(cx.global::<crate::settings::Settings>().terminal_images, cx)).detach();
         TerminalView {
             title: "terminal".into(),
             cwd,
@@ -1071,7 +1072,6 @@ impl Render for TerminalView {
             metrics(s.terminal_font_size, s.terminal_line_height)
         };
         self.allow_clear_history = cx.global::<crate::settings::Settings>().terminal_allow_clear_history;
-        self.show_pictures(cx.global::<crate::settings::Settings>().terminal_images, cx);
         // A changed `terminal.scrollback` applies to open terminals too.
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         if scrollback != self.scrollback {

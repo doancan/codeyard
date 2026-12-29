@@ -374,3 +374,14 @@ fn a_flood_of_deletions_looks_at_a_bounded_number_of_cells(cx: &mut TestAppConte
     feed(&term, cx, &format!("{flood}\x1b[1;1H{before}\x1b_Ga=d\x1b\\\x1b[4;1H{after}"));
     assert_eq!(drawn(&term, cx).iter().map(|(rows, _, picture)| (rows.0, *picture)).collect::<Vec<_>>(), [(3, true)]);
 }
+
+#[gpui::test]
+fn switched_off_the_memory_of_a_hidden_terminal_is_free_at_once(cx: &mut TestAppContext) {
+    let (_shown, cx) = setup(cx);
+    let hidden = cx.update(|_, cx| cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "hidden".into(), cx)));
+    feed(&hidden, cx, &picture(1, 6, 4));
+    assert!(hidden.read_with(cx, |t, _| t.pictures.bytes() > 0));
+    cx.update(|_, cx| cx.set_global(crate::settings::Settings { terminal_images: false, ..Default::default() }));
+    cx.run_until_parked();
+    assert_eq!(hidden.read_with(cx, |t, _| t.pictures.bytes()), 0);
+}

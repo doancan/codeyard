@@ -206,7 +206,8 @@ impl TerminalView {
         }
     }
 
-    /// `terminal.images` changed (or was read again): off, the pictures go and their cells are blank.
+    /// `terminal.images` changed (or was read again): off, the pictures go and their cells are blank. Also in a terminal that
+    /// is not shown, which is not drawn.
     pub(super) fn show_pictures(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.pictures.enabled, enabled) && !enabled {
             self.pictures.clear();
