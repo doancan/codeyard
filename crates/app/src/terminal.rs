@@ -569,6 +569,12 @@ impl TerminalView {
         self.pty.map(|id| (self.host.clone(), id))
     }
 
+    /// The host its program runs (or ran) on; [`Self::pty_handle`] says it only while the program runs.
+    #[cfg(test)]
+    pub(crate) fn host_for_test(&self) -> Arc<dyn Host> {
+        self.host.clone()
+    }
+
     fn write(&mut self, data: Vec<u8>) {
         if self.exit.is_some() || self.closed.get() {
             return;
