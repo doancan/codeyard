@@ -354,3 +354,23 @@ fn the_output_of_common_tools_is_drawn(cx: &mut TestAppContext) {
     feed(&term, cx, "\x1b[3;5H   \x1b[4;5H   \x1b[0m\x1b_Gq=2,a=d,d=A\x1b\\");
     assert!(drawn(&term, cx).is_empty(), "yazi is done with it");
 }
+
+#[gpui::test]
+fn a_flood_of_deletions_looks_at_a_bounded_number_of_cells(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    let (rows, cells) = term.read_with(cx, |t, _| (t.term.screen_lines(), t.term.screen_lines() * t.term.columns()));
+    // One picture is in the history, so there is always something that could be deleted.
+    feed(&term, cx, &format!("{}{}", at_cursor("i=7,"), "\r\n".repeat(rows + 5)));
+    let flood = "\x1b_Ga=d\x1b\\".repeat(20_000);
+    term.update(cx, |t, cx| {
+        t.pictures.looked_at = 0;
+        t.feed(flood.as_bytes());
+        t.drain_events(cx);
+        assert!(t.pictures.looked_at <= pictures::CELLS_PER_TURN + cells, "{}", t.pictures.looked_at);
+        assert!(t.pictures.has_at_cursor(), "the one in the history stays");
+    });
+    // What is on screen goes also at the end of a flood, and what comes after it stays.
+    let (before, after) = (at_cursor("i=8,q=2,").replace("a=T", "a=T,C=1"), at_cursor("i=9,q=2,").replace("a=T", "a=T,C=1"));
+    feed(&term, cx, &format!("{flood}\x1b[1;1H{before}\x1b_Ga=d\x1b\\\x1b[4;1H{after}"));
+    assert_eq!(drawn(&term, cx).iter().map(|(rows, _, picture)| (rows.0, *picture)).collect::<Vec<_>>(), [(3, true)]);
+}

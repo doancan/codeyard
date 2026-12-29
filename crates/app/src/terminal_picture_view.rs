@@ -48,7 +48,7 @@ impl TerminalView {
                 }
                 self.answer_program(answer);
                 match deleted {
-                    Some(what @ (b'a' | b'A')) => self.delete_at_cursor(0..self.term.screen_lines(), what == b'A'),
+                    Some(what @ (b'a' | b'A')) => self.delete_on_screen(what == b'A'),
                     Some(what @ (b'c' | b'C')) => self.delete_under_cursor(what == b'C'),
                     _ => {}
                 }
@@ -124,16 +124,41 @@ impl TerminalView {
         }
     }
 
-    /// Delete the pictures placed at the cursor that these rows of the screen show.
-    fn delete_at_cursor(&mut self, rows: std::ops::Range<usize>, free: bool) {
+    /// Delete the pictures placed at the cursor that the screen shows. The command is a few bytes and looks at every cell, so
+    /// only the first ones of a turn are carried out at once; the rest become one at its end.
+    fn delete_on_screen(&mut self, free: bool) {
         if !self.pictures.has_at_cursor() {
             return;
         }
         self.release_sync();
-        let grid = self.term.grid();
-        let on_screen: std::collections::HashSet<u32> =
-            rows.flat_map(|r| (0..grid.columns()).filter_map(move |c| picture_cells::serial(&grid[Line(r as i32)][Column(c)]))).collect();
+        let Some(left) = self.pictures.looks_left.checked_sub(self.term.screen_lines() * self.term.columns()) else {
+            return self.pictures.delete_late(free, self.term.mode().contains(TermMode::ALT_SCREEN));
+        };
+        self.pictures.looks_left = left;
+        let on_screen = self.serials_on_screen();
         self.pictures.remove_at_cursor(|serial| on_screen.contains(&serial), free);
+    }
+
+    fn finish_late_delete(&mut self) {
+        let Some(late) = self.pictures.take_late_delete() else { return };
+        // The screen it was about is gone: what it showed goes when the history is searched.
+        if late.alt_screen != self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let mut on_screen = self.serials_on_screen();
+        on_screen.retain(|&serial| self.pictures.is_before(serial, late));
+        self.pictures.remove_at_cursor(|serial| on_screen.contains(&serial), late.free);
+    }
+
+    /// The placements the screen shows.
+    fn serials_on_screen(&mut self) -> std::collections::HashSet<u32> {
+        let (rows, cols) = (self.term.screen_lines(), self.term.columns());
+        #[cfg(test)]
+        {
+            self.pictures.looked_at += rows * cols;
+        }
+        let grid = self.term.grid();
+        (0..rows).flat_map(|r| (0..cols).filter_map(move |c| picture_cells::serial(&grid[Line(r as i32)][Column(c)]))).collect()
     }
 
     fn delete_under_cursor(&mut self, free: bool) {
@@ -191,7 +216,9 @@ impl TerminalView {
 
     /// Start decoding what arrived and give back what is not shown any more. Costs nothing without pictures.
     pub(super) fn work_on_pictures(&mut self, cx: &mut Context<Self>) {
+        self.finish_late_delete();
         self.pictures.cells_left = pictures::CELLS_PER_TURN;
+        self.pictures.looks_left = pictures::CELLS_PER_TURN;
         let started = std::time::Instant::now();
         if self.pictures.has_at_cursor() && started >= self.pictures.next_search {
             self.free_pictures_out_of_history();

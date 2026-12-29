@@ -103,6 +103,8 @@ struct Placement {
 /// A placement at the cursor: its cells name it by the number it has in `Pictures::at_cursor`.
 #[derive(Debug)]
 struct AtCursor {
+    /// How many were placed before it.
+    order: u64,
     image: u32,
     placement: Placement,
 }
@@ -154,6 +156,16 @@ pub(super) struct Shown {
     pub source: [u32; 4],
 }
 
+/// Pictures on the screen that are deleted at the end of the turn: too many deletions came to look at the screen for each.
+#[derive(Clone, Copy)]
+pub(super) struct LateDelete {
+    pub free: bool,
+    /// The screen it is about.
+    pub alt_screen: bool,
+    /// Those placed later stay.
+    before: u64,
+}
+
 struct Transfer {
     header: Header,
     text: Vec<u8>,
@@ -165,6 +177,11 @@ pub(super) struct Pictures {
     pub enabled: bool,
     /// Cells that may still be written for pictures in this turn of output.
     pub cells_left: usize,
+    /// Cells that may still be looked at for pictures to delete in this turn.
+    pub looks_left: usize,
+    /// Cells looked at for that, for tests.
+    #[cfg(test)]
+    pub looked_at: usize,
     /// When the history is searched next for pictures that are still in it.
     pub next_search: std::time::Instant,
     /// A cell in device pixels, from the last paint.
@@ -172,6 +189,8 @@ pub(super) struct Pictures {
     pictures: HashMap<u32, Picture>,
     at_cursor: HashMap<u32, AtCursor>,
     last_at_cursor: u32,
+    placed: u64,
+    late_delete: Option<LateDelete>,
     draw: Option<Draw>,
     transfer: Option<Transfer>,
     jobs: Vec<Job>,
@@ -186,11 +205,16 @@ impl Pictures {
         Self {
             enabled,
             cells_left: CELLS_PER_TURN,
+            looks_left: CELLS_PER_TURN,
+            #[cfg(test)]
+            looked_at: 0,
             next_search: std::time::Instant::now(),
             cell: (8., 16.),
             pictures: HashMap::new(),
             at_cursor: HashMap::new(),
             last_at_cursor: 0,
+            placed: 0,
+            late_delete: None,
             draw: None,
             transfer: None,
             jobs: Vec::new(),
@@ -370,9 +394,14 @@ impl Pictures {
         // 24 bits fit in a cell's colour.
         self.last_at_cursor = self.last_at_cursor % 0xff_ffff + 1;
         let serial = self.last_at_cursor;
+        self.placed += 1;
         self.at_cursor.insert(
             serial,
-            AtCursor { image: id, placement: Placement { id: h.placement, cols, rows, stretched: h.cols > 0 && h.rows > 0, source: h.source } },
+            AtCursor {
+                order: self.placed,
+                image: id,
+                placement: Placement { id: h.placement, cols, rows, stretched: h.cols > 0 && h.rows > 0, source: h.source },
+            },
         );
         self.draw = Some(Draw { serial, cols, rows, cursor_stays: h.cursor_stays });
         Ok(())
@@ -407,6 +436,21 @@ impl Pictures {
         }
     }
 
+    /// Delete what is on screen once this turn of output is over.
+    pub fn delete_late(&mut self, free: bool, alt_screen: bool) {
+        let free = free || self.late_delete.is_some_and(|late| late.free && late.alt_screen == alt_screen);
+        self.late_delete = Some(LateDelete { free, alt_screen, before: self.placed });
+    }
+
+    pub fn take_late_delete(&mut self) -> Option<LateDelete> {
+        self.late_delete.take()
+    }
+
+    /// Whether the placement `serial` was there when `late` was asked for.
+    pub fn is_before(&self, serial: u32, late: LateDelete) -> bool {
+        self.at_cursor.get(&serial).is_some_and(|p| p.order <= late.before)
+    }
+
     fn delete(&mut self, h: &Header) -> Result<(), Refused> {
         match h.delete {
             // These are about pictures at the cursor, which only the view can find (`on_graphics`). Those in placeholders stay
@@ -439,6 +483,7 @@ impl Pictures {
     /// Forget everything (the setting went off, the terminal was reset or closed).
     pub fn clear(&mut self) {
         self.transfer = None;
+        self.late_delete = None;
         self.waiting = self.waiting.saturating_sub(self.jobs.drain(..).map(|j| j.text.len()).sum());
         for id in self.pictures.keys().copied().collect::<Vec<_>>() {
             self.remove(id);
