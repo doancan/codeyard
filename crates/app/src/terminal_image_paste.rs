@@ -72,28 +72,65 @@ fn save_in(dir: &Path, extension: &str, bytes: &[u8]) -> Result<String, String> 
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// A picture file of this computer, when it is not too large to send.
-pub fn read_file(path: &Path, format: ImageFormat) -> Result<Vec<u8>, String> {
-    let limit = most_bytes(format);
+/// Takes back what `save` saved, when it is not pasted after all. If that fails the host's own cleanup is left.
+pub fn discard(host: &dyn Host, path: &str) {
+    let Some((folder, _)) = path.rsplit_once(['/', '\\']) else { return };
+    if host.info().os == "windows" {
+        let _ = std::fs::remove_dir_all(folder);
+    } else {
+        let _ = host.exec("rm", &["-rf", "--", folder], None, None);
+    }
+}
+
+/// The format of a picture file of this computer, by what is in it: names are often wrong. Reads only its start, so that many
+/// can be checked before the first is sent.
+pub fn check_file(path: &Path) -> Result<ImageFormat, String> {
     // A pipe or a device could go on for ever, and only opening a pipe waits for the other end.
-    if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+    let about = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !about.is_file() {
         return Err(unsupported());
     }
+    let mut start = Vec::new();
+    std::fs::File::open(path).and_then(|file| file.take(16).read_to_end(&mut start)).map_err(|e| e.to_string())?;
+    if start.is_empty() {
+        return Err(wrong_size());
+    }
+    let format = format_of(&start).ok_or_else(unsupported)?;
+    if about.len() > most_bytes(format) as u64 { Err(wrong_size()) } else { Ok(format) }
+}
+
+/// A picture file of this computer.
+pub fn read_file(path: &Path) -> Result<Image, String> {
+    let format = check_file(path)?;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.is_empty() || bytes.len() > limit { Err(wrong_size()) } else { Ok(bytes) }
+    // It may have grown since; `prepared` looks at the size again.
+    file.take(most_bytes(format) as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(Image::from_bytes(format, bytes))
 }
 
 fn most_bytes(format: ImageFormat) -> usize {
     if matches!(format, ImageFormat::Tiff | ImageFormat::Bmp) { MAX_BITMAP_BYTES } else { MAX_IMAGE_BYTES }
 }
 
+/// The format a picture's first bytes say, of those that can be saved.
+fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
+    Some(match bytes {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => ImageFormat::Png,
+        [0xff, 0xd8, 0xff, ..] => ImageFormat::Jpeg,
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => ImageFormat::Webp,
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => ImageFormat::Gif,
+        [b'B', b'M', ..] => ImageFormat::Bmp,
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => ImageFormat::Tiff,
+        _ => return None,
+    })
+}
+
 fn wrong_size() -> String {
     crate::i18n::t("Clipboard image is empty or exceeds the 32 MiB limit").into()
 }
 
-pub fn unsupported() -> String {
+fn unsupported() -> String {
     crate::i18n::t("Unsupported or invalid clipboard image format").into()
 }
 
@@ -152,11 +189,11 @@ fn image_extension(image: &Image) -> Result<&'static str, String> {
     }
     // Codex and other tools can consume these image types. Do not upload SVG or
     // unknown types as a mislabeled image.
-    match image.format {
-        ImageFormat::Png if image.bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok("png"),
-        ImageFormat::Jpeg if image.bytes.starts_with(b"\xff\xd8\xff") => Ok("jpg"),
-        ImageFormat::Webp if image.bytes.starts_with(b"RIFF") && image.bytes.get(8..12) == Some(b"WEBP") => Ok("webp"),
-        ImageFormat::Gif if image.bytes.starts_with(b"GIF87a") || image.bytes.starts_with(b"GIF89a") => Ok("gif"),
+    match format_of(&image.bytes).filter(|format| *format == image.format) {
+        Some(ImageFormat::Png) => Ok("png"),
+        Some(ImageFormat::Jpeg) => Ok("jpg"),
+        Some(ImageFormat::Webp) => Ok("webp"),
+        Some(ImageFormat::Gif) => Ok("gif"),
         _ => Err(unsupported()),
     }
 }
@@ -310,7 +347,17 @@ mod tests {
         std::fs::create_dir_all(dir.join("folder.png")).unwrap();
         std::fs::write(dir.join("empty.png"), b"").unwrap();
         for name in ["folder.png", "empty.png", "missing.png"] {
-            assert!(read_file(&dir.join(name), ImageFormat::Png).is_err(), "{name}");
+            assert!(read_file(&dir.join(name)).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_what_its_bytes_say() {
+        let dir = crate::test_tmp::root().join("image-paste-names");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (format, wanted) in [(image::ImageFormat::Png, "png"), (image::ImageFormat::Bmp, "png"), (image::ImageFormat::Tiff, "png")] {
+            std::fs::write(dir.join("photo.jpg"), encoded(format, 3, 3)).unwrap();
+            assert_eq!(prepared(read_file(&dir.join("photo.jpg")).unwrap()).unwrap().0, wanted, "{format:?}");
         }
     }
 }

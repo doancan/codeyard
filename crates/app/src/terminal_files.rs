@@ -12,7 +12,8 @@ const ELSEWHERE: [&str; 9] = ["ssh", "mosh", "mosh-client", "et", "telnet", "doc
 
 /// What is known by its name to be a picture that programs take, or that can be made into one.
 fn is_picture(path: &Path) -> bool {
-    uploads::format_of(path).is_some()
+    const ENDINGS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
+    path.extension().and_then(|ending| ending.to_str()).is_some_and(|ending| ENDINGS.iter().any(|known| ending.eq_ignore_ascii_case(known)))
 }
 
 /// Whether `shell` starts a Linux shell in WSL.
@@ -77,8 +78,10 @@ impl TerminalView {
         }
         if !self.host.is_remote() {
             let quoted: Vec<String> = paths.iter().filter_map(|path| self.path_for_shell(&path.to_string_lossy())).collect();
-            if quoted.is_empty() {
+            if quoted.len() < paths.len() {
                 cx.emit(TerminalEvent::PasteNotice(crate::i18n::t("The shell in this terminal can't open that path.").into()));
+            }
+            if quoted.is_empty() {
                 return;
             }
             self.paste_program_text(&format!("{}{after}", quoted.join(" ")));
@@ -110,8 +113,23 @@ impl TerminalView {
         if !files.is_empty() {
             return self.take_files(files, "", cx);
         }
-        let copied = cx.read_from_clipboard().and_then(crate::terminal_image_paste::from_clipboard).or_else(crate::system_clipboard::picture);
-        match copied {
+        if let Some(image) = cx.read_from_clipboard().and_then(crate::terminal_image_paste::from_clipboard) {
+            return self.paste_pictures(vec![Picture::Copied(image)], cx);
+        }
+        if cfg!(not(target_os = "linux")) {
+            return self.paste_picture_beside_text(crate::system_clipboard::picture(), cx);
+        }
+        // There other programs are asked, which may not answer for seconds.
+        let picture = cx.background_executor().spawn(async { crate::system_clipboard::picture() });
+        cx.spawn(async move |this, cx| {
+            let picture = picture.await;
+            this.update(cx, |this, cx| this.paste_picture_beside_text(picture, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn paste_picture_beside_text(&mut self, picture: Option<gpui::Image>, cx: &mut Context<Self>) {
+        match picture {
             Some(image) => self.paste_pictures(vec![Picture::Copied(image)], cx),
             None => cx.emit(TerminalEvent::PasteNotice(crate::i18n::t("There is no picture on the clipboard.").into())),
         }

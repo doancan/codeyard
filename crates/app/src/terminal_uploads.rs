@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{AnyElement, ImageFormat};
+use gpui::AnyElement;
 
 use super::*;
 use crate::terminal_image_paste::{self, Failed};
@@ -58,43 +58,43 @@ impl Drop for Uploads {
     }
 }
 
-/// The format a file's name says, of those that can be sent.
-pub(super) fn format_of(path: &Path) -> Option<ImageFormat> {
-    Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => ImageFormat::Png,
-        "jpg" | "jpeg" => ImageFormat::Jpeg,
-        "gif" => ImageFormat::Gif,
-        "webp" => ImageFormat::Webp,
-        "bmp" => ImageFormat::Bmp,
-        "tif" | "tiff" => ImageFormat::Tiff,
-        _ => return None,
-    })
-}
-
-fn load(picture: Picture) -> Result<gpui::Image, Failed> {
-    let path = match picture {
-        Picture::Copied(image) => return Ok(image),
-        Picture::File(path) => path,
-    };
-    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
-    let format = format_of(&path).ok_or_else(|| Failed::Because(terminal_image_paste::unsupported()))?;
-    let failed = |why: String| Failed::Because(format!("{name}: {why}"));
-    let bytes = terminal_image_paste::read_file(&path, format).map_err(failed)?;
-    Ok(gpui::Image::from_bytes(format, bytes))
-}
-
 /// Saves them where a program on `host` can open them. All or none: a prompt with a part of what was pasted is worse than an
-/// error, so each is read and checked before the first is sent.
+/// error, so what can be told without reading everything is told before the first is sent, and what was sent is taken back.
+/// One at a time is in memory.
 fn save_all(host: &dyn Host, pictures: Vec<Picture>, cancel: &AtomicBool) -> Result<Vec<String>, Failed> {
     terminal_image_paste::can_save(host)?;
-    let ready = |picture| {
-        if cancel.load(Ordering::Acquire) {
-            return Err(Failed::Cancelled);
+    for picture in &pictures {
+        if let Picture::File(path) = picture {
+            terminal_image_paste::check_file(path).map_err(|why| named(path, why))?;
         }
-        terminal_image_paste::prepared(load(picture)?).map_err(Failed::Because)
+    }
+    let mut saved = Vec::new();
+    for picture in pictures {
+        match save_one(host, picture, cancel) {
+            Ok(path) => saved.push(path),
+            Err(failed) => {
+                saved.iter().for_each(|path| terminal_image_paste::discard(host, path));
+                return Err(failed);
+            }
+        }
+    }
+    Ok(saved)
+}
+
+fn save_one(host: &dyn Host, picture: Picture, cancel: &AtomicBool) -> Result<String, Failed> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Failed::Cancelled);
+    }
+    let ready = match picture {
+        Picture::Copied(image) => terminal_image_paste::prepared(image).map_err(Failed::Because)?,
+        Picture::File(path) => terminal_image_paste::read_file(&path).and_then(terminal_image_paste::prepared).map_err(|why| named(&path, why))?,
     };
-    let pictures: Vec<_> = pictures.into_iter().map(ready).collect::<Result<_, _>>()?;
-    pictures.into_iter().map(|picture| terminal_image_paste::save(host, picture, cancel)).collect()
+    terminal_image_paste::save(host, ready, cancel)
+}
+
+fn named(path: &Path, why: String) -> Failed {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    Failed::Because(format!("{name}: {why}"))
 }
 
 impl TerminalView {

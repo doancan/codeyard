@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::super::scroll_tests::ImagePasteHost;
@@ -109,13 +111,25 @@ fn a_picture_that_cannot_be_read_is_named_and_nothing_is_pasted(cx: &mut TestApp
     let paths = files("broken", &["good.png", "large.png", "text.png"]);
     std::fs::File::create(&paths[1]).unwrap().set_len((32 << 20) + 1).unwrap();
     std::fs::write(&paths[2], "not a picture").unwrap();
-    for (bad, why) in [(1, "large.png: "), (2, "Unsupported")] {
+    for (bad, why) in [(1, "large.png: "), (2, "text.png: ")] {
         term.update(cx, |t, cx| t.drop_paths(&[paths[0].clone(), paths[bad].clone()], cx));
         cx.run_until_parked();
         assert!(told.borrow().last().unwrap().contains(why), "{:?}", told.borrow());
     }
     assert!(pasted(&host).is_empty());
     assert!(host.uploads.lock().unwrap().is_empty(), "the good one is not left on the host for nothing");
+}
+
+#[gpui::test]
+fn what_was_sent_before_a_failure_is_taken_back(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::new(true);
+    host.good.store(1, Ordering::Relaxed);
+    let (term, told, cx) = terminal(host.clone(), cx);
+    term.update(cx, |t, cx| t.drop_paths(&files("half", &["a.png", "b.png", "c.png"]), cx));
+    cx.run_until_parked();
+    assert_eq!(host.uploads.lock().unwrap().len(), 2);
+    assert_eq!(*host.removed.lock().unwrap(), ["/tmp/codeyard-paste-Abc123XY"]);
+    assert!(told.borrow()[0].contains("disk full") && pasted(&host).is_empty());
 }
 
 #[gpui::test]

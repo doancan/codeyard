@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use super::*;
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, point};
 
@@ -10,6 +12,10 @@ pub(super) struct ImagePasteHost {
     killed: std::sync::Mutex<Vec<u32>>,
     fail: bool,
     remote: bool,
+    /// How many are saved before `fail` begins.
+    pub(super) good: std::sync::atomic::AtomicUsize,
+    /// What was removed again.
+    pub(super) removed: std::sync::Mutex<Vec<String>>,
     /// The program in front in its terminals.
     pub(super) foreground: std::sync::Mutex<Option<&'static str>>,
 }
@@ -34,6 +40,8 @@ impl ImagePasteHost {
             killed: Default::default(),
             fail,
             remote,
+            good: Default::default(),
+            removed: Default::default(),
             foreground: Default::default(),
         })
     }
@@ -87,9 +95,14 @@ impl Host for ImagePasteHost {
     }
     fn proc_input(&self, _: u32, _: Vec<u8>) {}
     fn proc_kill(&self, _: u32) {}
-    fn exec(&self, _: &str, _: &[&str], _: Option<&str>, stdin: Option<Vec<u8>>) -> host::Result<host::ExecOutput> {
-        self.uploads.lock().unwrap().push(stdin.unwrap());
-        Ok(if self.fail {
+    fn exec(&self, program: &str, args: &[&str], _: Option<&str>, stdin: Option<Vec<u8>>) -> host::Result<host::ExecOutput> {
+        if program == "rm" {
+            self.removed.lock().unwrap().extend(args.last().map(|path| path.to_string()));
+            return Ok(host::ExecOutput { code: Some(0), stdout: vec![], stderr: vec![] });
+        }
+        let mut uploads = self.uploads.lock().unwrap();
+        uploads.push(stdin.unwrap());
+        Ok(if self.fail && uploads.len() > self.good.load(Ordering::Relaxed) {
             host::ExecOutput { code: Some(1), stdout: vec![], stderr: b"disk full".to_vec() }
         } else {
             host::ExecOutput { code: Some(0), stdout: b"/tmp/codeyard-paste-Abc123XY/image.png".to_vec(), stderr: vec![] }

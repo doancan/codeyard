@@ -4,7 +4,7 @@ use super::super::scroll_tests::ImagePasteHost;
 use super::*;
 
 fn picture(name: &str) -> Vec<Picture> {
-    vec![Picture::Copied(gpui::Image::from_bytes(ImageFormat::Png, [b"\x89PNG\r\n\x1a\n", name.as_bytes()].concat()))]
+    vec![Picture::Copied(gpui::Image::from_bytes(gpui::ImageFormat::Png, [b"\x89PNG\r\n\x1a\n", name.as_bytes()].concat()))]
 }
 
 fn terminal(host: Arc<ImagePasteHost>, cx: &mut TestAppContext) -> (Entity<TerminalView>, &mut VisualTestContext) {
@@ -101,4 +101,16 @@ fn a_paste_is_not_given_to_the_next_shell_and_a_closed_terminal_stops_it(cx: &mu
     uploads.running = Some(Running { pictures: 1, cancel: cancel.clone(), said: false });
     drop(uploads);
     assert!(cancel.load(Ordering::Acquire));
+}
+
+#[gpui::test]
+fn the_notice_leaves_the_find_bar_free(cx: &mut TestAppContext) {
+    let (term, cx) = terminal(ImagePasteHost::new(false), cx);
+    term.update_in(cx, |t, window, cx| {
+        t.uploads.running = Some(Running { pictures: 1, cancel: Default::default(), said: true });
+        t.find(&TermFind, window, cx);
+    });
+    cx.run_until_parked();
+    let (find, button) = (cx.debug_bounds("term-find-bar").unwrap(), cx.debug_bounds("terminal-upload-cancel").unwrap());
+    assert!(!find.intersects(&button), "{find:?} {button:?}");
 }
