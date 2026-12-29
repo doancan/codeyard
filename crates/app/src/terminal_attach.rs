@@ -10,8 +10,15 @@ use super::*;
 
 /// The most output one turn of the pump parses before the window gets to draw.
 const TURN_BYTES: usize = 256 * 1024;
+/// The first slice of a turn. Each one after it is twice as long, while there is time.
+const FIRST_SLICE: usize = 1024;
+/// The least time the window has between two turns.
+const LEAST_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
 /// The least time between two turns while output keeps coming (a little under a 60 Hz frame).
 const FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(12);
+/// No slice begins later than this in a turn. Text of `TURN_BYTES` takes less; three bytes that fill the screen, repeated, take
+/// seconds.
+const TURN_TIME: std::time::Duration = FRAME_INTERVAL;
 
 /// One draw interval of PTY output. Keep the first chunk's allocation for the common single-read case.
 /// An exit without a code means the host disconnected.
@@ -247,6 +254,22 @@ impl TerminalView {
         .detach();
     }
 
+    /// Feeds `output` until it is used up or `time` is over, and says how much it was.
+    fn feed_for(&mut self, output: &[u8], time: std::time::Duration) -> usize {
+        let started = std::time::Instant::now();
+        let (mut done, mut slice) = (0, FIRST_SLICE);
+        while done < output.len() {
+            let end = output.len().min(done + slice);
+            self.feed(&output[done..end]);
+            done = end;
+            if started.elapsed() >= time {
+                break;
+            }
+            slice *= 2;
+        }
+        done
+    }
+
     /// Feed the terminal's events into the view until the shell exits or the view is gone.
     async fn pump(this: gpui::WeakEntity<Self>, pty: host::Pty, mut turn: Turn, cx: &mut gpui::AsyncApp) {
         if let Some(before) = turn.before.take() {
@@ -293,37 +316,47 @@ impl TerminalView {
                 },
             };
             let Some(first) = first else { break };
-            let started = std::time::Instant::now();
             // One turn takes what piled up, up to a byte budget: a flood is parsed in slices with the window drawn in between.
             let (output, exit) = output_turn(first, || events.try_recv().ok());
-            let alive = this
-                .update(cx, |t, cx| {
-                    if !output.is_empty() {
-                        backlog.consumed(output.len());
-                        t.note_output();
-                        t.feed(&output);
-                    }
-                    if let Some(code) = exit {
-                        t.source_ended(turn.number, code, cx);
-                    }
-                    if backlog.take_dropped() {
-                        t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
-                        t.note_output_gap();
-                    }
-                    t.drain_events(cx);
-                    cx.notify();
-                    t.release_expired_sync()
-                })
-                .map(|left| sync_left = left)
-                .is_ok();
-            if !alive || exit.is_some() {
-                return;
-            }
-            // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
-            // busy program costs one frame per interval rather than one per chunk.
-            // (Tests run on a clock that only moves when told to: a wait here would never end.)
-            if let Some(rest) = FRAME_INTERVAL.checked_sub(started.elapsed()).filter(|_| !cfg!(test)) {
-                cx.background_executor().timer(rest).await;
+            let started = std::time::Instant::now();
+            let mut rest = &output[..];
+            loop {
+                let alive = this
+                    .update(cx, |t, cx| {
+                        if !rest.is_empty() {
+                            t.note_output();
+                            let done = t.feed_for(rest, TURN_TIME);
+                            backlog.consumed(done);
+                            rest = &rest[done..];
+                        }
+                        if rest.is_empty() {
+                            if let Some(code) = exit {
+                                t.source_ended(turn.number, code, cx);
+                            }
+                            if backlog.take_dropped() {
+                                t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
+                                t.note_output_gap();
+                            }
+                        }
+                        t.drain_events(cx);
+                        cx.notify();
+                        t.release_expired_sync()
+                    })
+                    .map(|left| sync_left = left)
+                    .is_ok();
+                if !alive || (rest.is_empty() && exit.is_some()) {
+                    return;
+                }
+                // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
+                // busy program costs one frame per interval rather than one per chunk.
+                // (Tests run on a clock that only moves when told to: a wait here would never end.)
+                if !cfg!(test) {
+                    let pause = if rest.is_empty() { FRAME_INTERVAL.saturating_sub(started.elapsed()) } else { LEAST_PAUSE };
+                    cx.background_executor().timer(pause.max(LEAST_PAUSE)).await;
+                }
+                if rest.is_empty() {
+                    break;
+                }
             }
         }
         this.update(cx, |t, cx| t.source_ended(turn.number, None, cx)).ok();
@@ -560,6 +593,30 @@ impl TerminalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sequence of three bytes can write the whole screen, so a turn is limited in time too.
+    #[gpui::test]
+    fn output_that_takes_long_is_left_for_the_next_turn(cx: &mut gpui::TestAppContext) {
+        crate::qa_workbench_tests::globals(cx);
+        let mut view = || cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+        let (whole, sliced) = (view(), view());
+        let output = "\x1b#8\x1b[31mred ğ\x1b]0;title\x07\r\n\x1b[1;1H".repeat(500);
+        whole.update(cx, |t, _| t.feed(output.as_bytes()));
+        sliced.update(cx, |t, _| {
+            let mut rest = output.as_bytes();
+            let mut turns = 0;
+            while !rest.is_empty() {
+                let done = t.feed_for(rest, std::time::Duration::ZERO);
+                assert!((1..=FIRST_SLICE).contains(&done), "{done}");
+                rest = &rest[done..];
+                turns += 1;
+            }
+            assert_eq!(turns, output.len().div_ceil(FIRST_SLICE));
+            assert_eq!(t.feed_for(output.as_bytes(), std::time::Duration::MAX), output.len(), "all of it while there is time");
+        });
+        whole.update(cx, |t, _| t.feed(output.as_bytes()));
+        assert_eq!(whole.read_with(cx, |t, _| t.state_for_test()), sliced.read_with(cx, |t, _| t.state_for_test()));
+    }
 
     #[test]
     fn output_turn_reuses_the_first_chunk_and_keeps_the_exit_in_order() {

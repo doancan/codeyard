@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Terminal: the window stays responsive while a program floods it with sequences that each fill the whole screen.
 - Terminal: a pasted path that a program inside `ssh` or `docker` cannot open, and a Windows SSH host that cannot receive pictures, are now said instead of failing without an explanation.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
