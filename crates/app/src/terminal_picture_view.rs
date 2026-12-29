@@ -315,7 +315,12 @@ impl TerminalView {
 
     /// The selected text; `None` when there is none, also when only pictures are selected.
     pub(super) fn selection_text(&self) -> Option<String> {
-        self.term.selection_to_string().map(picture_cells::without_pictures).filter(|text| !text.is_empty())
+        self.term.selection_to_string().map(|text| self.without_pictures(text)).filter(|text| !text.is_empty())
+    }
+
+    /// `text` of the terminal without the cells of pictures. Where no program ever sent one, their character is text.
+    pub(super) fn without_pictures(&self, text: String) -> String {
+        if self.pictures.had_any() { picture_cells::without_pictures(text) } else { text }
     }
 }
 

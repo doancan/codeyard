@@ -411,3 +411,20 @@ fn a_picture_over_half_a_wide_character_takes_both_halves(cx: &mut TestAppContex
         assert_eq!([row(0), row(2)], [" ###wwww", "ww### ww"]);
     });
 }
+
+/// U+10EEEE is a character like any other in a terminal that never showed a picture.
+#[gpui::test]
+fn the_placeholder_character_is_copied_where_no_picture_was(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    let text = format!("a{}b", picture_cells::PLACEHOLDER);
+    let copied = |cx: &mut VisualTestContext| {
+        term.update_in(cx, |t, window, cx| {
+            t.select_all(&TermSelectAll, window, cx);
+            t.selection_text().unwrap().trim().to_string()
+        })
+    };
+    feed(&term, cx, &text);
+    assert_eq!(copied(cx), text);
+    feed(&term, cx, &picture(7, 6, 4));
+    assert_eq!(copied(cx), "ab");
+}

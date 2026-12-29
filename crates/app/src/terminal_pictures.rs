@@ -412,6 +412,11 @@ impl Pictures {
         self.draw.take()
     }
 
+    /// Whether a program ever sent one here.
+    pub fn had_any(&self) -> bool {
+        self.serial > 0
+    }
+
     /// Whether anything was placed at the cursor.
     pub fn has_at_cursor(&self) -> bool {
         !self.at_cursor.is_empty()

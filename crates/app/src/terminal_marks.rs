@@ -14,7 +14,7 @@ use alacritty_terminal::index::{Column, Line, Point as GridPoint};
 use alacritty_terminal::term::cell::Flags;
 
 use super::TerminalView;
-use super::picture_cells::{text_char, without_pictures};
+use super::picture_cells::text_char;
 use crate::terminal_osc::OscEvent;
 
 /// Most commands remembered per terminal.
@@ -360,7 +360,7 @@ impl TerminalView {
         }
         let from = GridPoint::new(Line(first as i32), Column(0));
         let to = GridPoint::new(Line(last as i32), self.term.last_column());
-        Some(without_pictures(self.term.bounds_to_string(from, to)).trim_end().to_string())
+        Some(self.without_pictures(self.term.bounds_to_string(from, to)).trim_end().to_string())
     }
 
     /// What the terminal is doing now: the newest command decides (a prompt with nothing typed yet keeps the one before).
