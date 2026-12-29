@@ -136,3 +136,18 @@ fn a_large_picture_goes_in_pieces_and_a_cancel_stops_the_rest(cx: &mut TestAppCo
     assert_eq!(host.frames.lock().unwrap().len(), 2, "nothing is sent after the cancel");
     assert_eq!(*host.removed.lock().unwrap(), ["/tmp/codeyard-paste-Abc123XY"], "what was there is removed");
 }
+
+/// A screen reader's user cannot see the notice appear.
+#[gpui::test]
+fn the_notice_is_announced(cx: &mut TestAppContext) {
+    let (term, cx) = terminal(ImagePasteHost::new(false), cx);
+    term.update(cx, |t, cx| {
+        t.uploads.running = Some(Running { pictures: 1, cancel: Default::default(), said: true });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let mut nodes = Vec::new();
+    crate::a11y_controls::append_nodes(&cx.update(|window, cx| crate::a11y_controls::snapshot(window, cx)), &mut nodes);
+    let notice = nodes.iter().find(|(_, node)| node.role() == accesskit::Role::Status).expect("the notice is in the tree");
+    assert_eq!(notice.1.live(), Some(accesskit::Live::Polite));
+}

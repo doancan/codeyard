@@ -218,7 +218,7 @@ impl TerminalView {
             .cursor(gpui::CursorStyle::PointingHand)
             .child(label.to_string());
         let button = press_on(button, Control::button(surface, "terminal-upload-cancel", label, |_, _| {}), cx, |this, _, cx| this.cancel_uploads(cx));
-        let said = Control::text(surface, "terminal-upload", accesskit::Role::Status, text.clone());
+        let said = Control::text(surface, "terminal-upload", accesskit::Role::Status, text.clone()).announced();
         let notice = div()
             .max_w_full()
             .flex()

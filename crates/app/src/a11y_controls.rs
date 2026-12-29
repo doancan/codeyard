@@ -47,6 +47,7 @@ pub(crate) struct Control {
     pub selected: Option<bool>,
     pub expanded: Option<bool>,
     pub disabled: bool,
+    live: bool,
     pub focus: Option<FocusHandle>,
     parent: Option<NodeId>,
     /// A slider: its range, and what setting a value does.
@@ -70,6 +71,12 @@ impl Control {
         Self::new(surface, key, role, label)
     }
 
+    /// Spoken by a screen reader when it appears and when its label changes.
+    pub(crate) fn announced(mut self) -> Self {
+        self.live = true;
+        self
+    }
+
     pub(crate) fn new(surface: impl Into<String>, key: impl Into<String>, role: Role, label: impl Into<String>) -> Self {
         Self {
             surface: surface.into(),
@@ -82,6 +89,7 @@ impl Control {
             selected: None,
             expanded: None,
             disabled: false,
+            live: false,
             focus: None,
             parent: None,
             range: None,
@@ -226,6 +234,7 @@ pub(crate) struct ControlSnap {
     pub selected: Option<bool>,
     pub expanded: Option<bool>,
     pub disabled: bool,
+    pub live: bool,
     pub pressable: bool,
     pub focusable: bool,
     pub focused: bool,
@@ -253,6 +262,7 @@ pub(crate) fn snapshot(window: &Window, cx: &App) -> Vec<ControlSnap> {
                 selected: c.selected,
                 expanded: c.expanded,
                 disabled: c.disabled,
+                live: c.live,
                 pressable: c.action.is_some() && !c.disabled,
                 focusable: c.focus.is_some(),
                 focused: c.focus.as_ref().is_some_and(|f| f.is_focused(window)),
@@ -294,6 +304,9 @@ pub(crate) fn append_nodes(controls: &[ControlSnap], nodes: &mut Vec<(NodeId, No
         }
         if c.disabled {
             n.set_disabled();
+        }
+        if c.live {
+            n.set_live(accesskit::Live::Polite);
         }
         if c.pressable {
             n.add_action(Action::Click);
