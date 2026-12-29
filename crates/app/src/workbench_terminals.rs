@@ -325,7 +325,7 @@ impl TermRow {
         }
     }
 
-    fn accessible_description(&self) -> String {
+    pub(super) fn accessible_description(&self) -> String {
         use crate::terminal::Activity;
         let mut lines = vec![self.label.clone()];
         if let Some(cwd) = &self.cwd {
