@@ -2693,6 +2693,26 @@ example a patched font such as `MesloLGS NF` that draws the icons of a shell pro
 private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
 limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.
 
+**Pictures in the terminal.** Programs can draw pictures with Kitty's graphics protocol (PNG or raw pixels, sent in the
+output itself), in local and SSH terminals. A picture moves with its text into the history, follows the font size, and is left
+out of copied and saved text.
+
+- *Claude Code* draws by a list of terminal names that does not have Codeyard. New terminals therefore set
+  `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`, the variable it has for terminals that can draw. Set it to `0` in a profile's `env` or
+  in your shell's startup file to go without. If the thumbnails in the conversation still do not show, set
+  `CLAUDE_CODE_IMAGE_THUMBNAILS=1` yourself; Codeyard leaves that choice of Claude Code's to you.
+- Only pictures at placeholder characters are drawn. A program that draws at the cursor instead is told that this does not
+  work. Pictures from files, animations and other picture formats (iTerm2, Sixel) are not supported; a program is told
+  so, and the file it names is never opened.
+- One picture can have 20 MB of data and 16 million pixels, a terminal 256 pictures and 128 MB of them in memory, all terminals
+  together 320 MB. Over that, the picture not seen for the longest time becomes an empty frame, as does a broken one.
+- After a restart of the app the pictures are gone and their place stays blank until the program draws again.
+- Inside tmux or screen pictures do not show. Programs there inherit the variable: `unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES`
+  gives you Claude Code's text instead of blank lines. Typing `ssh host` in a local terminal does not pass it on.
+- On a Windows host the variable is not set.
+
+`"terminal.images": false` turns pictures off: their place stays blank, and new terminals do not set the variable.
+
 **Selecting and copying.** Drag to select, double-click for a word, triple-click for a line. The selection stays on its
 text while a program such as Claude Code or Codex redraws or adds lines below it. While Claude Code or Codex runs, a
 finished selection is copied right away, because those programs keep Ctrl+C for themselves
