@@ -112,8 +112,8 @@ fn a_slice_moves_a_bounded_number_of_rows() {
 }
 
 /// The parser can drop the letter after a character that comes in two parts.
-#[gpui::test]
-fn no_slice_ends_inside_a_character(cx: &mut gpui::TestAppContext) {
+#[test]
+fn no_slice_ends_inside_a_character() {
     let text = "aç€😀日ı\x1b[1mğ";
     for most in 4..text.len() {
         let (mut done, mut parts) = (0, String::new());
@@ -124,19 +124,38 @@ fn no_slice_ends_inside_a_character(cx: &mut gpui::TestAppContext) {
         }
         assert_eq!(parts, text);
     }
+}
+
+/// Thousands of lines, in reads that end between characters: plain, in a synchronized update, and with a full history.
+#[gpui::test]
+fn no_letter_of_long_output_is_lost(cx: &mut gpui::TestAppContext) {
+    const LINES: usize = 10_000;
+    const READ: usize = 60_000;
     crate::qa_workbench_tests::globals(cx);
-    // The offsets put every character at every place around the ends of the slices, in an update too.
-    for (offset, (begin, end)) in (0..8).flat_map(|offset| [("", ""), ("\x1b[?2026h", "\x1b[?2026l")].map(|update| (offset, update))) {
-        let line = "çağı €ç 😀ğü";
-        let output = format!("{begin}{}{}{end}", "x".repeat(offset), format!("\r\n{line}").repeat(3000));
+    let line = |i: usize| format!("{i} çağrı €ç 😀ğü şöyle böyle ıİ");
+    let text: String = (0..LINES).map(|i| line(i) + "\r\n").collect();
+    let mut wrong_lines = Vec::new();
+    for (case, begin, end, scrollback) in
+        [("plain", "", "", 2 * LINES), ("in an update", "\x1b[?2026h", "\x1b[?2026l", 2 * LINES), ("with a full history", "", "", LINES / 2)]
+    {
+        let output = format!("{begin}{text}{end}");
         let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
         view.update(cx, |t, _| {
-            t.feed(output.as_bytes());
-            let text = t.scrollback_text();
-            let wrong = text.lines().skip(1).find(|shown| *shown != line);
-            assert_eq!(wrong, None, "{offset}");
+            t.set_scrollback(scrollback);
+            let mut rest = output.as_str();
+            while !rest.is_empty() {
+                let (read, more) = rest.split_at(rest.floor_char_boundary(READ));
+                t.feed(read.as_bytes());
+                rest = more;
+            }
+            let shown = t.scrollback_text();
+            let shown: Vec<&str> = shown.trim_end().lines().collect();
+            assert!(shown.len() >= LINES.min(scrollback), "{case}: {} lines", shown.len());
+            let wrong = shown.iter().zip(LINES - shown.len()..).filter(|(shown, i)| **shown != line(*i)).count();
+            wrong_lines.push((case, wrong));
         });
     }
+    assert_eq!(wrong_lines, [("plain", 0), ("in an update", 0), ("with a full history", 0)]);
 }
 
 #[test]
