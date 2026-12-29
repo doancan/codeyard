@@ -108,6 +108,19 @@ class Events(unittest.TestCase):
         self.assertIsNone(sync.pull_request_signal("ci_started", draft=False, open=False))
         self.assertEqual(sync.pull_request_signal("ci_passed", draft=True, open=True), "ci_passed")
 
+    def test_a_started_run_reads_the_pull_request_and_moves_its_issue(self):
+        from unittest import mock
+
+        for draft, state, expected in ((True, "OPEN", "draft"), (False, "OPEN", "ready"), (False, "CLOSED", None)):
+            issues = {"nodes": [{"number": 3, "assignees": {"totalCount": 0}}]}
+            pr = {"isDraft": draft, "state": state, "author": {"login": "someone"}, "closingIssuesReferences": issues}
+            board, gh = mock.Mock(), mock.Mock()
+            gh.gql.return_value = {"repository": {"pullRequest": pr}}
+            sync.on_pull_request(board, gh, "ci_started", 7)
+            board.sync.assert_called_once_with(3, signal=expected)
+            self.assertEqual(gh.write.called, expected is not None, "only an open pull request takes the issue")
+            self.assertIn("isDraft state", gh.gql.call_args.args[0])
+
     def test_other_events_move_nothing(self):
         self.assertIsNone(signal_for("schedule", {}))
         self.assertIsNone(signal_for("issues", {"action": "opened"}))
