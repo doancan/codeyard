@@ -32,8 +32,10 @@ pub const PTY_WINDOW: usize = 256 * 1024;
 /// does not exist, when it opens), so neither side needs the other to know them (docs/decisions/0004-terminal-output-receipts.md).
 pub const PTY_RECEIPT: usize = 64 * 1024;
 
-/// Compared in the handshake; on mismatch the agent is reinstalled.
-pub const VERSION: u32 = 20;
+/// Compared in the handshake; on mismatch the agent is reinstalled, and the terminals an older release's local daemon keeps are
+/// lost to this one. Raised only when old messages change. A new variant goes to the end of its enum and is sent only to agents
+/// of this build: the one in this process, and those installed under the hash of their binary (SSH, containers, WSL).
+pub const VERSION: u32 = 19;
 
 /// Max size of one frame. Larger files are read in chunks.
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
@@ -779,10 +781,53 @@ mod tests {
             (Request::RealPaths { paths: vec!["/a".into()] }, 36),
             (Request::Lstat { path: "/entry".into() }, 37),
             (Request::WriteNew { path: "/new-file".into(), data: vec![1, 2, 3] }, 38),
+            (Request::Fingerprint { path: "/entry".into() }, 39),
+            (Request::DeleteUnchanged { path: "/entry".into(), fingerprint: 7 }, 40),
+            (Request::SetAside { path: "/entry".into() }, 41),
+            (Request::CleanSetAside, 42),
         ] {
             let bytes = postcard::to_stdvec(&request).unwrap();
             assert_eq!(bytes[0], tag);
             assert_eq!(postcard::from_bytes::<Request>(&bytes).unwrap(), request);
         }
+        for (response, tag) in [(Response::Fingerprint(7), 28), (Response::SetAside { path: "/kept".into() }, 29)] {
+            let bytes = postcard::to_stdvec(&response).unwrap();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(postcard::from_bytes::<Response>(&bytes).unwrap(), response);
+        }
+    }
+
+    /// Frames as the released 0.25.0 wrote them. Its local daemon keeps people's terminals through an update, so what this build
+    /// exchanges with it must stay the same to the byte for as long as `VERSION` is 19.
+    #[test]
+    fn frames_of_the_daemon_of_0_25_0_are_unchanged() {
+        fn check<T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug>(id: u32, body: T, bytes: &[u8]) {
+            let mut written = Vec::new();
+            write_frame(&mut written, &Frame { id, body: &body }).unwrap();
+            assert_eq!(written, bytes, "{body:?}");
+            let read = read_frame::<T>(&mut &bytes[..]).unwrap().unwrap();
+            assert_eq!((read.id, read.body), (id, body));
+        }
+        let info = HostInfo { version: 19, os: "macos".into(), arch: "aarch64".into(), home: "/h".into(), hostname: "m".into(), resumed: true };
+        check(1, Response::Hello(info), b"\x17\0\0\0\x01\x00\x13\x05macos\x07aarch64\x02/h\x01m\x01");
+        check(0, Response::PtyOutput { pty: 7, data: b"hi".to_vec() }, &[6, 0, 0, 0, 0, 12, 7, 2, 104, 105]);
+        check(0, Response::PtyExit { pty: 7, code: Some(3) }, &[5, 0, 0, 0, 0, 13, 7, 1, 6]);
+        check(2, Response::Error(Error::PermissionDenied("t".into())), &[5, 0, 0, 0, 2, 15, 1, 1, 116]);
+        let status = Response::PtyStatus { busy: Some(true), name: Some("vim".into()), cwd: None };
+        check(3, status, &[10, 0, 0, 0, 3, 22, 1, 1, 1, 3, 118, 105, 109, 0]);
+        check(4, Response::PtyToken { instance: "i".into(), secret: "s".into() }, &[6, 0, 0, 0, 4, 24, 1, 105, 1, 115]);
+        check(5, Response::PtyAttached { pty: 7, sequence: 300, dropped: 1 }, &[6, 0, 0, 0, 5, 25, 7, 172, 2, 1]);
+        check(6, Response::PtyList(vec![7, 9]), &[5, 0, 0, 0, 6, 26, 2, 7, 9]);
+        check(7, Response::RealPaths(vec![Ok("/a".into())]), &[7, 0, 0, 0, 7, 27, 1, 0, 2, 47, 97]);
+
+        check(1, Request::Hello { client_version: 19, session: Some("w".into()) }, &[6, 0, 0, 0, 1, 0, 19, 1, 1, 119]);
+        check(1, Request::Bye, &[2, 0, 0, 0, 1, 1]);
+        check(1, Request::PtyInput { pty: 7, data: b"x".to_vec() }, &[5, 0, 0, 0, 1, 15, 7, 1, 120]);
+        check(1, Request::PtyKill { pty: 7 }, &[3, 0, 0, 0, 1, 17, 7]);
+        check(1, Request::PtyStatus { pty: 7 }, &[3, 0, 0, 0, 1, 27, 7]);
+        check(1, Request::PtyToken { pty: 7 }, &[3, 0, 0, 0, 1, 32, 7]);
+        check(1, Request::PtyAttach { pty: 7, instance: "i".into(), secret: "s".into() }, &[7, 0, 0, 0, 1, 33, 7, 1, 105, 1, 115]);
+        check(1, Request::PtyList, &[2, 0, 0, 0, 1, 34]);
+        check(1, Request::KeepFor { secs: 300 }, &[4, 0, 0, 0, 1, 35, 172, 2]);
     }
 }

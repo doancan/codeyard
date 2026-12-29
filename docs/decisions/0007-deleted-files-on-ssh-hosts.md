@@ -27,8 +27,9 @@ file for good.
 
 ## Consequences
 
-- The protocol version is 20. SSH agents are installed per build, so they always match. The local terminal daemon is per version
-  too: terminals kept by an older release are not taken over by this one, as with every new protocol version.
+- The protocol version stays 19, so an update keeps the terminals that the older release's local daemon holds. The new messages
+  are at the end of their enums, and that daemon never gets them: file operations on this computer go to the agent in the app's
+  own process, the daemon only to terminals. Agents on SSH hosts, in containers and in WSL are installed per build and know them.
 - Deleting does not free disk space at once, and what was deleted can be read by the user (and root) on the server for up to 7 days.
   Entries stay longer when nobody connects any more.
 - The undo history is in the window's memory. After a restart the files are still in the folder and can be moved back by hand.
