@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Settings for one language: `"[rust]": { "editor.tabSize": 4 }` in your settings, a workspace file or a project's settings sets indentation, formatting, saving and rulers for that language's files. *Preferences: Configure Language Settings…* opens the block, the settings files complete the names of settings and languages, and the VS Code import brings the blocks along.
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
 - Explorer: ⌘Z (Ctrl+Z) or *File: Undo File Operation* takes back the last delete, move, rename, new file, copy or paste, up to 50 steps per window. Nothing is ever overwritten, and a file that was changed or replaced since is left alone. A new file or a copy that is taken back is kept in `~/.cache/codeyard/deleted` for up to 7 days; where it cannot be kept, such as on another disk, a question comes before it is deleted for good. A delete can be undone when `files.enableTrash` is on.
 - SSH: with `files.enableTrash` on, deleted files are kept on the server in `~/.cache/codeyard/deleted` for up to 7 days (at most 1 GB), so a delete there can be undone. Off, the default, they are deleted for good as before.
+- Selected text can be dragged to another place, also into another editor: it moves, or is copied while Option (macOS) or Ctrl (Windows, Linux) is held. `"editor.dragAndDrop": false` turns it off.
+- Go, Python, JavaScript and TypeScript test files have a run icon beside each test the Testing view finds: run it, debug it (Go and Python) or run the whole file.
 - Find in Files and Replace in Files find text that spans lines: press ⇧↵ in the search field, paste several lines, or use `\n` in a
   regular expression. A line break matches LF and CRLF files alike, a result shows it as "↵", and opening the result selects the whole
   match. The replacement field takes several lines too. Queries without a line break still match line by line.
@@ -63,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.
 - SSH: closing an ended terminal no longer ends another one that was started after the session on the server had been lost.
 - Splitting a terminal whose program has ended starts in the project's folder when the terminal's own folder is gone.
+- SSH: a project opened again in the moment its session is being closed gets a new session, not the closed one, whose terminals were lost with the next dropped connection.
+- Source Control: when the selected repository disappears from a folder of repositories, another one is shown. The panel could stay empty.
 - SSH: when the session on the server has ended, the terminals keep their text and go on with a new shell in the same folder instead of staying dead.
 - Windows Server 2022, and probably Windows 10: in PowerShell, recent commands were saved with the prompt in front of them or as the
   prompt alone, and *Copy Last Command Output* could come back empty. Windows' older console host passed the command marks on ahead of

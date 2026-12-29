@@ -184,11 +184,14 @@ mod icon_theme;
 mod image_size;
 mod input;
 mod jsonfmt;
+mod language_ids;
 mod language_service_install;
 mod language_services;
 mod language_services_page;
 #[cfg(all(test, unix))]
 mod language_services_real_tests;
+#[cfg(test)]
+mod language_settings_tests;
 mod large;
 mod linked_tag;
 mod links;
@@ -267,8 +270,10 @@ mod sections;
 mod settings;
 #[cfg(test)]
 mod settings_docs;
+mod settings_file_only;
 mod settings_help;
 mod settings_page;
+mod settings_schema;
 mod shortcuts_page;
 mod snippet_vars;
 mod snippets;

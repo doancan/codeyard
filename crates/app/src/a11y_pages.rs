@@ -18,6 +18,7 @@ const SETTINGS_JSON: NodeId = NodeId(59);
 const SETTINGS_KEYS: NodeId = NodeId(60);
 const SETTINGS_ICONS: NodeId = NodeId(61);
 const SETTINGS_RESET_ALL: NodeId = NodeId(200);
+const SETTINGS_LANGUAGE: NodeId = NodeId(201);
 const SHORTCUTS: NodeId = NodeId(62);
 const SHORTCUTS_SEARCH: NodeId = NodeId(63);
 const SHORTCUTS_LIST: NodeId = NodeId(64);
@@ -29,13 +30,14 @@ const SETTINGS_ERROR: NodeId = NodeId(118);
 /// The line under the Keyboard Shortcuts header (recording prompt, result of a change), a live region.
 const SHORTCUTS_STATUS: NodeId = NodeId(900);
 /// This module's fixed nodes, for the id layout check.
-pub(in crate::workbench) const FIXED: [NodeId; 17] = [
+pub(in crate::workbench) const FIXED: [NodeId; 18] = [
     SETTINGS,
     SETTINGS_SEARCH,
     SETTINGS_CATEGORIES,
     SETTINGS_LIST,
     SETTINGS_EMPTY,
     SETTINGS_JSON,
+    SETTINGS_LANGUAGE,
     SETTINGS_KEYS,
     SETTINGS_ICONS,
     SETTINGS_RESET_ALL,
@@ -253,10 +255,11 @@ impl SettingsSnap {
             }
         }
         kids.push(button(nodes, SETTINGS_JSON, t("Open settings.jsonc"), None));
+        kids.push(button(nodes, SETTINGS_LANGUAGE, t("Language Settings…"), None));
         kids.push(button(nodes, SETTINGS_KEYS, t("Keyboard Shortcuts"), None));
         kids.push(button(nodes, SETTINGS_ICONS, t("File icon theme…"), None));
         kids.push(button(nodes, SETTINGS_RESET_ALL, t("Reset All Settings…"), None));
-        for (id, b) in [SETTINGS_JSON, SETTINGS_KEYS, SETTINGS_ICONS, SETTINGS_RESET_ALL].into_iter().zip(v.button_bounds) {
+        for (id, b) in [SETTINGS_JSON, SETTINGS_LANGUAGE, SETTINGS_KEYS, SETTINGS_ICONS, SETTINGS_RESET_ALL].into_iter().zip(v.button_bounds) {
             place(nodes, id, b);
         }
         let mut page = Node::new(Role::Group);
@@ -507,8 +510,8 @@ impl Workbench {
     /// An action on a node of this module; `false` if the node is not one of them.
     pub(super) fn a11y_pages_action(&mut self, req: &ActionRequest, last: &PagesSnap, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = req.target_node;
-        let settings_node =
-            [SETTINGS_SEARCH, SETTINGS_JSON, SETTINGS_KEYS, SETTINGS_ICONS, SETTINGS_RESET_ALL].contains(&id) || (SET_CATEGORY..SHORTCUT_ROW).contains(&id.0);
+        let settings_node = [SETTINGS_SEARCH, SETTINGS_JSON, SETTINGS_LANGUAGE, SETTINGS_KEYS, SETTINGS_ICONS, SETTINGS_RESET_ALL].contains(&id)
+            || (SET_CATEGORY..SHORTCUT_ROW).contains(&id.0);
         if settings_node {
             self.a11y_settings_action(req, last.settings.as_ref(), window, cx);
         } else if id == SHORTCUTS_SEARCH || (SHORTCUT_ROW..PORT_ROW).contains(&id.0) {
@@ -530,6 +533,7 @@ impl Workbench {
             (Action::Focus, SETTINGS_SEARCH) => page.read(cx).focus_search(window, cx),
             (Action::SetValue, SETTINGS_SEARCH) if let Some(text) = value => page.update(cx, |p, cx| p.set_query(text, cx)),
             (Action::Click, SETTINGS_JSON) => emit(SettingsEvent::OpenJson, cx),
+            (Action::Click, SETTINGS_LANGUAGE) => emit(SettingsEvent::ConfigureLanguage, cx),
             (Action::Click, SETTINGS_KEYS) => emit(SettingsEvent::OpenKeybindings, cx),
             (Action::Click, SETTINGS_ICONS) => emit(SettingsEvent::PickIconTheme, cx),
             (Action::Click, SETTINGS_RESET_ALL) => emit(SettingsEvent::ResetAll, cx),

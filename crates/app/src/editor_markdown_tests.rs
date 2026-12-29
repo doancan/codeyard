@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 
-use crate::editor::{EditorView, Newline, Paste, Undo};
+use crate::editor::{EditorView, Newline, Paste, SCANNED_LINES, Undo};
 use crate::qa_workbench_tests::{fresh, open, setup};
 use crate::settings::Settings;
 use crate::workbench::Workbench;
@@ -98,15 +98,16 @@ fn a_fence_inside_a_list_item_keeps_enter_plain(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_huge_document_is_scanned_fast_and_a_too_long_one_stays_plain(cx: &mut TestAppContext) {
+fn a_huge_document_is_scanned_once_and_a_too_long_one_stays_plain(cx: &mut TestAppContext) {
     let body = "- a\n".repeat(100_000);
     let doc = format!("{body}- b");
-    let start = std::time::Instant::now();
-    let (out, _) = enter_at(&doc, &[doc.chars().count()], cx, "md-large");
-    assert!(out.ends_with("- b\n- "), "list continued");
-    assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+    // Counted, not timed: a busy machine is slow with any document. Two cursors do not scan twice.
+    let (out, _) = enter_at(&doc, &[3, doc.chars().count()], cx, "md-large");
+    assert!(out.starts_with("- a\n- \n") && out.ends_with("- b\n- "), "both lists continued");
+    assert_eq!(SCANNED_LINES.take(), 100_001, "every line up to the last cursor, once");
     let long = format!("{}- b", "- a\n".repeat(200_010));
     assert!(enter_at(&long, &[long.chars().count()], cx, "md-too-long").0.ends_with("- b\n"), "too long to tell: a plain break");
+    assert_eq!(SCANNED_LINES.take(), 0, "and not scanned at all");
 }
 
 #[gpui::test]

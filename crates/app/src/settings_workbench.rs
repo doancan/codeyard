@@ -15,9 +15,6 @@ pub(super) const KEYS: &[&str] = &[
 ];
 
 pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>) {
-    if let Some(v) = r.bool("files.trimFinalNewlines") {
-        s.trim_final_newlines = v;
-    }
     if let Some(v) = r.choice("security.workspaceTrust.startupPrompt", &["once", "always", "never"]) {
         s.workspace_trust_prompt = v;
     }

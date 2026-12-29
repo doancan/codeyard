@@ -133,6 +133,7 @@ Agents: Mark Account as Limited
 Agents: New Session	
 Agents: Resume Session…	
 Agents: Session Actions…	
+Alias of `window.startup`, kept for settings imported from another editor.	
 All	
 All Branches	
 All Changes	
@@ -198,6 +199,8 @@ Ask whether to trust a folder when it opens: once, every time, or never
 Asking Cargo…	
 Asking the source control provider…	
 Assistant response	
+Associate JSON files with a schema (URL or path relative to the workspace). Ignored in untrusted folders.	
+Associate YAML files with a schema. Ignored in untrusted folders.	
 At most {} extra folders fit in one workspace.	
 Attach	
 Attach device…	
@@ -317,6 +320,7 @@ Cargo did not answer within 30 seconds
 Cargo did not report a Rust test executable	
 Cargo did not report a program to profile	
 Cargo did not report an executable to debug	
+Cargo features Run, Debug, the tasks and rust-analyzer build with, besides a target's required features; rust-analyzer gets those some package declares, unless your `rust-analyzer.cargo.features` says otherwise. *Rust: Select Features…* sets it.	
 Cargo features to build with	
 Cargo features: {}	
 Cargo metadata has no packages	
@@ -465,6 +469,7 @@ Close {}?
 Closing a terminal ends the programs running in it.	
 Closing the window loses everything since the last save.	
 Code	
+Code actions to run on save before formatting, e.g. `{ "source.organizeImports": "explicit" }`; each gives up after 2 s.	
 Codeyard Runtime is missing from this build.	
 Codeyard already has Full Disk Access.	
 Codeyard can check for updates daily. You can change this in Settings.	
@@ -504,6 +509,7 @@ Color theme
 Color theme of the whole window and the editor	
 Color theme: {}	
 Colorful icons by language and tool, folders marked by purpose (the default)	
+Colour theme; `auto` follows the system light/dark setting. Picked with the theme picker (⌘K ⌘T).	
 Column where lines wrap with wordWrapColumn or bounded	
 Column {0}: {1}	
 Columns	
@@ -513,6 +519,7 @@ Command Palette…
 Command palette	
 Command to keep, e.g. claude	
 Command: {}	
+Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.	
 Comment added to {}.	
 Comment on {} (Markdown)	
 Comments ({})	
@@ -817,6 +824,7 @@ Couldn't check for updates
 Couldn't download the update	
 Coverage	
 Coverage report over 32 MB not read: {}	
+Coverage reports *Test: Toggle Coverage* reads, relative to the folder: LCOV (`SF`/`DA`) or Go's `-coverprofile`. `*`, `?` and `**` match; entries outside the folder are ignored. Reports over 32 MB are not read. Nothing is run to make them, except by *Test: Run All Tests with Coverage*.	
 Coverage was written to {}, which testing.coverageFiles does not include.	
 Create	
 Create Branch Here…	
@@ -978,6 +986,7 @@ Developer: Restart Language Servers
 Development	
 Diagnostic copied	
 Diagnostics copied. Nothing was sent anywhere: paste them where you want to share them.	
+Dictionaries used together; install more with *Spelling: Install Dictionary…*.	
 Diff view side by side (off: inline)	
 Disable	
 Disable All Breakpoints	
@@ -1051,10 +1060,12 @@ Downloading works with a connected SSH host: connect first (⌃R).
 Downloads folder unavailable	
 Download…	
 Drag projects here	
+Drag selected text to another place, also to another editor (hold Option on macOS, Ctrl elsewhere, to copy it; Escape cancels)	
 Drag the edge of a sidebar section to resize it; click its title to fold it.	
 Draw a coloured line on the top edge of a tab that has unsaved changes	
 Draw programming ligatures (=>, !=, …) in the editor font	
 Draw the folder hierarchy lines in the explorer	
+Draw vertical rulers at these columns, e.g. `[80, 120]`.	
 Drop	
 Drop Stash…	
 Drop folders here to open projects.	
@@ -1269,6 +1280,7 @@ Extension id, like publisher.name or publisher.name@1.2.0
 Extension in development not loaded: {}	
 Extension in development: it reloads when you save a file in its folder	
 Extension not loaded: {}	
+Extension registries besides the public one, e.g. a company's own `yard`: a short `name`, its `https://` address, the hex public keys that sign its `root.json` and how many of them must (default: all). User settings only.	
 Extensions	
 Extensions are turned off for this session (--no-extensions).	
 Extensions are turned off for this session (--no-extensions). Start Codeyard without it to load them.	
@@ -1344,6 +1356,7 @@ File: Save with Encoding…
 File: Toggle Auto Save	
 File: Undo File Operation	
 Files	
+Files Local History does not copy, added to the built-in list: `.env` and `.env.*` (not `.env.example` or `.env.sample`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `*.kdbx`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json` and `*.tfstate`. A pattern without `/` matches a file or folder name, one with `/` a run of folders and the file at its end (`config/*.secret.yaml`). Case is ignored. Copies that already exist of a file that matches are deleted the next time it is saved. Only your own settings file counts; a folder's setting is ignored.	
 Files are still unsaved. Resolve editor errors, then start debugging again.	
 Files of {0} that are missing or changed: {1}. Reinstall it.	
 Files to exclude	
@@ -1400,6 +1413,7 @@ Following latest logs
 Font size of the editor	
 Font size of the terminal	
 Force Push	
+Force a language mode for matching files, e.g. `{ "*.tpl": "html" }`.	
 Force-push {0} to {1}?	
 Format Document	
 Format Selection	
@@ -1601,6 +1615,7 @@ Hide Merge Commits
 Hide Others	
 Hide Panel (⌘J)	
 Hide hidden folders	
+Hide matching paths from the explorer and from file lists, e.g. `["**/node_modules"]`.	
 Hide registry status	
 High risk: this extension can read private data and send it elsewhere.	
 High risk: this extension can run programs as you.	
@@ -1773,12 +1788,14 @@ Kill All Terminals
 Kill Terminal	
 Killed by the memory limit	
 Label	
+Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range.	
 Labels	
 Language	
 Language & Region	
 Language Mode	
 Language Server Progress	
 Language Services	
+Language Settings…	
 Language mode for this file	
 Language of Uppercase / Lowercase / Title Case: auto (Turkish rules when the text has ı İ ş ğ), tr (i ↔ İ, ı ↔ I) or en	
 Language of the menus, command palette, Welcome screen, status bar, Source Control, Explorer, Settings page chrome, file operations and Git prompts (the user guide lists exactly what is translated; the rest stays English): auto (the system language) or a language code, en or tr. Your own settings only; a folder cannot change it	
@@ -1789,6 +1806,7 @@ Language servers
 Language servers are off in “{}” until you trust it: they can run the project's build scripts. Run “Workspace: Trust This Folder”.	
 Language service setup failed: {}. Check the log and connection, then retry.	
 Language services are ready with Node.js {}.	
+Language to configure	
 Language: {0} ({1})	
 Languages: Manage Language Services	
 Last trap	
@@ -1997,6 +2015,7 @@ Name of the new profile (empty settings, keybindings and snippets)
 Name of the new theme (it joins the theme list)	
 Name of the stash (shown in the stash list)	
 Name with an extension: the extension picks the language (scratch.md, notes.json…)	
+Names and paths *Compare: Folders…* leaves out on both sides (gitignore syntax).	
 Names can't contain / or be . or ..	
 Names only	
 Native program (C, C++, Rust, Swift)	
@@ -2421,6 +2440,7 @@ Output
 Output of {}	
 Output: Clear	
 Outside the open folders: {}	
+Override single colour roles; an entry in `[Theme Name]` applies to that theme only.	
 Overview	
 Overwrite	
 PDF exceeds 20 MB.	
@@ -2514,6 +2534,7 @@ Ports: Stop Forwarding Port…
 Ports: Toggle Automatic Forwarding	
 Ports: {}	
 Preferences: Apply Rust Setup…	
+Preferences: Configure Language Settings…	
 Preferences: Configure User Snippets	
 Preferences: Import Settings and Shortcuts from Another Editor	
 Preferences: Keyboard Shortcuts	
@@ -2566,6 +2587,9 @@ Profile “{0}” is now “{1}”.
 Profile “{}” deleted.	
 Profile “{}” is active.	
 Profile: {}	
+Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`.	
+Profiles for terminals on Windows, like `terminal.profiles.macos`.	
+Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file.	
 Profiles: Create…	
 Profiles: Delete…	
 Profiles: Duplicate Current…	
@@ -2864,6 +2888,7 @@ Replace in this file
 Replace the text with {}	
 Replace {0} match in 1 file with “{1}”?|Replace {0} matches in 1 file with “{1}”?	
 Replace {0} match in {1} files with “{2}”?|Replace {0} matches in {1} files with “{2}”?	
+Replace, configure or turn off (`null`) the language server of a language. `settings` is what the server reads as its configuration (dotted keys are nested objects; a change reaches a running server without a restart), `initializationOptions` is sent when it starts; without `command` the default server is used. Keys: `rust`, `c`, `go`, `python`, `typescript`, `java`, `csharp`, `php`, `ruby`, `kotlin`, `swift`, `lua`, `bash`, `html`, `css`; `json`, `yaml` and `toml` have no default and are opt-in. Ignored in untrusted folders.	
 Replaced {0}; could not change {1}	
 Replaced {}	
 Replaced {} match|Replaced {} matches	
@@ -3179,6 +3204,7 @@ Setting upstream of {}…
 Setting: {}	
 Settings	
 Settings Profile	
+Settings for {} files only	
 Settings profile “{}”. Click to switch profiles.	
 Settings reset. The old file is kept as {}	
 Settings…	
@@ -3273,6 +3299,7 @@ Signing the commit failed: the SSH key that user.signingkey names cannot be read
 Signing with an SSH key needs OpenSSH 8.2 or newer (ssh-keygen -Y sign). Update OpenSSH, or turn commit.gpgsign off.	
 Skip This Version	
 Skip Those Files	
+Skip matching paths in Find in Files.	
 Small single-color file icons; folders show only their arrow	
 Snippets	
 Snippets for {}	
@@ -3366,6 +3393,7 @@ Stashes
 Stashing…	
 Status	
 Status bar	
+Status bar entries left out of the bar; set by right-clicking the bar (or *View: Choose Status Bar Items…*) and cleared by *View: Show All Status Bar Items*. Built-in ids: `remote`, `git.branch`, `git.sync`, `problems`, `ports`, `profile`, `languageServer.progress`, `rust`, `rust.features`, `testing.continuous`, `webPreview`, `terminal`, `data.path`, `editor.position`, `editor.indentation`, `editor.encoding`, `editor.eol`, `editor.language`; an extension's entry is hidden by its id, `publisher.name.item`.	
 Step Into	
 Step Into (F11)	
 Step Out	
@@ -4154,9 +4182,12 @@ Whenever the project is out of sight
 Where .http requests are sent from: the workspace host (the server when connected over SSH) or this computer	
 Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)	
 Where forwarded ports listen: this computer only, or every network interface	
+Which files the explorer lists under another file when `explorer.fileNesting.enabled` is on, added to the built-in rules. The key is a file name or a pattern with one `*`; the value is a comma-separated list of names (or a list of texts) in the same folder, where `${capture}` stands for the text the `*` matched, e.g. `{ "*.c": "${capture}.h" }`. An entry replaces the built-in rule with the same key; `false` removes it. A file is nested under one parent only (the first matching rule wins). Names are case-sensitive.	
+Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`.	
 While Codeyard Is in the Background	
 Whitespace	
 Whitespace differences are shown. Click to ignore trailing whitespace	
+Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language.	
 Whole word	
 Whole word (⌥W)	
 Why is it here? Quick Fix, or the palette: Cargo: Show Why a Dependency Is Here	
@@ -4229,6 +4260,7 @@ a string is not closed
 a theme must be a JSON object	
 about {0} MB · {1}	
 active	
+active file	
 added	
 animated PNG, first frame shown	
 animated, {} frame|animated, {} frames	
@@ -4619,6 +4651,7 @@ unexpected output: {}
 unfolded	
 unknown command “{}”	
 unknown error	
+unknown language {}	
 unknown role: {}	
 unknown setting {}	
 unknown variable {}	
@@ -4780,6 +4813,7 @@ your words
 {0}: {1} — done	
 {0}: {1}. Fix the file, then try again.	
 {0}: {1}. Start the selected container engine and check Output.	
+{0}: “{1}” cannot be set for one language	
 {0}: “{1}” is not a name .env files can hold (letters, digits and _)	
 {0}{1} found	
 {1} has no feature named {0}	

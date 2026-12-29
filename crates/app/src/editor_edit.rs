@@ -676,7 +676,7 @@ impl EditorView {
             }
             self.after_edit(cx);
             // after_edit invalidates leftover requests: formatting is requested after it.
-            if let Some(range) = pasted.filter(|_| self.scoped(|f| f.format_on_paste, cx.global::<Settings>().format_on_paste)) {
+            if let Some(range) = pasted.filter(|_| self.scoped(cx.global::<Settings>(), |o| o.format_on_paste, cx.global::<Settings>().format_on_paste)) {
                 self.format_pasted(range, cx);
             }
         }

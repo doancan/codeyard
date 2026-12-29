@@ -333,6 +333,13 @@ Alt-click adds or removes a cursor and Cmd-click (Ctrl-click on Windows and Linu
 link. `ctrlCmd`: Cmd/Ctrl-click adds or removes a cursor and Alt-click goes to the definition. Alt+Shift+drag selects a
 column with either value, and a plain or Shift click is unchanged.
 
+**Dragging text.** Press on selected text and drag it to move it to another place, in the same editor or in another one of the
+window; a dashed line shows where it will go, and the view scrolls while the pointer rests on its first or last line. Hold
+Option (macOS) or Ctrl (Windows and Linux) when you let go to copy it instead. Escape cancels, and so does a drop outside an
+editor or on the text itself. Moving text to another file is one undo step in each of the two files. With several selections, the
+one under the pointer moves. A click on selected text still places the cursor, when you let go. From the keyboard, cut and paste
+do the same. `"editor.dragAndDrop": false` turns it off.
+
 **Editor font zoom.** "View: Editor Font Zoom In", "View: Editor Font Zoom Out" and "View: Editor Font Zoom Reset" (palette; no
 default shortcut, bind `workbench.editorFontZoomIn`, `workbench.editorFontZoomOut` and `workbench.editorFontZoomReset` in
 `keybindings.jsonc` if you want some) change only the size of the text in the editors of that window, 1 px at a time,
@@ -1009,6 +1016,27 @@ in your own `settings.jsonc` turns the check off; a project file can never chang
   "window.restoreSession": true
 }
 ```
+
+**Settings for one language.** A block named after a language applies only to the files of that language:
+
+```jsonc
+{
+  "editor.tabSize": 4,
+  "[rust]": { "editor.formatOnSave": true },
+  "[javascript][typescript]": { "editor.tabSize": 2 }
+}
+```
+
+A block can hold `editor.tabSize`, `editor.insertSpaces`, `editor.formatOnSave`, `editor.formatOnSaveMode`,
+`editor.codeActionsOnSave`, `editor.formatOnPaste`, `editor.formatOnType`, `editor.rulers`, `files.trimTrailingWhitespace`,
+`files.insertFinalNewline` and `files.trimFinalNewlines`. It works in your own `settings.jsonc`, in a workspace file and in a
+project's settings. For a file, the most specific value wins: the project's block, your block, the project's plain setting, your
+plain setting. So your `"[rust]"` tab size also holds in a project that sets another `editor.tabSize`. An `.editorconfig` and an
+indentation chosen in the status bar still come first. A change applies at once to open files, also when a file's language changes.
+An unknown language or a setting that cannot be set per language is named in the settings warning; the rest of the block works.
+*Preferences: Configure Language Settings…* (palette, or **Language Settings…** on the Settings page) asks for a language and opens
+its block. In `settings.jsonc` and a project's settings file, the editor completes and explains the names of settings and languages.
+*Import VS Code Settings* brings the language blocks along.
 
 ```jsonc
 [
@@ -1986,6 +2014,14 @@ The 🐞 button on a test (or *Test: Debug Test at Cursor*) starts it under the 
 
 *Test: Run Test at Cursor* and *Test: Run Tests in File* still run in a task terminal, with failures in Problems.
 
+**From the gutter.** In the Go, Python, JavaScript and TypeScript files the view reads, a green triangle marks each test it would
+list; it opens *Run*, *Debug* (Go and Python) and *Run Tests in File*. The runs and their results are the Testing view's, and what
+is on disk runs, so save first. A JavaScript test has a triangle only where the folder's `package.json` names a known runner; a
+`describe` block has none, and of two tests with the same title in one file the first has it. In a folder added to the workspace
+the test runs in that folder and its results stay in Test Results. Files above 20,000 lines get no triangles. *Test: Run Test at
+Cursor* and *Test: Debug Test at Cursor* do the same from the keyboard. Rust files have
+marks of their own (*Run and debug from the gutter*, under Rust).
+
 Rust Run All continues through other targets after one fails. A failed build or runner does not leave old passing
 results green. When different targets report the same test name, any failure is retained with a note to run that
 test individually for precise attribution.
@@ -2055,7 +2091,7 @@ was picked in Source Control; see **Several repositories** under Git). Each extr
 (`.vscode/settings.json`, `.codeyard/settings.jsonc`) apply to its files: indentation (`editor.tabSize`,
 `editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`,
 `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`), `editor.formatOnPaste` / `formatOnType`
-and `editor.rulers`; the first folder's settings already merge into the global ones. Editing the file
+and `editor.rulers`, also in a language block (`"[rust]": { … }`); the first folder's settings already merge into the global ones. Editing the file
 re-reads it.
 
 ### Workspace files

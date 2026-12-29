@@ -678,6 +678,7 @@ registry! {
     "workbench.applyRustSetup" => wb::settings_ui::ApplyRustSetup,
     "workbench.resetRustSetup" => wb::settings_ui::ResetRustSetup,
     "workbench.resetSettings" => wb::settings_ui::ResetSettings,
+    "workbench.configureLanguageSettings" => wb::language_settings_ui::ConfigureLanguageSettings,
     "workbench.quit" => wb::Quit,
     "workbench.checkForUpdates" => wb::CheckForUpdates,
     "terminal.toggle" => wb::ToggleTerminal,
