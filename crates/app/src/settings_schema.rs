@@ -27,7 +27,7 @@ pub fn schema(project: bool) -> Value {
         properties.insert(entry.key.into(), value);
     }
     for (key, format, _, about) in FILE_ONLY {
-        let mut value = json!({ "description": about });
+        let mut value = json!({ "description": crate::i18n::t(about) });
         if let Some(kind) = [("list", "array"), ("object", "object")].iter().find(|(word, _)| format.starts_with(word)).map(|(_, kind)| *kind) {
             value["type"] = kind.into();
         }
@@ -54,6 +54,13 @@ mod tests {
 
     fn set(project: bool) -> std::sync::Arc<SchemaSet> {
         SchemaSet::from_value(schema(project), "codeyard://settings", &schema::store::Store::new(None, false))
+    }
+
+    /// Hover texts of settings that are only set in the file follow the display language too.
+    #[test]
+    fn file_only_settings_are_explained_in_the_display_language() {
+        let _tr = crate::i18n::LangGuard::set("tr");
+        assert_eq!(schema(false)["properties"]["search.exclude"]["description"], "Dosyalarda Bul eşleşen yolları atlar.");
     }
 
     /// What is suggested at the `|` in the text.
