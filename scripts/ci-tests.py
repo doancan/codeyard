@@ -150,7 +150,7 @@ def allowed_skips(text, system):
 
 
 def report(part, system, tally, problems, allowed):
-    unexpected = [skip for skip in tally.skips if not any(reason in skip for reason in allowed)]
+    unexpected = collections.Counter(skip for skip in tally.skips if not any(reason in skip for reason in allowed))
     problems = [*problems]
     if not tally.passed:
         problems.append("no test passed")
