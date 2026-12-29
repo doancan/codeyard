@@ -1408,6 +1408,8 @@ impl Workbench {
             (crate::i18n::t("Paste as Image"), Box::new(crate::terminal::TermPasteAsImage), false),
             (crate::i18n::t("Select All"), Box::new(TermSelectAll), false),
             (crate::i18n::t("Find"), Box::new(TermFind), true),
+            (crate::i18n::t("Go to Previous Command or Message"), Box::new(crate::terminal::TermPrevCommand), false),
+            (crate::i18n::t("Go to Next Command or Message"), Box::new(crate::terminal::TermNextCommand), false),
             (crate::i18n::t("Copy Last Command Output"), Box::new(crate::terminal::TermCopyLastOutput), false),
             (crate::i18n::t("Run Recent Command…"), Box::new(RunRecentCommand), false),
             (crate::i18n::t("Go to Recent Directory…"), Box::new(GoToRecentDirectory), false),

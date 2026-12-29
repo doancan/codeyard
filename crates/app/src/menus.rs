@@ -432,6 +432,8 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Clear Terminal"), wb::ClearTerminal),
                 I::action(tr("Reset Terminal"), crate::terminal::TermReset),
                 sep(),
+                I::action(tr("Go to Previous Command or Message"), crate::terminal::TermPrevCommand),
+                I::action(tr("Go to Next Command or Message"), crate::terminal::TermNextCommand),
                 I::action(tr("Scroll to Top"), crate::terminal::TermScrollToTop),
                 I::action(tr("Scroll to Bottom"), crate::terminal::TermScrollToBottom),
                 sep(),

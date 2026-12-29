@@ -2810,8 +2810,8 @@ program, and Shift or ⌥ then opens the menu.
 - A split opens in the folder the shell is in.
 
 **Moving through commands and messages.** ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), or *Terminal: Go to Previous / Next Command or
-Message*, step through the commands of a shell and through the messages you sent to a coding agent in it. While you are
-scrolled up, buttons at the lower right do the same and go back to the end; they say how many new lines have come below. At the
+Message* (also in the Terminal menu and the right-click menu), step through the commands of a shell and through the messages
+you sent to a coding agent in it. While you are scrolled up, buttons at the lower right do the same and scroll to the bottom; they say how many new lines have come below. At the
 end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
 what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
 agent that says nothing has none. Claude Code's fullscreen view keeps its text to itself. After you scroll up in it, the button
