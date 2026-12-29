@@ -13,7 +13,8 @@ use crate::workbench::Workbench;
 struct Sleeper(std::process::Child);
 
 impl Sleeper {
-    /// The seconds make its command line (`sleep 31337`) one that no other process has.
+    /// The seconds make its command line (`sleep 31337`) one that no other process has. A test that searches for them takes more
+    /// than any process id (at most 4194304), or a process that happens to have that id is the better match.
     fn start(seconds: u32) -> Option<Self> {
         std::process::Command::new("sleep").arg(seconds.to_string()).spawn().ok().map(Sleeper)
     }
@@ -86,16 +87,16 @@ fn typing_filters_by_name_pid_and_command_and_a_cancelled_pick_starts_nothing(cx
     if !crate::test_lsp::have_python() || cfg!(windows) {
         return;
     }
-    let Some(sleeper) = Sleeper::start(31338) else { return };
+    let Some(sleeper) = Sleeper::start(31338000) else { return };
     let home = project("dbg-attach-cancel-home");
     let (dir, log) = attach_project("dbg-attach-cancel");
     let (wb, cx) = setup_persistent(cx, &home);
     crate::qa_workbench_tests::open(&wb, &dir, cx);
-    start_and_find_row(&wb, cx, 31338);
-    for query in ["31338", &sleeper.0.id().to_string()] {
+    start_and_find_row(&wb, cx, 31338000);
+    for query in ["31338000", &sleeper.0.id().to_string()] {
         wb.update(cx, |wb, cx| wb.set_overlay_query_for_test(query.to_string(), cx));
         let rows = wb.read_with(cx, |wb, cx| wb.overlay_details(cx)).unwrap();
-        assert!(rows.first().is_some_and(|row| row.ends_with(" · sleep 31338")), "{query}: the best match is first, not {:?}", rows.first());
+        assert!(rows.first().is_some_and(|row| row.ends_with(" · sleep 31338000")), "{query}: the best match is first, not {:?}", rows.first());
     }
     wb.update(cx, |wb, cx| wb.set_overlay_query_for_test("§§§ωω".into(), cx));
     assert!(wb.read_with(cx, |wb, cx| wb.overlay_labels(cx)).unwrap().is_empty());
