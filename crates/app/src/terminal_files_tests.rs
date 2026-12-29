@@ -73,15 +73,16 @@ fn files_copied_in_the_file_manager_are_pasted_as_quoted_paths(cx: &mut TestAppC
     let paths = files("copied", &["plain.png", "Ekran Resmi.png", "it's.txt", "çığ.pdf"]);
     let dir = paths[0].parent().unwrap().to_string_lossy().into_owned();
     crate::system_clipboard::set_for_test(paths, 1);
-    // A file manager puts the names beside the files as text.
-    cx.write_to_clipboard(ClipboardItem::new_string("plain.png\nEkran Resmi.png".into()));
+    // A file manager puts text beside the files: their names, on Linux their paths.
+    let before = if cfg!(target_os = "linux") { format!("{dir}/") } else { String::new() };
+    cx.write_to_clipboard(ClipboardItem::new_string(format!("{before}plain.png\n{before}Ekran Resmi.png")));
     paste(&term, cx);
     assert_eq!(pasted(&host), [format!("{dir}/plain.png '{dir}/Ekran Resmi.png' '{dir}/it'\"'\"'s.txt' {dir}/çığ.pdf")]);
     assert!(host.uploads.lock().unwrap().is_empty(), "a file has a path already");
     // No files: the text.
     crate::system_clipboard::set_for_test(Vec::new(), 2);
     paste(&term, cx);
-    assert_eq!(pasted(&host), ["plain.png\rEkran Resmi.png"]);
+    assert_eq!(pasted(&host), [format!("{before}plain.png\r{before}Ekran Resmi.png")]);
     assert!(told.borrow().is_empty());
 }
 
