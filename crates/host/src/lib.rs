@@ -15,6 +15,7 @@ pub use clock::use_skipping_clock;
 pub mod forward;
 mod handshake;
 mod ids;
+mod opens;
 mod outbox;
 mod programs;
 mod reconnect;
@@ -26,15 +27,18 @@ mod ssh_limits;
 pub mod ssh_problem;
 mod terminals;
 pub mod transfer;
+mod transport;
 
 use handshake::handshake;
+pub use opens::OpenEvent;
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
 pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
 use reconnect::{Reconnect, reader_loop};
+pub use transport::{Connector, Transport, spawn_transport};
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -353,6 +357,13 @@ pub trait Host: Send + Sync + 'static {
     fn fs_events(&self) -> mpsc::Receiver<FsChanges>;
     /// Connection state (reconnection).
     fn status_events(&self) -> mpsc::Receiver<ConnStatus>;
+    /// Files that `codeyard` commands in this server's terminals want opened. Terminals started after this was first called
+    /// have the command. `None`: this machine's terminals have the app's own.
+    fn open_requests(&self) -> Option<mpsc::Receiver<OpenEvent>> {
+        None
+    }
+    /// What became of the request `open` ([`OpenEvent::Asked`]). Not said while the connection is down: the server asks again.
+    fn answer_open(&self, _open: u64, _state: proto::OpenState) {}
     /// Start a long-running process (language server). `Exit(None)` arrives if the connection drops.
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc>;
     /// LSP/DAP readers treat a disconnected output stream as a failed service.
@@ -606,31 +617,6 @@ pub enum ConnStatus {
     Lost(String),
 }
 
-/// The two ends of an agent connection (ssh process or pipe).
-pub struct Transport {
-    pub r: Box<dyn Read + Send>,
-    pub w: Box<dyn Write + Send>,
-    pub child: Option<Child>,
-    pub stderr: Arc<Mutex<String>>,
-    /// The other end is the agent's `--attach` bridge started by a remote shell: what the shell printed comes first, then
-    /// [`proto::ATTACH_SYNC`], then the frames.
-    pub attach_sync: bool,
-}
-
-impl Transport {
-    pub fn pipes(r: Box<dyn Read + Send>, w: Box<dyn Write + Send>) -> Self {
-        Transport { r, w, child: None, stderr: Arc::default(), attach_sync: false }
-    }
-
-    /// This transport's reader starts with what a remote shell printed and [`proto::ATTACH_SYNC`] (the `--attach` bridge).
-    pub fn bridged(self) -> Self {
-        Transport { attach_sync: true, ..self }
-    }
-}
-
-/// Establishes a new connection (called again on reconnect).
-pub type Connector = Arc<dyn Fn() -> Result<Transport> + Send + Sync>;
-
 #[derive(Default)]
 struct Shared {
     waiters: Mutex<HashMap<u32, Waiter>>,
@@ -642,6 +628,8 @@ struct Shared {
     child: Mutex<Option<Child>>,
     stderr: Mutex<Arc<Mutex<String>>>,
     status: Mutex<Vec<mpsc::Sender<ConnStatus>>>,
+    /// Files the server's terminals want opened (opens.rs).
+    opens: Mutex<opens::Taking>,
     /// Watch set to resend on reconnect.
     last_watch: Mutex<Option<Vec<String>>>,
     closing: std::sync::atomic::AtomicBool,
@@ -826,6 +814,8 @@ impl Shared {
                         let _ = tx.send(changes);
                     }
                 }
+                Response::OpenFile { open, pty, file } => self.tell_open(OpenEvent::Asked { open, pty, file }),
+                Response::OpenEnded { open } => self.tell_open(OpenEvent::Ended { open }),
                 Response::ProcOutput { proc, data } => {
                     let mut procs = self.procs.locked();
                     if let Some(tx) = procs.get(&proc)
@@ -1079,41 +1069,6 @@ pub fn try_local() -> Result<RemoteHost> {
 #[allow(clippy::expect_used)]
 pub fn local() -> RemoteHost {
     try_local().expect("the local agent starts")
-}
-
-/// Start a child process as the connection (stdio + stderr capture).
-pub fn spawn_transport(mut cmd: Command) -> Result<Transport> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| HostError::Disconnected(format!("could not start: {e}")))?;
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        return Err(HostError::Disconnected("could not start: stdio was not piped".into()));
-    };
-    let stderr: Arc<Mutex<String>> = Arc::default();
-    if let Some(mut err) = child.stderr.take() {
-        let buf = stderr.clone();
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 1024];
-            while let Ok(n) = err.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                let mut b = buf.locked();
-                b.push_str(&String::from_utf8_lossy(&chunk[..n]));
-                // Only the last 4 KB: enough for the error message.
-                if b.len() > 4096 {
-                    let cut = b.len() - 4096;
-                    let cut = (cut..b.len()).find(|&i| b.is_char_boundary(i)).unwrap_or(b.len());
-                    b.drain(..cut);
-                }
-            }
-        });
-    }
-    Ok(Transport { r: Box::new(stdout), w: Box::new(stdin), child: Some(child), stderr, attach_sync: false })
 }
 
 impl RemoteHost {
@@ -1413,6 +1368,12 @@ impl Host for RemoteHost {
     fn status_events(&self) -> mpsc::Receiver<ConnStatus> {
         RemoteHost::status_events(self)
     }
+    fn open_requests(&self) -> Option<mpsc::Receiver<OpenEvent>> {
+        self.take_opens()
+    }
+    fn answer_open(&self, open: u64, state: proto::OpenState) {
+        self.say_opened(open, state);
+    }
 }
 
 impl Drop for RemoteHost {
@@ -1442,6 +1403,8 @@ impl Drop for RemoteHost {
 mod copy_tests;
 #[cfg(test)]
 mod exec_cancel_tests;
+#[cfg(all(test, unix))]
+mod opens_tests;
 #[cfg(all(test, unix))]
 mod reconnect_tests;
 #[cfg(test)]

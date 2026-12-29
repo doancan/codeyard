@@ -682,14 +682,27 @@ suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns thi
 *Shell Command: Install codeyard Command in PATH* in the palette links the running Codeyard as `codeyard` in
 `/usr/local/bin` (or `~/.local/bin` when that one is not writable), so a new terminal finds it; on Windows it names the folder
 to add to PATH. A folder or file given on the command line always opens, whatever the setting. `codeyard -g src/main.rs:42:7` (or
-`--goto`) opens the file with the cursor at line 42, column 7; the column is optional. While Codeyard runs (macOS and Linux),
+`--goto`) opens the file with the cursor at line 42, column 7; the column is optional, and so is `-g` unless a file has the whole
+name `main.rs:42:7`. While Codeyard runs (macOS and Linux),
 `codeyard FILE` opens the file as a tab in the window in front instead of starting a second Codeyard, and a folder opens as
 it does from Finder; `-n` (`--new-window`) starts a window of its own anyway, and so does any option that sets up a window
 (`--connect`, `--panel`, `--no-extensions`…). `-w` (`--wait`) returns only when that tab is closed, so Codeyard can be git's
 editor: `git config --global core.editor "codeyard --wait"`, and `git commit` opens the message as a tab and goes on once
 you close it (it fails, as with any editor that is not closed, if Codeyard quits first). With nothing running, `--wait`
 starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
-a file whose name starts with `-` goes after `--`. An empty editor
+a file whose name starts with `-` goes after `--`.
+
+In a terminal of an SSH window, a container or WSL, `codeyard FILE[:LINE[:COLUMN]]` opens that machine's file as a tab in the
+window the terminal belongs to, with nothing to install there; a file that does not exist yet is made when you save it. It opens
+at once when you are in that terminal; otherwise the terminal and its project are marked and the file opens when you go there
+(without `--wait` the command gives up after 30 seconds). A terminal gets at most ten files a minute, and the command fails for more. `-w`
+(`--wait`) returns when the tab is closed, also when the connection dropped or the window was reloaded meanwhile. Git uses it by
+itself: `git commit` opens the message in Codeyard, unless you have set `GIT_EDITOR`, `core.editor`, `VISUAL` or `EDITOR` on
+that machine. Quitting Codeyard, or closing its window, before the tab is closed makes the command fail, so Git does not commit. When
+no window is connected, Git gets `vi`. Folders, `--diff` and text from standard input cannot be opened this way. The command does not
+work after `sudo` or a further `ssh`, and in `tmux` only while the terminal that started it is open.
+
+An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
 `"window.restoreSession"` is separate: it brings a folder's tabs back whenever
 you open that folder. Changes you had not saved come back with the folder whatever it says (`files.hotExit`); when nothing is

@@ -58,6 +58,7 @@ streams are multiplexed. Current protocol version: **19**.
 | search | `Search`, `Cancel` | `ignore` + `regex`, results streamed in chunks, cancellable; `Cancel` also interrupts staged copies, which acknowledge cleanup with `Cancelled`, and a running `Exec`, which stops with its child processes and answers `Cancelled` ([decision 0002](decisions/0002-cancel-stops-an-exec.md)) |
 | watch | `Watch` | polls the given path set once a second; change events are pushed |
 | terminals | `PtySpawn`, `PtySpawnEx`, `PtyInput`, `PtyResize`, `PtyKill`, `PtyStatus`, `ListShells`, `PtyToken`, `PtyAttach`, `PtyList` | output is a pushed event; the agent keeps 256 KB of scrollback per pty for resume. `PtySpawnEx` (version 11) takes a profile's shell, arguments and environment and turns on shell integration; `PtyStatus` names the foreground program and the shell's folder (asked before closing a busy terminal and for splits); `ListShells` reads `/etc/shells` for the profile picker; `PtyToken`, `PtyAttach` and `PtyList` (version 16) let a restarted client take a daemon session's terminals back with a per-terminal token and learn how much output it missed, and `KeepFor` (version 17) sets how long the daemon keeps the session after its connection ends (`terminal.persistentSessionTimeout`; docs/architecture.md, "Who owns local processes") |
+| files a terminal names | `OpenFile`, `AcceptOpens`, `OpenAnswer` | `codeyard FILE` in a terminal of the server, see below. `OpenFile` is the only first frame besides `Hello`; the events are `OpenFile` and `OpenEnded` |
 | real paths | `RealPaths` | Version 18: where each path really is, every symbolic link followed (a dangling one too) and missing parts kept, so the extension broker checks what a file call would reach (docs/plugin-architecture.md §6.2). |
 | processes | `Exec`, `ProcSpawn`, `TaskSpawn`, `ProcInput`, `ProcKill` | `Exec` runs a one-shot command with bounded output (git, curl for `.http`, helper scripts); `Proc*` runs long-lived processes (language servers, debug adapters); `TaskSpawn` runs a task with literal arguments or a shell line, its own environment changes and stdout and stderr in one stream |
 | folders | `HashTree`, `Cancel` | Compare Folders: one pass walks a folder (`.gitignore` and extra globs, symlinks never followed) and streams size, mtime and link target; a second pass hashes only the files the client names. Version 10 added it, so agents from earlier releases are replaced on the next connect |
@@ -130,6 +131,31 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
   folders with 0600 files. A folder that is a symlink or belongs to another user is refused, and a changed script is
   rewritten before use.
 - tar operands are `./name` (download) or `.` inside a resolved `-C` directory (upload), so a folder called `-x…` is never read as an option.
+
+## `codeyard FILE` in a terminal on the server
+
+The terminals of an SSH window, a container or a WSL distribution have a `codeyard` command that opens a file of that machine in
+the window ([decision 0008](decisions/0008-opening-files-from-ssh-terminals.md)). It is the agent itself, started through a link in
+`<agent>.bin/` (`crates/agent/src/remote_command.rs`; the daemon's side is `opens.rs`, the window's `workbench_remote_open.rs`).
+
+- **Start:** the client says `AcceptOpens` before it starts a terminal. The agent then gives each terminal `PATH` with the link's folder first,
+  `CODEYARD_REMOTE_BIN`, `CODEYARD_REMOTE_SOCKET`, `CODEYARD_REMOTE_TOKEN` and, unless it is set, `GIT_EDITOR`. If the link cannot be made
+  safely, the terminal starts without all of them.
+- **Request:** the command resolves the path against its own folder, says at once what is wrong with it (a folder, no such
+  folder for a new file, no permission, control characters) and sends `OpenFile` with the token. The daemon finds the terminal by the token,
+  checks the path again and sends the window the event `OpenFile` with a random number. The terminal's id in it is translated
+  like every other (`host::ids`).
+- **Answers:** `OpenAnswer` with `Opened`, `Closed`, `NotOpened` or `Quit`. The daemon passes it to the command and says `OpenEnded` once
+  the request is over; it says so too when the command goes away (Ctrl+C) before that. Without `--wait`, `Opened` ends the request, and the
+  command gives up after 30 s.
+- **Drops and reloads:** a request stays in the daemon with the session. After each `AcceptOpens` the window gets all that are not
+  over and answers again, or opens the file again, with its unsaved changes, when a reload or another folder took its tab. The tab limit does not
+  close a file that is waited for. When the session ends the command fails.
+- **The window** opens the file as a tab whatever folder is open, one after the other, and not while a dialog, picker or menu is up.
+  Only the terminal the user is in opens files at once; for another one, the terminal and its project are marked and the file opens
+  when the user goes there (`workbench_open_gate.rs`), if the command still waits: without `--wait` it gives up after 30 seconds.
+  A file that took long to read waits as well when the user has gone elsewhere meanwhile. At most ten files a minute open for one terminal. An image or a very large file is shown in a view each editor group has
+  one of, so another one in its place ends a `--wait` like closing it.
 
 ## Surviving a dropped connection
 

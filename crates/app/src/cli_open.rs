@@ -40,23 +40,6 @@ pub fn socket_path(state_dir: &Path) -> Option<PathBuf> {
     (path.as_os_str().len() <= MAX_SOCKET_PATH).then_some(path)
 }
 
-/// `path` made absolute against `cwd`, without resolving links (the app shows the name the user typed).
-pub fn absolute(path: &str, cwd: &Path) -> String {
-    let p = Path::new(path);
-    let joined = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
-    let mut out = PathBuf::new();
-    for part in joined.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out.to_string_lossy().into_owned()
-}
-
 /// Why the command could not hand the request over.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ForwardError {
@@ -244,15 +227,6 @@ fn open(mut incoming: Incoming, cx: &mut gpui::App) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn paths_are_made_absolute_against_the_command_folder() {
-        let cwd = Path::new("/work/repo");
-        assert_eq!(absolute(".git/COMMIT_EDITMSG", cwd), "/work/repo/.git/COMMIT_EDITMSG");
-        assert_eq!(absolute("../other/a.rs", cwd), "/work/other/a.rs");
-        assert_eq!(absolute("./a.rs", cwd), "/work/repo/a.rs");
-        assert_eq!(absolute("/etc/hosts", cwd), "/etc/hosts");
-    }
 
     #[test]
     fn a_long_state_folder_turns_forwarding_off() {

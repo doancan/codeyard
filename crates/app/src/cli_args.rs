@@ -1,5 +1,7 @@
 //! Startup arguments and command-line help.
 
+use agent::open_target::{named, split_goto};
+
 use crate::update_restart;
 
 pub(super) struct Args {
@@ -82,7 +84,8 @@ fn parse_args_from(argv: impl Iterator<Item = String>, dev: bool) -> Args {
         match a.as_str() {
             "-g" | "--goto" => {
                 if let Some(target) = it.next() {
-                    (args.path, args.goto) = split_goto(&target);
+                    let (path, goto) = split_goto(&target);
+                    (args.path, args.goto) = (Some(path.to_string()), goto);
                 }
             }
             "--connect" => args.connect = it.next(),
@@ -133,31 +136,15 @@ fn parse_args_from(argv: impl Iterator<Item = String>, dev: bool) -> Args {
             _ => args.path = Some(a),
         }
     }
-    args
-}
-
-/// `FILE:LINE:COLUMN` as `code -g` takes it: the position is a trailing run of `:number` parts (at most two); a colon that
-/// belongs to the path (a Windows drive, `C:\x.rs`) is not one, and neither is a name that merely ends in digits.
-fn split_goto(target: &str) -> (Option<String>, Option<(usize, usize)>) {
-    let number = |s: &str| s.parse::<usize>().ok().filter(|n| *n > 0);
-    let mut path = target;
-    let mut numbers = Vec::new();
-    while numbers.len() < 2 {
-        match path.rsplit_once(':').and_then(|(head, tail)| number(tail).map(|n| (head, n))) {
-            Some((head, n)) if !head.is_empty() && !(head.len() == 1 && head.as_bytes()[0].is_ascii_alphabetic()) => {
-                numbers.push(n);
-                path = head;
-            }
-            _ => break,
-        }
+    // `FILE:LINE` without `-g`, as in a terminal on a server. A link and a folder on another machine are taken as they are.
+    if args.goto.is_none()
+        && args.connect.is_none()
+        && let Some(path) = args.path.take()
+    {
+        let (name, goto) = if path.starts_with("codeyard://") { (path.as_str(), None) } else { named(&path, false, std::path::Path::new("")) };
+        (args.path, args.goto) = (Some(name.to_string()), goto);
     }
-    let goto = match numbers.as_slice() {
-        [] => None,
-        [line] => Some((*line, 1)),
-        [col, line] => Some((*line, *col)),
-        _ => None,
-    };
-    (Some(path.to_string()), goto)
+    args
 }
 
 /// An option the parser does not know, or `--wait` with nothing to wait for: refused with the usage (exit code 2).
@@ -192,13 +179,15 @@ pub(super) fn opens_in_running_app(args: &Args) -> bool {
 /// command has to return when the file is closed, not when that app quits.
 #[cfg(unix)]
 pub(super) fn forward_to_running_app(args: &Args) -> Option<i32> {
+    use agent::open_target::absolute;
+
     use crate::cli_open::{self, ForwardError, OpenRequest};
     if !opens_in_running_app(args) {
         return None;
     }
     let socket = crate::workbench::state_path().and_then(|p| p.parent().and_then(cli_open::socket_path))?;
     let cwd = std::env::current_dir().ok()?;
-    let request = OpenRequest { path: cli_open::absolute(args.path.as_deref()?, &cwd), goto: args.goto, wait: args.wait };
+    let request = OpenRequest { path: absolute(args.path.as_deref()?, &cwd), goto: args.goto, wait: args.wait };
     let mut result = cli_open::forward(&socket, &request);
     if result == Err(ForwardError::NotRunning) && args.wait {
         if let Err(e) = start_app_in_background() {
@@ -309,18 +298,25 @@ mod args_tests {
 
     #[test]
     fn goto_takes_a_line_and_a_column_after_the_path() {
-        use super::split_goto;
-        let at = |s: &str| split_goto(s);
-        assert_eq!(at("src/a.rs"), (Some("src/a.rs".into()), None));
-        assert_eq!(at("src/a.rs:12"), (Some("src/a.rs".into()), Some((12, 1))));
-        assert_eq!(at("src/a.rs:12:5"), (Some("src/a.rs".into()), Some((12, 5))));
-        assert_eq!(at(r"C:\work\a.rs:3:4"), (Some(r"C:\work\a.rs".into()), Some((3, 4))), "the drive's colon is part of the path");
-        assert_eq!(at(r"C:\a.rs"), (Some(r"C:\a.rs".into()), None));
-        assert_eq!(at("C:7"), (Some("C:7".into()), None), "a drive letter alone is no file name");
-        assert_eq!(at("a.rs:0"), (Some("a.rs:0".into()), None), "lines count from 1");
-        assert_eq!(at("a:1:2:3"), (Some("a:1".into()), Some((2, 3))), "at most two numbers: line 2, column 3");
-        assert_eq!(parse(false, &["-g", "a.rs:9:2", "--theme", "dark"]).goto, Some((9, 2)));
+        let args = parse(false, &["-g", "a.rs:9:2", "--theme", "dark"]);
+        assert_eq!((args.path.as_deref(), args.goto), (Some("a.rs"), Some((9, 2))));
         assert_eq!(parse(false, &["--goto", "a.rs"]).path.as_deref(), Some("a.rs"));
+    }
+
+    #[test]
+    fn a_position_needs_no_option_unless_a_file_has_that_name() {
+        let at = |argv: &[&str]| {
+            let args = parse(false, argv);
+            (args.path.unwrap_or_default(), args.goto)
+        };
+        let odd = crate::test_tmp::root().join("odd:12").to_string_lossy().into_owned();
+        std::fs::write(&odd, "").unwrap();
+        assert_eq!(at(&["no-such.rs:12"]), ("no-such.rs".into(), Some((12, 1))));
+        assert_eq!(at(&["--wait", "no-such.rs:12:3"]), ("no-such.rs".into(), Some((12, 3))));
+        assert_eq!(at(&[&odd]), (odd.clone(), None), "a file of that whole name is meant");
+        assert_eq!(at(&["-g", &odd]), (odd.trim_end_matches(":12").into(), Some((12, 1))), "unless -g says otherwise");
+        assert_eq!(at(&["--connect", "box", "/srv/a:12"]), ("/srv/a:12".into(), None));
+        assert_eq!(at(&["codeyard://ext/x:12"]), ("codeyard://ext/x:12".into(), None));
     }
 
     #[test]

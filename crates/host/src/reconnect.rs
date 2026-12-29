@@ -259,6 +259,7 @@ pub(crate) fn reader_loop(shared: Arc<Shared>, mut reader: BufReader<Box<dyn Rea
                     if let Some(paths) = shared.last_watch.locked().clone() {
                         let _ = shared.post(0, &Request::Watch { paths });
                     }
+                    shared.take_opens_again();
                     if info.resumed {
                         shared.check_ends();
                     }

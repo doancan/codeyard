@@ -18,6 +18,7 @@
 A .git folder is never deleted by a refactoring.	
 A command failed with code {}	
 A command finished	
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	
 A command is running	
 A commit could not be made while rewriting ({}). Nothing was changed.	
 A compatible Node.js runtime could not be used on this host. Install Node.js 22.22.2 or newer with npm, then retry.	
@@ -3752,6 +3753,7 @@ The task file has an invalid “{}”.
 The task file is not valid JSON.	
 The task file is too large or has too many tasks.	
 The terminal could not move to a new window: {}	
+The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	
 The test runner stopped without reporting this test. See Test Results for build or runner errors.	
 The text has nowhere to go: the last element cannot hold text (img, br…). Use $# to place it.	
 The text is not a patch.	
@@ -4671,6 +4673,7 @@ via the GitHub API
 via the gh CLI	
 via the public GitHub API (set GITHUB_TOKEN or use gh for private repositories and check results)	
 waiting for the connection to come back	
+wants to open {}	
 when {}	
 whole file	
 with subfolders	

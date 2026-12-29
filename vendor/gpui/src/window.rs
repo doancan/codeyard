@@ -4243,6 +4243,11 @@ impl Window {
         receiver
     }
 
+    /// Whether a question that GPUI draws itself (Linux) is up in this window; it has the keyboard then.
+    pub fn has_active_prompt(&self) -> bool {
+        self.prompt.is_some()
+    }
+
     fn build_custom_prompt(
         &mut self,
         prompt_builder: &PromptBuilder,
