@@ -221,38 +221,33 @@ pub(crate) fn first_use(title: &str, detail: &str) -> Question {
     Question::new(PromptLevel::Warning, title).detail(detail).button(t("Allow for this session")).cancel(t("Deny"))
 }
 
-/// A hard reset to `short`. With `leaving` (counted before asking) it says how many commits leave the branch, how many of
-/// them exist nowhere else and how many are pushed; without it, the general warning.
-pub(crate) fn hard_reset(short: &str, repository: Option<&str>, leaving: Option<&crate::git::Leaving>) -> Question {
+/// A hard reset to `short`. It says how many commits leave the branch (`l`, counted before asking), how many of
+/// them exist nowhere else and how many are pushed.
+pub(crate) fn hard_reset(short: &str, repository: Option<&str>, l: &crate::git::Leaving) -> Question {
     let mut lines = Vec::new();
     if let Some(root) = repository {
         lines.push(tf("Repository: {}", &[&root]));
     }
-    match leaving {
-        Some(l) => {
-            if l.count > 0 {
-                lines.push(tn("{} commit leaves this branch.", "{} commits leave this branch.", l.count, &[]));
-            }
-            if l.only_here > 0 {
-                lines.push(tn(
-                    "{} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.",
-                    "{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.",
-                    l.only_here,
-                    &[],
-                ));
-            }
-            if let (Some(up), true) = (&l.upstream, l.pushed > 0) {
-                lines.push(tn(
-                    "{0} of them is already on {1}: the next Sync brings it back.",
-                    "{0} of them are already on {1}: the next Sync brings them back.",
-                    l.pushed,
-                    &[up],
-                ));
-            }
-            lines.push(t("Every uncommitted change is lost. This can't be undone.").into());
-        }
-        None => lines.push(t("Commits after it leave this branch and every uncommitted change is lost. This can't be undone.").into()),
+    if l.count > 0 {
+        lines.push(tn("{} commit leaves this branch.", "{} commits leave this branch.", l.count, &[]));
     }
+    if l.only_here > 0 {
+        lines.push(tn(
+            "{} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.",
+            "{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.",
+            l.only_here,
+            &[],
+        ));
+    }
+    if let (Some(up), true) = (&l.upstream, l.pushed > 0) {
+        lines.push(tn(
+            "{0} of them is already on {1}: the next Sync brings it back.",
+            "{0} of them are already on {1}: the next Sync brings them back.",
+            l.pushed,
+            &[up],
+        ));
+    }
+    lines.push(t("Every uncommitted change is lost. This can't be undone.").into());
     confirm(PromptLevel::Warning, tf("Hard reset to {}?", &[&short]), lines.join("\n"), t("Reset"))
 }
 

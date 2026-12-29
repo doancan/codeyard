@@ -60,11 +60,17 @@ pub(super) fn title_for(op: BranchOp) -> String {
     .into()
 }
 
-/// The rows of the picker for `op`: (name, detail).
+/// What the picker shows for a name from `list_for`.
+pub(super) fn label_for(op: BranchOp, name: &str) -> &str {
+    match op {
+        BranchOp::CheckoutDetached | BranchOp::CreateFrom | BranchOp::CompareBranch => git::short_ref(name),
+        _ => name,
+    }
+}
+
+/// The rows of the picker for `op`: (name, detail). Where branches, remote branches and tags are listed together the name is the
+/// full one, since they can share the short one (`label_for`).
 pub(super) fn list_for(op: BranchOp, host: &dyn host::Host, root: &str) -> Result<Vec<(String, Option<String>)>, String> {
-    let branches = |remote_only: bool| -> Result<Vec<(String, Option<String>)>, String> {
-        Ok(git::branch_infos(host, root)?.into_iter().filter(|b| b.remote || !remote_only).map(|b| (b.name.clone(), Some(branch_detail(&b)))).collect())
-    };
     match op {
         BranchOp::DeleteTag | BranchOp::PushTag => Ok(git::tags(host, root)?.into_iter().map(|t| (t, None)).collect()),
         BranchOp::DeleteRemoteTag => {
@@ -72,11 +78,14 @@ pub(super) fn list_for(op: BranchOp, host: &dyn host::Host, root: &str) -> Resul
             Ok(git::remote_tags(host, root, &remote)?.into_iter().map(|t| (t, Some(remote.clone()))).collect())
         }
         BranchOp::CheckoutDetached | BranchOp::CreateFrom | BranchOp::CompareBranch => {
-            let mut all = branches(false)?;
-            all.extend(git::tags(host, root)?.into_iter().map(|t| (t, Some(crate::i18n::t("tag").to_string()))));
-            Ok(all)
+            let kind = |b: &BranchInfo| if b.remote { "refs/remotes" } else { "refs/heads" };
+            let branches = git::branch_infos(host, root)?.into_iter().map(|b| (format!("{}/{}", kind(&b), b.name), Some(branch_detail(&b))));
+            let tags = git::tags(host, root)?.into_iter().map(|t| (format!("refs/tags/{t}"), Some(crate::i18n::t("tag").to_string())));
+            Ok(branches.chain(tags).collect())
         }
-        BranchOp::DeleteRemoteBranch | BranchOp::SetUpstream => branches(true),
+        BranchOp::DeleteRemoteBranch | BranchOp::SetUpstream => {
+            Ok(git::branch_infos(host, root)?.into_iter().filter(|b| b.remote).map(|b| (b.name.clone(), Some(branch_detail(&b)))).collect())
+        }
         BranchOp::RenameRemote | BranchOp::SetRemoteUrl => Ok(git::remotes(host, root)?.into_iter().map(|(n, u)| (n, Some(u))).collect()),
         // The first entry is the main worktree, which cannot be removed.
         BranchOp::RemoveWorktree => Ok(git::worktrees(host, root)?.into_iter().skip(1).collect()),
@@ -170,15 +179,15 @@ impl Workbench {
                 });
             }
             BranchOp::CheckoutDetached => {
-                self.git_task(&crate::i18n::tf("Checking out {}…", &[&name]), cx, move |h| {
-                    git::checkout_detached(h, &root, &name).map(|_| crate::i18n::tf("Checked out {} (detached HEAD)", &[&name]))
+                self.git_task(&crate::i18n::tf("Checking out {}…", &[&label_for(op, &name)]), cx, move |h| {
+                    git::checkout_detached(h, &root, &name).map(|_| crate::i18n::tf("Checked out {} (detached HEAD)", &[&label_for(op, &name)]))
                 });
             }
             BranchOp::CreateFrom => {
                 self.show_input(
                     InputPurpose::CreateBranchFrom { root, start: name.clone() },
                     crate::i18n::t("Create branch"),
-                    &crate::i18n::tf("Name of the new branch (starts at {})", &[&name]),
+                    &crate::i18n::tf("Name of the new branch (starts at {})", &[&label_for(op, &name)]),
                     "",
                     window,
                     cx,
@@ -257,7 +266,8 @@ impl Workbench {
             BranchOp::RemoveWorktree => self.confirm_remove_worktree(root, name, window, cx),
             BranchOp::CompareBranch => {
                 if let Some((root, rel)) = self.active_in_repo(cx) {
-                    self.open_compare_with(root, name.clone(), rel, name, window, cx);
+                    let label = label_for(op, &name).to_string();
+                    self.open_compare_with(root, name, rel, label, window, cx);
                 }
             }
             BranchOp::CompareCommit => {
@@ -276,7 +286,7 @@ impl Workbench {
         match purpose {
             InputPurpose::CreateBranchFrom { root, start } => {
                 self.git_task(&crate::i18n::tf("Creating {}…", &[&name]), cx, move |h| {
-                    git::create_branch_from(h, &root, &name, &start).map(|_| crate::i18n::tf("Created branch {0} at {1}", &[&name, &start]))
+                    git::create_branch_from(h, &root, &name, &start).map(|_| crate::i18n::tf("Created branch {0} at {1}", &[&name, &git::short_ref(&start)]))
                 });
             }
             InputPurpose::RenameRemote { root, old } => {
@@ -347,7 +357,7 @@ impl Workbench {
         let (r, s) = (root.clone(), stash.clone());
         let task = cx.background_executor().spawn(async move {
             let files = git::stash_files(host.as_ref(), &r, &s)?;
-            let subject = git::stash_list(host.as_ref(), &r).unwrap_or_default().into_iter().find(|(x, _)| *x == s).map(|(_, m)| m).unwrap_or_default();
+            let subject = git::stash_list(host.as_ref(), &r)?.into_iter().find(|(x, _)| *x == s).map(|(_, m)| m).unwrap_or_default();
             Ok::<_, String>((files, subject))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -400,14 +410,18 @@ impl Workbench {
         let Some((root, rel)) = self.repo_rel(&path, cx) else { return };
         let host = self.remote.host.clone();
         let r = rel.clone();
-        let task = cx.background_executor().spawn(async move { git::show(host.as_ref(), &root, "HEAD", &r) });
+        let task = cx.background_executor().spawn(async move { git::show_checked(host.as_ref(), &root, "HEAD", &r) });
         cx.spawn_in(window, async move |this, cx| {
             let text = task.await;
             this.update_in(cx, |this, window, cx| match text {
-                Some(text) => {
+                Ok(Some(text)) => {
                     this.create_scratch_with(head_copy_name(crate::ui::file_name(&rel)), &text, window, cx);
                 }
-                None => {
+                Err(e) => {
+                    this.notify(NoticeSource::App, Notice::Error(e.into()));
+                    cx.notify();
+                }
+                Ok(None) => {
                     this.notify(NoticeSource::App, Notice::Info(crate::i18n::tf("{} is not in HEAD yet.", &[&crate::ui::file_name(&rel)]).into()));
                     cx.notify();
                 }
@@ -426,11 +440,18 @@ impl Workbench {
         };
         let host = self.remote.host.clone();
         // A file that did not exist there compares as empty, like the first commit of a history.
-        let task = cx.background_executor().spawn(async move { git::show(host.as_ref(), &root, &rev, &rev_path).unwrap_or_default() });
+        let task = cx.background_executor().spawn(async move { git::show_checked(host.as_ref(), &root, &rev, &rev_path) });
         cx.spawn_in(window, async move |this, cx| {
             let old = task.await;
-            this.update_in(cx, |this, window, cx| {
-                this.open_compare(format!("{name} ({rev_label}) ↔ {name}"), crate::i18n::t("Compare"), &old, &current, window, cx);
+            this.update_in(cx, |this, window, cx| match old {
+                Ok(old) => {
+                    let title = format!("{name} ({rev_label}) ↔ {name}");
+                    this.open_compare(title, crate::i18n::t("Compare"), &old.unwrap_or_default(), &current, window, cx);
+                }
+                Err(e) => {
+                    this.notify(NoticeSource::App, Notice::Error(e.into()));
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -489,5 +510,33 @@ impl Workbench {
             git::add_to_gitignore(h, &root, &rel, is_dir)
                 .map(|added| if added { crate::i18n::tf("Added {} to .gitignore", &[&rel]) } else { crate::i18n::tf("{} is already in .gitignore", &[&rel]) })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A branch, a remote branch and a tag of one name are three rows, and each leads to its own commit.
+    #[test]
+    fn rows_of_one_name_lead_to_different_commits() {
+        let Some((dir, run)) = git::repo_for_test("ref-rows") else { return };
+        let commits = ["refs/heads/origin/dup", "refs/remotes/origin/dup", "refs/tags/origin/dup"].map(|name| {
+            run(&["commit", "-q", "--allow-empty", "-m", name]).unwrap();
+            run(&["update-ref", name, "HEAD"]).unwrap();
+            run(&["rev-parse", "HEAD"]).unwrap()
+        });
+        let root = dir.to_string_lossy().into_owned();
+        for op in [BranchOp::CheckoutDetached, BranchOp::CreateFrom, BranchOp::CompareBranch] {
+            let rows: Vec<String> =
+                list_for(op, &host::local(), &root).unwrap().into_iter().map(|(name, _)| name).filter(|name| name.ends_with("dup")).collect();
+            let mut found: Vec<String> = rows.iter().map(|name| run(&["rev-parse", name]).unwrap()).collect();
+            found.sort();
+            let mut expected = commits.to_vec();
+            expected.sort();
+            assert_eq!(found, expected, "{rows:?}");
+            assert!(rows.iter().all(|name| label_for(op, name) == "origin/dup"), "the row shows the short name");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

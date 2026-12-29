@@ -5,7 +5,6 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::git::{Change, Mark};
-use crate::graph::RefLabel;
 use crate::qa_integration_tests::{git_in, repo, repo_with_remote, setup_with, wait_ticking};
 use crate::settings::Settings;
 use crate::workbench::Workbench;
@@ -37,17 +36,6 @@ fn commit_count(dir: &std::path::Path) -> usize {
 
 fn refresh(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |wb, cx| wb.refresh_git(0, cx));
-}
-
-#[test]
-fn a_commit_is_shared_when_a_remote_branch_or_the_upstream_has_it() {
-    let status = |upstream: Option<&str>| Status { upstream: upstream.map(str::to_string), ..Default::default() };
-    let commit = |outgoing: bool, refs: Vec<RefLabel>| GraphCommit { outgoing, refs, ..Default::default() };
-    let remote = RefLabel { name: "origin/main".into(), kind: RefKind::Remote };
-    assert!(is_shared(&status(Some("origin/main")), &commit(false, vec![])), "on the upstream: not counted as unpushed");
-    assert!(!is_shared(&status(Some("origin/main")), &commit(true, vec![])), "ahead of the upstream: only here");
-    assert!(is_shared(&status(None), &commit(true, vec![remote])), "a remote branch points at it");
-    assert!(!is_shared(&status(None), &commit(false, vec![])), "no upstream, no remote branch: only here");
 }
 
 #[gpui::test]
@@ -150,4 +138,148 @@ fn the_buttons_do_nothing_while_conflicts_wait(cx: &mut TestAppContext) {
     assert_eq!(stash_count(&dir), 0);
     assert!(!cx.has_pending_prompt());
     let _ = wb;
+}
+
+/// Undo and amend count first whether others have the commit. Without an answer nothing is asked and nothing is changed.
+#[cfg(unix)]
+#[gpui::test]
+fn undo_and_amend_stop_when_the_commit_cannot_be_checked(cx: &mut TestAppContext) {
+    let (dir, _, _) = repo_with_remote("quick-unknown");
+    let (_, scm, cx) = open(cx, &dir);
+    let head = git_in(&dir, &["rev-parse", "HEAD"]);
+    type Press = fn(&mut ScmPanel, &mut gpui::Window, &mut Context<ScmPanel>);
+    let actions: [(Press, &'static str); 3] =
+        [(ScmPanel::undo_last_commit, "rev-parse"), (ScmPanel::undo_last_commit, "for-each-ref"), (ScmPanel::commit_amend, "for-each-ref")];
+    for (press, question) in actions {
+        let host = std::sync::Arc::new(crate::git::unknown_tests::Dropping::new().before(&[question]));
+        scm.update_in(cx, |s, window, cx| {
+            s.host = host.clone();
+            s.result = None;
+            press(s, window, cx);
+        });
+        wait_ticking(cx, "the answer", |cx| scm.read_with(cx, |s, _| s.result.is_some()));
+        assert!(host.dropped(), "{question}");
+        assert!(scm.read_with(cx, |s, _| s.result.as_ref().is_some_and(|(_, failed)| *failed)), "{question}");
+        assert_eq!(git_in(&dir, &["rev-parse", "HEAD"]), head, "{question}");
+    }
+}
+
+/// Staging marks a conflict as resolved, so a file whose markers cannot be looked for stays as it is.
+#[cfg(unix)]
+#[gpui::test]
+fn a_conflicted_file_that_cannot_be_read_is_not_staged(cx: &mut TestAppContext) {
+    let (dir, _, _) = repo_with_remote("quick-unreadable");
+    let (_, scm, cx) = open(cx, &dir);
+    git_in(&dir, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(dir.join("README.md"), "theirs\n").unwrap();
+    git_in(&dir, &["commit", "-q", "-am", "theirs"]);
+    git_in(&dir, &["checkout", "-q", "-"]);
+    std::fs::write(dir.join("README.md"), "ours\n").unwrap();
+    git_in(&dir, &["commit", "-q", "-am", "ours"]);
+    let root = dir.to_string_lossy().into_owned();
+    assert_eq!(crate::git::merge(&host::local(), &root, "other"), Ok(true));
+    let st = std::sync::Arc::new(crate::git::status_for(&host::local(), &root, true).unwrap().unwrap());
+    let stage = |cx: &mut VisualTestContext, host: std::sync::Arc<dyn host::Host>| {
+        scm.update(cx, |s, cx| {
+            s.host = host;
+            s.status = Some(st.clone());
+            s.result = None;
+            s.stage(vec!["README.md".into()], cx);
+        });
+    };
+    let unmerged = || git_in(&dir, &["ls-files", "-u"]);
+    let before = unmerged();
+    stage(cx, std::sync::Arc::new(crate::git::unknown_tests::Dropping::new().before(&["Read"])));
+    wait_ticking(cx, "the answer", |cx| scm.read_with(cx, |s, _| s.result.is_some()) || unmerged() != before);
+    let result = scm.read_with(cx, |s, _| s.result.clone());
+    assert_eq!(unmerged(), before, "{result:?}");
+    assert!(result.is_some_and(|(why, failed)| failed && why.contains("README.md")));
+    // Deleting the file is a way to resolve the conflict.
+    std::fs::remove_file(dir.join("README.md")).unwrap();
+    stage(cx, std::sync::Arc::new(host::local()));
+    wait_ticking(cx, "the file is staged", |_| unmerged().is_empty());
+}
+
+fn merge_other(dir: &std::path::Path) {
+    assert_eq!(crate::git::merge(&host::local(), &crate::ui::local_path(dir), "other"), Ok(true));
+}
+
+/// Press Stage on `rel`, which a merge left in conflict. `None`: the index has no conflict afterwards; otherwise the message.
+fn stage_conflicted(scm: &Entity<ScmPanel>, cx: &mut VisualTestContext, dir: &std::path::Path, rel: &str) -> Option<String> {
+    let root = crate::ui::local_path(dir);
+    let st = std::sync::Arc::new(crate::git::status_for(&host::local(), &root, true).unwrap().unwrap());
+    assert!(st.changes.iter().any(|c| c.path == rel && c.unstaged == Some(Mark::Conflict)), "{:?}", st.changes);
+    scm.update(cx, |s, cx| {
+        s.status = Some(st);
+        s.result = None;
+        s.stage(vec![rel.into()], cx);
+    });
+    let unmerged = || !git_in(dir, &["ls-files", "-u"]).is_empty();
+    wait_ticking(cx, "the answer", |cx| scm.read_with(cx, |s, _| s.result.as_ref().is_some_and(|(_, failed)| *failed)) || !unmerged());
+    unmerged().then(|| scm.read_with(cx, |s, _| s.result.as_ref().map(|(why, _)| why.to_string())).unwrap_or_default())
+}
+
+/// A submodule is a folder: it has no text and no markers, and staging it is the only way to resolve it.
+#[gpui::test]
+fn a_conflicted_submodule_can_be_marked_as_resolved(cx: &mut TestAppContext) {
+    let (library, dir) = (repo("quick-library"), repo("quick-submodule"));
+    git_in(&dir, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &crate::ui::local_path(&library), "lib"]);
+    git_in(&dir, &["commit", "-q", "-m", "lib"]);
+    let lib = dir.join("lib");
+    let base = git_in(&lib, &["rev-parse", "HEAD"]);
+    // Two commits of the library, neither of them after the other.
+    let move_to_new_commit = |message: &str| {
+        git_in(&lib, &["checkout", "-q", "--detach", base.trim()]);
+        git_in(&lib, &["-c", "user.name=QA", "-c", "user.email=qa@example.com", "commit", "-q", "--allow-empty", "-m", message]);
+        git_in(&dir, &["commit", "-q", "-am", message]);
+    };
+    git_in(&dir, &["checkout", "-q", "-b", "other"]);
+    move_to_new_commit("theirs");
+    git_in(&dir, &["checkout", "-q", "-"]);
+    move_to_new_commit("ours");
+    let (_, scm, cx) = open(cx, &dir);
+    merge_other(&dir);
+    assert_eq!(stage_conflicted(&scm, cx, &dir, "lib"), None);
+    assert!(git_in(&dir, &["ls-files", "-s", "lib"]).starts_with("160000 "));
+}
+
+/// Git keeps where a link leads, not what is there: a folder or a file that is too large is no reason to refuse it.
+#[cfg(unix)]
+#[gpui::test]
+fn a_conflicted_link_to_a_folder_can_be_marked_as_resolved(cx: &mut TestAppContext) {
+    let dir = repo("quick-link");
+    let link_to = |target: &str| {
+        let _ = std::fs::remove_file(dir.join("link"));
+        std::os::unix::fs::symlink(target, dir.join("link")).unwrap();
+        git_in(&dir, &["add", "link"]);
+        git_in(&dir, &["commit", "-q", "-m", target]);
+    };
+    link_to("nowhere");
+    git_in(&dir, &["checkout", "-q", "-b", "other"]);
+    link_to(".");
+    git_in(&dir, &["checkout", "-q", "-"]);
+    link_to("src");
+    let (_, scm, cx) = open(cx, &dir);
+    merge_other(&dir);
+    assert_eq!(stage_conflicted(&scm, cx, &dir, "link"), None);
+    assert!(git_in(&dir, &["ls-files", "-s", "link"]).starts_with("120000 "));
+}
+
+/// Above the read limit the markers cannot be looked for here; the message names the way that is left.
+#[gpui::test]
+fn a_conflicted_file_above_the_read_limit_names_the_way_on(cx: &mut TestAppContext) {
+    let dir = repo("quick-large");
+    let write = |text: &str| {
+        std::fs::write(dir.join("README.md"), text).unwrap();
+        git_in(&dir, &["commit", "-q", "-am", text]);
+    };
+    git_in(&dir, &["checkout", "-q", "-b", "other"]);
+    write("theirs");
+    git_in(&dir, &["checkout", "-q", "-"]);
+    write("ours");
+    let (_, scm, cx) = open(cx, &dir);
+    merge_other(&dir);
+    std::fs::File::options().write(true).open(dir.join("README.md")).unwrap().set_len(proto::MAX_FILE + 1).unwrap();
+    let why = stage_conflicted(&scm, cx, &dir, "README.md").expect("it is not staged");
+    assert!(why.contains("README.md") && why.contains("32 MB") && why.contains("git add"), "{why}");
 }

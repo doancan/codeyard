@@ -809,9 +809,14 @@ fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Atomic save: temp file + fsync + rename. If ownership or a hard link
+/// Atomic save: temp file + fsync + rename. If ownership, the group or a hard link
 /// would be broken by rename, the file is written in place.
 fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Error> {
+    write_with(path, data, expect_hash, set_group)
+}
+
+/// `write` with the call that gives the new file its group, which the system may refuse.
+fn write_with(path: &Path, data: &[u8], expect_hash: Option<u64>, set_group: impl Fn(&fs::File, u32) -> io::Result<()>) -> Result<u64, Error> {
     // Update the file the symlink points to, not the symlink itself.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let target_lock = write_locks::for_path(&target).map_err(|error| map_err(path, error))?;
@@ -835,15 +840,10 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
         }
     }
 
-    if existing.as_ref().map(|metadata| must_write_in_place(&target, metadata)).transpose()?.unwrap_or(false) {
-        // Kept in memory so a failed write can put the original back; there is no room for a sibling copy in a directory we may not own.
-        let backup = match existing.as_ref().filter(|m| m.is_file()) {
-            Some(_) => Some(read_capped(&target)?.0),
-            None => None,
-        };
-        let mut f = fs::OpenOptions::new().write(true).open(&target).map_err(|e| map_err(path, e))?;
-        overwrite(&mut f, data, backup.as_deref(), |f, d| f.write_all(d)).map_err(|e| map_err(path, e))?;
-        return Ok(content_hash(data));
+    if let Some(m) = &existing
+        && must_write_in_place(&target, m)?
+    {
+        return write_in_place(path, &target, m, data);
     }
 
     let dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -852,7 +852,8 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
     let short: String = name.chars().take(60).collect();
     let mut tmp = temp_path(dir, &short);
 
-    let result = (|| -> io::Result<()> {
+    // `false`: nothing was replaced, the file has to be written in place.
+    let result = (|| -> io::Result<bool> {
         // `create_new`: a pre-planted symlink is not followed and an existing file is not clobbered (the name is also made unpredictable;
         // on a collision a new name is tried). So that the hidden contents (0600) of an existing file can't be read by others while being written,
         // the temp file is opened for the owner only; the real permissions are applied after the data is written.
@@ -867,9 +868,17 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
                 Err(e) => return Err(e),
             }
         };
+        // The group first: changing it clears the set-ID bits, so the permissions come last.
+        let permissions = match &existing {
+            Some(m) if keep_group(&f, m, &set_group) => Some(m.permissions()),
+            // Writing in place keeps the group; a file its owner may not write is still replaced, as before.
+            Some(_) if fs::OpenOptions::new().write(true).open(&target).is_ok() => return Ok(false),
+            Some(m) => Some(permissions_without_group(m)),
+            None => None,
+        };
         f.write_all(data)?;
-        if let Some(m) = &existing {
-            f.set_permissions(m.permissions())?;
+        if let Some(permissions) = permissions {
+            f.set_permissions(permissions)?;
         }
         f.sync_all()?;
         fs::rename(&tmp, &target)?;
@@ -877,12 +886,24 @@ fn write(path: &Path, data: &[u8], expect_hash: Option<u64>) -> Result<u64, Erro
         if let Ok(d) = fs::File::open(dir) {
             let _ = d.sync_all();
         }
-        Ok(())
+        Ok(true)
     })();
-    if let Err(e) = result {
+    if !matches!(result, Ok(true)) {
         let _ = fs::remove_file(&tmp);
-        return Err(map_err(path, e));
     }
+    match (result, &existing) {
+        (Err(e), _) => Err(map_err(path, e)),
+        (Ok(false), Some(m)) => write_in_place(path, &target, m, data),
+        (Ok(_), _) => Ok(content_hash(data)),
+    }
+}
+
+/// Save into the file itself, which keeps its owner, group and links. `path` is the name errors give.
+fn write_in_place(path: &Path, target: &Path, existing: &fs::Metadata, data: &[u8]) -> Result<u64, Error> {
+    // Kept in memory so a failed write can put the original back; there is no room for a sibling copy in a directory we may not own.
+    let backup = if existing.is_file() { Some(read_capped(target)?.0) } else { None };
+    let mut f = fs::OpenOptions::new().write(true).open(target).map_err(|e| map_err(path, e))?;
+    overwrite(&mut f, data, backup.as_deref(), |f, d| f.write_all(d)).map_err(|e| map_err(path, e))?;
     Ok(content_hash(data))
 }
 
@@ -918,6 +939,44 @@ fn create_private(path: &Path, new_file: bool) -> io::Result<fs::File> {
 #[cfg(not(unix))]
 fn create_private(path: &Path, _new_file: bool) -> io::Result<fs::File> {
     fs::OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+#[cfg(unix)]
+fn set_group(file: &fs::File, gid: u32) -> io::Result<()> {
+    std::os::unix::fs::fchown(file, None, Some(gid))
+}
+
+#[cfg(not(unix))]
+fn set_group(_: &fs::File, _: u32) -> io::Result<()> {
+    Ok(())
+}
+
+/// Give the new file the group of the one it replaces (a new file gets the user's own, or its folder's). `false`: not possible,
+/// as for a group the user is not in.
+#[cfg(unix)]
+fn keep_group(new: &fs::File, old: &fs::Metadata, set_group: impl Fn(&fs::File, u32) -> io::Result<()>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    new.metadata().is_ok_and(|m| m.gid() == old.gid()) || set_group(new, old.gid()).is_ok()
+}
+
+#[cfg(not(unix))]
+fn keep_group(_: &fs::File, _: &fs::Metadata, _: impl Fn(&fs::File, u32) -> io::Result<()>) -> bool {
+    true
+}
+
+/// The permissions of `old` for a file with another group. The new group gets no more than everyone had, and everyone (now
+/// also the old group's members) no more than the old group had; the set-group-ID bit goes.
+#[cfg(unix)]
+fn permissions_without_group(old: &fs::Metadata) -> fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = old.permissions().mode();
+    let shared = (mode >> 3) & mode & 0o007;
+    fs::Permissions::from_mode((mode & 0o5700) | (shared << 3) | shared)
+}
+
+#[cfg(not(unix))]
+fn permissions_without_group(old: &fs::Metadata) -> fs::Permissions {
+    old.permissions()
 }
 
 #[cfg(unix)]
