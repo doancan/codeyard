@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Terminal: the kitty keyboard protocol. Shift+Enter makes a new line in Claude Code and Codex, and programs that ask for it (Neovim, fish) can tell Ctrl+I from Tab and Escape from the start of a sequence.
 - Terminal: programs that ask are told when the terminal gets or loses the focus, Codeyard's name and version, the size of the text area and of a cell in pixels, and whether the theme is light or dark, also when that changes.
-- Terminal tabs show what a coding agent says about its own work: working, waiting for you, done or failed, also over SSH. Claude Code does so by itself; a notice says it when you look elsewhere (`terminal.notifications`).
+- Terminal tabs show what a coding agent says about its own work: working, waiting for you, done or failed, also over SSH. Claude Code does so by itself; a notice says it when you look elsewhere (`terminal.notifications`). A project stays marked until its agent has your answer, not only until you looked.
 - `terminal.commandsToSkipShell`: commands that keep their shortcut while a terminal has the focus (see *Changed*).
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
