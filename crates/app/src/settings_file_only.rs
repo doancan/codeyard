@@ -63,6 +63,12 @@ pub const FILE_ONLY: &[(&str, &str, &str, &str)] = &[
         "`[]`",
         "Commands kept for a quick start, e.g. `[\"claude\", \"codex\"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file.",
     ),
+    (
+        "terminal.commandsToSkipShell",
+        "list of command ids",
+        "`[]`",
+        "While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `[\"workbench.quickOpen\", \"debug.start\"]` (ids as in `keybindings.jsonc`). Only your own settings are read.",
+    ),
     ("terminal.profiles.linux", "object of name → profile", "`{}`", "Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`."),
     ("terminal.profiles.windows", "object of name → profile", "`{}`", "Profiles for terminals on Windows, like `terminal.profiles.macos`."),
     (

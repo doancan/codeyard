@@ -387,7 +387,17 @@ impl WindowsWindowInner {
             .is_some();
         if is_composing {
             translate_message(handle, wparam, lparam);
-            return Some(0);
+            // An input method takes the key itself. After a dead key it can be one that writes nothing (Enter, Backspace,
+            // Escape, an arrow): first the accent, then the key.
+            if VIRTUAL_KEY(wparam.loword()) == VK_PROCESSKEY || !self.take_accent(handle) {
+                return Some(0);
+            }
+            let Some(mut func) = self.state.borrow_mut().callbacks.input.take() else {
+                return Some(1);
+            };
+            let handled = !func(input).propagate;
+            self.state.borrow_mut().callbacks.input = Some(func);
+            return Some(if handled { 0 } else { 1 });
         }
 
         let Some(mut func) = self.state.borrow_mut().callbacks.input.take() else {
@@ -404,6 +414,23 @@ impl WindowsWindowInner {
             translate_message(handle, wparam, lparam);
             Some(1)
         }
+    }
+
+    /// Hands over the text that the key just translated made together with the dead key before it. Whether the key itself wrote
+    /// nothing: its own character, the last one, is a control character, or there is none.
+    fn take_accent(&self, handle: HWND) -> bool {
+        let mut last = None;
+        let mut msg = MSG::default();
+        while unsafe { PeekMessageW(&mut msg, Some(handle), WM_CHAR, WM_DEADCHAR, PM_REMOVE) }.as_bool() {
+            last = Some((msg.message, msg.wParam));
+            match msg.message {
+                WM_CHAR => self.handle_char_msg(msg.wParam),
+                _ => self.handle_dead_char_msg(msg.wParam),
+            };
+        }
+        last.is_none_or(|(message, wparam)| {
+            message == WM_CHAR && char::from_u32(wparam.loword() as u32).is_some_and(char::is_control)
+        })
     }
 
     fn handle_keyup_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
@@ -1412,12 +1439,14 @@ fn parse_normal_key(
     let mut key_char = None;
     let key = parse_immutable(vkey).or_else(|| {
         let scan_code = lparam.hiword() & 0xFF;
+        // `current_modifiers` leaves Ctrl and Alt out for AltGr, but the layout needs both to find the character.
+        let altgr = altgr_pressed();
         key_char = generate_key_char(
             vkey,
             scan_code as u32,
-            modifiers.control,
+            modifiers.control || altgr,
             modifiers.shift,
-            modifiers.alt,
+            modifiers.alt || altgr,
         );
         get_keystroke_key(vkey, scan_code as u32, &mut modifiers)
     })?;
@@ -1467,14 +1496,18 @@ fn keyboard_uses_altgr() -> bool {
         .unwrap_or(false)
 }
 
+/// Only right Alt + left Ctrl on keyboards that actually use it is AltGr.
+fn altgr_pressed() -> bool {
+    is_virtual_key_pressed(VK_RMENU)
+        && is_virtual_key_pressed(VK_LCONTROL)
+        && keyboard_uses_altgr()
+}
+
 #[inline]
 pub(crate) fn current_modifiers() -> Modifiers {
     let lmenu_pressed = is_virtual_key_pressed(VK_LMENU);
     let rmenu_pressed = is_virtual_key_pressed(VK_RMENU);
-    let lcontrol_pressed = is_virtual_key_pressed(VK_LCONTROL);
-
-    // Only treat right Alt + left Ctrl as AltGr on keyboards that actually use it
-    let altgr = keyboard_uses_altgr() && rmenu_pressed && lcontrol_pressed;
+    let altgr = altgr_pressed();
 
     Modifiers {
         control: is_virtual_key_pressed(VK_CONTROL) && !altgr,

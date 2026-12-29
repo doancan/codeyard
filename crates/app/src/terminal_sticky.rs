@@ -1,5 +1,5 @@
 //! Sticky scroll: while the output of a command is on the screen and its prompt is above it, the command's row stays pinned
-//! over the first row (`terminal.stickyScroll.enabled`). A click scrolls to the prompt, as *Go to Previous Command* does.
+//! over the first row (`terminal.stickyScroll.enabled`). A click scrolls to the prompt, as *Go to Previous Command or Message* does.
 //!
 //! The row is found when the view is drawn, from the command marks alone, so output costs nothing more. It is shown only when
 //! the mark is known to be right: a wrong command over someone's output is worse than none.
@@ -55,12 +55,17 @@ impl TerminalView {
         Some(Sticky { prompt: mark.prompt, row: row.clone(), command, state: mark.state()? })
     }
 
-    pub(super) fn sticky_row(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The command that is pinned now.
+    pub(super) fn pinned_command(&self, cx: &App) -> Option<Sticky> {
         // The find bar is over the same row, and so could be the match it shows.
         if self.find.is_some() || !cx.global::<crate::settings::Settings>().terminal_sticky_scroll {
             return None;
         }
-        let Sticky { prompt, row, command, state } = self.sticky_command()?;
+        self.sticky_command()
+    }
+
+    pub(super) fn sticky_row(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Sticky { prompt, row, command, state } = self.pinned_command(cx)?;
         let line_h = self.metrics.1;
         let dot = 5.;
         let label = crate::i18n::tf("Scroll to command: {}", &[&command]);
@@ -80,6 +85,7 @@ impl TerminalView {
                 .border_color(c(p.border))
                 .cursor_pointer()
                 .hover(|d| d.bg(c(p.surface_hover)))
+                .active(|d| d.bg(c(p.surface_active)))
                 .child(crate::a11y_controls::control(
                     crate::a11y_controls::Control::new(crate::i18n::t("Terminal"), control_key(cx.entity_id()), accesskit::Role::Link, label)
                         .on_entity(cx.entity().downgrade(), move |t: &mut Self, _, cx| t.scroll_to_prompt(prompt, cx)),

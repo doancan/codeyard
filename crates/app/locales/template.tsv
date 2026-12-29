@@ -192,7 +192,7 @@ As Terminal: System Notifications says
 Ask before .http requests and schema downloads leave this computer: never, remote (the first request to each new host per session) or always. Your own settings only; a folder cannot change it	
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	
 Ask before a delete that can be undone (files.enableTrash)	
-Ask before closing a terminal	
+Ask before closing a terminal, and before closing the window or quitting while a coding agent runs	
 Ask before moving a file or folder by dragging it in the explorer	
 Ask before pasting several lines into the terminal	
 Ask before running tasks, tests or the debugger of an untrusted folder	
@@ -468,6 +468,7 @@ Close window
 Close without saving	
 Close {}?	
 Closing a terminal ends the programs running in it.	
+Closing the window ends their work.	
 Closing the window loses everything since the last save.	
 Code	
 Code actions to run on save before formatting, e.g. `{ "source.organizeImports": "explicit" }`; each gives up after 2 s.	
@@ -475,6 +476,7 @@ Codeyard Runtime is missing from this build.
 Codeyard already has Full Disk Access.	
 Codeyard can check for updates daily. You can change this in Settings.	
 Codeyard can't replace itself in {}: your account can't write there. Download the new version and drag it in yourself.	
+Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	
 Codeyard can't update itself on this system. Download the new version yourself.	
 Codeyard could not start the new version: {}. The update is installed; open Codeyard again to use it.	
 Codeyard couldn't reach the update server. Check your internet connection and try again.	
@@ -784,6 +786,8 @@ Could not save files before debugging: {}
 Could not save the Antigravity account: {}	
 Could not save the open folders of the Explorer; they will not be restored next time.	
 Could not save the pasted image in {0}: {1}	
+Could not save the picture in {0}: {1}	
+Could not save the picture: {}	
 Could not save the recent terminal commands: {}	
 Could not save the report: {}	
 Could not save the theme: {}	
@@ -1541,6 +1545,8 @@ Go to File…
 Go to Implementations	
 Go to Line/Column (⌃G)	
 Go to Line…	
+Go to Next Command or Message	
+Go to Previous Command or Message	
 Go to Project…	
 Go to Recent Directory…	
 Go to References	
@@ -1590,6 +1596,7 @@ HTTPS port
 HTTPS trust added	
 HTTPS trust removed	
 Hard reset to {}?	
+Has a question for you	
 Has unsaved changes the language server has not seen: save or revert it first.	
 Has unsaved changes: save or revert it first.	
 Header	
@@ -1625,6 +1632,7 @@ Highlight the line with the cursor
 Highlight the matching bracket	
 History is collected while monitoring is active. CPU can exceed 100% across cores. Rates need two samples; counter resets show no rate.	
 History of {}	
+Hold Shift or Alt to select text	
 Hold Shift or ⌥ to select text	
 Homepage: {}	
 Host and client id of your {} server, such as git.example.com 3f2a9c	
@@ -1756,7 +1764,6 @@ JavaScript debugger installed: F5 now works for Node.
 JavaScript debugging needs Microsoft's js-debug adapter: run “Debug: Install JavaScript Debugger” (a one-time download, MIT licensed), or install an editor that ships it (its copy is used).	
 JavaScript tests can be run here, not debugged: add a launch configuration for the runner.	
 Jul	
-Jump to Bottom	
 Jump to Cursor	
 Jump to Cursor moves a paused program: start debugging and pause it first.	
 Jump to latest and follow	
@@ -2250,10 +2257,12 @@ Not in a git repository
 Not installed; open setup instructions	
 Not loaded	
 Not now	
+Not pasted: {0}. The shell in this terminal can't open that path.	
 Not paused	
 Not pushed yet. Sync sends it.	
 Not saved: {0} (U+{1}) cannot be written in {2}. Remove it, or save a copy as UTF-8.	
 Not saved: {0} cannot be written in {1}.	
+Not sent: {0}. A terminal on {1} takes only pictures; drop other files on the Explorer to upload them.	
 Not started	
 Not valid Base64: left unchanged	
 Not valid URL encoding: left unchanged	
@@ -2455,6 +2464,7 @@ Partially connected
 Passphrase	
 Password	
 Paste	
+Paste as Image	
 Paste {} line into the terminal?|Paste {} lines into the terminal?	
 Pasted image saved as {0}.	
 Pasting a URL over selected Markdown text makes it a link	
@@ -2498,6 +2508,9 @@ Pick a stash to pop
 Pick a stash to show	
 Pick lines to stage them, or use a change's button	
 Pick lines to unstage them, or use a change's button	
+Picture	
+Picture upload	
+Picture, {0} by {1} pixels	
 Pin	
 Pin session	
 Pin the command whose output you are reading while its prompt is above the view	
@@ -2703,9 +2716,11 @@ Quick fix
 Quick fixes	
 Quick fixes are available for the last command: Terminal: Show Quick Fixes	
 Quiet gray outlines with a colored glyph for each kind of file	
+Quit	
 Quit Anyway	
 Quit Codeyard	
 Quit without saving	
+Quitting ends their work.	
 Quitting loses everything since the last save.	
 Quitting now can leave the installation unfinished. It takes a few seconds.	
 README	
@@ -3096,6 +3111,7 @@ Saved without formatting: {}
 Saved {} (edit the colors in that file)	
 Saved · {}	
 Saving files before debugging…	
+Saving {0} picture…|Saving {0} pictures…	
 Saving…	
 Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	
 Scan Again	
@@ -3106,6 +3122,7 @@ Scan image
 Schema cache cleared. Schemas are downloaded again when needed.	
 Schemas: Clear Download Cache	
 Scroll to Bottom	
+Scroll to Bottom: {} new line|Scroll to Bottom: {} new lines	
 Scroll to Top	
 Scroll to command: {}	
 Search	
@@ -3180,6 +3197,7 @@ Send
 Send Request	
 Send a request first.	
 Send this request?	
+Sending {0} picture to {1}…|Sending {0} pictures to {1}…	
 Sending {} {}…	
 Sep	
 Separate entries with commas.	
@@ -3261,6 +3279,7 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
+Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	
 Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	
@@ -3491,6 +3510,7 @@ Terminal icon
 Terminal row height, as a multiple of the font size	
 Terminal session could not be restored: {}	
 Terminal {0} of {1}	
+Terminal: Cancel Picture Upload	
 Terminal: Change Color…	
 Terminal: Change Icon…	
 Terminal: Clear	
@@ -3500,8 +3520,8 @@ Terminal: Configure Terminal Settings
 Terminal: Copy Last Command Output	
 Terminal: Focus Next Terminal	
 Terminal: Focus Previous Terminal	
-Terminal: Go to Next Command	
-Terminal: Go to Previous Command	
+Terminal: Go to Next Command or Message	
+Terminal: Go to Previous Command or Message	
 Terminal: Go to Recent Directory…	
 Terminal: Kill All Terminals	
 Terminal: Kill Other Terminals	
@@ -3513,6 +3533,7 @@ Terminal: Move Terminal into New Window
 Terminal: Move Terminals Back to Panel	
 Terminal: New	
 Terminal: New Terminal with Profile…	
+Terminal: Paste as Image	
 Terminal: Remove Saved Command…	
 Terminal: Rename…	
 Terminal: Reset Terminal	
@@ -3529,6 +3550,7 @@ Terminal: Show Quick Fixes
 Terminal: Split	
 Terminal: Toggle	
 Terminals	
+Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	
 Test Connection	
 Test Results	
 Test a connection	
@@ -3590,6 +3612,7 @@ The connection to {} dropped while the data was being exchanged.
 The connection to {} dropped. Reconnecting…	
 The connection to {} was lost during the scan, so the result is partial. Scan again once it is back.	
 The connection was cut. Try again; if it keeps happening, check the network.	
+The connection was lost while the picture was sent	
 The connection was lost; the results are incomplete.	
 The copies are removed from this computer. Git history and the files themselves are not touched. This can't be undone.	
 The crash report is on the clipboard. Nothing was sent.	
@@ -3644,6 +3667,7 @@ The forward was not changed: {}. Back on {}
 The full report is in the crash reports folder and stays on this computer. Help: Report Issue… opens a new issue with the version filled in.	
 The graph does not show the current branch's latest commit. Reload it and try again.	
 The host name was not found. Check its spelling, your network and your VPN.	
+The host returned an unexpected path for the picture	
 The host stopped responding. Installation files were retained because a process may still be running. Reconnect and inspect the destination before retrying.	
 The input “{0}” is of type “{1}”, which would run a command; use promptString or pickString.	
 The input “{}” would run an editor command; use promptString or pickString.	
@@ -3676,9 +3700,11 @@ The operation took too long and was stopped.
 The operation was interrupted.	
 The other editor's settings.json could not be read	
 The output image is no longer in the local store.	
+The pasted path is on this computer; what runs inside {0} can't open it. Connect with Remote: Connect to Host or Switch Workspace… to paste pictures there.	
 The patch is too large.	
 The patch was not applied: {}	
 The pattern does not parse: {0} (line {1}, column {2})	
+The picture has too many pixels	
 The preLaunchTask “{0}” did not succeed ({1}), so debugging was not started. Check its terminal, then start debugging again.	
 The problem matcher of “{}” skipped a line it could not read (too long, or the pattern took too long). Problems from that task may be missing.	
 The profile “{}” cannot be read now. The default profile is active until it can.	
@@ -3806,6 +3832,7 @@ There is no fixup! or squash! commit to fold into a commit that is not pushed.
 There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
 There is no open file to run.	
+There is no picture on the clipboard.	
 There is no profile named “{}”.	
 There is no refactoring to undo.	
 There is no replacement to undo.	
@@ -4154,6 +4181,9 @@ Wait for the file operation to finish, or cancel it from the status bar.
 Waiting for enough samples to draw history…	
 Waiting for the connection to this terminal's shell.	
 Waiting for usage	
+Waiting for you	
+Waiting for you to sign in	
+Waiting for your permission	
 Warning	
 Watch	
 Web Preview	
@@ -4187,6 +4217,7 @@ Where forwarded ports listen: this computer only, or every network interface
 Which files the explorer lists under another file when `explorer.fileNesting.enabled` is on, added to the built-in rules. The key is a file name or a pattern with one `*`; the value is a comma-separated list of names (or a list of texts) in the same folder, where `${capture}` stands for the text the `*` matched, e.g. `{ "*.c": "${capture}.h" }`. An entry replaces the built-in rule with the same key; `false` removes it. A file is nested under one parent only (the first matching rule wins). Names are case-sensitive.	
 Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`.	
 While Codeyard Is in the Background	
+While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read.	
 Whitespace	
 Whitespace differences are shown. Click to ignore trailing whitespace	
 Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language.	
@@ -4205,6 +4236,7 @@ Without one, F5 finds a configuration from the project (Cargo, Go, or the open P
 Word Wrap	
 Work	
 Workbench	
+Working	
 Working directory	
 Working…	
 Workspace	
@@ -4865,6 +4897,8 @@ your words
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	
+{} coding agent is running in this terminal. Close it anyway?|{} coding agents are running in these terminals. Close them anyway?	
+{} coding agent is still running|{} coding agents are still running	
 {} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	
 {} command|{} commands	
@@ -4972,6 +5006,7 @@ your words
 {} needs a file operation that is not selected.	
 {} needs you	
 {} nested file|{} nested files	
+{} new line|{} new lines	
 {} no longer exists, so it was not reopened.	
 {} of them is on no other branch, tag or remote: after the reset only Git's reflog still finds it.|{} of them are on no other branch, tag or remote: after the reset only Git's reflog still finds them.	
 {} of {}	

@@ -108,8 +108,12 @@ pub struct Settings {
     pub terminal_scrollback: usize,
     /// A program may erase the whole history with `CSI 3 J` (`terminal.allowClearHistory`); off: it cannot.
     pub terminal_allow_clear_history: bool,
+    /// Programs may draw pictures (`terminal.images`).
+    pub terminal_images: bool,
     /// The command whose output fills the view stays pinned at the top (`terminal.stickyScroll.enabled`).
     pub terminal_sticky_scroll: bool,
+    /// Commands that keep a shortcut a program in the terminal would otherwise get (`terminal.commandsToSkipShell`).
+    pub terminal_commands_to_skip_shell: Vec<String>,
     /// Lines of each terminal's history saved for the next start (`terminal.persistentScrollback`; 0: none).
     pub terminal_persistent_scrollback: usize,
     /// Minutes terminals keep running after Codeyard quits, crashes or is killed (`terminal.persistentSessionTimeout`; 0: not kept).
@@ -433,7 +437,9 @@ impl Default for Settings {
             terminal_line_height: crate::terminal::LINE_HEIGHT,
             terminal_scrollback: 50_000,
             terminal_allow_clear_history: false,
+            terminal_images: true,
             terminal_sticky_scroll: true,
+            terminal_commands_to_skip_shell: Vec::new(),
             terminal_persistent_scrollback: 0,
             terminal_persistent_session_timeout: 5,
             terminal_disconnected_session_timeout: 180,
@@ -452,7 +458,7 @@ impl Default for Settings {
             panel_first_terminal_maximized: true,
             log_level: crate::diagnostics::log::Level::Info,
             refactor_preview: Default::default(),
-            terminal_confirm_close: "never".into(),
+            terminal_confirm_close: "agent".into(),
             terminal_profiles: Default::default(),
             terminal_default_profile: None,
             terminal_sanitize_paste: Default::default(),

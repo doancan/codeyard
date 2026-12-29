@@ -356,6 +356,32 @@ pub(crate) fn close_terminals(busy: &[String]) -> Question {
     confirm(PromptLevel::Warning, title, t("Closing a terminal ends the programs running in it.").into(), t("Close"))
 }
 
+/// Closing terminals in which `agents` coding agents run.
+pub(crate) fn close_agents(agents: usize) -> Question {
+    let title =
+        tn("{} coding agent is running in this terminal. Close it anyway?", "{} coding agents are running in these terminals. Close them anyway?", agents, &[]);
+    confirm(PromptLevel::Warning, title, t("Closing a terminal ends the programs running in it.").into(), t("Close"))
+}
+
+/// Closing a window in whose terminals `agents` coding agents run.
+pub(crate) fn close_window_with_agents(agents: usize) -> Question {
+    let detail = t("Closing the window ends their work.").into();
+    confirm(PromptLevel::Warning, agents_running(agents), detail, t("Close"))
+}
+
+/// Quitting while `agents` coding agents run; `kept_minutes`: how long their terminals go on without the app.
+pub(crate) fn quit_with_agents(agents: usize, kept_minutes: Option<u64>) -> Question {
+    let detail = match kept_minutes {
+        Some(minutes) => tf("Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.", &[&minutes]),
+        None => t("Quitting ends their work.").into(),
+    };
+    confirm(PromptLevel::Warning, agents_running(agents), detail, t("Quit"))
+}
+
+fn agents_running(agents: usize) -> String {
+    tn("{} coding agent is still running", "{} coding agents are still running", agents, &[])
+}
+
 /// A recent folder that cannot be opened: remove it from the list, or keep it.
 pub(crate) fn forget_recent(name: &str, place: &str, why: &str) -> Question {
     Question::new(PromptLevel::Warning, tf("“{}” can't be opened", &[&name]))

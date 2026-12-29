@@ -162,7 +162,6 @@ fn a_command_that_scrolled_out_of_the_history_is_not_pinned_and_the_next_one_is(
     assert_eq!(pinned(&term, cx), None);
     feed(&term, cx, &ended(130));
     feed(&term, cx, &(typed("one") + &lines("x", rows) + &ended(0)));
-    // The first one after a loss may be unsure; from then on they are followed again.
     feed(&term, cx, &(typed("two") + &lines("z", rows * 2)));
     assert_eq!(pinned(&term, cx).as_deref(), Some("$ two"));
     let at = drawn(&term, cx).unwrap().center();
@@ -171,7 +170,7 @@ fn a_command_that_scrolled_out_of_the_history_is_not_pinned_and_the_next_one_is(
 }
 
 #[gpui::test]
-fn a_change_of_width_hides_the_commands_from_before(cx: &mut TestAppContext) {
+fn a_change_of_size_keeps_the_commands_from_before(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx);
     let rows = rows(&term, cx);
     feed(&term, cx, &(typed("make") + &lines("cc", rows * 2)));
@@ -181,7 +180,7 @@ fn a_change_of_width_hides_the_commands_from_before(cx: &mut TestAppContext) {
     assert!(pinned(&term, cx).is_some(), "the height moves no line");
     cx.simulate_resize(size(px(500.), px(260.)));
     cx.run_until_parked();
-    assert_eq!(pinned(&term, cx), None);
+    assert_eq!(pinned(&term, cx).as_deref(), Some("$ make"));
     feed(&term, cx, &(ended(0) + &typed("make again") + &lines("cc", rows * 2)));
     assert_eq!(pinned(&term, cx).as_deref(), Some("$ make again"));
 }

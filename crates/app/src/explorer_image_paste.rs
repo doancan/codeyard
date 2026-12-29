@@ -18,15 +18,15 @@ fn candidate(n: usize, ext: &str) -> String {
 
 /// Writes `image` into `dir` on `host` and returns the new file's path and how to take it back. Runs on a background executor: Host calls block.
 pub fn save_into(host: &dyn Host, dir: &str, image: Image) -> Result<(String, Step), String> {
-    let ext = crate::terminal_image_paste::image_extension(&image)?;
+    let (ext, bytes) = crate::terminal_image_paste::prepared(image)?;
     for n in 0..MAX_NAMES {
         let path = crate::ui::join(dir, &candidate(n, ext));
         if host.stat(&path).is_ok() {
             continue;
         }
-        return match host.write_new(&path, image.bytes.clone()) {
+        return match host.write_new(&path, bytes.clone()) {
             Ok(_) => {
-                let undo = crate::file_undo::written(host, &path, &image.bytes);
+                let undo = crate::file_undo::written(host, &path, &bytes);
                 Ok((path, undo))
             }
             // Created by someone else between the check and the write: try the next name.

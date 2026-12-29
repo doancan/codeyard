@@ -2784,7 +2784,7 @@ fn changing_the_local_port_of_a_forward_never_loses_the_forward(cx: &mut TestApp
     assert_eq!(got, "moved");
 }
 
-/// Pasting several lines into a shell without bracketed paste asks first; a marker hidden in the text never reaches the
+/// Pasting several lines, or one with its line break, into a shell without bracketed paste asks first; a marker hidden in the text never reaches the
 /// shell; the answer decides whether anything is sent.
 #[cfg(unix)]
 #[gpui::test]
@@ -2800,9 +2800,17 @@ fn a_multi_line_paste_asks_first_and_hidden_markers_are_removed(cx: &mut TestApp
         cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-shift-v" });
         cx.run_until_parked();
     };
-    paste(cx, "echo one-\x1b[201~two\n");
-    wait_for(cx, "the single line ran", |cx| term.read_with(cx, |t, _| t.screen_text().contains("one-two")));
-    assert!(!cx.has_pending_prompt(), "one line does not ask");
+    paste(cx, "echo one-\x1b[201~two");
+    wait_for(cx, "the single line is typed", |cx| term.read_with(cx, |t, _| t.screen_text().contains("one-two")));
+    assert!(!cx.has_pending_prompt(), "one line that waits for Enter does not ask");
+    paste(cx, "\n");
+    assert!(!cx.has_pending_prompt(), "a line break alone is Enter");
+    paste(cx, "echo three\n");
+    assert!(cx.has_pending_prompt(), "one line that its own line break runs asks");
+    cx.simulate_prompt_answer("Paste");
+    // The output may follow a prompt: dash shows a line typed ahead before it prompts for it.
+    let ran = |l: &str, output: &str| l.trim_end().ends_with(output) && !l.contains("echo");
+    wait_for(cx, "the single line ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().any(|l| ran(l, "three"))));
 
     paste(cx, "echo first-line\necho second-line\n");
     assert!(cx.has_pending_prompt(), "several lines ask first");
@@ -2814,9 +2822,7 @@ fn a_multi_line_paste_asks_first_and_hidden_markers_are_removed(cx: &mut TestApp
 
     paste(cx, "echo first-line\necho second-line\n");
     cx.simulate_prompt_answer("Paste");
-    // The output line may follow a prompt (dash echoes both typed lines before running them).
-    let ran = |l: &str| l.trim_end().ends_with("second-line") && !l.contains("echo");
-    wait_for(cx, "both lines ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().filter(|l| ran(l)).count() == 1));
+    wait_for(cx, "both lines ran", |cx| term.read_with(cx, |t, _| t.screen_text().lines().filter(|l| ran(l, "second-line")).count() == 1));
 }
 
 /// Closing a terminal asks only while a program runs in it; a split opens where the shell is now; a profile's
@@ -2836,7 +2842,7 @@ fn terminals_ask_before_killing_a_program_split_where_the_shell_is_and_follow_pr
     };
     settings.terminal_profiles.insert(crate::terminal_profiles::os_key(std::env::consts::OS).into(), vec![profile]);
     settings.terminal_default_profile = Some("plain".into());
-    // The question is off by default ("never"); this test is about "running".
+    // Only a coding agent is asked about by default; this test is about "running".
     settings.terminal_confirm_close = "running".into();
     let (wb, cx) = crate::qa_integration_tests::setup_with(cx, settings);
     open(&wb, &dir, cx);
@@ -3202,7 +3208,7 @@ fn command_marks_survive_hostile_output(cx: &mut TestAppContext) {
         term.update(cx, |t, _| t.feed_for_test(chunk.as_bytes()));
         match next(6) {
             0 => drop(term.read_with(cx, |t, _| t.last_output_for_test())),
-            1 => term.update(cx, |t, _| t.jump_for_test(next(2) == 0)),
+            1 => term.update(cx, |t, cx| t.jump_for_test(next(2) == 0, cx)),
             2 => drop(term.read_with(cx, |t, _| t.visible_marks_for_test())),
             3 => drop(term.read_with(cx, |t, _| t.scrollback_text())),
             4 => drop(term.read_with(cx, |t, _| (t.screen_text(), t.live_cwd()))),
@@ -3221,8 +3227,7 @@ fn zsh_reports_commands_and_its_folder_with_shell_integration(cx: &mut TestAppCo
     let dir = single_file_dir("zsh-int");
     let user = dir.join("zdot");
     std::fs::create_dir_all(&user).unwrap();
-    // Ubuntu's own zshrc sets completion up and asks a question first where others can write to its folders, as on GitHub's runners.
-    std::fs::write(user.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
+    test_home::keep_zsh_from_asking(&user).unwrap();
     let mut settings = crate::settings::Settings::default();
     let profile = crate::terminal_profiles::Profile {
         name: "zsh".into(),

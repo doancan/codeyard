@@ -60,7 +60,7 @@ impl TerminalView {
             let row = &grid[Line(line)];
             cells.extend((0..width).map(|c| {
                 let cell = &row[Column(c)];
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) { '\0' } else { cell.c }
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) { '\0' } else { text_char(cell.c) }
             }));
         }
         let offset = (at.line.0 - first) as usize * width;

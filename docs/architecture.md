@@ -303,11 +303,19 @@ with a debug build, it uses a 4.7 MB physical footprint and 11.7 MB resident, mo
 mode of the much smaller agent binary uses 1.5 MB, so a dedicated helper is the way to shrink it if that matters. The agent binary has the same `--process-guard` mode (4 KB of the static Linux agent: 1620 → 1624 KB, budget
 1792 KB). The protocol is unchanged: the guard lives on the owner's side of the connection.
 
+**Closing a terminal (`agent::pty_end`).** The same order while the app runs: SIGHUP and SIGCONT to the shell and to the
+program in front, then SIGKILL after 2 s for what is left. A thread waits, never the request or the session's end; a process
+that is about to exit (`--stdio`, an idle daemon) waits for those threads. Jobs started with `nohup` or let go with `disown`
+live on, as in every terminal. The guard hangs up and ends the program in front as well: with job control it is a group of
+its own, and the system forgets which one it was as soon as the terminal closes, so the reader of the output
+(`agent::pty_front`) tells the guard whenever it changes, a moment after the output pauses. On Windows the pseudo console is closed (its programs get the close event) and the shell is
+terminated after 2 s.
+
 What the guard does not cover:
 
 - A descendant that moves to a process group or session of its own (`setsid`, a daemonizing tool), on any platform.
 - A group whose leader was already reaped while descendants still ran.
-- The instant between `spawn` and the registration line.
+- The instant between `spawn` and the registration line; for a program that comes to the front of a terminal, 0.3 s.
 - Remote hosts: there the daemon (`docs/remote.md`) owns the processes and ties them to the connection.
 
 **Terminals that outlive the app (#82).** A window's terminals, in the panel, in editor groups and in windows of their own,
@@ -386,7 +394,7 @@ An untrusted folder (anything not opened before the trust gate existed and not t
 | --- | --- | --- |
 | tasks, tests, debugger | ask first (“Do you trust the authors of this folder?”) | run |
 | project `terminal.shell`, `lsp.servers`, `json.schemas`, `yaml.schemas` | ignored (the status bar names them) | applied |
-| project `terminal.allowClipboardWrite`, `terminal.sanitizePaste`, `terminal.warnMultilinePaste`, `ports.localBind` | ignored | ignored too (user settings only) |
+| project `terminal.allowClipboardWrite`, `terminal.sanitizePaste`, `terminal.warnMultilinePaste`, `terminal.images`, `ports.localBind` | ignored | ignored too (user settings only) |
 | language servers | **not started**; one notice per folder says how to turn them on; trusting starts them at once | start on opening a file |
 | `$schema` URLs and schema `$ref`s | downloaded only from SchemaStore (cached copies still work); a network-share path (`//host/share`, `file://host/…`) is never opened, since Windows would log in to that host | any `http(s)` address |
 | every Git command (`git::exec`, `git/gate.rs`) | `core.fsmonitor`, hooks (`.git/hooks` and `core.hooksPath`), every transport but `https`, `http`, `ssh` and `git`, automatic cleanup (`gc.auto`, `maintenance.auto`) and going on into submodules turned off; commits and tags are signed only when the user's own settings say so. From the repository's own scopes (local and worktree) and its `.lfsconfig` only settings known to be harmless are accepted, by name and where it matters by value (the list is `is_harmless` in `git/programs.rs`); any other key, an included file and settings that cannot be read pause git, and the notice names the reason. So does a git directory, or a link in it, among the files git changes, a `core.worktree` that is not a submodule's, a path of the git directory with control characters, bytes that are not UTF-8 or white space at its end, and a repository Git does not open (`git/layout.rs`). The answers to these questions are used again only for the commands one action runs one after the other, up to the first that can change files (`gate::Action`). Commands that change files ask the same of every repository found on the disk below the top (up to 300,000 files, ignored ones included; a folder that cannot be listed pauses them); add, commit and unstage ask it of the submodules in the index only. Going on with a rebase, cherry-pick or revert is refused when its state files name a command or a merge strategy. **Limit:** an address can lead back to this computer (`ssh` when the user's keys open it, or a git server that runs here); a push there runs the hooks of the repository it names. `Workbench::tell_git_trust` hands the gate the trust records and open folders; a linked worktree follows its repository, and a folder nothing is known about is untrusted | as in a terminal |

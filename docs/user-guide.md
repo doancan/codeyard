@@ -130,7 +130,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Toggle breakpoint (or click the gutter) | F9 | F9 |
 | Step over / into / out | F10, F11, ⇧F11 | F10, Ctrl+F11, Shift+F11 |
 | Pause the program | F6 | F6 |
-| Terminal: previous / next command (shell integration) | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
+| Terminal: previous / next command or message | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Shift+↑ / ↓ |
 | Split terminal (in the terminal) | ⌘\ | Ctrl+Shift+5 |
 | Next / previous terminal (in the terminal) | ⇧⌘] / ⇧⌘[ | Ctrl+Shift+] / Ctrl+Shift+[ |
 | Run and Debug view | ⌃⇧D | Alt+Shift+D |
@@ -162,7 +162,7 @@ keys are commands like any other (`rows.previous`, `rows.next`, `rows.first`, `r
 `list.showContextMenu`), so `keybindings.jsonc` can change them.
 
 Right-click in the file tree for new file/folder, cut/copy/paste, rename, delete, copy path,
-favorites. Paste also takes an image from the clipboard (a screenshot, *Copy Image* in a browser) and saves it as *Pasted image.png* (then *Pasted image 2.png*…; nothing is overwritten; up to 32 MiB; PNG, JPEG, WebP or GIF). It also takes files copied in the system's file manager (Finder, Windows Explorer, a Linux file manager):
+favorites. Paste also takes an image from the clipboard (a screenshot, *Copy Image* in a browser) and saves it as *Pasted image.png* (then *Pasted image 2.png*…; nothing is overwritten; up to 32 MiB; PNG, JPEG, WebP or GIF; TIFF and BMP are saved as PNG). It also takes files copied in the system's file manager (Finder, Windows Explorer, a Linux file manager):
 copied into the folder, or uploaded when it is on an SSH host. On Linux this needs `wl-paste` (Wayland) or `xclip` (X11).
 Drag files and folders onto a folder to move them (an existing file is never
 overwritten). Deleting a file or folder deletes it permanently after asking; on an SSH host the question says
@@ -2784,9 +2784,70 @@ the old frames into the history, and it cannot erase the history with `CSI 3 J` 
 **Font.** The terminal uses the editor's font (`editor.fontFamily`) unless `terminal.fontFamily` names another one, for
 example a patched font such as `MesloLGS NF` that draws the icons of a shell prompt. The change applies to open terminals at once.
 
-**Images over SSH.** Copy an image and press Ctrl+V in a remote terminal (⌘V on macOS). Codeyard saves it as a
-private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
-limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.
+**Keys.** While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it, also when they
+are a shortcut elsewhere: F10 in htop, Ctrl+B in tmux, Ctrl+W, Ctrl+P and Alt+F in the shell. (On macOS the shortcuts with ⌘
+work everywhere.) These stay with Codeyard: Ctrl+\`, Ctrl+Tab, Ctrl+Page Up / Down, Shift+F10, zoom, and Ctrl+Shift+letter.
+To keep a shortcut in the terminal, list its command (the ids are those of `keybindings.jsonc`):
+
+```jsonc
+"terminal.commandsToSkipShell": ["workbench.quickOpen", "debug.start"]
+```
+
+An entry of your own in `keybindings.jsonc` without a `when` also works in the terminal, and one with
+`"command": null, "when": "Terminal"` gives a key to the program.
+
+Programs that ask for the kitty keyboard protocol, such as Claude Code, Codex, Neovim and fish, tell keys apart that are the
+same to other programs: Shift+Enter makes a new line in Claude Code and Codex, and Ctrl+I is not Tab. Codeyard reports key
+repeats and releases and the shifted character too, but not every key as an escape code. If a program that was killed
+leaves the shell with keys like `^[[99;5u`, use *Reset Terminal*; with shell integration this happens by itself.
+
+**Pasting pictures and files.** Programs in a terminal, such as command-line assistants, take a picture as the path of its file.
+Paste (⌘V, Ctrl+Shift+V) looks at the clipboard in this order:
+
+1. *Files* copied in Finder or another file manager: their paths, quoted for the shell. Dropping files on a terminal does the
+   same.
+2. *Text.* It also wins over a picture beside it, such as copied spreadsheet cells. To have the picture instead, use
+   *Terminal: Paste as Image* (Command Palette, right-click menu, Terminal menu).
+3. *A picture*, such as a screenshot: it is saved as a private temporary file and the path is pasted. TIFF and BMP pictures are
+   converted to PNG first.
+
+In an SSH terminal the picture is saved on the host, in its `/tmp` directory, where it stays until the host cleans it up. That
+goes for picture files too (PNG, JPEG, GIF, WebP, TIFF, BMP; copied or dropped); Ctrl+V sends them as well. A picture may have
+32 MiB. Other files and folders are not sent; drop them on the Explorer to upload them. Several pastes are sent one after the
+other. A slow one shows a notice at the top of the terminal, with *Cancel* (also *Terminal: Cancel Picture Upload*).
+
+- With `ssh` or `docker exec` typed into a local terminal, Codeyard cannot save anything on the other side. The local path is
+  pasted, with a warning. Open the host with *Remote: Connect to Host or Switch Workspace…* to paste pictures there.
+- An SSH host that runs Windows cannot receive pictures yet; Codeyard says so.
+- In a WSL terminal on Windows, paths are pasted as Linux sees them (`/mnt/c/…`).
+
+**Pictures in the terminal.** Programs can draw pictures with Kitty's graphics protocol (PNG or raw pixels, sent in the
+output itself), in local and SSH terminals. A picture moves with its text into the history, follows the font size, and is left
+out of copied and saved text.
+
+- *Claude Code* draws by a list of terminal names that does not have Codeyard. New terminals therefore set
+  `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`, the variable it has for terminals that can draw. Set it to `0` in a profile's `env` or
+  in your shell's startup file to go without. If the thumbnails in the conversation still do not show, set
+  `CLAUDE_CODE_IMAGE_THUMBNAILS=1` yourself; Codeyard leaves that choice of Claude Code's to you.
+- A picture is drawn where the program put Kitty's placeholder characters or, without them, at the cursor. Text written over a
+  picture at the cursor replaces that part of it.
+- Pictures from files, animations and other picture formats (iTerm2, Sixel) are not supported; a program is told so, and the
+  file it names is never opened.
+- One picture can have 20 MB of data and 16 million pixels, a terminal 256 pictures and 128 MB of them in memory, all terminals
+  together 320 MB. Over the memory, the picture not seen for the longest time becomes an empty frame, as does a broken one; over
+  the number it goes, and its place is blank.
+- After a restart of the app the pictures are gone and their place stays blank until the program draws again.
+- Inside tmux or screen pictures do not show. A profile that starts one of them does not set the variable. One started from a
+  shell inherits it, and hands it to every shell in it: put `[ -n "$TMUX$STY" ] && unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES` in the
+  shell's startup file to get Claude Code's text instead of blank lines. Typing `ssh host` in a local terminal does not pass it on.
+- On a Windows host the variable is not set.
+
+`"terminal.images": false` turns pictures off: their place stays blank, and new terminals do not set the variable.
+
+**Accents and input methods.** Dead keys, input methods (Japanese, Chinese and others), dictation and the character picker write
+into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. On macOS it is written as it stands
+when the keyboard goes to another part of the window; on Windows and Linux it goes along to the next text field. A letter you
+hold down repeats.
 
 **Selecting and copying.** Drag to select, double-click for a word, triple-click for a line. The selection stays on its
 text while a program such as Claude Code or Codex redraws or adds lines below it. While Claude Code or Codex runs, a
@@ -2801,10 +2862,21 @@ program, and Shift or ⌥ then opens the menu.
 **Shell integration.** zsh, bash, fish and PowerShell mark each prompt and command, with no setup:
 
 - A dot beside each command shows how it ended: green for success, red for failure.
-- ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓) jump between commands. ⌘↑ / ⌘↓ scroll to the top and bottom of the history.
+- ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓) jump between commands (see *Moving through commands and messages*). ⌘↑ / ⌘↓ scroll to the top and bottom of the history.
 - *Terminal: Copy Last Command Output* copies what the last command printed.
 - *Reset Terminal* (right-click menu) switches off a mouse mode or full-screen mode that a dropped SSH connection or a killed program left on.
 - A split opens in the folder the shell is in.
+
+**Moving through commands and messages.** ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), or *Terminal: Go to Previous / Next Command or
+Message* (also in the Terminal menu and the right-click menu), step through the commands of a shell and through the messages
+you sent to a coding agent in it. While you are scrolled up, buttons at the lower right do the same and scroll to the bottom; they say how many new lines have come below. At the
+end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
+what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
+agent that says nothing has none. That needs Claude Code's classic view, where its text goes into the terminal's history:
+`/tui default` in Claude Code switches to it. The fullscreen view keeps its text to itself, so there is nothing to step to; after
+you scroll up in it, the button for the end presses its own key for that (Ctrl+End). In tmux there are no steps either, for
+commands or messages: it shows a screen of its own and keeps the history (its copy mode scrolls it). The steps stay when an SSH
+connection drops and comes back and after *Reload Window*. After a restart of Codeyard they begin anew, like the history.
 
 **Recent commands and folders.** *Terminal: Run Recent Command…* lists the commands you ran in this workspace, newest
 first, and *Terminal: Go to Recent Directory…* the folders your shell was in (both also in the terminal's right-click
@@ -2830,7 +2902,7 @@ Only the last 8 KB of the failed command's output is looked at. `"terminal.quick
 While you read a long output, the command it belongs to stays pinned over the first row; click it to scroll to its prompt
 (`"terminal.stickyScroll.enabled"`, on by default). It is left out where it would be in the way or could be wrong: in full-screen
 programs and programs that read the mouse, while the find bar is open, for commands of more than one row, and for commands from
-before the terminal's width changed, the screen was cleared or output was lost while the connection was away.
+before the screen was cleared or output was lost while the connection was away.
 
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
@@ -2852,10 +2924,17 @@ terminal host. Keep `"args": []` so Codeyard skips the login-shell flag. Use the
 the terminal host cannot find it on PATH. Choose *Terminal: New Terminal with Profile…* to start a tool.
 For shell aliases, use *Terminal: Save Command…* instead.
 
-**AI response notifications.** To hear when a reply is ready while the CLI stays open, merge the
+**What an agent is doing.** A coding agent that reports its work to the terminal (OSC 7501; Claude Code does) shows it on
+its tab, on this computer and over SSH: a dot in the accent colour while it works, a bell while it waits for your permission
+or an answer, a green dot when it is done and a red one when it failed; the tab's tooltip says it in words, and the +N button at the end of the tabs has the same signs for those out of view. When the terminal
+is not in front, waiting, done and failed also cause a notice, at most one every few seconds (a later one waits and says what holds then), unless
+`terminal.notifications` is off. Nothing is guessed from the text on the screen, and a report changes only its own terminal.
+
+**AI response notifications.** Agents that do not report their work can still say when a reply is ready. To hear when a reply is ready while the CLI stays open, merge the
 [optional Codex and Claude profiles](../examples/ai-turn-notifications.json) into your Codeyard user settings
 and start the corresponding **(notify)** profile. For Gemini CLI, merge the [AfterAgent hook](../examples/gemini-turn-notifications.json)
-into Gemini's settings. These examples require a POSIX shell and a controlling terminal at `/dev/tty`.
+into Gemini's settings. These examples require a POSIX shell. Those for Codex and Gemini write to the terminal at `/dev/tty`; hooks of
+Claude Code have none, so its hook hands the signal to Claude Code (`terminalSequence`), which writes it.
 They apply to sessions launched with those settings. The Codex profile overrides its external notifier
 for that session and limits built-in TUI notifications to approval requests. Codex passes conversation data as a
 process argument to its notifier. The example ignores that argument. Review existing hooks before merging.
@@ -2873,6 +2952,8 @@ and switch to another tab before the delay ends.
 sleep 5 && printf '\033]777;notify;Codeyard;agent-turn-complete\007'
 ```
 
+A terminal is named after what runs in it: the coding agent with its topic, the title a program sets, a command that has run
+for more than a second, else the folder. The name you give it, or its profile's, stays.
 A terminal's tab menu can rename it, give it a colour or kill it. *Terminal: Kill All Terminals* closes every terminal,
 *Terminal: Kill Other Terminals* every one but the active terminal.
 
@@ -2910,10 +2991,13 @@ both halves of a split:
 
 **Safety.**
 
-- Closing a terminal never asks by default. Set `terminal.confirmOnClose` to `running` to be asked when a program runs in it, or to `always`.
-- Pasted text cannot end bracketed paste early. Control characters are removed when the shell does not use bracketed
-  paste (`terminal.sanitizePaste`).
-- A paste of several lines asks before it runs (`terminal.warnMultilinePaste`).
+- Closing a terminal, its window or Codeyard asks first while a coding agent works in it. For closing a terminal, set
+  `terminal.confirmOnClose` to `running` to be asked when any other program runs in it too, or to `always`; `never` asks
+  nothing. The question when you quit says whether the terminals go on for a while (`terminal.persistentSessionTimeout`).
+- Pasted text cannot end bracketed paste early. Control characters, such as a Ctrl+C that would end the paste and run
+  the next line, are removed too; tabs and line breaks stay (`terminal.sanitizePaste`: `auto` and `always` do the same, `off` keeps them).
+- A paste of several lines asks before it runs (`terminal.warnMultilinePaste`). In a shell without bracketed paste, such as
+  the bash that macOS comes with, one line that ends with a line break asks too, since the break runs it at once.
 - Programs may write to the clipboard (OSC 52) only right after you copy in them: let go of a drag or a double-click, or
   press Ctrl+C (`terminal.allowClipboardWrite`: `copy`, `always` or `off`). Output on its own, such as a file printed with
   `cat`, cannot replace the clipboard. This setting and the two paste settings above are read only from your own

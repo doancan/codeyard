@@ -252,8 +252,9 @@ fn still_runs(child: &mut Child) {
 fn path_after_startup(name: &str, shell: &str, files: &[(&str, &str)]) {
     let daemon = Daemon::start(name);
     let home = daemon.dir.join("home");
-    // Ubuntu's own zshrc sets completion up and asks a question first where others can write to its folders, as on GitHub's runners.
-    for (file, text) in [&[(".zshenv", "skip_global_compinit=1\n")], files].concat() {
+    std::fs::create_dir_all(&home).unwrap();
+    test_home::keep_zsh_from_asking(&home).unwrap();
+    for (file, text) in files {
         let file = home.join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();

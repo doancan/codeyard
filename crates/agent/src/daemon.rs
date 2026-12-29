@@ -188,6 +188,8 @@ fn start_reaper(registry: Arc<Registry>, at_exit: impl FnOnce() + Send + 'static
                 empty_since = None;
             } else if empty_since.get_or_insert_with(Instant::now).elapsed() >= idle {
                 at_exit();
+                #[cfg(unix)]
+                crate::pty::wait_for_endings();
                 std::process::exit(0);
             }
         }

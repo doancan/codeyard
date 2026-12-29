@@ -658,7 +658,7 @@ impl Workbench {
             if in_process {
                 return filter_log_lines(&p, &pat);
             }
-            let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+            let q = crate::shell_quote::quote;
             // `cut`: limit a single line to 2000 characters (so minified JSON logs don't lock up the screen).
             let script = format!("tail -c 268435456 -- {} | grep -a -i -E -e {} | cut -c1-2000 | tail -n 5000", q(&p), q(&pat));
             let tools = |why: String| crate::i18n::tf("Filtering needs sh, tail, grep and cut on the host (on Windows: Git Bash or WSL). {}", &[&why]);

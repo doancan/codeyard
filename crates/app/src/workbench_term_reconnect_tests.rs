@@ -136,7 +136,7 @@ fn output(events: &std::sync::mpsc::Sender<host::PtyEvent>, text: &str) {
 
 fn taken(from: u64) -> (std::sync::mpsc::Sender<host::PtyEvent>, host::TakenBack) {
     let (tx, events) = std::sync::mpsc::channel();
-    (tx, host::TakenBack { pty: host::Pty { id: 7, events }, dropped: 0, from })
+    (tx, host::TakenBack { pty: host::Pty { id: 7, events }, dropped: 0, from, replayed: 0 })
 }
 
 fn view(host: &Arc<dyn Host>, back: host::TakenBack, cx: &mut gpui::VisualTestContext) -> Entity<TerminalView> {
@@ -574,4 +574,17 @@ fn closing_an_ended_terminal_leaves_the_shells_of_the_next_session_alone(cx: &mu
     }
     drop((ended, others));
     quit_over_ssh(wb, cx);
+}
+
+/// A new window takes a shell back in the middle of a picture. Nothing is lost, but the picture's start went to the window
+/// before, and its rest must not show as text.
+#[gpui::test]
+fn the_rest_of_a_picture_is_not_text_in_a_new_window(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = crate::qa_workbench_tests::setup(cx);
+    let host: Arc<dyn Host> = crate::container_monitor::tests::FixtureHost::new();
+    let (events, back) = taken(5000);
+    let term = view(&host, back, cx);
+    output(&events, &format!("{}\x1b\\and on", "QUJD".repeat(1200)));
+    screen_has(&term, cx, "and on");
+    assert!(!term.read_with(cx, |t, _| t.screen_text()).contains("QUJD"));
 }

@@ -10,8 +10,13 @@ use super::*;
 
 /// The most output one turn of the pump parses before the window gets to draw.
 const TURN_BYTES: usize = 256 * 1024;
+/// The least time the window has between two turns.
+const LEAST_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
 /// The least time between two turns while output keeps coming (a little under a 60 Hz frame).
 const FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(12);
+/// No slice begins later than this in a turn. Text of `TURN_BYTES` takes less; three bytes that fill the screen, repeated, take
+/// seconds.
+const TURN_TIME: std::time::Duration = FRAME_INTERVAL;
 
 /// One draw interval of PTY output. Keep the first chunk's allocation for the common single-read case.
 /// An exit without a code means the host disconnected.
@@ -56,7 +61,8 @@ enum Seam {
     /// The first shell of a new view.
     Start,
     /// The shell taken back; its output starts here in all it has written.
-    TakenBack(u64),
+    /// The first `replayed` bytes are from before the connection.
+    TakenBack { from: u64, replayed: u64 },
     /// Another shell: the one before ended with the session on the server.
     NewShell,
     /// Only the end of the shell is left.
@@ -168,6 +174,7 @@ impl TerminalView {
         let cleanup_host = Arc::downgrade(&host);
         let (cols, rows) = (self.size.cols as u16, self.size.rows as u16);
         let integration = cx.global::<crate::settings::Settings>().terminal_shell_integration;
+        let env = self.with_picture_support(env, cx);
         let spawn = cx.background_executor().spawn(async move {
             let cwd = match folders.as_slice() {
                 [] | [_] => folders.into_iter().next(),
@@ -253,7 +260,7 @@ impl TerminalView {
         }
         this.update(cx, |t, _| match turn.seam {
             Seam::Start | Seam::Ended => {}
-            Seam::TakenBack(from) => t.note_gap(from),
+            Seam::TakenBack { from, .. } => t.note_gap(from),
             Seam::NewShell => t.note_new_shell(),
         })
         .ok();
@@ -271,57 +278,91 @@ impl TerminalView {
             }
             PtyEvent::Exit(_) => true,
         });
-        // How long until a synchronized update that has not ended is applied anyway (`Terminal::release_expired_sync`).
-        let mut sync_left: Option<std::time::Duration> = None;
+        // How much of what comes is from before this connection (`feed_replayed`).
+        let mut replayed = if let Seam::TakenBack { replayed, .. } = turn.seam { replayed } else { 0 };
+        // How long until a synchronized update that has not ended is applied anyway (terminal_output.rs).
+        let mut update_left: Option<std::time::Duration> = None;
         loop {
-            let first = match sync_left {
+            let first = match update_left {
                 None => events.next().await,
                 Some(left) => match futures::future::select(events.next(), cx.background_executor().timer(left)).await {
                     futures::future::Either::Left((ev, _)) => ev,
-                    futures::future::Either::Right(_) => {
-                        let Ok(rest) = this.update(cx, |t, cx| {
-                            let rest = t.release_expired_sync();
-                            cx.notify();
-                            rest
-                        }) else {
-                            return;
-                        };
-                        sync_left = rest;
-                        continue;
-                    }
+                    // A turn without output: it applies the update.
+                    futures::future::Either::Right(_) => Some(PtyEvent::Output(Vec::new())),
                 },
             };
             let Some(first) = first else { break };
-            let started = std::time::Instant::now();
             // One turn takes what piled up, up to a byte budget: a flood is parsed in slices with the window drawn in between.
             let (output, exit) = output_turn(first, || events.try_recv().ok());
-            let alive = this
-                .update(cx, |t, cx| {
-                    if !output.is_empty() {
-                        backlog.consumed(output.len());
-                        t.note_output();
-                        t.feed(&output);
-                    }
-                    if let Some(code) = exit {
-                        t.source_ended(turn.number, code, cx);
-                    }
-                    if backlog.take_dropped() {
-                        t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
-                    }
-                    t.drain_events(cx);
-                    cx.notify();
-                    t.release_expired_sync()
-                })
-                .map(|left| sync_left = left)
-                .is_ok();
-            if !alive || exit.is_some() {
-                return;
+            let started = std::time::Instant::now();
+            let mut rest = &output[..];
+            loop {
+                let mut more = false;
+                let alive = this
+                    .update(cx, |t, cx| {
+                        t.end_late_update(std::time::Instant::now());
+                        if !rest.is_empty() {
+                            t.note_output();
+                        }
+                        let old = rest.len().min(usize::try_from(replayed).unwrap_or(usize::MAX));
+                        let done = if old > 0 || t.replaying {
+                            let done = t.feed_replayed(&rest[..old], TURN_TIME, cx);
+                            replayed -= done as u64;
+                            done
+                        } else {
+                            t.feed_for(rest, TURN_TIME)
+                        };
+                        backlog.consumed(done);
+                        rest = &rest[done..];
+                        if rest.is_empty() && exit.is_some() {
+                            // Nothing comes that could end it.
+                            t.end_update();
+                        }
+                        more = !rest.is_empty() || t.updates.is_due();
+                        if !more {
+                            if let Some(code) = exit {
+                                t.source_ended(turn.number, code, cx);
+                            }
+                            if backlog.take_dropped() {
+                                t.show_output_gap("output was dropped: the terminal could not keep up");
+                            }
+                        }
+                        t.drain_events(cx);
+                        let now = std::time::Instant::now();
+                        if t.updates.can_show(now) {
+                            cx.notify();
+                        }
+                        update_left = t.updates.left(now);
+                    })
+                    .is_ok();
+                if !alive || (!more && exit.is_some()) {
+                    return;
+                }
+                // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
+                // busy program costs one frame per interval rather than one per chunk.
+                // (Tests run on a clock that only moves when told to: a wait here would never end.)
+                if !cfg!(test) {
+                    let pause = if !more { FRAME_INTERVAL.saturating_sub(started.elapsed()) } else { LEAST_PAUSE };
+                    cx.background_executor().timer(pause.max(LEAST_PAUSE)).await;
+                }
+                if !more {
+                    break;
+                }
             }
-            // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
-            // busy program costs one frame per interval rather than one per chunk.
-            // (Tests run on a clock that only moves when told to: a wait here would never end.)
-            if let Some(rest) = FRAME_INTERVAL.checked_sub(started.elapsed()).filter(|_| !cfg!(test)) {
-                cx.background_executor().timer(rest).await;
+        }
+        // The events ended without an exit, perhaps inside an update.
+        loop {
+            let more = this.update(cx, |t, cx| {
+                t.end_update();
+                t.feed_for(&[], TURN_TIME);
+                cx.notify();
+                t.updates.is_due()
+            });
+            if !matches!(more, Ok(true)) {
+                break;
+            }
+            if !cfg!(test) {
+                cx.background_executor().timer(LEAST_PAUSE).await;
             }
         }
         this.update(cx, |t, cx| t.source_ended(turn.number, None, cx)).ok();
@@ -377,7 +418,7 @@ impl TerminalView {
     /// Go on with the shell taken back on `host`: the same screen, history and modes, then its output from where the last
     /// connection left off. What is missing in between is said.
     pub(crate) fn resume(&mut self, host: Arc<dyn Host>, back: host::TakenBack, cx: &mut Context<Self>) {
-        let host::TakenBack { pty, from, dropped } = back;
+        let host::TakenBack { pty, from, replayed, dropped } = back;
         self.host = host;
         if std::mem::take(&mut self.source.fresh) {
             self.note_reattached(from, dropped);
@@ -386,7 +427,7 @@ impl TerminalView {
         self.exit = None;
         self.restore_lost_modes();
         self.host.pty_resize(pty.id, self.size.cols as u16, self.size.rows as u16);
-        let turn = self.source.next(Seam::TakenBack(from));
+        let turn = self.source.next(Seam::TakenBack { from, replayed });
         cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         cx.notify();
     }
@@ -417,16 +458,39 @@ impl TerminalView {
         }
     }
 
-    /// The next output starts at `from` in all the shell has written: what never arrived before it is lost. The sequence it
-    /// may have been cut in is ended first (`CAN`), so the rest of it is not shown as text.
+    /// The next output starts at `from` in all the shell has written: what never arrived before it is lost.
     fn note_gap(&mut self, from: u64) {
         let lost = from.saturating_sub(self.source.seen.fetch_max(from, Ordering::Relaxed));
         if lost > 0 {
             // With it, perhaps, the end of a command and the start of others.
             self.marks.doubt();
             let notice = crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&lost]);
-            self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
+            self.show_output_gap(&notice);
         }
+    }
+
+    /// Output is missing before what comes next, and `notice` says so. The sequence it may have been cut in is ended first
+    /// (`CAN`), so the rest of it is not shown as text.
+    pub(super) fn show_output_gap(&mut self, notice: &str) {
+        // What an open update holds is from before the gap.
+        self.end_update();
+        self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
+        self.note_output_gap();
+    }
+
+    /// Output from before this connection. It changes what is shown and the modes, but nothing it asks is answered now: the
+    /// program has long stopped waiting, and would take the answer as typed. Feeds as `feed_for` does; `replaying` is still set
+    /// after it while some of an update is left, which goes next.
+    pub(super) fn feed_replayed(&mut self, data: &[u8], time: std::time::Duration, cx: &mut Context<Self>) -> usize {
+        self.replaying = true;
+        let done = self.feed_for(data, time);
+        if done == data.len() {
+            // An update that goes on in new output is not waited for: its first part must not be taken for new.
+            self.end_update();
+        }
+        self.drain_events(cx);
+        self.replaying = self.updates.is_due();
+        done
     }
 
     #[cfg(test)]
@@ -440,6 +504,9 @@ impl TerminalView {
         // The command that ran did not finish: it ends without a result, and nobody is told that it is done.
         self.marks.started = None;
         self.feed(LEAVE_PROGRAM);
+        self.keyboard = Default::default();
+        self.follow_theme(false);
+        self.status.clear(None);
     }
 
     /// Say that another shell follows.
@@ -483,12 +550,12 @@ impl TerminalView {
     /// A terminal taken back from the terminal daemon: `pty` already receives its events (output buffered while no
     /// window was attached comes first). A dimmed line says it was reconnected, and how much output was lost meanwhile.
     pub fn reattached(host: Arc<dyn Host>, back: host::TakenBack, saved: &crate::terminal_session::SavedTerminal, cx: &mut Context<Self>) -> Self {
-        let host::TakenBack { pty, dropped, from } = back;
+        let host::TakenBack { pty, dropped, from, replayed } = back;
         let mut view = Self::saved_view(host, saved, cx);
         view.pty = Some(pty.id);
         view.note_reattached(from, dropped);
         view.host.pty_resize(pty.id, view.size.cols as u16, view.size.rows as u16);
-        let turn = view.source.next(Seam::TakenBack(from));
+        let turn = view.source.next(Seam::TakenBack { from, replayed });
         cx.spawn(async move |this, cx| Self::pump(this, pty, turn, cx).await).detach();
         view
     }
@@ -524,6 +591,10 @@ impl TerminalView {
             notice.push_str(&format!(" ({})", crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&dropped])));
         }
         self.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+        // Also when nothing was lost: this view has not seen what came before `from`, which may be the start of a picture.
+        if from > 0 || dropped > 0 {
+            self.note_output_gap();
+        }
         self.source.seen.store(from, Ordering::Relaxed);
     }
 

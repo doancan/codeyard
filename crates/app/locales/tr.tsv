@@ -2437,8 +2437,14 @@ Next Match	Sonraki Eşleşme
 {}+ results	{}+ sonuç
 Clear Terminal	Terminali Temizle
 Reset Terminal	Terminali Sıfırla
-Jump to Bottom	En Alta Git
+Go to Previous Command or Message	Önceki Komuta veya Mesaja Git
+Go to Next Command or Message	Sonraki Komuta veya Mesaja Git
+Scroll to Bottom: {} new line|Scroll to Bottom: {} new lines	En Alta Kaydır: {} yeni satır
+{} new line|{} new lines	{} yeni satır
 Terminal: Reset Terminal	Terminal: Terminali Sıfırla
+Terminal: Paste as Image	Terminal: Görsel Olarak Yapıştır
+Terminal: Cancel Picture Upload	Terminal: Görsel Göndermeyi İptal Et
+Paste as Image	Görsel Olarak Yapıştır
 Scroll to Top	En Üste Kaydır
 Scroll to Bottom	En Alta Kaydır
 All Branches	Tüm Dallar
@@ -2574,7 +2580,18 @@ Ask before pasting several lines into the terminal	Terminale birden çok satır 
 Paste {} line into the terminal?|Paste {} lines into the terminal?	{} satır terminale yapıştırılsın mı?
 Remove control characters from pasted text	Yapıştırılan metinden denetim karakterlerini kaldır
 The shell may run each line as soon as it arrives.	Kabuk her satırı gelir gelmez çalıştırabilir.
-Ask before closing a terminal	Terminali kapatmadan önce sor
+Ask before closing a terminal, and before closing the window or quitting while a coding agent runs	Bir terminali kapatmadan ve kodlama ajanı çalışırken pencereyi kapatmadan ya da çıkmadan önce sor
+{} coding agent is running in this terminal. Close it anyway?|{} coding agents are running in these terminals. Close them anyway?	Burada {} kodlama ajanı çalışıyor. Yine de kapatılsın mı?
+{} coding agent is still running|{} coding agents are still running	{} kodlama ajanı hâlâ çalışıyor
+Closing the window ends their work.	Pencereyi kapatmak işlerini sonlandırır.
+Quitting ends their work.	Çıkmak işlerini sonlandırır.
+Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	Codeyard kapandıktan sonra terminaller {} dk daha çalışır. Devam etmek için bu süre içinde yeniden açın; sonra sonlanırlar.
+Quit	Çık
+Waiting for your permission	İzninizi bekliyor
+Has a question for you	Size bir sorusu var
+Waiting for you to sign in	Oturum açmanızı bekliyor
+Waiting for you	Sizi bekliyor
+Working	Çalışıyor
 Change Color…	Rengi Değiştir…
 Close the terminal?	Terminal kapatılsın mı?
 Closing a terminal ends the programs running in it.	Terminali kapatmak içinde çalışan programları sonlandırır.
@@ -2614,8 +2631,22 @@ Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
 Finished: {}	Bitti: {}
 Copy text selected with the mouse: while Claude Code or Codex runs, always, or never	Fareyle seçilen metni kopyala: Claude Code veya Codex çalışırken, her zaman ya da hiçbir zaman
 Hold Shift or ⌥ to select text	Metin seçmek için Shift veya ⌥ tuşuna basılı tutun
-Terminal: Go to Previous Command	Terminal: Önceki Komuta Git
-Terminal: Go to Next Command	Terminal: Sonraki Komuta Git
+Hold Shift or Alt to select text	Metin seçmek için Shift veya Alt tuşuna basılı tutun
+There is no picture on the clipboard.	Panoda görsel yok.
+The connection was lost while the picture was sent	Görsel gönderilirken bağlantı koptu
+Not pasted: {0}. The shell in this terminal can't open that path.	Yapıştırılmadı: {0}. Bu terminaldeki kabuk o yolu açamaz.
+The pasted path is on this computer; what runs inside {0} can't open it. Connect with Remote: Connect to Host or Switch Workspace… to paste pictures there.	Yapıştırılan yol bu bilgisayarda; {0} içinde çalışan program onu açamaz. Oraya görsel yapıştırmak için Uzak: Sunucuya Bağlan veya Çalışma Alanı Değiştir… ile bağlanın.
+Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	Codeyard henüz bir Windows sunucusuna görsel kaydedemiyor. Görseli oraya kopyalayıp yolunu yazın.
+Could not save the picture: {}	Görsel kaydedilemedi: {}
+Could not save the picture in {0}: {1}	Görsel {0} içine kaydedilemedi: {1}
+The host returned an unexpected path for the picture	Sunucu görsel için beklenmeyen bir yol döndürdü
+The picture has too many pixels	Görselde çok fazla piksel var
+Picture upload	Görsel gönderme
+Not sent: {0}. A terminal on {1} takes only pictures; drop other files on the Explorer to upload them.	Gönderilmedi: {0}. {1} üzerindeki terminal yalnızca görsel alır; diğer dosyaları yüklemek için Gezgin'e bırakın.
+Sending {0} picture to {1}…|Sending {0} pictures to {1}…	{1} sunucusuna {0} görsel gönderiliyor…
+Saving {0} picture…|Saving {0} pictures…	{0} görsel kaydediliyor…
+Terminal: Go to Previous Command or Message	Terminal: Önceki Komuta veya Mesaja Git
+Terminal: Go to Next Command or Message	Terminal: Sonraki Komuta veya Mesaja Git
 Terminal: Copy Last Command Output	Terminal: Son Komutun Çıktısını Kopyala
 Testing	Test
 View: Testing	Görünüm: Test
@@ -5041,18 +5072,18 @@ The key that adds a cursor when you click: alt (Cmd/Ctrl-click goes to the defin
 Could not clear the recent terminal commands: {}	Son terminal komutları temizlenemedi: {}
 Could not save the recent terminal commands: {}	Son terminal komutları kaydedilemedi: {}
 Find the program using the port	Bağlantı noktasını kullanan programı bul
-Go to Recent Directory…	Son Klasöre Git…
+Go to Recent Directory…	Son Klasörlerden Birine Git…
 Go to a recent folder	Son klasörlerden birine git
 Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only	Her çalışma alanının son terminal komutlarını ve klasörlerini sonraki açılış için sakla (boşlukla başlayan komutlar hiç saklanmaz). Kapatmak önceden kaydedilmiş listeleri silmez; Kaydedilen Terminal Geçmişini Temizle yalnızca açık çalışma alanının listelerini temizler
 No quick fixes for the last command.	Son komut için hızlı düzeltme yok.
-No recent commands yet: shell integration records the commands you run.	Henüz son komut yok: kabuk entegrasyonu çalıştırdığın komutları kaydeder.
-No recent folders yet: shell integration records the folders your shell is in.	Henüz son klasör yok: kabuk entegrasyonu kabuğunun bulunduğu klasörleri kaydeder.
+No recent commands yet: shell integration records the commands you run.	Henüz kaydedilen komut yok: kabuk entegrasyonu çalıştırdığınız komutları kaydeder.
+No recent folders yet: shell integration records the folders your shell is in.	Henüz kaydedilen klasör yok: kabuk entegrasyonu kabuğunuzun bulunduğu klasörleri kaydeder.
 Offer quick fixes for a failed terminal command (a light bulb on its mark); a fix is typed, never run	Başarısız bir terminal komutu için hızlı düzeltmeler sun (işaretinde bir ampul); düzeltme yazılır, asla çalıştırılmaz
 Open a terminal first.	Önce bir terminal aç.
 Push and set the upstream branch	İt ve üstkaynak dalını ayarla
 Quick fixes	Hızlı düzeltmeler
 Quick fixes are available for the last command: Terminal: Show Quick Fixes	Son komut için hızlı düzeltmeler var: Terminal: Hızlı Düzeltmeleri Göster
-Run Recent Command…	Son Komutu Çalıştır…
+Run Recent Command…	Son Komutlardan Birini Yaz…
 Run the command with a similar name	Benzer adlı komutu çalıştır
 Run what cargo suggests	cargo'nun önerdiğini çalıştır
 Run what npm suggests	npm'in önerdiğini çalıştır
@@ -5060,8 +5091,8 @@ See what listens on the host	Sunucuda neyin dinlediğini gör
 Show Ports	Bağlantı Noktalarını Göster
 Show Quick Fixes	Hızlı Düzeltmeleri Göster
 This terminal is not at a shell prompt: wait for the prompt.	Bu terminal bir kabuk isteminde değil: istemi bekle.
-Terminal: Go to Recent Directory…	Terminal: Son Klasöre Git…
-Terminal: Run Recent Command…	Terminal: Son Komutu Çalıştır…
+Terminal: Go to Recent Directory…	Terminal: Son Klasörlerden Birine Git…
+Terminal: Run Recent Command…	Terminal: Son Komutlardan Birini Yaz…
 Terminal: Show Quick Fixes	Terminal: Hızlı Düzeltmeleri Göster
 Type a recent command	Son komutlardan birini yaz
 Enter in a Markdown list item starts the next item (an empty item ends the list)	Markdown liste öğesinde Enter sonraki öğeyi başlatır (boş öğe listeyi bitirir)
@@ -5260,6 +5291,9 @@ Type a value	Bir değer yazın
 Type an address	Bir adres yazın
 Review Changes	Değişiklikleri İncele
 This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
+Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	Terminaldeki programların çizdiği görselleri göster. Yeni terminaller bunu Claude Code'a da bildirir
+Picture, {0} by {1} pixels	Görsel, {0} x {1} piksel
+Picture	Görsel
 wants to open {}	{} dosyasını açmak istiyor
 A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	“{0}” terminalindeki bir komut {1} dosyasını açmak istiyor. Açmak için o terminale geçin.
 The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	“{0}” terminali çok sayıda dosya istiyor: dakikada en çok {1} dosya açılır, diğerleri açılmadı.
@@ -5325,3 +5359,4 @@ Dictionaries used together; install more with *Spelling: Install Dictionary…*.
 Cargo features Run, Debug, the tasks and rust-analyzer build with, besides a target's required features; rust-analyzer gets those some package declares, unless your `rust-analyzer.cargo.features` says otherwise. *Rust: Select Features…* sets it.	Çalıştır, Hata Ayıkla, görevler ve rust-analyzer'ın derlerken kullandığı Cargo özellikleri (bir hedefin zorunlu özelliklerine ek olarak); `rust-analyzer.cargo.features` ayarınız başka bir şey söylemedikçe rust-analyzer bunlardan bir paketin bildirdiklerini alır. *Rust: Select Features…* ile ayarlanır.
 Which semantic token modifiers from rust-analyzer are drawn over the colours: `unsafe` is underlined in the warning colour, `mutable` is underlined and `consumed` (a value moved out by that use) is in italics. Needs `editor.semanticHighlighting`.	rust-analyzer'ın hangi anlamsal belirteç niteleyicilerinin renklerin üzerine çizileceği: `unsafe` uyarı renginde altı çizili, `mutable` altı çizili, `consumed` (o kullanımla taşınan bir değer) italik gösterilir. `editor.semanticHighlighting` gerekir.
 Override single colour roles; an entry in `[Theme Name]` applies to that theme only.	Tek tek renk rollerini değiştirir; `[Theme Name]` içindeki bir girdi yalnız o temaya uygulanır.
+While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read.	Odak bir terminaldeyken işlev tuşları, Ctrl+harf ve Alt+harf içindeki programa gider. Burada listelenen komutlar kısayollarını orada da korur, örneğin `["workbench.quickOpen", "debug.start"]` (kimlikler `keybindings.jsonc` dosyasındaki gibidir). Yalnız kendi ayarlarınız okunur.

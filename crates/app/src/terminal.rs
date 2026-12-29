@@ -11,7 +11,7 @@ use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{CursorShape, Processor, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{CursorShape, Processor};
 use gpui::{
     App, Bounds, ClipboardItem, Context, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId,
     KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollWheelEvent, SharedString, Style, TextRun, Window, actions, div,
@@ -27,6 +27,8 @@ actions!(
     terminal,
     [
         TermPaste,
+        TermPasteAsImage,
+        TermCancelPictureUpload,
         TermCopy,
         TermClear,
         TermReset,
@@ -44,14 +46,29 @@ actions!(
     ]
 );
 
+#[path = "terminal_agent.rs"]
+mod agent;
+pub use agent::state_text;
+#[path = "terminal_answers.rs"]
+mod answers;
 #[path = "terminal_attach.rs"]
 mod attach;
+#[path = "terminal_cells.rs"]
+mod cells;
 #[path = "terminal_clear.rs"]
 mod clear;
 #[path = "terminal_colors.rs"]
 mod colors;
+#[path = "terminal_compose.rs"]
+mod compose;
+#[path = "terminal_files.rs"]
+mod files;
 #[path = "terminal_find.rs"]
 mod find;
+#[path = "terminal_graphics.rs"]
+mod graphics;
+#[path = "terminal_input.rs"]
+mod input;
 #[path = "terminal_keys.rs"]
 mod keys;
 #[path = "terminal_links.rs"]
@@ -60,21 +77,45 @@ mod links;
 mod marks;
 #[path = "terminal_modes.rs"]
 mod modes;
+#[path = "terminal_output.rs"]
+mod output;
 #[path = "terminal_overlays.rs"]
 mod overlays;
+#[path = "terminal_paint.rs"]
+mod paint;
+pub(crate) use paint::LINE_HEIGHT;
+use paint::{PAD_X, PAD_Y, TerminalElement, metrics};
+#[path = "terminal_picture_cells.rs"]
+mod picture_cells;
+#[path = "terminal_picture_decode.rs"]
+mod picture_decode;
+#[path = "terminal_picture_paint.rs"]
+mod picture_paint;
+#[path = "terminal_picture_view.rs"]
+mod picture_view;
+#[path = "terminal_pictures.rs"]
+mod pictures;
 #[path = "terminal_quick_fixes.rs"]
 mod quick_fixes;
+#[path = "terminal_rows.rs"]
+mod rows;
+#[path = "terminal_steps.rs"]
+mod steps;
 #[path = "terminal_sticky.rs"]
 mod sticky;
 #[cfg(test)]
 pub(crate) use sticky::sticky_bounds_for_test;
+#[path = "terminal_titles.rs"]
+mod titles;
 #[path = "terminal_typed.rs"]
 mod typed;
+#[path = "terminal_uploads.rs"]
+mod uploads;
 
-pub use keys::key_to_bytes;
 #[cfg(test)]
-use keys::macos_line_editing;
+use keys::{key_to_bytes, macos_line_editing};
 pub use marks::{Activity, Finished, QUIET_GAP};
+use picture_cells::text_char;
 
 #[path = "terminal_mouse.rs"]
 mod mouse;
@@ -87,11 +128,15 @@ mod revival;
 mod scroll;
 #[path = "terminal_selection.rs"]
 mod selection;
+pub(crate) use selection::is_agent;
 
 #[cfg(test)]
 #[path = "terminal_scroll_tests.rs"]
 mod scroll_tests;
 
+#[cfg(test)]
+#[path = "terminal_keyboard_tests.rs"]
+mod keyboard_tests;
 #[cfg(test)]
 #[path = "terminal_redraw_tests.rs"]
 mod redraw_tests;
@@ -118,6 +163,8 @@ pub enum TerminalEvent {
     },
     /// An image could not be transferred to the terminal's host.
     ImagePasteFailed(String),
+    /// What the user should know about a paste or a drop of files.
+    PasteNotice(String),
     /// ⌘-click: URL or file location.
     OpenLink(crate::links::Link),
     /// Right click (window coordinates): copy, paste, select all, find, clear.
@@ -155,8 +202,6 @@ pub struct Launch {
 
 /// Upper bound (bytes) on terminal output not yet parsed.
 const MAX_BACKLOG: usize = 32 * 1024 * 1024;
-/// The window hears of a changed title at most this often.
-const TITLE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Pending-output counter between the bridge thread and the UI: a chunk over the limit is dropped (see `admit`).
 pub(crate) struct OutputBacklog {
@@ -252,6 +297,7 @@ pub struct TerminalView {
     /// title (a spinner) would otherwise rebuild the whole window for every frame of it.
     title_told: std::time::Instant,
     title_waiting: bool,
+    program_titles: titles::ProgramTitles,
     /// Program and arguments it was started with (`None`: the user's shell), kept so a restart can start the same.
     launched: (Option<String>, Option<Vec<String>>),
     /// The agent it was saved with, kept for the next save while no Agents panel runs it (`terminal_revival.rs`).
@@ -265,7 +311,9 @@ pub struct TerminalView {
     /// Where its output comes from now (terminal_attach.rs).
     source: attach::Source,
     term: Term<Listener>,
-    parser: Processor<StdSyncHandler>,
+    parser: Processor<output::HoldsNothing>,
+    /// Synchronized updates, which the parser would apply in one go.
+    updates: output::Updates,
     events: Listener,
     pub title: SharedString,
     exit: Option<Option<i32>>,
@@ -279,13 +327,18 @@ pub struct TerminalView {
     selecting: bool,
     /// Programs may erase the scrollback (`terminal.allowClearHistory`).
     allow_clear_history: bool,
-    /// The start of an erase sequence that a read ended in the middle of (terminal_clear.rs).
-    clear_carry: Vec<u8>,
+    /// The start of a character or of an erase sequence that a read ended in the middle of (terminal_clear.rs).
+    read_carry: Vec<u8>,
+    /// Graphics commands in the output (terminal_graphics.rs).
+    graphics: graphics::Scanner,
+    /// The pictures they brought (terminal_pictures.rs).
+    pictures: pictures::Pictures,
     /// "Hold Shift to select": shown for a moment when a drag went to a program that reads the mouse; when it last showed.
     shift_hint: bool,
     shift_hint_last: Option<std::time::Instant>,
     /// The left button as a program that reads the mouse sees it (terminal_mouse.rs).
     program_mouse: mouse::ProgramMouse,
+    uploads: uploads::Uploads,
     /// Link hovered while ⌘ is held: (screen row, columns).
     hover_link: Option<(usize, std::ops::Range<usize>)>,
     /// Where the link under the pointer (OSC 8: any text can stand for any address) really goes.
@@ -303,7 +356,25 @@ pub struct TerminalView {
     pub icon: Option<String>,
     /// Shell integration: sequences in the output and the commands they mark.
     osc: crate::terminal_osc::Scanner,
+    /// The parser is spared the rest of a sequence that is too long.
+    osc_cut: bool,
     marks: marks::Marks,
+    /// What the program asked for of the kitty keyboard protocol.
+    keyboard: crate::terminal_keyboard::KeyboardModes,
+    /// Keys whose press the program got and that are still down.
+    keys_down: Vec<String>,
+    /// Text of an input method or a dead key that is not finished.
+    composing: compose::Composing,
+    rewrap: rows::Rewrap,
+    told: answers::Told,
+    /// What the program says about its own work, and when that last caused a notice.
+    status: crate::terminal_status::AgentStatus,
+    status_told: Option<std::time::Instant>,
+    /// What to say about the program's state, not told yet.
+    notice_waiting: Option<String>,
+    notice_timer: bool,
+    /// Output from before this connection is being shown: what it asked was answered then, or by nobody (`feed_replayed`).
+    replaying: bool,
     focus_handle: FocusHandle,
 }
 
@@ -364,11 +435,17 @@ impl TerminalView {
             out.push(b);
         }
         self.feed(&out);
+        self.work_on_pictures(cx);
         cx.notify();
     }
 
     /// Clears an output-only terminal for a new run.
     pub fn reset_output(&mut self, cx: &mut Context<Self>) {
+        // What the last run left unfinished is not part of the next.
+        self.read_carry.clear();
+        self.updates = Default::default();
+        self.graphics = Default::default();
+        self.pictures.forget_transfer();
         // Our own clear, not a program's: it takes the history along.
         // Screen first, then the history: the other way round the cleared screen would end up in it.
         self.feed_chunk(b"\x1b[H\x1b[2J\x1b[3J");
@@ -379,12 +456,15 @@ impl TerminalView {
     fn blank(host: Arc<dyn Host>, cwd: Option<String>, color: Option<String>, cx: &mut Context<Self>) -> Self {
         let size = TermSize { cols: 100, rows: 24 };
         let events = Listener::default();
+        cx.observe_global::<crate::ui::ActiveTheme>(Self::theme_changed).detach();
         // Scrollback from settings (default 2,000; 10,000 × 200 columns can reach ~45 MB).
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
-        let config = Config { scrolling_history: scrollback, ..Config::default() };
-        let term = Term::new(config, &size, events.clone());
+        let term = Term::new(rows::config(scrollback), &size, events.clone());
+        let id = cx.entity_id();
+        cx.on_release(move |t, cx| t.drop_pictures(id, cx)).detach();
+        cx.observe_global::<crate::settings::Settings>(|t, cx| t.show_pictures(cx.global::<crate::settings::Settings>().terminal_images, cx)).detach();
         TerminalView {
-            title: "terminal".into(),
+            title: crate::terminal_naming::name(&crate::terminal_naming::Facts { folder: cwd.as_deref(), ..Default::default() }).into(),
             cwd,
             host,
             pty: None,
@@ -392,8 +472,9 @@ impl TerminalView {
             starting: false,
             pending_input: Vec::new(),
             title_locked: false,
-            title_told: std::time::Instant::now() - TITLE_EVERY,
+            title_told: std::time::Instant::now() - titles::TITLE_EVERY,
             title_waiting: false,
+            program_titles: Default::default(),
             launched: (None, None),
             agent: None,
             has_shell: false,
@@ -402,6 +483,7 @@ impl TerminalView {
             source: Default::default(),
             term,
             parser: Processor::new(),
+            updates: Default::default(),
             events,
             exit: None,
             error: None,
@@ -409,10 +491,13 @@ impl TerminalView {
             grid: (Point::default(), px(8.)),
             selecting: false,
             allow_clear_history: cx.global::<crate::settings::Settings>().terminal_allow_clear_history,
-            clear_carry: Vec::new(),
+            read_carry: Vec::new(),
+            graphics: Default::default(),
+            pictures: pictures::Pictures::new(cx.global::<crate::settings::Settings>().terminal_images),
             shift_hint: false,
             shift_hint_last: None,
             program_mouse: Default::default(),
+            uploads: Default::default(),
             find: None,
             hover_link: None,
             hover_uri: None,
@@ -425,7 +510,18 @@ impl TerminalView {
             color,
             icon: None,
             osc: Default::default(),
+            osc_cut: false,
             marks: Default::default(),
+            keyboard: Default::default(),
+            keys_down: Vec::new(),
+            composing: Default::default(),
+            rewrap: Default::default(),
+            told: answers::Told::new(cx),
+            status: Default::default(),
+            status_told: None,
+            notice_waiting: None,
+            notice_timer: false,
+            replaying: false,
             focus_handle: cx.focus_handle(),
             size_lead: None,
         }
@@ -434,79 +530,56 @@ impl TerminalView {
     /// Bytes from the program. A full-screen clear (`CSI 2 J`) wipes the screen without pushing it into the history
     /// (terminal_clear.rs); everything else goes to the parser as it comes.
     fn feed_chunk(&mut self, data: &[u8]) {
+        self.note_place();
         // TUIs that redraw in place erase the selected lines; the selection follows its text (terminal_selection.rs).
         let kept = self.keep_selection();
         // Each shell-integration sequence is noted where it ends, with the cursor where the parser left it.
         let mut at = 0;
         for (end, ev) in self.osc.scan(data) {
-            self.advance_marked(&data[at..end]);
+            if !std::mem::replace(&mut self.osc_cut, ev == crate::terminal_osc::OscEvent::CutStart) {
+                if ev.is_ours_alone() {
+                    self.advance_marked(&data[at..end - 1]);
+                    self.advance_marked(b"\x18");
+                } else {
+                    self.advance_marked(&data[at..end]);
+                }
+            }
             at = end;
             self.on_osc(ev);
         }
-        self.advance_marked(&data[at..]);
-        self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
-        // Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
-        // parser's view offset past the end of the history, and drawing that panics: bring it back inside.
-        let grid = self.term.grid();
-        let (offset, history) = (grid.display_offset(), grid.history_size());
-        if offset > history {
-            self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(history as i32 - offset as i32));
+        if !self.osc_cut {
+            self.advance_marked(&data[at..]);
         }
-        self.update_mark_shift();
+        self.restore_selection(kept, selection::scroll_bound(data, self.term.screen_lines()));
+        self.keep_view_in_history();
         // New output can push lines into the history, so a remembered match would point at the wrong cells.
         self.forget_find_match();
     }
 
-    /// A program that began a synchronized update (`CSI ? 2026 h`) and never ended it must not freeze the screen: the parser
-    /// holds the bytes back until the end comes, and only the caller can say that the time is up. Applies what was held once
-    /// it is; otherwise returns how long until then (`None`: no update pending).
-    pub(super) fn release_expired_sync(&mut self) -> Option<std::time::Duration> {
-        self.release_expired_sync_at(std::time::Instant::now())
-    }
-
-    /// [`Self::release_expired_sync`] at the time `now` (tests move the clock instead of waiting).
-    fn release_expired_sync_at(&mut self, now: std::time::Instant) -> Option<std::time::Duration> {
-        let deadline = self.parser.sync_timeout().sync_timeout()?;
-        let left = deadline.checked_duration_since(now);
-        if left.is_none() {
-            self.parser.stop_sync(&mut self.term);
-            self.forget_find_match();
-        }
-        left
-    }
-
-    /// A title from the program: nothing happens when it is the same, and the window is told at most every `TITLE_EVERY`
-    /// (the first change at once, a quicker one after the pause).
-    fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
-        if self.title == title {
-            return;
-        }
-        self.title = title;
-        if self.title_told.elapsed() >= TITLE_EVERY {
-            self.title_told = std::time::Instant::now();
-            cx.emit(TerminalEvent::TitleChanged);
-        } else if !std::mem::replace(&mut self.title_waiting, true) {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TITLE_EVERY).await;
-                this.update(cx, |t, cx| {
-                    t.title_waiting = false;
-                    t.title_told = std::time::Instant::now();
-                    cx.emit(TerminalEvent::TitleChanged);
-                })
-                .ok();
-            })
-            .detach();
+    /// Deleting lines (`CSI M`, which full-screen programs send all the time) while the view is scrolled back can leave the
+    /// parser's view offset past the end of the history, and drawing that panics: bring it back inside.
+    fn keep_view_in_history(&mut self) {
+        let grid = self.term.grid();
+        let (offset, history) = (grid.display_offset(), grid.history_size());
+        if offset > history {
+            self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(history as i32 - offset as i32));
         }
     }
 
     fn drain_events(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.marks.activity_changed) {
             cx.emit(TerminalEvent::ActivityChanged);
+            if !self.title_locked && self.marks.started.is_some() {
+                self.name_after_a_while(cx);
+            }
         }
         self.report_marks(cx);
+        self.work_on_pictures(cx);
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
         for ev in events {
             match ev {
+                TermEvent::PtyWrite(_) | TermEvent::ColorRequest(..) | TermEvent::TextAreaSizeRequest(_) | TermEvent::ClipboardStore(..) if self.replaying => {}
+                TermEvent::TextAreaSizeRequest(format) => self.write(format(self.pixel_size()).into_bytes()),
                 // The terminal is answering a query (like the cursor position): write it back to the shell.
                 TermEvent::PtyWrite(s) => self.write(s.into_bytes()),
                 TermEvent::ColorRequest(index, format) => {
@@ -514,9 +587,8 @@ impl TerminalView {
                         self.write(format(rgb).into_bytes());
                     }
                 }
-                TermEvent::Title(_) | TermEvent::ResetTitle if self.title_locked => {}
-                TermEvent::Title(t) => self.set_title(t.into(), cx),
-                TermEvent::ResetTitle => self.set_title("terminal".into(), cx),
+                TermEvent::Title(title) => self.on_program_title(Some(title)),
+                TermEvent::ResetTitle => self.on_program_title(None),
                 // OSC 52: as the setting says; by default right after a copy in the program (terminal_mouse.rs).
                 ev @ TermEvent::ClipboardStore(..) => {
                     let allowed = self.takes_clipboard_write(&cx.global::<crate::settings::Settings>().terminal_allow_clipboard_write);
@@ -528,6 +600,7 @@ impl TerminalView {
                 _ => {}
             }
         }
+        self.update_name(cx);
         // Always said: the flag on the terminal and the project shows whatever `terminal.notifications` says about notices.
         if std::mem::take(&mut self.marks.turn_complete)
             && cx.global::<crate::settings::Settings>().terminal_notifications
@@ -536,6 +609,7 @@ impl TerminalView {
             self.marks.unseen = Some(Finished::AgentTurn);
             cx.emit(TerminalEvent::AgentTurnComplete);
         }
+        self.tell_state(cx);
         if let Some(message) = self.marks.attention.take() {
             cx.emit(TerminalEvent::Attention(message));
         }
@@ -556,6 +630,9 @@ impl TerminalView {
             }
             self.selecting = false;
             self.exit = Some(code);
+            if code.is_some() {
+                self.status.clear(None);
+            }
             if code.is_some() || self.source.ended_unseen {
                 self.pty = None;
             }
@@ -622,11 +699,8 @@ impl TerminalView {
         if (cols, rows) == (self.size.cols, self.size.rows) {
             return;
         }
-        if cols != self.size.cols {
-            self.marks.doubt();
-        }
         self.size = TermSize { cols, rows };
-        self.term.resize(self.size);
+        self.resize_rows(self.size);
         self.forget_find_match();
         if let Some(id) = self.pty {
             self.host.pty_resize(id, cols as u16, rows as u16);
@@ -649,12 +723,12 @@ impl TerminalView {
     /// output: a long compiler line must not be split).
     pub fn scrollback_text(&self) -> String {
         let grid = self.term.grid();
-        let cols = grid.columns();
+        let last = grid.last_column();
         let mut out = String::new();
         for i in grid.topmost_line().0..=grid.bottommost_line().0 {
             let row = &grid[Line(i)];
-            let text: String = (0..cols).map(|c| &row[Column(c)]).filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|cell| cell.c).collect();
-            if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            let text = cells::row_text(row, grid.columns());
+            if row[last].flags.contains(Flags::WRAPLINE) {
                 out.push_str(&text);
             } else {
                 out.push_str(text.trim_end());
@@ -696,9 +770,10 @@ impl TerminalView {
         for cell in content.display_iter {
             let row = (cell.point.line.0 + offset) as usize;
             if row < rows.len() && !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                rows[row].push(cell.c);
+                cells::push_text(&mut rows[row], &cell);
             }
         }
+        self.describe_pictures(&mut rows);
         let cur_row = content.cursor.point.line.0 + offset;
         let cursor = (cur_row >= 0 && (cur_row as usize) < rows.len()).then_some((cur_row as usize, content.cursor.point.column.0));
         (rows.into_iter().map(|r| r.trim_end().to_string()).collect(), cursor)
@@ -735,70 +810,6 @@ impl TerminalView {
                 crate::painted::TextLine { start: *start, cells, end, top, bottom: top + line_h, line_break: px(0.) }
             })
             .collect()
-    }
-
-    fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Typing in the find bar: those keys bubble up here but are not for the shell.
-        if self.find_has_focus(window, cx) {
-            return;
-        }
-        let k = &ev.keystroke;
-        let bytes = key_to_bytes(k, *self.term.mode());
-        let printable = bytes.as_deref().and_then(|data| std::str::from_utf8(data).ok());
-        if crate::workbench::switching_terminal_input(window, printable, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        // On Windows and Linux, Ctrl+C copies selected terminal text. Without a
-        // selection it must still reach the program as the interrupt character.
-        if !cfg!(target_os = "macos")
-            && k.key == "c"
-            && k.modifiers.control
-            && !k.modifiers.shift
-            && !k.modifiers.alt
-            && !k.modifiers.platform
-            && let Some(text) = self.term.selection_to_string().filter(|s| !s.is_empty())
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.term.selection = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        // The shell is gone: a key closes the tab, except those that read the output left behind (the copy above, paging).
-        if self.exit.is_some() || self.error.is_some() {
-            let reading = matches!(k.key.as_str(), "pageup" | "pagedown" | "home" | "end");
-            if !k.modifiers.platform && !reading {
-                cx.stop_propagation();
-                cx.emit(TerminalEvent::CloseRequested);
-            }
-            return;
-        }
-        // A remote program cannot read the local image clipboard itself.
-        // Preserve Ctrl+V for programs when there is no image on the clipboard.
-        if k.key == "v"
-            && k.modifiers.control
-            && !k.modifiers.shift
-            && !k.modifiers.alt
-            && !k.modifiers.platform
-            && self.host.is_remote()
-            && let Some(image) =
-                cx.read_from_clipboard().filter(|item| item.text().is_none_or(|t| t.trim().is_empty())).and_then(crate::terminal_image_paste::from_clipboard)
-        {
-            cx.stop_propagation();
-            self.paste_image(image, cx);
-            return;
-        }
-        let Some(bytes) = bytes else { return };
-        // Ctrl+C with a selection inside the program copies it there (Claude Code), over SSH through OSC 52.
-        if k.key == "c" && k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
-            self.program_mouse.note_copy_key();
-        }
-        cx.stop_propagation();
-        self.term.selection = None;
-        self.term.scroll_display(Scroll::Bottom);
-        self.write(bytes);
-        cx.notify();
     }
 
     /// Height of one terminal row.
@@ -862,6 +873,9 @@ impl TerminalView {
             self.hover_uri = uri;
             cx.notify();
         }
+        if !std::mem::replace(&mut self.marks.steps.pointer, true) {
+            cx.notify();
+        }
         // Drags and moves the program follows (Claude Code selects text this way).
         if !self.selecting && self.report_motion(ev) {
             return;
@@ -899,7 +913,7 @@ impl TerminalView {
 
     #[cfg(test)]
     pub fn selected_text(&self) -> Option<String> {
-        self.term.selection_to_string()
+        self.selection_text()
     }
 
     /// Center of the cell (row, column) in window coordinates (for tests).
@@ -921,6 +935,10 @@ impl TerminalView {
         // The program wants the mouse: wheel buttons (64 up, 65 down).
         if mode.intersects(TermMode::MOUSE_MODE) {
             let button = if lines > 0 { 64 } else { 65 };
+            if lines > 0 {
+                self.note_program_scroll();
+                cx.notify();
+            }
             for _ in 0..lines.unsigned_abs().min(10) {
                 if let Some(bytes) = self.mouse_report(button, true, ev.position, &ev.modifiers) {
                     self.write(bytes);
@@ -943,76 +961,8 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
-        if self.closed.get() || self.exit.is_some() || self.error.is_some() || (self.pty.is_none() && !self.starting) {
-            return;
-        }
-        let host = self.host.clone();
-        let pty = self.pty;
-        let task = cx.background_executor().spawn(async move { crate::terminal_image_paste::save_remote_image(host.as_ref(), image) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                // None -> Some is a normal startup transition. A different
-                // existing PTY, or a closed/failed terminal, cannot accept this paste.
-                if this.closed.get()
-                    || this.exit.is_some()
-                    || this.error.is_some()
-                    || (pty.is_some() && this.pty != pty)
-                    || (this.pty.is_none() && !this.starting)
-                {
-                    return;
-                }
-                match result {
-                    Ok(path) => {
-                        let bracketed = this.term.mode().contains(TermMode::BRACKETED_PASTE);
-                        let data = crate::terminal_paste::prepare(&path, bracketed, crate::terminal_paste::Sanitize::Auto).data;
-                        this.paste_confirmed(data);
-                    }
-                    Err(error) => cx.emit(TerminalEvent::ImagePasteFailed(error)),
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn paste(&mut self, _: &TermPaste, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::workbench::switching_terminal_input(window, None, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        let Some(item) = cx.read_from_clipboard() else { return };
-        // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text. A picture alone
-        // (a screenshot) is saved to a private temporary file and its path is pasted, which is how programs such as Claude Code
-        // take an image in a terminal. Locally Ctrl+V is left to the program, which reads the clipboard itself.
-        if (self.host.is_remote() || cfg!(unix))
-            && item.text().is_none_or(|t| t.trim().is_empty())
-            && let Some(image) = crate::terminal_image_paste::from_clipboard(item.clone())
-        {
-            self.paste_image(image, cx);
-            return;
-        }
-        let Some(text) = item.text() else { return };
-        let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
-        let settings = cx.global::<crate::settings::Settings>();
-        let (policy, warn) = (settings.terminal_sanitize_paste, settings.terminal_warn_multiline);
-        let p = crate::terminal_paste::prepare(&text, bracketed, policy);
-        if crate::terminal_paste::needs_confirm(&p, bracketed, warn) {
-            cx.emit(TerminalEvent::ConfirmPaste { data: p.data, lines: p.lines });
-            return;
-        }
-        self.paste_confirmed(p.data);
-    }
-
-    /// Send a prepared paste.
-    pub fn paste_confirmed(&mut self, data: Vec<u8>) {
-        self.term.scroll_display(Scroll::Bottom);
-        self.write(data);
-    }
-
     fn copy(&mut self, _: &TermCopy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.term.selection_to_string() {
+        if let Some(s) = self.selection_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(s));
         }
     }
@@ -1048,7 +998,7 @@ impl TerminalView {
     }
 
     fn scroll_to_bottom(&mut self, _: &TermScrollToBottom, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_by(Scroll::Bottom, cx);
+        self.go_to_end(cx);
     }
 
     /// Clear scrollback and ask the shell to redraw the screen (Ctrl+L).
@@ -1058,276 +1008,6 @@ impl TerminalView {
         self.forget_marks();
         self.write(b"\x0c".to_vec());
         cx.notify();
-    }
-}
-
-// --- Drawing ---
-
-struct Run {
-    col: usize,
-    /// The column after the text's last character.
-    end: usize,
-    text: String,
-    fg: u32,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-}
-
-struct Frame {
-    rows: Vec<Vec<Run>>,
-    backgrounds: Vec<(usize, usize, usize, u32)>, // (row, start column, end, color)
-    cursor: Option<(usize, usize, CursorShape)>,
-    /// Link to underline: (row, start column, end).
-    link: Option<(usize, usize, usize)>,
-    /// Command marks on screen: (row, how it ended).
-    marks: Vec<(usize, marks::MarkState)>,
-    cell_w: Pixels,
-    line_h: Pixels,
-}
-
-/// Font size and row height for a terminal font size: the row keeps the design scale's size-to-line ratio
-/// (whole pixels, so rows don't drift apart while painting).
-/// Default row height as a multiple of the font size. Tighter than the editor's 1.5: terminal output (tables, box drawing,
-/// progress bars) reads as one block.
-pub(crate) const LINE_HEIGHT: f32 = 1.2;
-
-/// Font size and whole-pixel row height for `terminal.fontSize` and `terminal.lineHeight`.
-pub(crate) fn metrics(font_size: f32, line_height: f32) -> (f32, f32) {
-    let size = font_size.clamp(6., 48.);
-    let factor = if line_height.is_finite() { line_height.clamp(1., 2.) } else { LINE_HEIGHT };
-    (size, (size * factor).round().max(size.ceil()))
-}
-
-struct TerminalElement {
-    view: Entity<TerminalView>,
-    palette: Palette,
-    focused: bool,
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-/// Space between the panel's edges and the text grid. The left one also holds the command marks.
-const PAD_X: f32 = 14.;
-const PAD_Y: f32 = 8.;
-
-fn grid_origin(bounds: Bounds<Pixels>) -> gpui::Point<Pixels> {
-    point(bounds.left() + px(PAD_X), bounds.top() + px(PAD_Y))
-}
-
-impl Element for TerminalElement {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Frame>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = relative(1.).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Frame> {
-        let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
-        let probe = TextRun { len: 1, font: style.font(), color: c(self.palette.text).into(), background_color: None, underline: None, strikethrough: None };
-        let cell_w = window.text_system().shape_line("0".into(), font_size, &[probe], None).width;
-        let line_h = self.view.read(cx).line_h();
-        let cols = ((bounds.size.width - px(PAD_X * 2.)) / cell_w).floor().max(2.) as usize;
-        let rows = ((bounds.size.height - px(PAD_Y * 2.)) / line_h).floor().max(1.) as usize;
-        let origin = grid_origin(bounds);
-        let me = window.window_handle().window_id();
-        let may_resize = self.view.read(cx).may_set_size(me, cx);
-        self.view.update(cx, |v, cx| {
-            if may_resize {
-                v.set_size(cols, rows);
-            }
-            v.grid = (origin, cell_w);
-            v.refresh_find_soon(cx);
-        });
-
-        let p = self.palette;
-        let view = self.view.read(cx);
-        let content = view.term.renderable_content();
-        let colors = content.colors;
-        let offset = content.display_offset as i32;
-        let selection = content.selection;
-        // Find bar open: every match on screen gets a tint (the current one is the selection).
-        let mut found = view
-            .find
-            .as_ref()
-            .and_then(|f| f.regex())
-            .map(|mut regex| find::visible_matches(&view.term, &mut regex, offset, rows))
-            .unwrap_or_default()
-            .into_iter()
-            .peekable();
-        let current = view.find.as_ref().and_then(|f| f.current());
-        let (found_bg, current_bg) = (mix(p.bg, p.warning, 0.22), mix(p.bg, p.warning, 0.45));
-        let mut frame = Frame {
-            rows: (0..rows).map(|_| Vec::new()).collect(),
-            backgrounds: Vec::new(),
-            cursor: None,
-            link: view.hover_link.clone().map(|(r, c)| (r, c.start, c.end)),
-            marks: view.visible_marks(rows),
-            cell_w,
-            line_h,
-        };
-        // A run starts with room for a typical stretch of text (never more than the rest of its row), not for a whole row:
-        // a full-screen program's frame has dozens of short runs per row.
-        const RUN_ROOM: usize = 48;
-        let cols_hint = cols;
-        // A screen normally contains only a handful of colour pairs. Resolve their contrast once
-        // per frame, rather than doing luminance calculations for every terminal cell.
-        let mut foregrounds = std::collections::HashMap::new();
-        for cell in content.display_iter {
-            let row = (cell.point.line.0 + offset) as usize;
-            let col = cell.point.column.0;
-            if row >= rows || cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let (mut fg, mut bg) = (resolve(&p, cell.fg, colors), resolve(&p, cell.bg, colors));
-            if cell.flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            // Both iterators are in grid order: advance once, instead of scanning
-            // every visible match for every cell (including selected cells).
-            while found.peek().is_some_and(|m| m.end() < &cell.point) {
-                found.next();
-            }
-            let search_match = found.peek().is_some_and(|m| m.contains(&cell.point));
-            if current.as_ref().is_some_and(|m| m.contains(&cell.point)) {
-                bg = current_bg;
-            } else if selection.is_some_and(|s| s.contains(cell.point)) {
-                bg = p.selection;
-            } else if search_match {
-                bg = found_bg;
-            }
-            if cell.flags.contains(Flags::HIDDEN) {
-                fg = bg;
-            } else {
-                let key = (fg, bg, cell.flags.contains(Flags::DIM));
-                fg = *foregrounds.entry(key).or_insert_with(|| colors::readable(key.0, key.1, key.2));
-            }
-            if bg != p.bg {
-                let end = if cell.flags.contains(Flags::WIDE_CHAR) { col + 2 } else { col + 1 };
-                match frame.backgrounds.last_mut() {
-                    Some((r, _, e, color)) if *r == row && *e == col && *color == bg => *e = end,
-                    _ => frame.backgrounds.push((row, col, end, bg)),
-                }
-            }
-            let ch = if cell.c == '\0' || cell.c == '\t' { ' ' } else { cell.c };
-            let (bold, italic, underline) =
-                (cell.flags.contains(Flags::BOLD), cell.flags.contains(Flags::ITALIC), cell.flags.intersects(Flags::ALL_UNDERLINES));
-            let wide = cell.flags.contains(Flags::WIDE_CHAR);
-            let runs = &mut frame.rows[row];
-            // A wide character gets its own run: grid alignment must not break.
-            let extend = runs.last_mut().filter(|r| !wide && r.fg == fg && r.bold == bold && r.italic == italic && r.underline == underline && r.end == col);
-            match extend {
-                Some(r) => {
-                    r.text.push(ch);
-                    r.end += 1;
-                }
-                None => {
-                    let mut text = String::with_capacity(cols_hint.saturating_sub(col).min(RUN_ROOM));
-                    text.push(ch);
-                    runs.push(Run { col, end: col + 1, text, fg, bold, italic, underline });
-                }
-            }
-            if wide {
-                runs.push(Run { col: col + 2, end: col + 2, text: String::new(), fg, bold, italic, underline });
-            }
-        }
-        let cur = content.cursor;
-        let cur_row = cur.point.line.0 + offset;
-        if cur.shape != CursorShape::Hidden && cur_row >= 0 && (cur_row as usize) < rows && view.exit.is_none() {
-            frame.cursor = Some((cur_row as usize, cur.point.column.0, cur.shape));
-        }
-        Some(frame)
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        frame: &mut Option<Frame>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let Some(mut frame) = frame.take() else { return };
-        let p = self.palette;
-        let line_h = frame.line_h;
-        let origin = grid_origin(bounds);
-        let cell = |row: usize, col: usize| point(origin.x + frame.cell_w * col as f32, origin.y + line_h * row as f32);
-        for (row, a, b, color) in &frame.backgrounds {
-            window.paint_quad(fill(Bounds::new(cell(*row, *a), size(frame.cell_w * (b - a) as f32, line_h)), c(*color)));
-        }
-        let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
-        for (row, runs) in std::mem::take(&mut frame.rows).into_iter().enumerate() {
-            for run in runs.into_iter().filter(|r| !r.text.trim().is_empty()) {
-                let mut font = style.font();
-                if run.bold {
-                    font.weight = FontWeight::BOLD;
-                }
-                if run.italic {
-                    font.style = FontStyle::Italic;
-                }
-                let tr = TextRun {
-                    len: run.text.len(),
-                    font,
-                    color: c(run.fg).into(),
-                    background_color: None,
-                    underline: run.underline.then(|| gpui::UnderlineStyle { color: Some(c(run.fg).into()), thickness: px(1.), wavy: false }),
-                    strikethrough: None,
-                };
-                let shaped = window.text_system().shape_line(run.text.into(), font_size, &[tr], None);
-                let _ = shaped.paint(cell(row, run.col), line_h, window, cx);
-            }
-        }
-        // Command marks in the left margin: green when it succeeded, red when it failed, grey while it runs.
-        for (row, state) in &frame.marks {
-            let color = state.color(&p);
-            let d = px(5.);
-            let at = point(bounds.left() + px((PAD_X - 5.) / 2.), origin.y + line_h * *row as f32 + (line_h - d) / 2.);
-            window.paint_quad(fill(Bounds::new(at, size(d, d)), c(color)).corner_radii(d / 2.));
-        }
-        if let Some((row, a, b)) = frame.link {
-            let at = cell(row, a);
-            window.paint_quad(fill(Bounds::new(point(at.x, at.y + line_h - px(2.)), size(frame.cell_w * (b - a) as f32, px(1.))), c(p.accent)));
-        }
-        if let Some((row, col, shape)) = frame.cursor {
-            let at = cell(row, col);
-            let color = c(p.accent);
-            let quad = match (shape, self.focused) {
-                (_, false) | (CursorShape::HollowBlock, _) => gpui::outline(Bounds::new(at, size(frame.cell_w, line_h)), color, gpui::BorderStyle::Solid),
-                (CursorShape::Beam, true) => fill(Bounds::new(at, size(px(2.), line_h)), color),
-                (CursorShape::Underline, true) => fill(Bounds::new(point(at.x, at.y + line_h - px(2.)), size(frame.cell_w, px(2.))), color),
-                _ => fill(Bounds::new(at, size(frame.cell_w, line_h)), crate::ui::ca(p.accent, 0.6)),
-            };
-            window.paint_quad(quad);
-        }
     }
 }
 
@@ -1342,11 +1022,11 @@ impl Render for TerminalView {
         // A changed `terminal.scrollback` applies to open terminals too.
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         if scrollback != self.scrollback {
-            self.scrollback = scrollback;
-            self.marks.doubt();
-            self.term.set_options(Config { scrolling_history: scrollback, ..Config::default() });
+            self.set_scrollback(scrollback);
             self.forget_find_match();
         }
+        self.watch_focus(window, cx);
+        self.note_place();
         let focused = self.focus_handle.is_focused(window);
         let find_focused = self.find_has_focus(window, cx);
         let find_bar = self.find_bar(&p, find_focused, cx);
@@ -1363,6 +1043,8 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(Self::paste_as_image))
+            .on_action(cx.listener(|this, _: &TermCancelPictureUpload, _, cx| this.cancel_uploads(cx)))
             .on_action(cx.listener(Self::reset))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::find))
@@ -1372,22 +1054,15 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::scroll_page_down))
             .on_action(cx.listener(Self::scroll_to_top))
             .on_action(cx.listener(Self::scroll_to_bottom))
-            .on_action(cx.listener(|this, _: &TermPrevCommand, _, cx| {
-                if this.jump_to_command(true) {
-                    cx.notify();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &TermNextCommand, _, cx| {
-                if this.jump_to_command(false) {
-                    cx.notify();
-                }
-            }))
+            .on_action(cx.listener(|this, _: &TermPrevCommand, _, cx| this.step(true, cx)))
+            .on_action(cx.listener(|this, _: &TermNextCommand, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &TermCopyLastOutput, _, cx| {
                 if let Some(text) = this.last_output() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             // Middle click pastes; a program that reads the mouse gets it instead (Shift or ⌥ pastes anyway).
@@ -1417,7 +1092,9 @@ impl Render for TerminalView {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .when(self.hover_link.is_some(), |d| d.cursor(gpui::CursorStyle::PointingHand))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !*hovered && this.hover_uri.take().is_some() {
+                let pointed = std::mem::replace(&mut this.marks.steps.pointer, *hovered) != *hovered;
+                let left_link = !*hovered && this.hover_uri.take().is_some();
+                if pointed || left_link {
                     cx.notify();
                 }
             }))

@@ -4,7 +4,10 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
 /// `CF_HDROP`: a list of files.
@@ -73,4 +76,36 @@ pub fn files() -> Vec<PathBuf> {
 
 pub fn read() -> (isize, Vec<PathBuf>) {
     (stamp(), files())
+}
+
+/// The picture on the clipboard, whatever else is there: programs put it there as the registered format "PNG", and Windows
+/// itself makes a device-independent bitmap of any other.
+pub fn picture() -> Option<gpui::Image> {
+    const CF_DIB: u32 = 8;
+    // SAFETY: a constant, NUL-terminated name.
+    let png = unsafe { RegisterClipboardFormatW(windows::core::w!("PNG")) };
+    if let Some(bytes) = (png != 0).then(|| bytes_of(png)).flatten() {
+        return Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
+    }
+    let bitmap = super::bitmap_file(&bytes_of(CF_DIB)?)?;
+    Some(gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bitmap))
+}
+
+/// A copy of what the clipboard has as `format`.
+fn bytes_of(format: u32) -> Option<Vec<u8>> {
+    // SAFETY: no preconditions.
+    unsafe { IsClipboardFormatAvailable(format) }.ok()?;
+    let _open = Open::new()?;
+    // SAFETY: the clipboard is open, so the handle stays valid until this function ends; these formats are global memory, whose
+    // size is asked for before it is copied, and it is unlocked again.
+    unsafe {
+        let memory = windows::Win32::Foundation::HGLOBAL(GetClipboardData(format).ok()?.0);
+        let start = GlobalLock(memory);
+        if start.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(start.cast::<u8>(), GlobalSize(memory)).to_vec();
+        let _ = GlobalUnlock(memory);
+        Some(bytes)
+    }
 }

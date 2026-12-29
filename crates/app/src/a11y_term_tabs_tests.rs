@@ -64,3 +64,30 @@ fn terminal_tabs_are_in_the_tab_list_and_a_click_selects_them(cx: &mut TestAppCo
     assert_eq!(snap.term_tabs.len(), 1);
     assert_eq!(snap.term_tabs[0].entity, terms[1].entity_id());
 }
+
+/// A bell and a finish out of sight are said as on the panel's tabs, and no more once the terminal is in front.
+#[gpui::test]
+fn a_tab_says_what_happened_out_of_sight(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (wb, cx) = crate::qa_workbench_tests::setup(cx);
+    for _ in 0..2 {
+        wb.update_in(cx, |wb, window, cx| {
+            wb.new_terminal(&NewTerminal, window, cx);
+            wb.move_terminal_into_editor(window, cx);
+        });
+        cx.run_until_parked();
+    }
+    let terms = wb.read_with(cx, |wb, _| wb.editor_terminals_for_test());
+    terms[0].update(cx, |t, cx| t.feed_and_report_for_test(b"\x1b]9;Look here\x07", cx));
+    cx.run_until_parked();
+    let said = |cx: &mut VisualTestContext| {
+        let tree = accesskit_consumer::Tree::new(snapshot(&wb, cx).to_tree(), true);
+        let list = tree.state().root().children().find(|n| n.label().as_deref() == Some("Editor tabs")).expect("the tab list");
+        let first = list.children().next().expect("the first tab");
+        first.data().description().unwrap_or_default().to_string()
+    };
+    assert!(said(cx).lines().any(|line| line == "Waiting for you"), "{}", said(cx));
+    wb.update_in(cx, |wb, window, cx| wb.show_editor_terminal(terms[0].clone(), window, cx));
+    cx.run_until_parked();
+    assert!(!said(cx).contains("Waiting for you"), "{}", said(cx));
+}

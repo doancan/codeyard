@@ -245,13 +245,14 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `terminal.allowClearHistory` | `true` / `false` | `false` | Let programs in the terminal erase its scrollback (some full-screen tools do on every redraw, and the history is lost) |
 | `terminal.allowClipboardWrite` | `copy`, `always`, `off` | `copy` | Let programs in the terminal write to the clipboard: right after you copy in them, always, or never |
-| `terminal.confirmOnClose` | `running`, `always`, `never` | `never` | Ask before closing a terminal |
+| `terminal.confirmOnClose` | `agent`, `running`, `always`, `never` | `agent` | Ask before closing a terminal, and before closing the window or quitting while a coding agent runs |
 | `terminal.copyOnSelection` | `agents`, `always`, `off` | `agents` | Copy text selected with the mouse: while Claude Code or Codex runs, always, or never |
 | `terminal.defaultProfile` | text | empty | Profile new terminals use |
 | `terminal.disconnectedSessionTimeout` | number 0–1440 | `180` | Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection) |
 | `terminal.fontFamily` | text | empty | Terminal font (empty: the editor's font) |
 | `terminal.fontSize` | number 6–48 | `13` on macOS, `14` on Windows and Linux | Font size of the terminal |
 | `terminal.history.persist` | `true` / `false` | `true` | Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only |
+| `terminal.images` | `true` / `false` | `true` | Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |
 | `terminal.notificationSound` | `true` / `false` | `false` | Play a sound when a project starts waiting for you (macOS and Linux) |
 | `terminal.notifications` | `true` / `false` | `true` | Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way |
@@ -347,6 +348,7 @@ A block named after a language id sets values for the files of that language onl
 | `editor.formatters` | object of language → formatter | `{}` | Who formats a language: `"lsp"` or the id of an extension that formats it, e.g. `{ "toml": "you.taplo" }`. Without an entry the language server formats, or else the only extension that formats the language. |
 | `terminal.profiles.macos` | object of name → profile | `{}` | Profiles for terminals on macOS: `{ "zsh": { "path": "/bin/zsh", "args": ["-l"], "env": { … }, "color": "info" } }`; `args` replace the login flag, `color` is accent, success, warning, danger, info or muted. Needs a trusted folder in a project file. |
 | `terminal.commands` | list of commands | `[]` | Commands kept for a quick start, e.g. `["claude", "codex"]`: each is at the top of the New Terminal menu (and *Terminal: Run Saved Command…*) and opens a terminal that runs it in the shell, so aliases work, locally or on the SSH host. *Terminal: Save Command…* adds one. Needs a trusted folder in a project file. |
+| `terminal.commandsToSkipShell` | list of command ids | `[]` | While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it. The commands listed here keep their shortcut there, e.g. `["workbench.quickOpen", "debug.start"]` (ids as in `keybindings.jsonc`). Only your own settings are read. |
 | `terminal.profiles.linux` | object of name → profile | `{}` | Profiles for terminals on Linux (also SSH hosts), like `terminal.profiles.macos`. |
 | `terminal.profiles.windows` | object of name → profile | `{}` | Profiles for terminals on Windows, like `terminal.profiles.macos`. |
 | `ports.rules` | object of port or range → rule | `{}` | Label, protocol (`http`, `https`, `tcp`) and detection behaviour (`notify`, `silent`, `openBrowser`, `ignore`) per forwarded port, e.g. `{ "3000": { "label": "web", "onForward": "openBrowser" } }`; a single port beats a range. |

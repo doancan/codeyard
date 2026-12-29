@@ -8,6 +8,7 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use gpui::{Context, Entity, Focusable as _, SharedString, Subscription, Window, div, prelude::*, px};
 
+use super::overlays::tip;
 use super::{TermFind, TermFindNext, TermFindPrevious, TerminalView};
 use crate::input::{FieldEvent, TextField};
 use crate::ui::{self, Palette, c, icon, text};
@@ -15,8 +16,17 @@ use crate::ui::{self, Palette, c, icon, text};
 /// Counting stops here: the label then says "999+".
 const MAX_COUNT: usize = 999;
 const REFRESH_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
-/// Recount a long history in short UI turns, with a chance to cancel between them.
-const COUNT_ROWS_PER_TURN: usize = 64;
+/// The longest a turn of a search keeps the window waiting, and the pause between two turns.
+const TURN: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 4 });
+const BETWEEN_TURNS: std::time::Duration = std::time::Duration::from_millis(1);
+/// Rows of history up to which a new query is answered at once.
+const LONG: usize = 5_000;
+/// Batches of rows a step reads at once: the next match is near, nearly always.
+const NEAR_BATCHES: usize = 16;
+
+#[path = "terminal_find_scan.rs"]
+mod scan;
+use scan::{CountScan, Walk};
 
 pub(super) struct FindState {
     field: Entity<TextField>,
@@ -28,39 +38,14 @@ pub(super) struct FindState {
     total: usize,
     /// A scan of a long history waits for the typing to pause; typing again drops it.
     pending: Option<gpui::Task<()>>,
+    /// The matches of a new query are being counted: `total` says nothing yet.
+    counting: bool,
+    /// A step that goes far; another one takes its place.
+    walking: Option<gpui::Task<()>>,
     refresh_pending: Option<gpui::Task<()>>,
     refresh_dirty: bool,
     generation: u64,
     _sub: Subscription,
-}
-
-struct CountScan {
-    regex: RegexSearch,
-    next: GridPoint,
-    bottom: Line,
-    overlap: usize,
-    total: usize,
-}
-
-impl CountScan {
-    fn advance<T>(&mut self, term: &alacritty_terminal::Term<T>) -> bool {
-        let last = Line(self.next.line.0 + COUNT_ROWS_PER_TURN as i32 - 1).min(self.bottom);
-        // A literal match can straddle a wrapped row at the boundary. Look ahead far
-        // enough for that query, counting it only in the batch where it starts.
-        let end = (last + self.overlap).min(self.bottom);
-        let end = GridPoint::new(end, term.last_column());
-        for found in
-            RegexIter::new(self.next, end, Direction::Right, term, &mut self.regex).take_while(|m| m.start().line <= last).take(MAX_COUNT + 1 - self.total)
-        {
-            self.total += 1;
-            // Continue after the last consumed match, even if it crossed the batch
-            // boundary. Restarting at Column(0) would count overlapping matches twice.
-            let end = *found.end();
-            self.next = if end.column < term.last_column() { GridPoint::new(end.line, end.column + 1) } else { GridPoint::new(end.line + 1, Column(0)) };
-        }
-        self.next = self.next.max(GridPoint::new(last + 1, Column(0)));
-        self.total > MAX_COUNT || self.next.line > self.bottom
-    }
 }
 
 impl FindState {
@@ -111,6 +96,8 @@ impl TerminalView {
                     current: None,
                     total: 0,
                     pending: None,
+                    counting: false,
+                    walking: None,
                     refresh_pending: None,
                     refresh_dirty: false,
                     generation: 0,
@@ -120,7 +107,7 @@ impl TerminalView {
             }
         };
         // Opening the bar with a selection searches for it.
-        if let Some(selected) = self.term.selection_to_string().filter(|s| !s.is_empty() && !s.contains('\n')) {
+        if let Some(selected) = self.selection_text().filter(|s| !s.is_empty() && !s.contains('\n')) {
             field.update(cx, |f, cx| f.set_text(&selected, cx));
             self.find_query_changed(cx);
         }
@@ -129,11 +116,19 @@ impl TerminalView {
     }
 
     pub(super) fn find_next(&mut self, _: &TermFindNext, _: &mut Window, cx: &mut Context<Self>) {
+        // F3 is the program's key while nothing is looked for.
+        if self.find.is_none() {
+            return cx.propagate();
+        }
         // Newer output is further down: "next" walks toward the bottom, like a terminal's history read top to bottom.
         self.find_step(Direction::Right, cx);
     }
 
     pub(super) fn find_previous(&mut self, _: &TermFindPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        // F3 is the program's key while nothing is looked for.
+        if self.find.is_none() {
+            return cx.propagate();
+        }
         self.find_step(Direction::Left, cx);
     }
 
@@ -172,15 +167,11 @@ impl TerminalView {
         find.refresh_dirty = false;
         let Some(regex) = find.regex.clone() else { return };
         let generation = find.generation;
-        let mut scan = CountScan {
-            regex,
-            next: GridPoint::new(self.term.topmost_line(), Column(0)),
-            bottom: self.term.bottommost_line(),
-            overlap: find.query.chars().count().saturating_mul(2).div_ceil(self.term.columns()).max(1),
-            total: 0,
-        };
+        let mut scan = CountScan::new(&self.term, regex, &find.query);
         find.refresh_pending = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REFRESH_PAUSE).await;
+            // One batch first: most recounts end with it.
+            let mut turn = std::time::Duration::ZERO;
             loop {
                 let done = this
                     .update(cx, |this, cx| {
@@ -188,7 +179,7 @@ impl TerminalView {
                         if find.generation != generation {
                             return true;
                         }
-                        if scan.advance(&this.term) {
+                        if in_turn(turn, || scan.advance(&this.term).then_some(())).is_some() {
                             find.total = scan.total;
                             find.refresh_pending = None;
                             cx.notify();
@@ -201,7 +192,8 @@ impl TerminalView {
                 if done {
                     break;
                 }
-                cx.background_executor().timer(std::time::Duration::from_millis(1)).await;
+                turn = TURN;
+                cx.background_executor().timer(BETWEEN_TURNS).await;
             }
         }));
     }
@@ -214,7 +206,6 @@ impl TerminalView {
     /// A query typed: a short buffer is searched at once, a long one (a scan reads every line of it) when the typing pauses.
     fn find_query_changed_soon(&mut self, cx: &mut Context<Self>) {
         const PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
-        const LONG: usize = 5_000;
         if let Some(find) = &mut self.find {
             find.generation = find.generation.wrapping_add(1);
             find.refresh_pending = None;
@@ -228,13 +219,7 @@ impl TerminalView {
         }
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
-            this.update(cx, |this, cx| {
-                if let Some(find) = &mut this.find {
-                    find.pending = None;
-                }
-                this.find_query_changed(cx);
-            })
-            .ok();
+            this.update(cx, |this, cx| this.find_query_changed(cx)).ok();
         });
         if let Some(find) = &mut self.find {
             find.pending = Some(task);
@@ -252,48 +237,141 @@ impl TerminalView {
         find.refresh_dirty = false;
         find.current = None;
         find.total = 0;
-        if let Some(regex) = &mut find.regex {
-            let (start, end) = buffer_bounds(&self.term);
-            find.total = RegexIter::new(start, end, Direction::Right, &self.term, regex).take(MAX_COUNT + 1).count();
-        }
+        find.counting = false;
+        find.pending = None;
         self.term.selection = None;
+        self.count_matches(cx);
         self.find_step(Direction::Left, cx);
     }
 
-    /// Select the next match in `direction`, starting after the current one (or at the bottom of the buffer), wrapping around.
-    fn find_step(&mut self, direction: Direction, cx: &mut Context<Self>) {
+    /// Rows that have left the screen upward: a place in the grid moves by as many.
+    fn rows_above(&self) -> i64 {
+        self.history() + self.marks.shift
+    }
+
+    /// Counts the matches of a new query: at once in a short history, in turns in a long one.
+    fn count_matches(&mut self, cx: &mut Context<Self>) {
+        let long = self.term.grid().history_size() >= LONG;
         let Some(find) = &mut self.find else { return };
-        let Some(regex) = &mut find.regex else {
-            cx.notify();
+        let Some(regex) = find.regex.clone() else { return };
+        let mut scan = CountScan::new(&self.term, regex, &find.query);
+        if !long {
+            while !scan.advance(&self.term) {}
+            find.total = scan.total;
             return;
-        };
+        }
+        find.counting = true;
+        let mut seen = (self.rows_above(), self.term.columns());
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BETWEEN_TURNS).await;
+                let done = this.update(cx, |this, cx| {
+                    let now = (this.rows_above(), this.term.columns());
+                    let Some(find) = &mut this.find else { return true };
+                    if now.1 != seen.1 || now.0 < seen.0 {
+                        // Wrapped again, or the history was erased: every place is another one.
+                        scan = CountScan::new(&this.term, scan.regex.clone(), &find.query);
+                    } else {
+                        scan.follow(&this.term, (now.0 - seen.0) as i32);
+                    }
+                    seen = now;
+                    let done = in_turn(TURN, || scan.advance(&this.term).then_some(())).is_some();
+                    if done {
+                        find.total = scan.total;
+                        find.counting = false;
+                        find.pending = None;
+                        cx.notify();
+                    }
+                    done
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        });
+        if let Some(find) = &mut self.find {
+            find.pending = Some(task);
+        }
+    }
+
+    /// Where a step in `direction` begins: after the current match, or at the end of the text.
+    fn walk(&self, direction: Direction) -> Option<Walk> {
+        let find = self.find.as_ref()?;
         let (top, bottom) = buffer_bounds(&self.term);
-        let origin = match (&find.current, direction) {
+        let from = match (&find.current, direction) {
             (Some(m), Direction::Right) => step(&self.term, *m.end(), true),
             (Some(m), Direction::Left) => step(&self.term, *m.start(), false),
             (None, Direction::Right) => top,
             (None, Direction::Left) => bottom,
         };
-        let side = if direction == Direction::Right { Side::Left } else { Side::Right };
-        find.current = self.term.search_next(regex, origin, direction, side, None);
-        match &find.current {
-            Some(m) => {
-                let mut selection = Selection::new(SelectionType::Simple, *m.start(), Side::Left);
-                selection.update(*m.end(), Side::Right);
-                self.term.selection = Some(selection);
-                self.term.scroll_to_point(*m.start());
-            }
-            None => self.term.selection = None,
-        }
+        Some(Walk::new(&self.term, find.regex.clone()?, &find.query, direction, from))
+    }
+
+    /// Select the next match in `direction`, starting after the current one (or at the bottom of the buffer), wrapping around.
+    /// A match far away is found in turns.
+    fn find_step(&mut self, direction: Direction, cx: &mut Context<Self>) {
         cx.notify();
+        if let Some(find) = &mut self.find {
+            find.walking = None;
+        }
+        let Some(mut walk) = self.walk(direction) else { return };
+        if let Some(found) = (0..NEAR_BATCHES).find_map(|_| walk.advance(&self.term)) {
+            return self.select_match(found);
+        }
+        let mut seen = (self.rows_above(), self.term.columns());
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BETWEEN_TURNS).await;
+                let done = this.update(cx, |this, cx| {
+                    let now = (this.rows_above(), this.term.columns());
+                    if now.1 != seen.1 || now.0 < seen.0 {
+                        let Some(again) = this.walk(direction) else { return true };
+                        walk = again;
+                    } else {
+                        walk.follow(&this.term, (now.0 - seen.0) as i32);
+                    }
+                    seen = now;
+                    let found = in_turn(TURN, || walk.advance(&this.term));
+                    let done = found.is_some();
+                    if let Some(found) = found {
+                        this.select_match(found);
+                        if let Some(find) = &mut this.find {
+                            find.walking = None;
+                        }
+                        cx.notify();
+                    }
+                    done
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        });
+        if let Some(find) = &mut self.find {
+            find.walking = Some(task);
+        }
+    }
+
+    fn select_match(&mut self, found: Option<Match>) {
+        let Some(find) = &mut self.find else { return };
+        find.current = found;
+        self.term.selection = find.current.as_ref().map(|m| {
+            let mut selection = Selection::new(SelectionType::Simple, *m.start(), Side::Left);
+            selection.update(*m.end(), Side::Right);
+            selection
+        });
+        if let Some(m) = &find.current {
+            self.term.scroll_to_point(*m.start());
+        }
     }
 
     pub(super) fn find_bar(&self, p: &Palette, focused: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let find = self.find.as_ref()?;
         let has_query = find.regex.is_some();
-        let label: SharedString = if has_query { count_label(find.total).into() } else { SharedString::default() };
-        let none = has_query && find.total == 0;
-        let button = |id: &'static str, glyph: &'static str, tip: &'static str| {
+        let counted = has_query && !find.counting;
+        let label: SharedString = if counted { count_label(find.total).into() } else { SharedString::default() };
+        let none = counted && find.total == 0;
+        let button = |id: &'static str, glyph: &'static str, tip: SharedString| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -305,8 +383,9 @@ impl TerminalView {
                 .rounded(px(theme::radius::SM))
                 .cursor_pointer()
                 .hover(|d| d.bg(c(p.surface_hover)))
+                .active(|d| d.bg(c(p.surface_active)))
                 .child(icon(glyph, 14., p.text_muted))
-                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.into())).into())
+                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
         };
         Some(
             div().absolute().top(px(theme::SPACE[2])).left(px(theme::SPACE[2])).right(px(theme::SPACE[2])).flex().justify_end().child(
@@ -357,19 +436,19 @@ impl TerminalView {
                             .child(label),
                     )
                     .child(crate::a11y_controls::press_on(
-                        button("term-find-prev", "arrow-up", crate::i18n::t("Previous Match")),
+                        button("term-find-prev", "arrow-up", tip(crate::i18n::t("Previous Match"), &TermFindPrevious, cx)),
                         crate::a11y_controls::Control::button(crate::i18n::t("Find in Terminal"), "prev", crate::i18n::t("Previous Match"), |_, _| {}),
                         cx,
                         |this, _, cx| this.find_step(Direction::Left, cx),
                     ))
                     .child(crate::a11y_controls::press_on(
-                        button("term-find-next", "arrow-down", crate::i18n::t("Next Match")),
+                        button("term-find-next", "arrow-down", tip(crate::i18n::t("Next Match"), &TermFindNext, cx)),
                         crate::a11y_controls::Control::button(crate::i18n::t("Find in Terminal"), "next", crate::i18n::t("Next Match"), |_, _| {}),
                         cx,
                         |this, _, cx| this.find_step(Direction::Right, cx),
                     ))
                     .child(crate::a11y_controls::press_on(
-                        button("term-find-close", "x", crate::i18n::t("Close")),
+                        button("term-find-close", "x", format!("{} (Esc)", crate::i18n::t("Close")).into()),
                         crate::a11y_controls::Control::button(crate::i18n::t("Find in Terminal"), "close", crate::i18n::t("Close"), |_, _| {}),
                         cx,
                         |this, window, cx| this.close_find(window, cx),
@@ -385,7 +464,7 @@ impl TerminalView {
             f.field.update(cx, |f, cx| f.set_text(query, cx));
         }
         self.find_query_changed(cx);
-        (self.find.as_ref().map_or(0, |f| f.total), self.term.selection_to_string())
+        (self.find.as_ref().map_or(0, |f| f.total), self.selection_text())
     }
 
     /// (find bar has focus, match count).
@@ -397,13 +476,24 @@ impl TerminalView {
     #[cfg(test)]
     pub fn find_step_for_test(&mut self, down: bool, cx: &mut Context<Self>) -> Option<String> {
         self.find_step(if down { Direction::Right } else { Direction::Left }, cx);
-        self.term.selection_to_string()
+        self.selection_text()
     }
 
     /// Scroll the view through the history (keys bound in `main.rs`).
     pub(super) fn scroll_by(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
         self.term.scroll_display(scroll);
         cx.notify();
+    }
+}
+
+/// Repeats `batch` until it has a result or `turn` is over; at least once.
+fn in_turn<R>(turn: std::time::Duration, mut batch: impl FnMut() -> Option<R>) -> Option<R> {
+    let started = std::time::Instant::now();
+    loop {
+        let result = batch();
+        if result.is_some() || started.elapsed() >= turn {
+            return result;
+        }
     }
 }
 

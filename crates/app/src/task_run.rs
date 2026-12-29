@@ -150,7 +150,7 @@ fn quote(value: &str, quoting: Option<Quoting>, family: Family) -> String {
         None => return value.to_string(),
     };
     match (family, quoting) {
-        (Family::Posix, Quoting::Strong) => format!("'{}'", value.replace('\'', r"'\''")),
+        (Family::Posix, Quoting::Strong) => crate::shell_quote::quote(value),
         (Family::Posix, Quoting::Weak) => format!("\"{}\"", value.replace('\\', r"\\").replace('"', "\\\"").replace('`', "\\`")),
         (Family::Posix, Quoting::Escape) => value.chars().fold(String::new(), |mut out, c| {
             if c.is_whitespace() || needs_quotes(&c.to_string(), Family::Posix) {

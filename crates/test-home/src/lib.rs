@@ -135,6 +135,12 @@ pub fn home() -> &'static Path {
     HOME.get_or_init(|| std::env::var_os(MARK).map(PathBuf::from).unwrap_or_else(|| panic!("this test binary has no `test_home::isolate!()`")))
 }
 
+/// For a test whose zsh has `home` as its home: Ubuntu's own zshrc sets completion up, and asks a question first where others can
+/// write to its folders, as on GitHub's runners. The shell would wait for the answer.
+pub fn keep_zsh_from_asking(home: &Path) -> io::Result<()> {
+    std::fs::write(home.join(".zshenv"), "skip_global_compinit=1\n")
+}
+
 const PREFIX: &str = "cy-test-home-";
 
 static CREATED_BY: AtomicU32 = AtomicU32::new(0);

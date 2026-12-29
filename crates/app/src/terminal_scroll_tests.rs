@@ -1,29 +1,109 @@
+use std::sync::atomic::Ordering;
+
 use super::*;
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, point};
 
 /// A remote host with deterministic spawn/transfer responses and recorded PTY input and cleanup.
-struct ImagePasteHost {
+pub(super) struct ImagePasteHost {
     local: Arc<dyn Host>,
-    inputs: std::sync::Mutex<Vec<Vec<u8>>>,
-    uploads: std::sync::Mutex<Vec<Vec<u8>>>,
+    info: proto::HostInfo,
+    pub(super) inputs: std::sync::Mutex<Vec<Vec<u8>>>,
+    pub(super) uploads: std::sync::Mutex<Vec<Vec<u8>>>,
     killed: std::sync::Mutex<Vec<u32>>,
     fail: bool,
     remote: bool,
+    /// How many are saved before `fail` begins.
+    pub(super) good: std::sync::atomic::AtomicUsize,
+    /// What was removed again.
+    pub(super) removed: std::sync::Mutex<Vec<String>>,
+    /// The bytes of each frame of an upload.
+    pub(super) frames: std::sync::Mutex<Vec<usize>>,
+    /// Set once this many frames have arrived.
+    pub(super) cancel_after: std::sync::Mutex<Option<(usize, Arc<std::sync::atomic::AtomicBool>)>>,
+    /// The connection is lost at the first frame of an upload.
+    pub(super) lost: std::sync::atomic::AtomicBool,
+    /// The upload that arrives in pieces: where its end is told, its size and what is there.
+    arriving: std::sync::Mutex<Option<(std::sync::mpsc::Sender<host::ProcEvent>, usize, Vec<u8>)>>,
+    /// What the next shell writes.
+    pub(super) output: std::sync::Mutex<Option<std::sync::mpsc::Receiver<PtyEvent>>>,
+    /// The program in front in its terminals.
+    pub(super) foreground: std::sync::Mutex<Option<&'static str>>,
 }
 
 impl ImagePasteHost {
-    fn new(fail: bool) -> Arc<Self> {
+    pub(super) fn new(fail: bool) -> Arc<Self> {
         Self::with(fail, true)
     }
 
-    fn with(fail: bool, remote: bool) -> Arc<Self> {
-        Arc::new(Self { local: Arc::new(host::local()), inputs: Default::default(), uploads: Default::default(), killed: Default::default(), fail, remote })
+    /// A server runs Linux, whatever this computer runs: a Windows one takes no pictures.
+    pub(super) fn with(fail: bool, remote: bool) -> Arc<Self> {
+        let os = if remote { "linux" } else { std::env::consts::OS };
+        Self::on(os, fail, remote)
+    }
+
+    /// One that runs `os`.
+    pub(super) fn on(os: &str, fail: bool, remote: bool) -> Arc<Self> {
+        let local: Arc<dyn Host> = Arc::new(host::local());
+        Arc::new(Self {
+            info: proto::HostInfo { os: os.into(), ..local.info().clone() },
+            local,
+            inputs: Default::default(),
+            uploads: Default::default(),
+            killed: Default::default(),
+            fail,
+            remote,
+            good: Default::default(),
+            removed: Default::default(),
+            frames: Default::default(),
+            cancel_after: Default::default(),
+            lost: Default::default(),
+            arriving: Default::default(),
+            output: Default::default(),
+            foreground: Default::default(),
+        })
+    }
+
+    /// A frame of an upload is here.
+    fn arrived(&self, bytes: usize) {
+        let mut frames = self.frames.lock().unwrap();
+        frames.push(bytes);
+        if let Some((_, cancel)) = self.cancel_after.lock().unwrap().as_ref().filter(|(count, _)| frames.len() >= *count) {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether the picture that is here now was saved.
+    fn saved(&self, bytes: Vec<u8>) -> bool {
+        let mut uploads = self.uploads.lock().unwrap();
+        uploads.push(bytes);
+        !self.fail || uploads.len() <= self.good.load(Ordering::Relaxed)
+    }
+
+    fn piece(&self, data: Vec<u8>) {
+        self.arrived(data.len());
+        let mut arriving = self.arriving.lock().unwrap();
+        let Some((events, size, bytes)) = arriving.as_mut() else { return };
+        bytes.extend(data);
+        if self.lost.load(Ordering::Relaxed) {
+            if self.fail {
+                events.send(host::ProcEvent::Output(b"disk full\n".to_vec())).unwrap();
+            }
+            events.send(host::ProcEvent::Exit(None)).unwrap();
+        } else if bytes.len() >= *size {
+            let ended = if self.saved(std::mem::take(bytes)) {
+                0
+            } else {
+                events.send(host::ProcEvent::Output(b"disk full\n".to_vec())).unwrap();
+                1
+            };
+            events.send(host::ProcEvent::Exit(Some(ended))).unwrap();
+        }
     }
 }
 
 impl Host for ImagePasteHost {
     fn info(&self) -> &proto::HostInfo {
-        self.local.info()
+        &self.info
     }
     fn label(&self) -> String {
         "ssh://fixture".into()
@@ -32,6 +112,10 @@ impl Host for ImagePasteHost {
         self.remote
     }
     fn call(&self, request: proto::Request) -> host::Result<proto::Response> {
+        if let proto::Request::ProcInput { data, .. } = request {
+            self.piece(data);
+            return Ok(proto::Response::Done);
+        }
         self.local.call(request)
     }
     fn search(&self, q: proto::SearchQuery) -> host::Result<host::SearchStream> {
@@ -44,12 +128,17 @@ impl Host for ImagePasteHost {
         self.local.cancel(id)
     }
     fn pty_spawn(&self, _: u16, _: u16, _: Option<String>, _: Option<String>) -> host::Result<host::Pty> {
-        Ok(host::Pty { id: 7, events: std::sync::mpsc::channel().1 })
+        let output = self.output.lock().unwrap().take();
+        Ok(host::Pty { id: 7, events: output.unwrap_or_else(|| std::sync::mpsc::channel().1) })
     }
     fn pty_input(&self, _: u32, data: Vec<u8>) {
         self.inputs.lock().unwrap().push(data);
     }
     fn pty_resize(&self, _: u32, _: u16, _: u16) {}
+    fn pty_status(&self, _: u32) -> host::PtyStatus {
+        let name = self.foreground.lock().unwrap().map(str::to_string);
+        host::PtyStatus { busy: Some(name.is_some()), name, cwd: None }
+    }
     fn pty_kill(&self, id: u32) {
         self.killed.lock().unwrap().push(id);
     }
@@ -61,16 +150,32 @@ impl Host for ImagePasteHost {
         self.local.status_events()
     }
     fn proc_spawn(&self, p: &str, a: Vec<String>, c: Option<String>) -> host::Result<host::Proc> {
-        self.local.proc_spawn(p, a, c)
+        if p != "sh" {
+            return self.local.proc_spawn(p, a, c);
+        }
+        let (events, received) = std::sync::mpsc::channel();
+        events.send(host::ProcEvent::Output(b"codeyard-picture:/tmp/codeyard-paste-Abc123XY/image.png\n".to_vec())).unwrap();
+        *self.arriving.lock().unwrap() = Some((events, a.last().unwrap().parse().unwrap(), Vec::new()));
+        Ok(host::Proc { id: 1, events: received })
     }
     fn proc_input(&self, _: u32, _: Vec<u8>) {}
-    fn proc_kill(&self, _: u32) {}
-    fn exec(&self, _: &str, _: &[&str], _: Option<&str>, stdin: Option<Vec<u8>>) -> host::Result<host::ExecOutput> {
-        self.uploads.lock().unwrap().push(stdin.unwrap());
-        Ok(if self.fail {
-            host::ExecOutput { code: Some(1), stdout: vec![], stderr: b"disk full".to_vec() }
-        } else {
+    fn proc_kill(&self, _: u32) {
+        *self.arriving.lock().unwrap() = None;
+    }
+    fn exec(&self, program: &str, args: &[&str], _: Option<&str>, stdin: Option<Vec<u8>>) -> host::Result<host::ExecOutput> {
+        if program == "rm" {
+            self.removed.lock().unwrap().extend(args.last().map(|path| path.to_string()));
+            return Ok(host::ExecOutput { code: Some(0), stdout: vec![], stderr: vec![] });
+        }
+        let bytes = stdin.unwrap();
+        self.arrived(bytes.len());
+        if self.lost.load(Ordering::Relaxed) {
+            return Err(host::HostError::Disconnected("connection lost".into()));
+        }
+        Ok(if self.saved(bytes) {
             host::ExecOutput { code: Some(0), stdout: b"/tmp/codeyard-paste-Abc123XY/image.png".to_vec(), stderr: vec![] }
+        } else {
+            host::ExecOutput { code: Some(1), stdout: vec![], stderr: b"disk full".to_vec() }
         })
     }
 }

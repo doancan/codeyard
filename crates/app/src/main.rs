@@ -305,10 +305,14 @@ mod terminal;
 mod terminal_fixes;
 mod terminal_history;
 mod terminal_image_paste;
+mod terminal_keyboard;
+mod terminal_naming;
 mod terminal_osc;
 mod terminal_paste;
 mod terminal_profiles;
 mod terminal_session;
+mod terminal_shortcuts;
+mod terminal_status;
 #[cfg(all(test, unix))]
 mod test_files;
 #[cfg(test)]
@@ -744,11 +748,12 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-home", terminal::TermScrollToTop, Some("Terminal")),
         KeyBinding::new("cmd-up", terminal::TermScrollToTop, Some("Terminal")),
         KeyBinding::new("alt-cmd-up", terminal::TermPrevCommand, Some("Terminal")),
+        // The last of several keys is the one shown in menus and tooltips: small keyboards have no End.
+        KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-down", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("alt-cmd-down", terminal::TermNextCommand, Some("Terminal")),
         // In agent mode a terminal always has the keyboard, so these chords walk the projects there (bound after the terminal's own
         // so that, being as deep, they win).
-        KeyBinding::new("cmd-end", terminal::TermScrollToBottom, Some("Terminal")),
         KeyBinding::new("cmd-g", FindNext, ed),
         KeyBinding::new("cmd-g", FindNext, Some("FindBar")),
         KeyBinding::new("cmd-shift-g", find::FindPrev, ed),
@@ -850,6 +855,7 @@ pub fn apply_keymap(cx: &mut App, user_file: Option<&std::path::Path>) -> Vec<St
         Some(Err(e)) => warnings.push(format!("keymap.preset: {e}")),
     }
     warnings.extend(bind_extension_keys(cx));
+    warnings.extend(terminal_shortcuts::leave_keys_to_terminal(cx));
     if let Some(text) = user_file.and_then(|p| std::fs::read_to_string(p).ok()) {
         warnings.extend(bind_file(cx, &text, "keybindings.jsonc"));
     }
@@ -1142,18 +1148,7 @@ pub fn open_project_window(cx: &mut App, how: NewWindow) -> Option<gpui::WindowH
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 let Some(wb) = entity.upgrade() else { return true };
-                // Not in the middle of swapping a new version in: the last window would end the app, another one would lose the result.
-                if wb.update(cx, |wb, cx| wb.hold_close_for_install(window, cx)) {
-                    return false;
-                }
-                // Hot exit: back up and close. If it's off and the buffer is dirty, ask.
-                if wb.update(cx, |wb, cx| wb.prepare_quit(cx)) {
-                    // The next project in the rail takes this window's place (else the screen would empty).
-                    wb.update(cx, |wb, cx| wb.rail_hand_over(window, cx));
-                    return true;
-                }
-                wb.update(cx, |wb, cx| wb.confirm_close(window, cx));
-                false
+                wb.update(cx, |wb, cx| wb.may_close_window(window, cx))
             });
         })
         .ok();

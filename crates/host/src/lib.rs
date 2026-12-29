@@ -185,6 +185,8 @@ pub struct TakenBack {
     /// Where `pty`'s output starts in all the terminal has written: a client that already has some of it can tell what is
     /// missing in between, whatever the reason.
     pub from: u64,
+    /// How many of its first bytes were written before it was taken back.
+    pub replayed: u64,
 }
 
 /// Piped process (language server): events have the same shape as a terminal's.

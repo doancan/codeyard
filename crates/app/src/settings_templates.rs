@@ -252,11 +252,12 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // A right click opens the terminal's menu, also in programs that read the mouse (Claude Code, vim, tmux, htop); "program"
   // gives it to such a program instead (Shift or ⌥ still opens the menu). A middle click goes to such a program anyway.
   // "terminal.rightClick": "menu",
-  // Pasting: "auto" removes control characters unless the shell reads the paste as text (bracketed paste), "always" or
-  // "off"; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
-  // ("unbracketed": when the shell would run each line at once, "always" or "never").
-  // Closing a terminal never asks by default; "running" asks when a program other than the shell is in the foreground, "always" asks every time.
-  // "terminal.confirmOnClose": "never",
+  // Pasting: "auto" and "always" remove control characters (a pasted Ctrl+C would run the line behind it), "off" keeps
+  // them; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
+  // ("unbracketed": when the shell would run each line at once, then also for one line with its line break; "always" or "never").
+  // Closing a terminal, its window or Codeyard asks first while a coding agent runs in it ("agent"). For a single terminal,
+  // "running" also asks when any program other than the shell is in the foreground, and "always" every time; "never" asks nothing.
+  // "terminal.confirmOnClose": "agent",
   // Profiles for new terminals, per operating system of the machine they run on; "args" replace the login flag.
   // "terminal.profiles.macos": { "zsh": { "path": "/bin/zsh" }, "bash": { "path": "/bin/bash", "args": ["-l"], "env": { "LANG": "en_US.UTF-8" }, "color": "info" } },
   // "terminal.defaultProfile": "zsh",
@@ -265,8 +266,13 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.history.persist": true,
   // A failed command with a usual way out gets a light bulb on its mark (Terminal: Show Quick Fixes); a fix is typed, never run.
   // "terminal.quickFixes.enabled": true,
+  // Pictures programs draw in the terminal (Kitty's graphics protocol: Claude Code, chafa, timg); false shows blanks instead.
+  // "terminal.images": true,
   // The command whose output you are reading stays pinned at the top while its prompt is above the view; a click scrolls to it.
   // "terminal.stickyScroll.enabled": true,
+  // While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to its program. Commands listed here keep
+  // their shortcut there too (command ids as in keybindings.jsonc).
+  // "terminal.commandsToSkipShell": ["workbench.quickOpen", "debug.start"],
   // "terminal.sanitizePaste": "auto",
   // "terminal.warnMultilinePaste": "unbracketed",
 
