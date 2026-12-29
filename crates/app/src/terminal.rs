@@ -500,6 +500,7 @@ impl TerminalView {
         let left = deadline.checked_duration_since(now);
         if left.is_none() {
             self.parser.stop_sync(&mut self.term);
+            self.keep_view_in_history();
             self.forget_find_match();
         }
         left
