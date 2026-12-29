@@ -265,7 +265,7 @@ impl Workbench {
         if self.tabs.open_error.as_ref().is_some_and(|(path, _)| *path == file.path) {
             self.tabs.open_error = None;
         }
-        self.tabs.pending_reveal = file.goto.map(|(line, column)| (file.path.clone(), line, column.saturating_sub(1), 0));
+        self.tabs.pending_reveal = file.goto.map(|(line, column)| (file.path.clone(), line, column.saturating_sub(1), 0.into()));
         self.take_over_tab(&file.path, cx);
         self.open_file_on(self.remote.host.clone(), file.path, window, cx);
         self.come_forward(window, cx);
