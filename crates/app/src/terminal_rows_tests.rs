@@ -203,3 +203,27 @@ fn no_letter_is_lost_in_a_full_history(cx: &mut TestAppContext) {
         }
     });
 }
+
+#[gpui::test]
+fn a_read_past_the_limit_uses_the_rows_that_left_again(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx, 10_000);
+    term.update(cx, |t, _| {
+        t.feed("fill\r\n".repeat(12_000).as_bytes());
+        // The memory of a row says whether it is still the same one.
+        let rows = |t: &TerminalView| {
+            let grid = t.term.grid();
+            (grid.topmost_line().0..=grid.bottommost_line().0).map(|line| &raw const grid[Line(line)][Column(0)]).collect::<std::collections::HashSet<_>>()
+        };
+        let mut known = rows(t);
+        (0..20).for_each(|_| {
+            t.feed("\r\n".repeat(500).as_bytes());
+            known.extend(rows(t));
+        });
+        let before = known.len();
+        for _ in 0..20 {
+            t.feed("\r\n".repeat(2_000).as_bytes());
+            known.extend(rows(t));
+        }
+        assert_eq!(known.len(), before, "no row was allocated");
+    });
+}

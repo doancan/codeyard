@@ -9,8 +9,9 @@ use super::*;
 
 /// Rows the history may have past its limit while output is read.
 const SPARE_ROWS: usize = 4096;
-/// The most output read at once near the limit. Far below `SPARE_ROWS`: a short sequence can move a whole screen, and rows
-/// within the parser's own reserve (1,000) are used again instead of allocated.
+/// The most output read at once past the limit. Far below `SPARE_ROWS`: a short sequence can move a whole screen. And no
+/// more rows than the parser keeps in reserve (1,000) when the history is cut back: past that it gives them all back and
+/// allocates new ones for the next output.
 const PIECE: usize = 512;
 /// The first of the private-use characters that number the rows during a change of width.
 const FIRST_LABEL: u32 = 0xF0000;
@@ -41,11 +42,10 @@ impl TerminalView {
 
     /// Output for the parser; the rows that leave a full history are counted on the way.
     pub(super) fn advance_counted(&mut self, data: &[u8]) {
-        let room = (self.scrollback + SPARE_ROWS).saturating_sub(self.history() as usize);
-        let most = if data.len() < room { data.len() } else { PIECE };
         let mut rest = data;
         while !rest.is_empty() {
-            let mut piece = rest.len().min(most);
+            let room = self.scrollback.saturating_sub(self.history() as usize);
+            let mut piece = rest.len().min(room.max(PIECE));
             if piece < rest.len() {
                 piece -= clear::partial_character_at_end(&rest[..piece]);
             }
