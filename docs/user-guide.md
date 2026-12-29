@@ -2720,6 +2720,11 @@ that shows which program listens on it, and on SSH the Ports view), a command no
 program on the host (`gti` → `git`), and the commands npm and cargo suggest for a mistyped one. Nothing runs on its own.
 Only the last 8 KB of the failed command's output is looked at. `"terminal.quickFixes.enabled": false` turns them off.
 
+While you read a long output, the command it belongs to stays pinned over the first row; click it to scroll to its prompt
+(`"terminal.stickyScroll.enabled"`, on by default). It is left out where it would be in the way or could be wrong: in full-screen
+programs and programs that read the mouse, while the find bar is open, for commands of more than one row, and for commands from
+before the terminal's width changed, the screen was cleared or output was lost while the connection was away.
+
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
 (Windows PowerShell 5.1 and PowerShell 7) is marked; cmd has no way to mark its commands. The marks need the console host

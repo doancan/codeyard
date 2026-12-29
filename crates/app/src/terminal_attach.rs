@@ -422,9 +422,17 @@ impl TerminalView {
     fn note_gap(&mut self, from: u64) {
         let lost = from.saturating_sub(self.source.seen.fetch_max(from, Ordering::Relaxed));
         if lost > 0 {
+            // With it, perhaps, the end of a command and the start of others.
+            self.marks.doubt();
             let notice = crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&lost]);
             self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn lose_output_for_test(&mut self, bytes: u64) {
+        let seen = self.source.seen.load(Ordering::Relaxed);
+        self.note_gap(seen + bytes);
     }
 
     /// Leave what the ended program had set: a sequence it was cut in, the alternate screen, modes, a scroll region, colours.

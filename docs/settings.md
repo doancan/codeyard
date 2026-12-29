@@ -263,6 +263,7 @@ status bar reports it.
 | `terminal.scrollback` | number 0–200000 | `50000` | Lines kept in terminal history. More than 50,000 can use a lot of memory and slow down scrolling and search |
 | `terminal.shell` | text | empty | Shell for new terminals (empty: login shell) |
 | `terminal.shellIntegration` | `true` / `false` | `true` | Mark prompts, commands and the folder in zsh, bash, fish and PowerShell |
+| `terminal.stickyScroll.enabled` | `true` / `false` | `true` | Pin the command whose output you are reading while its prompt is above the view |
 | `terminal.systemNotifications` | `off`, `whenInactive`, `always` | `whenInactive` | When a project that needs you or finished shows a system banner: never, only while Codeyard is in the background, or always for a project you are not looking at |
 | `terminal.warnMultilinePaste` | `unbracketed`, `always`, `never` | `unbracketed` | Ask before pasting several lines into the terminal |
 

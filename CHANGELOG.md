@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
+- Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
 
 ### Changed
 

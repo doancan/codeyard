@@ -2470,6 +2470,7 @@ Pick lines to stage them, or use a change's button
 Pick lines to unstage them, or use a change's button	
 Pin	
 Pin session	
+Pin the command whose output you are reading while its prompt is above the view	
 Pin the enclosing function or class line while scrolling	
 Pin to the top	
 Pinned	
@@ -3066,6 +3067,7 @@ Schema cache cleared. Schemas are downloaded again when needed.
 Schemas: Clear Download Cache	
 Scroll to Bottom	
 Scroll to Top	
+Scroll to command: {}	
 Search	
 Search (⇧⌘F)	
 Search Commits	

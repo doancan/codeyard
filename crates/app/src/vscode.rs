@@ -159,6 +159,10 @@ pub fn convert_settings(text: &str, themes: &[(String, String)]) -> Converted {
                 set("terminal.scrollSensitivity", v.clone());
                 true
             }
+            "terminal.integrated.stickyScroll.enabled" => {
+                set("terminal.stickyScroll.enabled", v.clone());
+                true
+            }
             "workbench.colorTheme" => {
                 let name = v.as_str().unwrap_or_default();
                 match match_theme(name, themes) {
@@ -594,7 +598,7 @@ mod tests {
             "editor.lineHeight": 1.5, "files.autoSave": "onWindowChange", "files.exclude": { "**/.git": true, "**/node_modules": false },
             "workbench.colorTheme": "Studio Dark", "editor.autoClosingBrackets": "never", "gitlens.ai.model": "x",
             "terminal.integrated.fontSize": 12, "terminal.integrated.fontFamily": "'MesloLGS NF', monospace", "editor.formatOnSaveMode": "modificationsIfAvailable",
-            "editor.mouseWheelZoom": true, "editor.multiCursorModifier": "ctrlCmd",
+            "terminal.integrated.stickyScroll.enabled": false, "editor.mouseWheelZoom": true, "editor.multiCursorModifier": "ctrlCmd",
         }"#;
         let themes = vec![("studio-dark".to_string(), "Studio Dark".to_string())];
         let c = convert_settings(vs, &themes);
@@ -608,6 +612,7 @@ mod tests {
         assert_eq!(get("editor.autoClosingBrackets"), Some(json!(false)));
         assert_eq!(get("terminal.fontSize"), Some(json!(12)));
         assert_eq!(get("terminal.fontFamily"), Some(json!("MesloLGS NF")));
+        assert_eq!(get("terminal.stickyScroll.enabled"), Some(json!(false)));
         assert_eq!(get("editor.formatOnSaveMode"), Some(json!("modificationsIfAvailable")));
         assert_eq!(get("editor.mouseWheelZoom"), Some(json!(true)));
         assert_eq!(get("editor.multiCursorModifier"), Some(json!("ctrlCmd")));

@@ -90,7 +90,8 @@ The tree, in the order a screen reader walks it:
   them in (Increment and Decrement step by 5, a value set from the tree is taken as typed; each change is written to
   the file as a release of the mouse writes it), the color's text and HEX, RGB and HSL as `RadioButton`s. The
   terminal's find bar is a group "Find in Terminal": the field (`SearchInput` with its text, `Focus` gives it the
-  keyboard), the match count as a status, Previous Match, Next Match and Close.
+  keyboard), the match count as a status, Previous Match, Next Match and Close. The command pinned over a long output is a `Link`
+  "Scroll to command: …" in the group "Terminal"; `Click` scrolls to its prompt.
 - Controls' groups come after the views and the editor and before the status bar and the overlays, so AccessKit's hit
   test finds a control drawn over the editor (a gutter mark, a link at the end of a line) rather than the editor.
 - One `Tree` per folder of the workspace: "Explorer", or "Explorer: name" when there are several. One `TreeItem` per

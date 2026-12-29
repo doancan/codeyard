@@ -33,6 +33,7 @@ pub(super) const KEYS: &[&str] = &[
     "terminal.allowClipboardWrite",
     "terminal.rightClick",
     "terminal.allowClearHistory",
+    "terminal.stickyScroll.enabled",
 ];
 
 impl Settings {
@@ -72,6 +73,9 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     }
     if let Some(v) = r.bool("terminal.allowClearHistory") {
         s.terminal_allow_clear_history = v;
+    }
+    if let Some(v) = r.bool("terminal.stickyScroll.enabled") {
+        s.terminal_sticky_scroll = v;
     }
     // Before "copy" existed this was true / false.
     match obj.get("terminal.allowClipboardWrite") {

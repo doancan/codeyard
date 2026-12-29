@@ -108,6 +108,8 @@ pub struct Settings {
     pub terminal_scrollback: usize,
     /// A program may erase the whole history with `CSI 3 J` (`terminal.allowClearHistory`); off: it cannot.
     pub terminal_allow_clear_history: bool,
+    /// The command whose output fills the view stays pinned at the top (`terminal.stickyScroll.enabled`).
+    pub terminal_sticky_scroll: bool,
     /// Lines of each terminal's history saved for the next start (`terminal.persistentScrollback`; 0: none).
     pub terminal_persistent_scrollback: usize,
     /// Minutes terminals keep running after Codeyard quits, crashes or is killed (`terminal.persistentSessionTimeout`; 0: not kept).
@@ -426,6 +428,7 @@ impl Default for Settings {
             terminal_line_height: crate::terminal::LINE_HEIGHT,
             terminal_scrollback: 50_000,
             terminal_allow_clear_history: false,
+            terminal_sticky_scroll: true,
             terminal_persistent_scrollback: 0,
             terminal_persistent_session_timeout: 5,
             terminal_disconnected_session_timeout: 180,

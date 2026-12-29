@@ -64,6 +64,10 @@ mod modes;
 mod overlays;
 #[path = "terminal_quick_fixes.rs"]
 mod quick_fixes;
+#[path = "terminal_sticky.rs"]
+mod sticky;
+#[cfg(test)]
+pub(crate) use sticky::sticky_bounds_for_test;
 #[path = "terminal_typed.rs"]
 mod typed;
 
@@ -611,6 +615,9 @@ impl TerminalView {
         let (cols, rows) = (cols.max(2), rows.max(1));
         if (cols, rows) == (self.size.cols, self.size.rows) {
             return;
+        }
+        if cols != self.size.cols {
+            self.marks.doubt();
         }
         self.size = TermSize { cols, rows };
         self.term.resize(self.size);
@@ -1295,11 +1302,7 @@ impl Element for TerminalElement {
         }
         // Command marks in the left margin: green when it succeeded, red when it failed, grey while it runs.
         for (row, state) in &frame.marks {
-            let color = match state {
-                marks::MarkState::Succeeded => p.success,
-                marks::MarkState::Failed => p.danger,
-                marks::MarkState::Running => p.text_muted,
-            };
+            let color = state.color(&p);
             let d = px(5.);
             let at = point(bounds.left() + px((PAD_X - 5.) / 2.), origin.y + line_h * *row as f32 + (line_h - d) / 2.);
             window.paint_quad(fill(Bounds::new(at, size(d, d)), c(color)).corner_radii(d / 2.));
@@ -1334,6 +1337,7 @@ impl Render for TerminalView {
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         if scrollback != self.scrollback {
             self.scrollback = scrollback;
+            self.marks.doubt();
             self.term.set_options(Config { scrolling_history: scrollback, ..Config::default() });
             self.forget_find_match();
         }
@@ -1425,6 +1429,7 @@ impl Render for TerminalView {
             .line_height(px(self.metrics.1))
             .text_color(c(p.text))
             .child(TerminalElement { view: cx.entity(), palette: p, focused })
+            .children(self.sticky_row(&p, cx))
             .children(find_bar)
             .children(self.floating(&p, cx))
             .when_some(self.error.clone().or(exit_line.map(Into::into)), |d, msg| {

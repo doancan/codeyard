@@ -83,6 +83,7 @@ impl TerminalView {
             // Inside a synchronized update the parser holds what came before back: erasing now would run ahead of it, so
             // the parser gets an erase that leaves the history alone, in order with the rest.
             if self.parser.sync_timeout().sync_timeout().is_some() {
+                self.marks.doubt_output_from(self.history() + self.marks.shift);
                 self.feed_chunk(CLEAR_IN_PLACE);
             } else {
                 self.erase_screen();
@@ -99,6 +100,7 @@ impl TerminalView {
         let rows = self.term.screen_lines();
         let first_visible = self.term.grid().history_size() as i64 + self.marks.shift;
         self.marks.list.retain(|m| m.prompt < first_visible);
+        self.marks.doubt_output_from(first_visible);
         self.term.selection = None;
         let grid = self.term.grid_mut();
         for line in 0..rows {
