@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Terminal: pictures that programs draw with Kitty's graphics protocol are shown, locally and over SSH: Claude Code's pictures instead of question marks (`terminal.images`, on by default).
-- Pasting a TIFF or BMP picture, into a terminal or the Explorer, saves it as PNG. Local terminals on Windows take pasted pictures too.
+- Terminal: files copied in Finder or another file manager paste as quoted paths, and *Terminal: Paste as Image* takes a picture that has text beside it.
+- SSH: picture files dropped on a terminal or pasted into it are sent to the host. A slow upload shows a notice with *Cancel*, and several pastes arrive in the order they were made.
+- Pasting a TIFF or BMP picture, into a terminal or the Explorer, saves it as PNG. Local terminals on Windows take pasted pictures too, and WSL terminals get paths as Linux sees them.
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
 - Explorer: ⌘Z (Ctrl+Z) or *File: Undo File Operation* takes back the last delete, move, rename, new file, copy or paste, up to 50 steps per window. Nothing is ever overwritten, and a file that was changed or replaced since is left alone. A delete can be undone when `files.enableTrash` is on.
@@ -23,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Terminal: a pasted path that a program inside `ssh` or `docker` cannot open, and a Windows SSH host that cannot receive pictures, are now said instead of failing without an explanation.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
 - SSH: a shell that exits just as the connection is lost is shown as ended after the reconnect, and closing a terminal while the connection is down ends its shell once the server can be reached.

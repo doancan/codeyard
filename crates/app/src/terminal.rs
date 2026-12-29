@@ -27,6 +27,8 @@ actions!(
     terminal,
     [
         TermPaste,
+        TermPasteAsImage,
+        TermCancelPictureUpload,
         TermCopy,
         TermClear,
         TermReset,
@@ -50,6 +52,8 @@ mod attach;
 mod clear;
 #[path = "terminal_colors.rs"]
 mod colors;
+#[path = "terminal_files.rs"]
+mod files;
 #[path = "terminal_find.rs"]
 mod find;
 #[path = "terminal_graphics.rs"]
@@ -86,6 +90,8 @@ mod sticky;
 pub(crate) use sticky::sticky_bounds_for_test;
 #[path = "terminal_typed.rs"]
 mod typed;
+#[path = "terminal_uploads.rs"]
+mod uploads;
 
 pub use keys::key_to_bytes;
 #[cfg(test)]
@@ -135,6 +141,8 @@ pub enum TerminalEvent {
     },
     /// An image could not be transferred to the terminal's host.
     ImagePasteFailed(String),
+    /// What the user should know about a paste or a drop of files.
+    PasteNotice(String),
     /// ⌘-click: URL or file location.
     OpenLink(crate::links::Link),
     /// Right click (window coordinates): copy, paste, select all, find, clear.
@@ -307,6 +315,7 @@ pub struct TerminalView {
     shift_hint_last: Option<std::time::Instant>,
     /// The left button as a program that reads the mouse sees it (terminal_mouse.rs).
     program_mouse: mouse::ProgramMouse,
+    uploads: uploads::Uploads,
     /// Link hovered while ⌘ is held: (screen row, columns).
     hover_link: Option<(usize, std::ops::Range<usize>)>,
     /// Where the link under the pointer (OSC 8: any text can stand for any address) really goes.
@@ -439,6 +448,7 @@ impl TerminalView {
             shift_hint: false,
             shift_hint_last: None,
             program_mouse: Default::default(),
+            uploads: Default::default(),
             find: None,
             hover_link: None,
             hover_uri: None,
@@ -803,19 +813,14 @@ impl TerminalView {
             return;
         }
         // A remote program cannot read the local image clipboard itself.
-        // Preserve Ctrl+V for programs when there is no image on the clipboard.
-        if k.key == "v"
-            && k.modifiers.control
-            && !k.modifiers.shift
-            && !k.modifiers.alt
-            && !k.modifiers.platform
-            && self.host.is_remote()
-            && let Some(image) =
-                cx.read_from_clipboard().filter(|item| item.text().is_none_or(|t| t.trim().is_empty())).and_then(crate::terminal_image_paste::from_clipboard)
-        {
-            cx.stop_propagation();
-            self.paste_image(image, cx);
-            return;
+        // Preserve Ctrl+V for programs when there is no picture on the clipboard.
+        if k.key == "v" && k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && !k.modifiers.platform && self.host.is_remote() {
+            let pictures = self.clipboard_pictures(cx);
+            if !pictures.is_empty() {
+                cx.stop_propagation();
+                self.paste_pictures(pictures, cx);
+                return;
+            }
         }
         let Some(bytes) = bytes else { return };
         // Ctrl+C with a selection inside the program copies it there (Claude Code), over SSH through OSC 52.
@@ -971,53 +976,16 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
-        if self.closed.get() || self.exit.is_some() || self.error.is_some() || (self.pty.is_none() && !self.starting) {
-            return;
-        }
-        let host = self.host.clone();
-        let pty = self.pty;
-        let task = cx.background_executor().spawn(async move {
-            use crate::terminal_image_paste::{Failed, prepared, save};
-            let saved = prepared(image).map_err(Failed::Because).and_then(|picture| save(host.as_ref(), picture, &std::sync::atomic::AtomicBool::new(false)));
-            saved.map_err(|failed| match failed {
-                Failed::Because(error) => error,
-                Failed::Cancelled => String::new(),
-            })
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                // None -> Some is a normal startup transition. A different
-                // existing PTY, or a closed/failed terminal, cannot accept this paste.
-                if this.closed.get()
-                    || this.exit.is_some()
-                    || this.error.is_some()
-                    || (pty.is_some() && this.pty != pty)
-                    || (this.pty.is_none() && !this.starting)
-                {
-                    return;
-                }
-                match result {
-                    Ok(path) => {
-                        let bracketed = this.term.mode().contains(TermMode::BRACKETED_PASTE);
-                        let data = crate::terminal_paste::prepare(&path, bracketed, crate::terminal_paste::Sanitize::Auto).data;
-                        this.paste_confirmed(data);
-                    }
-                    Err(error) => cx.emit(TerminalEvent::ImagePasteFailed(error)),
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     fn paste(&mut self, _: &TermPaste, window: &mut Window, cx: &mut Context<Self>) {
         if crate::workbench::switching_terminal_input(window, None, cx) {
             cx.stop_propagation();
             return;
         }
-        let Some(item) = cx.read_from_clipboard() else { return };
+        let item = cx.read_from_clipboard();
+        if self.paste_files(item.as_ref().and_then(|item| item.text()).as_deref(), cx) {
+            return;
+        }
+        let Some(item) = item else { return };
         // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text. A picture alone
         // (a screenshot) is saved to a private temporary file and its path is pasted, which is how programs such as Claude Code
         // take an image in a terminal. Locally Ctrl+V is left to the program, which reads the clipboard itself.
@@ -1128,6 +1096,8 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(Self::paste_as_image))
+            .on_action(cx.listener(|this, _: &TermCancelPictureUpload, _, cx| this.cancel_uploads(cx)))
             .on_action(cx.listener(Self::reset))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::find))

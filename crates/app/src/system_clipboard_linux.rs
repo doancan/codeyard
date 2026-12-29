@@ -39,12 +39,16 @@ pub fn parse(kind: &str, text: &str) -> Vec<PathBuf> {
 
 /// Run `argv` and return its stdout, or `None` when it cannot start, fails, answers too much or is not done within `limit`.
 pub fn fetch(argv: &[&str], limit: Duration) -> Option<String> {
+    fetch_bytes(argv, limit, MAX_BYTES).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn fetch_bytes(argv: &[&str], limit: Duration, max_bytes: u64) -> Option<Vec<u8>> {
     let (program, args) = argv.split_first()?;
     let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let out = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        out.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok().map(|_| bytes)
+        out.take(max_bytes + 1).read_to_end(&mut bytes).ok().map(|_| bytes)
     });
     let start = Instant::now();
     let status = loop {
@@ -61,7 +65,7 @@ pub fn fetch(argv: &[&str], limit: Duration) -> Option<String> {
         }
     };
     let bytes = reader.join().ok()??;
-    (status.success() && bytes.len() as u64 <= MAX_BYTES).then(|| String::from_utf8_lossy(&bytes).into_owned())
+    (status.success() && bytes.len() as u64 <= max_bytes).then_some(bytes)
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +117,18 @@ pub fn read() -> (isize, Vec<PathBuf>) {
         }
     }
     (0, Vec::new())
+}
+
+/// The picture on the clipboard, whatever else is there. Asked for by name (*Paste as Image*), so it may take a little longer.
+pub fn picture() -> Option<gpui::Image> {
+    const LIMIT: Duration = Duration::from_millis(1500);
+    const MAX_BYTES: u64 = 32 << 20;
+    use gpui::ImageFormat::{Bmp, Jpeg, Png};
+    let tools = tools();
+    let ask = |format: gpui::ImageFormat| {
+        tools.iter().find_map(|tool| fetch_bytes(&tool.argv(format.mime_type()), LIMIT, MAX_BYTES)).filter(|bytes| !bytes.is_empty())
+    };
+    [Png, Jpeg, Bmp].into_iter().find_map(|format| ask(format).map(|bytes| gpui::Image::from_bytes(format, bytes)))
 }
 
 #[cfg(test)]

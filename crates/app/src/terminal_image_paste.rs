@@ -4,7 +4,7 @@
 //! it later. It is created privately, in a folder of its own, and the system's
 //! temporary-file cleanup can remove it after use.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read as _};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -40,7 +40,7 @@ pub enum Failed {
 }
 
 /// Whether pictures can be saved on `host`: `SAVE_SCRIPT` needs a POSIX shell.
-fn can_save(host: &dyn Host) -> Result<(), Failed> {
+pub fn can_save(host: &dyn Host) -> Result<(), Failed> {
     if host.is_remote() && host.info().os == "windows" {
         let error = crate::i18n::t("Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.");
         return Err(Failed::Because(error.into()));
@@ -72,11 +72,28 @@ fn save_in(dir: &Path, extension: &str, bytes: &[u8]) -> Result<String, String> 
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// A picture file of this computer, when it is not too large to send.
+pub fn read_file(path: &Path, format: ImageFormat) -> Result<Vec<u8>, String> {
+    let limit = most_bytes(format);
+    // A pipe or a device could go on for ever, and only opening a pipe waits for the other end.
+    if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err(unsupported());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > limit { Err(wrong_size()) } else { Ok(bytes) }
+}
+
+fn most_bytes(format: ImageFormat) -> usize {
+    if matches!(format, ImageFormat::Tiff | ImageFormat::Bmp) { MAX_BITMAP_BYTES } else { MAX_IMAGE_BYTES }
+}
+
 fn wrong_size() -> String {
     crate::i18n::t("Clipboard image is empty or exceeds the 32 MiB limit").into()
 }
 
-fn unsupported() -> String {
+pub fn unsupported() -> String {
     crate::i18n::t("Unsupported or invalid clipboard image format").into()
 }
 
@@ -285,5 +302,15 @@ mod tests {
         assert_eq!(std::fs::read(&first).unwrap(), b"first");
         assert!(first.starts_with(&*dir.to_string_lossy()) && first.ends_with("image.png"));
         assert!(save_in(&dir.join("missing"), "png", b"x").is_err());
+    }
+
+    #[test]
+    fn a_folder_or_an_empty_file_is_not_read_as_a_picture() {
+        let dir = crate::test_tmp::root().join("image-paste-files");
+        std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+        std::fs::write(dir.join("empty.png"), b"").unwrap();
+        for name in ["folder.png", "empty.png", "missing.png"] {
+            assert!(read_file(&dir.join(name), ImageFormat::Png).is_err(), "{name}");
+        }
     }
 }

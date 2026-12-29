@@ -2,28 +2,46 @@ use super::*;
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, point};
 
 /// A remote host with deterministic spawn/transfer responses and recorded PTY input and cleanup.
-struct ImagePasteHost {
+pub(super) struct ImagePasteHost {
     local: Arc<dyn Host>,
-    inputs: std::sync::Mutex<Vec<Vec<u8>>>,
-    uploads: std::sync::Mutex<Vec<Vec<u8>>>,
+    info: proto::HostInfo,
+    pub(super) inputs: std::sync::Mutex<Vec<Vec<u8>>>,
+    pub(super) uploads: std::sync::Mutex<Vec<Vec<u8>>>,
     killed: std::sync::Mutex<Vec<u32>>,
     fail: bool,
     remote: bool,
+    /// The program in front in its terminals.
+    pub(super) foreground: std::sync::Mutex<Option<&'static str>>,
 }
 
 impl ImagePasteHost {
-    fn new(fail: bool) -> Arc<Self> {
+    pub(super) fn new(fail: bool) -> Arc<Self> {
         Self::with(fail, true)
     }
 
-    fn with(fail: bool, remote: bool) -> Arc<Self> {
-        Arc::new(Self { local: Arc::new(host::local()), inputs: Default::default(), uploads: Default::default(), killed: Default::default(), fail, remote })
+    pub(super) fn with(fail: bool, remote: bool) -> Arc<Self> {
+        Self::on(host::local().info().os.as_str(), fail, remote)
+    }
+
+    /// One that runs `os`.
+    pub(super) fn on(os: &str, fail: bool, remote: bool) -> Arc<Self> {
+        let local: Arc<dyn Host> = Arc::new(host::local());
+        Arc::new(Self {
+            info: proto::HostInfo { os: os.into(), ..local.info().clone() },
+            local,
+            inputs: Default::default(),
+            uploads: Default::default(),
+            killed: Default::default(),
+            fail,
+            remote,
+            foreground: Default::default(),
+        })
     }
 }
 
 impl Host for ImagePasteHost {
     fn info(&self) -> &proto::HostInfo {
-        self.local.info()
+        &self.info
     }
     fn label(&self) -> String {
         "ssh://fixture".into()
@@ -50,6 +68,10 @@ impl Host for ImagePasteHost {
         self.inputs.lock().unwrap().push(data);
     }
     fn pty_resize(&self, _: u32, _: u16, _: u16) {}
+    fn pty_status(&self, _: u32) -> host::PtyStatus {
+        let name = self.foreground.lock().unwrap().map(str::to_string);
+        host::PtyStatus { busy: Some(name.is_some()), name, cwd: None }
+    }
     fn pty_kill(&self, id: u32) {
         self.killed.lock().unwrap().push(id);
     }

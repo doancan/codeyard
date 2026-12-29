@@ -2235,6 +2235,7 @@ Not paused
 Not pushed yet. Sync sends it.	
 Not saved: {0} (U+{1}) cannot be written in {2}. Remove it, or save a copy as UTF-8.	
 Not saved: {0} cannot be written in {1}.	
+Not sent: {0}. A terminal on {1} takes only pictures; drop other files on the Explorer to upload them.	
 Not started	
 Not valid Base64: left unchanged	
 Not valid URL encoding: left unchanged	
@@ -2435,6 +2436,7 @@ Partially connected
 Passphrase	
 Password	
 Paste	
+Paste as Image	
 Paste {} line into the terminal?|Paste {} lines into the terminal?	
 Pasted image saved as {0}.	
 Pasting a URL over selected Markdown text makes it a link	
@@ -2478,6 +2480,7 @@ Pick a stash to show
 Pick lines to stage them, or use a change's button	
 Pick lines to unstage them, or use a change's button	
 Picture	
+Picture upload	
 Picture, {0} by {1} pixels	
 Pin	
 Pin session	
@@ -3070,6 +3073,7 @@ Saved without formatting: {}
 Saved {} (edit the colors in that file)	
 Saved · {}	
 Saving files before debugging…	
+Saving {0} picture…|Saving {0} pictures…	
 Saving…	
 Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way	
 Scan Again	
@@ -3153,6 +3157,7 @@ Send
 Send Request	
 Send a request first.	
 Send this request?	
+Sending {0} picture to {1}…|Sending {0} pictures to {1}…	
 Sending {} {}…	
 Sep	
 Separate entries with commas.	
@@ -3462,6 +3467,7 @@ Terminal icon
 Terminal row height, as a multiple of the font size	
 Terminal session could not be restored: {}	
 Terminal {0} of {1}	
+Terminal: Cancel Picture Upload	
 Terminal: Change Color…	
 Terminal: Change Icon…	
 Terminal: Clear	
@@ -3484,6 +3490,7 @@ Terminal: Move Terminal into New Window
 Terminal: Move Terminals Back to Panel	
 Terminal: New	
 Terminal: New Terminal with Profile…	
+Terminal: Paste as Image	
 Terminal: Remove Saved Command…	
 Terminal: Rename…	
 Terminal: Reset Terminal	
@@ -3646,6 +3653,7 @@ The operation took too long and was stopped.
 The operation was interrupted.	
 The other editor's settings.json could not be read	
 The output image is no longer in the local store.	
+The pasted path is on this computer; what runs inside {0} can't open it. Connect with Remote: Connect to Host or Switch Workspace… to paste pictures there.	
 The patch is too large.	
 The patch was not applied: {}	
 The pattern does not parse: {0} (line {1}, column {2})	
@@ -3710,6 +3718,7 @@ The settings folder is gone. Nothing was changed.
 The shared connection was stale. Try again.	
 The shell ended while the connection was away: its exit code is not known, and output may be missing	
 The shell has exited	
+The shell in this terminal can't open that path.	
 The shell may run each line as soon as it arrives.	
 The signature{} does not match the commit	
 The source and the target are on different disks.	
@@ -3775,6 +3784,7 @@ There is no fixup! or squash! commit to fold into a commit that is not pushed.
 There is no group yet; Projects: New Group… makes one.	
 There is no log file yet.	
 There is no open file to run.	
+There is no picture on the clipboard.	
 There is no profile named “{}”.	
 There is no refactoring to undo.	
 There is no replacement to undo.	

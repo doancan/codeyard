@@ -2689,9 +2689,25 @@ the old frames into the history, and it cannot erase the history with `CSI 3 J` 
 **Font.** The terminal uses the editor's font (`editor.fontFamily`) unless `terminal.fontFamily` names another one, for
 example a patched font such as `MesloLGS NF` that draws the icons of a shell prompt. The change applies to open terminals at once.
 
-**Images over SSH.** Copy an image and press Ctrl+V in a remote terminal (⌘V on macOS). Codeyard saves it as a
-private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
-limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.
+**Pasting pictures and files.** Programs in a terminal, such as command-line assistants, take a picture as the path of its file.
+Paste (⌘V, Ctrl+Shift+V) looks at the clipboard in this order:
+
+1. *Files* copied in Finder or another file manager: their paths, quoted for the shell. Dropping files on a terminal does the
+   same.
+2. *Text.* It also wins over a picture beside it, such as copied spreadsheet cells. To have the picture instead, use
+   *Terminal: Paste as Image* (Command Palette, right-click menu, Terminal menu).
+3. *A picture*, such as a screenshot: it is saved as a private temporary file and the path is pasted. TIFF and BMP pictures are
+   converted to PNG first.
+
+In an SSH terminal the picture is saved on the host, in its `/tmp` directory, where it stays until the host cleans it up. That
+goes for picture files too (PNG, JPEG, GIF, WebP, TIFF, BMP; copied or dropped); Ctrl+V sends them as well. A picture may have
+32 MiB. Other files and folders are not sent; drop them on the Explorer to upload them. Several pastes are sent one after the
+other. A slow one shows a notice at the top of the terminal, with *Cancel* (also *Terminal: Cancel Picture Upload*).
+
+- With `ssh` or `docker exec` typed into a local terminal, Codeyard cannot save anything on the other side. The local path is
+  pasted, with a warning. Open the host with *Remote: Connect to Host or Switch Workspace…* to paste pictures there.
+- An SSH host that runs Windows cannot receive pictures yet; Codeyard says so.
+- In a WSL terminal on Windows, paths are pasted as Linux sees them (`/mnt/c/…`).
 
 **Pictures in the terminal.** Programs can draw pictures with Kitty's graphics protocol (PNG or raw pixels, sent in the
 output itself), in local and SSH terminals. A picture moves with its text into the history, follows the font size, and is left

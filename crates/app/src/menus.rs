@@ -427,6 +427,7 @@ pub(crate) fn menus(recent: &[state::RecentWorkspace]) -> Vec<Menu> {
                 I::action(tr("Move Terminal Right"), wb::MoveTerminalDown),
                 sep(),
                 I::action(tr("Find"), crate::terminal::TermFind),
+                I::action(tr("Paste as Image"), crate::terminal::TermPasteAsImage),
                 I::action(tr("Select All"), crate::terminal::TermSelectAll),
                 I::action(tr("Clear Terminal"), wb::ClearTerminal),
                 I::action(tr("Reset Terminal"), crate::terminal::TermReset),

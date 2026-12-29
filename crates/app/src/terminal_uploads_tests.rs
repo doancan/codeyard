@@ -1,0 +1,104 @@
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::super::scroll_tests::ImagePasteHost;
+use super::*;
+
+fn picture(name: &str) -> Vec<Picture> {
+    vec![Picture::Copied(gpui::Image::from_bytes(ImageFormat::Png, [b"\x89PNG\r\n\x1a\n", name.as_bytes()].concat()))]
+}
+
+fn terminal(host: Arc<ImagePasteHost>, cx: &mut TestAppContext) -> (Entity<TerminalView>, &mut VisualTestContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let (term, cx) = cx.add_window_view(|_, cx| TerminalView::output_only(host, "test".into(), cx));
+    term.update(cx, |t, _| t.pty = Some(7));
+    cx.run_until_parked();
+    (term, cx)
+}
+
+/// The running save as if it had taken longer than `SAID_AFTER` (a test's host answers at once).
+fn slow(t: &mut TerminalView) {
+    t.uploads.running.as_mut().expect("a save is running").said = true;
+}
+
+#[gpui::test]
+fn pastes_are_sent_one_at_a_time_in_order(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::new(false);
+    let (term, cx) = terminal(host.clone(), cx);
+    term.update(cx, |t, cx| {
+        for name in ["first", "second", "third"] {
+            t.paste_pictures(picture(name), cx);
+        }
+        assert_eq!(t.uploads.waiting.len(), 2);
+        assert_eq!(t.upload_notice(), None, "a moment is not worth a notice");
+        slow(t);
+        assert_eq!(t.upload_notice().as_deref(), Some("Sending 3 pictures to fixture…"));
+    });
+    cx.run_until_parked();
+    let sent: Vec<_> = host.uploads.lock().unwrap().iter().map(|bytes| String::from_utf8_lossy(&bytes[8..]).into_owned()).collect();
+    assert_eq!(sent, ["first", "second", "third"]);
+    assert_eq!(host.inputs.lock().unwrap().len(), 3);
+    cx.executor().advance_clock(SAID_AFTER);
+    cx.run_until_parked();
+    assert_eq!(term.read_with(cx, |t, _| t.upload_notice()), None);
+}
+
+#[gpui::test]
+fn cancelling_stops_the_running_and_the_waiting_and_a_later_paste_works(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::new(false);
+    let (term, cx) = terminal(host.clone(), cx);
+    term.update(cx, |t, cx| {
+        t.paste_pictures(picture("first"), cx);
+        t.paste_pictures(picture("second"), cx);
+        slow(t);
+        cx.notify();
+    });
+    let running = term.read_with(cx, |t, _| t.uploads.running.as_ref().unwrap().cancel.clone());
+    term.update(cx, |t, cx| {
+        t.cancel_uploads(cx);
+        assert_eq!(t.upload_notice(), None);
+        t.paste_pictures(picture("later"), cx);
+    });
+    assert!(running.load(Ordering::Acquire));
+    cx.run_until_parked();
+    assert_eq!(host.inputs.lock().unwrap().len(), 1);
+    assert!(host.uploads.lock().unwrap().iter().all(|bytes| bytes.ends_with(b"later")));
+}
+
+#[gpui::test]
+fn the_notice_has_a_button_that_cancels(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::new(false);
+    let (term, cx) = terminal(host.clone(), cx);
+    // Nothing runs behind it: the notice stays while it is looked at.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let running = Running { pictures: 1, cancel: cancel.clone(), said: true };
+    term.update(cx, |t, cx| {
+        t.uploads.running = Some(running);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let button = cx.debug_bounds("terminal-upload-cancel").expect("the button is drawn");
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cancel.load(Ordering::Acquire));
+    assert_eq!(term.read_with(cx, |t, _| t.upload_notice()), None);
+    assert!(term.read_with(cx, |t, _| t.selected_text()).is_none());
+}
+
+#[gpui::test]
+fn a_paste_is_not_given_to_the_next_shell_and_a_closed_terminal_stops_it(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::new(false);
+    let (term, cx) = terminal(host.clone(), cx);
+    term.update(cx, |t, cx| {
+        t.paste_pictures(picture("for shell 7"), cx);
+        t.paste_pictures(picture("waits for shell 7"), cx);
+        t.pty = Some(8);
+    });
+    cx.run_until_parked();
+    assert!(host.inputs.lock().unwrap().is_empty());
+    assert!(!host.uploads.lock().unwrap().iter().any(|bytes| bytes.ends_with(b"waits for shell 7")));
+    let mut uploads = Uploads::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    uploads.running = Some(Running { pictures: 1, cancel: cancel.clone(), said: false });
+    drop(uploads);
+    assert!(cancel.load(Ordering::Acquire));
+}

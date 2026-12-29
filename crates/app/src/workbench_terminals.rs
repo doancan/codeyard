@@ -518,6 +518,10 @@ impl Workbench {
                     this.notify(NoticeSource::Terminal, Notice::Error(crate::i18n::tf("Could not paste: {}", &[error]).into()));
                     cx.notify();
                 }
+                TerminalEvent::PasteNotice(text) => {
+                    this.notify(NoticeSource::Terminal, Notice::Warning(text.clone().into()));
+                    cx.notify();
+                }
                 TerminalEvent::ConfirmPaste { data, lines } => {
                     let (term, data) = (source.clone(), data.clone());
                     let title = crate::i18n::tn("Paste {} line into the terminal?", "Paste {} lines into the terminal?", *lines, &[]);
@@ -1393,6 +1397,7 @@ impl Workbench {
         let entries: Vec<(&str, Box<dyn gpui::Action>, bool)> = vec![
             (crate::i18n::t("Copy"), Box::new(TermCopy), false),
             (crate::i18n::t("Paste"), Box::new(TermPaste), false),
+            (crate::i18n::t("Paste as Image"), Box::new(crate::terminal::TermPasteAsImage), false),
             (crate::i18n::t("Select All"), Box::new(TermSelectAll), false),
             (crate::i18n::t("Find"), Box::new(TermFind), true),
             (crate::i18n::t("Copy Last Command Output"), Box::new(crate::terminal::TermCopyLastOutput), false),

@@ -55,7 +55,10 @@ impl TerminalView {
         if let Some(row) = self.quick_fix_row() {
             out.push(self.quick_fix_bulb(row, p, cx));
         }
-        if self.shift_hint {
+        let upload = self.upload_bar(p, cx);
+        let uploading = upload.is_some();
+        out.extend(upload);
+        if self.shift_hint && !uploading {
             out.push(chip(p).top(px(theme::SPACE[2])).right(px(theme::SPACE[4])).child(crate::i18n::t("Hold Shift or ⌥ to select text")).into_any_element());
         }
         out

@@ -556,6 +556,8 @@ impl Workbench {
             Command::action("Terminal: Run Recent Command…", RunRecentCommand),
             Command::action("Terminal: Go to Recent Directory…", GoToRecentDirectory),
             Command::action("Terminal: Show Quick Fixes", ShowTerminalQuickFixes),
+            Command::action("Terminal: Paste as Image", crate::terminal::TermPasteAsImage),
+            Command::action("Terminal: Cancel Picture Upload", crate::terminal::TermCancelPictureUpload),
             Command::action("Terminal: Reset Terminal", crate::terminal::TermReset),
             Command::action("Terminal: Scroll to Top", crate::terminal::TermScrollToTop),
             Command::action("Terminal: Scroll to Bottom", crate::terminal::TermScrollToBottom),
