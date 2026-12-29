@@ -204,6 +204,24 @@ fn no_letter_is_lost_in_a_full_history(cx: &mut TestAppContext) {
     });
 }
 
+#[test]
+fn many_lost_labels_are_looked_for_in_one_go() {
+    const LINES: i32 = 1_000;
+    const COLUMNS: usize = 100;
+    // The first 500 left at the top; of the others every third is in the middle of a row.
+    let place = |at: usize| (at as i32 - 500, if at % 3 == 0 { 7 } else { 0 });
+    let mut read = 0;
+    let places = labelled_places(1_000, 0..=LINES - 1, COLUMNS, |line, column| {
+        read += 1;
+        (500..1_000).find(|at| place(*at) == (line, column))
+    });
+    for (at, found) in places.into_iter().enumerate() {
+        let (line, column) = place(at);
+        assert_eq!(found, (at >= 500).then(|| GridPoint::new(Line(line), Column(column))), "{at}");
+    }
+    assert!(read <= 2 * LINES as usize * COLUMNS, "{read} cells for {LINES} rows");
+}
+
 #[gpui::test]
 fn a_read_past_the_limit_uses_the_rows_that_left_again(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx, 10_000);
