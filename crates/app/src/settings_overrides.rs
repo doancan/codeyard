@@ -99,6 +99,15 @@ pub fn block_languages(key: &str) -> Option<Vec<&str>> {
     ids.iter().all(|id| !id.trim().is_empty() && !id.contains(['[', ']'])).then_some(ids)
 }
 
+/// The warnings about the language blocks of a settings file that is not read as a layer (an added folder's).
+pub fn language_warnings(name: &str, text: &str, warn: bool) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&theme::themes::strip_jsonc(text)) {
+        take_languages(&mut obj, name, warn, &mut warnings);
+    }
+    warnings
+}
+
 /// Takes the language blocks out of a settings object. `name`: the file, for the warnings; `warn`: also about languages
 /// and settings that are not known here (not in files other programs share). Only [`Overrides::KEYS`] are read, so a key
 /// kept from a project (`RESTRICTED_KEYS`, `USER_ONLY_KEYS`) has no effect in a block either.

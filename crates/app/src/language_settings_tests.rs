@@ -132,3 +132,45 @@ fn configuring_a_language_opens_its_block(cx: &mut TestAppContext) {
     let ed = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
     wait_ticking(cx, "the settings schema", |cx| ed.read_with(cx, |e, _| e.has_schema()));
 }
+
+/// `files.associations` decides the language; changing it is a settings change too.
+#[gpui::test]
+fn a_new_association_applies_to_the_open_file_at_once(cx: &mut TestAppContext) {
+    let config = fresh("lang-settings-assoc-config");
+    let block = r#""editor.insertSpaces": true, "editor.tabSize": 2, "[rust]": { "editor.tabSize": 3 }"#;
+    write(&config.join("settings.jsonc"), &format!("{{ {block} }}"));
+    let root = crate::ui::canonical_for_test(fresh("lang-settings-assoc"));
+    write(&root.join("a.rvx"), "x\n");
+    let (wb, cx) = setup_with_config(cx, &config);
+    open(&wb, &root, cx);
+    let ed = open_file(&wb, &root.join("a.rvx"), cx);
+    assert_eq!(indent(&ed, cx), "2 spaces");
+    write(&config.join("settings.jsonc"), &format!(r#"{{ {block}, "files.associations": {{ "*.rvx": "rust" }} }}"#));
+    wb.update_in(cx, |wb, window, cx| wb.reload_config_for_test(window, cx));
+    cx.run_until_parked();
+    let (id, got) = (ed.read_with(cx, |e, _| e.language_id()), indent(&ed, cx));
+    crate::editor::set_associations(Vec::new());
+    assert_eq!((id, got.as_str()), ("rust", "3 spaces"));
+}
+
+/// A mistake in an added folder's block is named with that folder, and is not named any more once it is corrected.
+#[gpui::test]
+fn a_wrong_block_in_an_added_folder_is_reported(cx: &mut TestAppContext) {
+    let config = fresh("lang-settings-warn-config");
+    write(&config.join("settings.jsonc"), "{}");
+    let first = crate::ui::canonical_for_test(fresh("lang-settings-warn-first"));
+    let extra = crate::ui::canonical_for_test(fresh("lang-settings-warn-extra"));
+    let file = extra.join(".codeyard/settings.jsonc");
+    write(&file, r#"{ "[rsut]": { "editor.tabSize": 3 } }"#);
+    let (wb, cx) = setup_with_config(cx, &config);
+    open(&wb, &first, cx);
+    let root = crate::ui::local_path(&extra);
+    wb.update_in(cx, |wb, window, cx| wb.add_workspace_folder_now(root.clone(), window, cx));
+    let notice = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.notice_text()).unwrap_or_default();
+    wait_ticking(cx, "the warning", |cx| notice(cx).contains("[rsut]"));
+    let folder = extra.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(notice(cx).starts_with(&format!("{folder}/.codeyard/settings.jsonc: ")), "{}", notice(cx));
+    write(&file, r#"{ "[rust]": { "editor.tabSize": 3 } }"#);
+    wb.update(cx, |wb, cx| wb.load_folder_settings_for_test(root.clone(), cx));
+    wait_ticking(cx, "the warning gone", |cx| !notice(cx).contains("[rsut]"));
+}

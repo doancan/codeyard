@@ -607,7 +607,7 @@ mod terminal;
 #[path = "settings_workbench.rs"]
 mod workbench;
 pub use keybindings::parse_keybindings;
-pub use overrides::{Languages, Overrides, block_languages};
+pub use overrides::{Languages, Overrides, block_languages, language_warnings};
 use reader::Reader;
 #[cfg(test)]
 pub use scale::UI_SCALE_STEPS;

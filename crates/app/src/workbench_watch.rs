@@ -306,9 +306,16 @@ impl Workbench {
         if kpath.is_some() {
             warnings.extend(crate::apply_keymap(cx, kpath.as_deref()));
         }
-        // If the indent setting changed (including project settings), open editors re-resolve it.
-        for ed in self.all_editors() {
-            ed.update(cx, |e, cx| e.refresh_indent_if_changed(e.indent_prefs(&old), cx));
+        // Open editors re-resolve their indentation if what the settings say about it changed (including project settings).
+        // `files.associations` decides a file's language and so its language block: what held before is read first.
+        let indents: Vec<_> = self.all_editors().into_iter().map(|ed| (ed.read(cx).indent_prefs(&old), ed)).collect();
+        // Global state: write only if it changed in this reload (an unchanged window must not
+        // overwrite another window's associations with an empty list).
+        if old.file_associations != new.file_associations {
+            crate::editor::set_associations(new.file_associations.clone());
+        }
+        for (before, ed) in indents {
+            ed.update(cx, |e, cx| e.refresh_indent_if_changed(before, cx));
         }
         let mut colours_changed = false;
         // Theme: if there is no settings file, the old saved value (state) applies.
@@ -322,11 +329,6 @@ impl Workbench {
             let choice = self.theme_choice.clone();
             self.apply_theme(&choice, window, cx);
             colours_changed = true;
-        }
-        // Global state: write only if it changed in this reload (an unchanged window must not
-        // overwrite another window's associations with an empty list).
-        if old.file_associations != new.file_associations {
-            crate::editor::set_associations(new.file_associations.clone());
         }
         warnings.extend(self.reload_snippets());
         let servers = if old.lsp_enabled != new.lsp_enabled {
@@ -361,6 +363,7 @@ impl Workbench {
         for t in self.all_trees() {
             t.update(cx, |t, cx| t.set_options(view.clone(), cx));
         }
+        warnings.extend(self.added_folder_warnings());
         match warnings.first() {
             Some(w) => {
                 let more = if warnings.len() > 1 { format!(" {}", crate::i18n::tf("(+{} more)", &[&(warnings.len() - 1)])) } else { String::new() };
