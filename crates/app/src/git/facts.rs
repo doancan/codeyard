@@ -136,9 +136,20 @@ pub(super) fn is_there(host: &dyn Host, path: &str) -> host::Result<bool> {
     }
 }
 
-/// The answer of a `rev-parse` that begins with `--absolute-git-dir` in `dir`, when there is a work tree. `None`: there is no
+/// Asks git where the repository around `dir` is.
+pub(crate) fn locate(host: &dyn Host, dir: &str) -> Result<host::ExecOutput, String> {
+    git(host, dir, &["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"])
+}
+
+/// The answer of `locate`, when there is a work tree. `None`: there is no
 /// repository, or a bare one.
-pub(crate) fn located(host: &dyn Host, dir: &str, out: &host::ExecOutput) -> Result<Option<String>, String> {
+pub(crate) fn located(host: &dyn Host, dir: &str) -> Result<Option<String>, String> {
+    let out = match locate(host, dir) {
+        Ok(out) => out,
+        // Git did not run (it is not installed, say): a folder that has nothing for it is a folder like any other. One that is
+        // gone keeps the error: that says nothing about the repository it had.
+        Err(e) => return if exists(host, dir) == Ok(true) && has_no_repository(host, dir) == Ok(true) { Ok(None) } else { Err(e) },
+    };
     if out.ok() {
         return Ok(Some(out.stdout_str()));
     }
@@ -146,5 +157,5 @@ pub(crate) fn located(host: &dyn Host, dir: &str, out: &host::ExecOutput) -> Res
     if out.code == Some(128) && (!out.stdout.is_empty() || has_no_repository(host, dir)?) {
         return Ok(None);
     }
-    Err(failure_text(out))
+    Err(failure_text(&out))
 }

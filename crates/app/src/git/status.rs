@@ -209,8 +209,7 @@ fn parse_branch(head: &str, st: &mut Status) {
 pub fn status_for(host: &dyn Host, dir: &str, trusted: bool) -> Result<Option<Status>, String> {
     let _action = super::gate::Action::begin();
     super::gate::set_trusted(host, dir, trusted);
-    let top = git(host, dir, &["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"])?;
-    let Some(text) = located(host, dir, &top)? else { return Ok(None) };
+    let Some(text) = located(host, dir)? else { return Ok(None) };
     // The root is derived from the opened path: --show-toplevel resolves symlinks
     // (/tmp → /private/tmp), which would not match the paths in the tree.
     let mut lines = text.split('\n');

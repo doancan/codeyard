@@ -389,3 +389,31 @@ fn a_lost_connection_is_no_reason_to_trust_a_folder() {
     }
     assert_eq!(asked.len(), GIT.len() + FILES.len(), "every question was asked: {asked:?}");
 }
+
+/// A computer without git: a folder without a repository looks as it does everywhere, one with a repository says what is missing.
+#[test]
+fn without_git_only_a_real_repository_is_an_error() {
+    let Some((dir, _)) = repo("unknown-no-git") else { return };
+    let plain = crate::test_tmp::root().join("unknown-no-git-plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let missing: [Answer; 2] = [
+        || Err(host::HostError::Op(proto::Error::NotFound("git: No such file or directory (os error 2)".into()))),
+        || Ok(proto::Response::Exited { code: Some(127), stdout: Vec::new(), stderr: Vec::new() }),
+    ];
+    for answer in missing {
+        let host = Dropping::new().before(&[]).answering(answer);
+        let found = |dir: &std::path::Path| {
+            let root = dir.to_string_lossy().into_owned();
+            let discovery = crate::repos::discover(&host, std::slice::from_ref(&root), crate::repos::Limits::default(), &Default::default());
+            (status_for(&host, &root, true).map(|status| status.is_some()), discovery.repos.len(), discovery.failed.len())
+        };
+        assert_eq!(found(&plain), (Ok(false), 0, 0));
+        // A folder that is gone is not one without a repository.
+        assert!(matches!(found(&plain.join("gone")), (Err(_), 0, 1)));
+        let (status, repos, failed) = found(&dir);
+        assert!(status.is_err() && repos == 0 && failed > 0, "{status:?}, {repos} found, {failed} failed");
+    }
+    // A connection that is lost before both questions leaves it unknown.
+    let gone = Dropping::new().before(&["Lstat"]);
+    assert!(status_for(&gone, &plain.to_string_lossy(), true).is_err());
+}

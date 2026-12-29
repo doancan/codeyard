@@ -77,15 +77,7 @@ fn trim(path: &str) -> &str {
 
 /// Which repository `dir` belongs to. `Ok(None)`: none. `Err`: that is not known, or Git cannot use the one that is there.
 fn probe(host: &dyn Host, dir: &str) -> Result<Option<Probe>, String> {
-    Ok(crate::git::located(host, dir, &ask(host, dir)?)?.and_then(|text| read_probe(dir, &text)))
-}
-
-fn ask(host: &dyn Host, dir: &str) -> Result<host::ExecOutput, String> {
-    let out = crate::git::exec(host, dir, &["rev-parse", "--absolute-git-dir", "--show-toplevel", "--show-prefix"], None)?;
-    if out.code == Some(127) {
-        return Err(crate::i18n::t("git is not installed on this host").into());
-    }
-    Ok(out)
+    Ok(crate::git::located(host, dir)?.and_then(|text| read_probe(dir, &text)))
 }
 
 fn read_probe(dir: &str, text: &str) -> Option<Probe> {
@@ -140,7 +132,7 @@ const PARALLEL_PROBES: usize = 8;
 fn probe_some(host: &dyn Host, dirs: &[String]) -> Vec<Result<Option<(Probe, i64)>, String>> {
     let check = |dir: &String| -> Result<Option<(Probe, i64)>, String> {
         const NOT_USABLE: i32 = 128;
-        let out = ask(host, dir)?;
+        let out = crate::git::locate(host, dir)?;
         if !out.ok() && out.code != Some(NOT_USABLE) {
             return Err(crate::git::failure_text(&out));
         }

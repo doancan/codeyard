@@ -35,7 +35,7 @@ pub use branch::*;
 pub use coauthor::{CO_AUTHORED_BY, add_trailer, coauthors};
 pub use diff::*;
 pub use explain::{credentials_rejected, explain, is_checkout_blocked, needs_credentials};
-pub(crate) use facts::{ask, blocking_operation, exists, located};
+pub(crate) use facts::{ask, blocking_operation, exists, locate, located};
 pub use facts::{has_unmerged, has_upstream, head, merge_in_progress, rebase_in_progress};
 #[cfg(test)]
 pub(crate) use gate::AS_IN_THE_APP;
