@@ -988,16 +988,10 @@ fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// A big transfer on a slow link keeps the heartbeat's reply waiting behind it, in both directions: the link is busy,
-/// not dead, so the unanswered probe is not a miss. The link moves when the test says so, not with the clock: on a busy machine
-/// the heartbeat of a link with real pauses missed two short probes while the agent was still preparing its answer.
+/// A connection to an agent of its own over valves (to the agent, to the client). Its `child` stands for ssh: the heartbeat
+/// ends it when it drops the connection.
 #[cfg(unix)]
-#[test]
-fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
-    let dir = tmp("heartbeat-busy");
-    let file = dir.join("big.bin").to_string_lossy().into_owned();
-    let data: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
-    std::fs::write(&file, &data).unwrap();
+fn valved_host(name: &str) -> (RemoteHost, Arc<Valve>, Arc<Valve>) {
     let (to_agent, to_client) = (Arc::new(Valve::default()), Arc::new(Valve::default()));
     let valves = (to_agent.clone(), to_client.clone());
     let connector: Connector = Arc::new(move || {
@@ -1005,35 +999,71 @@ fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
         let (resp_r, resp_w) = std::io::pipe().unwrap();
         let (to_agent, to_client) = valves.clone();
         std::thread::spawn(move || agent::serve(req_r, Valved { inner: resp_w, valve: to_client }));
-        Ok(Transport::pipes(Box::new(resp_r), Box::new(Valved { inner: req_w, valve: to_agent })))
+        let ssh = Command::new("sleep").arg("60").spawn().unwrap();
+        Ok(Transport { child: Some(ssh), ..Transport::pipes(Box::new(resp_r), Box::new(Valved { inner: req_w, valve: to_agent })) })
     });
-    let host = RemoteHost::connect(connector, "heartbeat-busy".into(), "ssh://valve").unwrap();
-    let shared = &host.shared;
+    let host = RemoteHost::connect(connector, name.into(), "ssh://valve").unwrap();
     // The heartbeat's own first probe is through; its next one is 15 seconds away.
-    eventually("the first round trip", || shared.round_trip_micros.load(Ordering::Relaxed) > 0);
+    eventually("the first round trip", || host.shared.round_trip_micros.load(Ordering::Relaxed) > 0);
+    (host, to_agent, to_client)
+}
 
-    // A probe behind the frame that waits at `valve`, as the heartbeat makes it.
-    let probe = |valve: &Valve| {
-        valve.wait_until_a_write_waits();
-        let before = shared.traffic();
-        assert!(!shared.ping(std::time::Duration::from_millis(50)), "the reply waits behind the big frame");
-        eventually("a link that moves nothing is a miss", || !shared.moved_since(before));
-        valve.set(|valve| valve.pieces = 1);
-        eventually("one piece of the frame shows that the link is alive", || shared.moved_since(before));
+/// Runs the heartbeat while a big frame waits at `valve`: during each of several probes one piece of the frame gets through,
+/// and only then the probe's time is up. `moved` counts the bytes in the direction of `valve`. The test ends a probe by taking
+/// its waiter away, so no clock decides.
+#[cfg(unix)]
+fn heartbeat_behind_a_big_frame(shared: &Arc<Shared>, valve: &Valve, moved: &AtomicU64) {
+    valve.wait_until_a_write_waits();
+    let transfer: Vec<u32> = shared.waiters.locked().keys().copied().collect();
+    let connection = Arc::downgrade(shared);
+    let never = std::time::Duration::from_secs(600);
+    std::thread::spawn(move || heartbeat(&connection, std::time::Duration::from_millis(1), never));
+    let next_probe = || {
+        let mut probe = None;
+        eventually("a probe", || {
+            probe = shared.waiters.locked().keys().copied().find(|id| !transfer.contains(id));
+            probe.is_some()
+        });
+        probe.unwrap()
     };
+    for _ in 0..3 {
+        let probe = next_probe();
+        let before = moved.load(Ordering::Relaxed);
+        valve.set(|valve| valve.pieces = 1);
+        eventually("one piece of the frame gets through", || moved.load(Ordering::Relaxed) > before);
+        shared.waiters.locked().remove(&probe);
+    }
+    // The next probe shows that the heartbeat has judged the ones before it.
+    next_probe();
+    assert!(shared.child.locked().is_some(), "a busy connection is not dropped");
+}
+
+/// A big transfer on a slow link keeps the heartbeat's reply waiting behind it, in both directions: the link is busy,
+/// not dead, so the unanswered probe is not a miss.
+#[cfg(unix)]
+#[test]
+fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
+    let dir = tmp("heartbeat-busy");
+    let file = dir.join("big.bin").to_string_lossy().into_owned();
+    let data: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&file, &data).unwrap();
+
+    let (host, _, to_client) = valved_host("heartbeat-download");
     to_client.set(|valve| valve.closed = true);
     std::thread::scope(|scope| {
         let _open = OpenAtEnd(&to_client);
         let download = scope.spawn(|| host.read(&file).unwrap().0);
-        probe(&to_client);
+        heartbeat_behind_a_big_frame(&host.shared, &to_client, &host.shared.received);
         to_client.set(|valve| valve.closed = false);
         assert!(download.join().unwrap() == data, "the download arrives whole");
     });
+
+    let (host, to_agent, _) = valved_host("heartbeat-upload");
     to_agent.set(|valve| valve.closed = true);
     std::thread::scope(|scope| {
         let _open = OpenAtEnd(&to_agent);
         let upload = scope.spawn(|| host.write(&file, data.iter().rev().copied().collect(), None).unwrap());
-        probe(&to_agent);
+        heartbeat_behind_a_big_frame(&host.shared, &to_agent, &host.shared.sent);
         to_agent.set(|valve| valve.closed = false);
         upload.join().unwrap();
     });
