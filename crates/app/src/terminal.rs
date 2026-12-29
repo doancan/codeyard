@@ -51,6 +51,8 @@ pub use agent::state_text;
 mod answers;
 #[path = "terminal_attach.rs"]
 mod attach;
+#[path = "terminal_cells.rs"]
+mod cells;
 #[path = "terminal_clear.rs"]
 mod clear;
 #[path = "terminal_colors.rs"]
@@ -673,12 +675,12 @@ impl TerminalView {
     /// output: a long compiler line must not be split).
     pub fn scrollback_text(&self) -> String {
         let grid = self.term.grid();
-        let cols = grid.columns();
+        let last = grid.last_column();
         let mut out = String::new();
         for i in grid.topmost_line().0..=grid.bottommost_line().0 {
             let row = &grid[Line(i)];
-            let text: String = (0..cols).map(|c| &row[Column(c)]).filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|cell| cell.c).collect();
-            if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            let text = cells::row_text(row, grid.columns());
+            if row[last].flags.contains(Flags::WRAPLINE) {
                 out.push_str(&text);
             } else {
                 out.push_str(text.trim_end());
@@ -720,7 +722,7 @@ impl TerminalView {
         for cell in content.display_iter {
             let row = (cell.point.line.0 + offset) as usize;
             if row < rows.len() && !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                rows[row].push(cell.c);
+                cells::push_text(&mut rows[row], &cell);
             }
         }
         let cur_row = content.cursor.point.line.0 + offset;

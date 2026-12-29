@@ -48,8 +48,7 @@ impl TerminalView {
     /// The text of a row before `col`.
     fn row_prefix(&self, recorded: i64, col: usize) -> Option<String> {
         let line = self.grid_line(recorded)?;
-        let row = &self.term.grid()[line];
-        Some((0..col.min(self.term.columns())).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect())
+        Some(cells::row_text(&self.term.grid()[line], col.min(self.term.columns())))
     }
 
     /// OSC 133;B: typing starts here. Only at a prompt that has no command yet.

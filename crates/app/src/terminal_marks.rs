@@ -11,7 +11,6 @@ use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint};
 use alacritty_terminal::term::TermMode;
-use alacritty_terminal::term::cell::Flags;
 
 use super::TerminalView;
 use crate::terminal_osc::OscEvent;
@@ -210,9 +209,7 @@ impl TerminalView {
         if line < -self.history() || line >= self.term.screen_lines() as i64 {
             return None;
         }
-        let row = &self.term.grid()[Line(line as i32)];
-        let text: String = (0..self.term.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect();
-        Some(text.trim_end().to_string())
+        Some(super::cells::row_text(&self.term.grid()[Line(line as i32)], self.term.columns()).trim_end().to_string())
     }
 
     pub(super) fn on_osc(&mut self, ev: OscEvent) {

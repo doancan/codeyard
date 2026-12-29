@@ -9,10 +9,9 @@
 //! (they take Ctrl+C for themselves), "always", or "off".
 
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::Line;
 use alacritty_terminal::selection::Selection;
 use alacritty_terminal::term::TermMode;
-use alacritty_terminal::term::cell::Flags;
 use gpui::{ClipboardItem, Context};
 
 use super::TerminalView;
@@ -36,9 +35,7 @@ pub(super) struct Kept {
 
 impl TerminalView {
     fn row_text(&self, line: Line) -> String {
-        let row = &self.term.grid()[line];
-        let text: String = (0..self.term.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect();
-        text.trim_end().to_string()
+        super::cells::row_text(&self.term.grid()[line], self.term.columns()).trim_end().to_string()
     }
 
     /// Note the selection before output is parsed (nothing to note without one, or when its rows are all blank: blank
