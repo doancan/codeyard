@@ -84,10 +84,17 @@ fn git(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<host::ExecOutput, St
 /// `git` with `stdin` for the command to read.
 fn git_stdin(host: &dyn Host, cwd: &str, args: &[&str], stdin: Option<Vec<u8>>) -> Result<host::ExecOutput, String> {
     let out = exec(host, cwd, args, stdin)?;
-    if out.code == Some(127) {
-        return Err(crate::i18n::t("git is not installed on this host").into());
+    if out.code == Some(NOT_INSTALLED) {
+        return Err(not_installed());
     }
     Ok(out)
+}
+
+/// The exit code of a shell that does not find the program.
+const NOT_INSTALLED: i32 = 127;
+
+fn not_installed() -> String {
+    crate::i18n::t("git is not installed on this host").into()
 }
 
 /// The sentence for an operation refused because `blocking_operation` found one.

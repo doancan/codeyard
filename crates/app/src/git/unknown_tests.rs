@@ -358,3 +358,34 @@ fn a_killed_git_is_named_in_the_error() {
         assert!(why.starts_with("Git was stopped before it finished"), "{name}: {why:?}");
     }
 }
+
+/// Trusting a folder does not bring a connection back: only a repository that git is kept from gets that advice.
+#[test]
+fn a_lost_connection_is_no_reason_to_trust_a_folder() {
+    let Some((dir, _)) = prepared("unknown-advice") else { return };
+    let root = dir.to_string_lossy().into_owned();
+    std::fs::write(dir.join(".lfsconfig"), "[lfs]\n\tlocksverify = false\n").unwrap();
+    const GIT: [&[&str]; 5] = [&["config", "--includes"], &["config", "--file"], &["rev-parse", "--absolute-git-dir", "--git-dir"], &["ls-files"], &["config"]];
+    const FILES: [&[&str]; 5] = [&["ReadDir"], &["RealPaths"], &["Lstat"], &["Read"], &["HashTree"]];
+    let not_found: Answer = || Ok(proto::Response::Exited { code: Some(127), stdout: Vec::new(), stderr: Vec::new() });
+    let failures = GIT.iter().flat_map(|question| [no_connection, killed, not_found].map(|answer| (question, answer)));
+    let mut asked = std::collections::HashSet::new();
+    for (question, answer) in failures.chain(FILES.iter().map(|question| (question, no_connection as Answer))) {
+        // Going on with a cherry-pick looks at the operation in progress and at the repositories inside, a commit at the submodules.
+        let commands: [Act; 2] = [
+            |h, r| sequencer(h, r, Sequencer::CherryPick, Step::Continue),
+            |h, r| commit(h, r, "message", CommitOptions { amend: true, ..Default::default() }).map(drop),
+        ];
+        for act in commands {
+            let host = Dropping::new().before(question).answering(answer);
+            set_workspace_trust(&host, false, Vec::new(), &[(root.clone(), false)]);
+            let result = act(&host, &root);
+            if host.dropped() {
+                asked.insert(question);
+                let why = result.unwrap_err();
+                assert!(!why.contains("trust the folder") && !why.contains("paused"), "{question:?}: {why}");
+            }
+        }
+    }
+    assert_eq!(asked.len(), GIT.len() + FILES.len(), "every question was asked: {asked:?}");
+}

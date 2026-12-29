@@ -4,6 +4,7 @@
 
 use host::Host;
 
+use super::gate::Doubt;
 use crate::i18n::{t, tf};
 
 /// A repository has a few kilobytes of settings. More than this is not read to its end (the host cuts long output off).
@@ -38,34 +39,34 @@ pub(super) struct Settings {
     pub(super) worktree: Option<String>,
 }
 
-/// The settings in force in `dir`. Reading them runs nothing. An error is the reason why they cannot be judged.
-pub(super) fn settings(host: &dyn Host, dir: &str) -> Result<Settings, String> {
-    let list = |args: &[&str]| super::gate::exec_to_judge(host, dir, args).map_err(|e| unreadable(&e));
+/// The settings in force in `dir`. Reading them runs nothing. An error is why they cannot be judged.
+pub(super) fn settings(host: &dyn Host, dir: &str) -> Result<Settings, Doubt> {
+    let list = |args: &[&str]| super::gate::exec_to_judge(host, dir, args);
     let out = list(&["config", "--includes", "--show-scope", "--null", "--list"])?;
     if out.ok() {
-        return parse(&out.stdout, true);
+        return Ok(parse(&out.stdout, true)?);
     }
     // Git before 2.26 has no scopes: the repository's settings alone, and the user's are not known.
     const USAGE: i32 = 129;
     if out.code != Some(USAGE) {
-        return Err(unreadable(&super::failure_text(&out)));
+        return Err(unreadable(&super::failure_text(&out)).into());
     }
     let out = list(&["config", "--includes", "--local", "--null", "--list"])?;
-    if out.ok() { parse(&out.stdout, false) } else { Err(unreadable(&super::failure_text(&out))) }
+    if out.ok() { Ok(parse(&out.stdout, false)?) } else { Err(unreadable(&super::failure_text(&out)).into()) }
 }
 
-/// Why git does not run because of `.lfsconfig` in `dir`, which Git LFS reads.
-pub(super) fn reasons_in_lfs_file(host: &dyn Host, dir: &str, file: &str) -> Vec<String> {
+/// Why git does not run because of `.lfsconfig` in `dir`, which Git LFS reads. `Err` when there was no answer.
+pub(super) fn reasons_in_lfs_file(host: &dyn Host, dir: &str, file: &str) -> Result<Vec<String>, String> {
     let read = super::gate::exec_to_judge(host, dir, &["config", "--file", file, "--null", "--list"])
-        .and_then(|out| if out.ok() { entries(&out.stdout, false) } else { Err(super::failure_text(&out)) });
-    match read {
+        .and_then(|out| if out.ok() { Ok(entries(&out.stdout, false)?) } else { Err(super::failure_text(&out).into()) });
+    Ok(match super::gate::answered(read)? {
         Ok(entries) => {
             let harmless = |e: &Entry| e.name.to_ascii_lowercase().starts_with("lfs.") && is_harmless(&e.name, &e.value);
             let unknown: Vec<String> = entries.into_iter().filter(|e| !harmless(e)).map(|e| e.name).collect();
             if unknown.is_empty() { Vec::new() } else { vec![tf("its {0} has settings that are not known to be harmless: {1}", &[&file, &names(&unknown)])] }
         }
         Err(e) => vec![tf("its {0} could not be read: {1}", &[&file, &e])],
-    }
+    })
 }
 
 fn unreadable(why: &str) -> String {

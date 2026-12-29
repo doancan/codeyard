@@ -4,6 +4,7 @@
 use host::{HashEvent, Host, HostError};
 use proto::Kind;
 
+use super::gate::{Doubt, answered};
 use crate::i18n::{t, tf};
 
 /// Where git finds a repository.
@@ -17,7 +18,7 @@ pub(super) struct Place {
 
 /// The repository around `dir`. When git finds none, its words are the error: they can also mean one that is damaged or belongs
 /// to another user.
-pub(super) fn place(host: &dyn Host, dir: &str) -> Result<Place, String> {
+pub(super) fn place(host: &dyn Host, dir: &str) -> Result<Place, Doubt> {
     let out = super::gate::exec_to_judge(host, dir, &["rev-parse", "--absolute-git-dir", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
     // Written the same way it is the same folder, and is looked at once.
     let common = |own: &str, common: &str, git_dir: &str| if common == own { git_dir.to_string() } else { joined(dir, common) };
@@ -27,8 +28,8 @@ pub(super) fn place(host: &dyn Host, dir: &str) -> Result<Place, String> {
         }
         // There is no work tree to show.
         (false, [git_dir, own, shared]) => Ok(Place { top: None, git_dir: git_dir.to_string(), common: common(own, shared, git_dir) }),
-        (false, []) => Err(tf("its Git folder could not be read: {}", &[&super::failure_text(&out)])),
-        _ => Err(strange_path()),
+        (false, []) => Err(tf("its Git folder could not be read: {}", &[&super::failure_text(&out)]).into()),
+        _ => Err(strange_path().into()),
     }
 }
 
@@ -75,22 +76,23 @@ pub(super) struct Control {
 }
 
 /// Looks at the control files of the repository at `dir`. `top` is the work tree git changes, around `dir` when that is a
-/// submodule; `worktree` is the repository's `core.worktree`; `going_on` adds the files of an operation in progress.
-pub(super) fn control(host: &dyn Host, dir: &str, place: &Place, top: &str, worktree: Option<&str>, going_on: bool, also: String) -> Control {
+/// submodule; `worktree` is the repository's `core.worktree`; `going_on` adds the files of an operation in progress. `Err` when
+/// a question got no answer.
+pub(super) fn control(host: &dyn Host, dir: &str, place: &Place, top: &str, worktree: Option<&str>, going_on: bool, also: String) -> Result<Control, String> {
     let asked = vec![top.to_string(), place.git_dir.clone(), place.common.clone()];
     // Side by side: over a connection each question is a round trip.
     let (answers, links, has_also) = std::thread::scope(|s| {
         let links = s.spawn(|| links(host, place, going_on));
-        let has_also = s.spawn(|| super::facts::exists(host, &also));
+        let has_also = s.spawn(|| super::facts::is_there(host, &also).map_err(|e| Doubt::about(&also, e)));
         (host.real_paths(asked.clone()), links.join().unwrap_or_else(|_| Err(lost())), has_also.join().unwrap_or_else(|_| Err(lost())))
     });
-    let found = || -> Result<Vec<String>, String> {
-        let answers = answers.map_err(|e| e.to_string())?;
+    let found = || -> Result<Vec<String>, Doubt> {
+        let answers = answers.map_err(|e| Doubt::about(dir, e))?;
         let [top, git_dir, common] = resolved(&asked, answers)?.try_into().map_err(|_| lost())?;
         let mut control = vec![git_dir.clone(), common];
         let links = links?;
         if !links.is_empty() {
-            let answers = host.real_paths(links.clone()).map_err(|e| e.to_string())?;
+            let answers = host.real_paths(links.clone()).map_err(|e| Doubt::about(dir, e))?;
             control.extend(resolved(&links, answers)?);
         }
         if let Some(path) = control.iter().find(|path| is_among_the_files(path, &top)) {
@@ -103,12 +105,12 @@ pub(super) fn control(host: &dyn Host, dir: &str, place: &Place, top: &str, work
             _ => Ok(Vec::new()),
         }
     };
-    let mut reasons = found().unwrap_or_else(|e| vec![e]);
-    let has_also = has_also.unwrap_or_else(|e| {
+    let mut reasons = answered(found())?.unwrap_or_else(|e| vec![e]);
+    let has_also = answered(has_also)?.unwrap_or_else(|e| {
         reasons.push(e);
         false
     });
-    Control { reasons, has_also }
+    Ok(Control { reasons, has_also })
 }
 
 /// The answers of `real_paths` to `asked`, all of which have to be there.
@@ -116,16 +118,16 @@ fn resolved(asked: &[String], answers: Vec<Result<String, proto::Error>>) -> Res
     asked.iter().zip(answers).map(|(path, real)| real.map_err(|e| unreadable(path, &e.to_string()))).collect()
 }
 
-fn unreadable(path: &str, why: &str) -> String {
+pub(super) fn unreadable(path: &str, why: &str) -> String {
     tf("{0} could not be read: {1}", &[&path, &why])
 }
 
-fn lost() -> String {
-    t("the connection to the host was lost").into()
+pub(super) fn lost() -> Doubt {
+    Doubt::NoAnswer(t("the connection to the host was lost").into())
 }
 
 /// The links among the control files. Where they lead is looked at too, but for the hooks: none of them runs.
-fn links(host: &dyn Host, place: &Place, going_on: bool) -> Result<Vec<String>, String> {
+fn links(host: &dyn Host, place: &Place, going_on: bool) -> Result<Vec<String>, Doubt> {
     let mut dirs = vec![place.git_dir.clone()];
     if place.common != place.git_dir {
         dirs.push(place.common.clone());
@@ -138,7 +140,7 @@ fn links(host: &dyn Host, place: &Place, going_on: bool) -> Result<Vec<String>, 
         match host.read_dir(&dir) {
             Ok(entries) => links.extend(entries.iter().filter(|e| e.kind == Kind::Symlink && e.name != "hooks").map(|e| format!("{dir}/{}", e.name))),
             Err(HostError::Op(proto::Error::NotFound(_))) => {}
-            Err(e) => return Err(unreadable(&dir, &e.to_string())),
+            Err(e) => return Err(Doubt::about(&dir, e)),
         }
     }
     Ok(links)
@@ -146,14 +148,19 @@ fn links(host: &dyn Host, place: &Place, going_on: bool) -> Result<Vec<String>, 
 
 /// Whether `core.worktree` is what git writes for a submodule: its git directory is below `modules` in the one of the parent or
 /// of the parent's linked worktree, and belongs to the folder git takes the files from, which is around `dir`.
-fn is_submodule(host: &dyn Host, dir: &str, place: &Place, git_dir: &str) -> Result<bool, String> {
+fn is_submodule(host: &dyn Host, dir: &str, place: &Place, git_dir: &str) -> Result<bool, Doubt> {
     let Some(top) = &place.top else { return Ok(false) };
-    let Ok((text, _)) = host.read(&format!("{top}/.git")) else { return Ok(false) };
+    let text = match host.read(&format!("{top}/.git")) {
+        Ok((text, _)) => text,
+        // A folder, or not there: not what a submodule has.
+        Err(HostError::Op(_)) => return Ok(false),
+        Err(e) => return Err(Doubt::about(top, e)),
+    };
     let Some(named) = text.strip_prefix(b"gitdir: ") else { return Ok(false) };
     // As git does: line ends are no part of the path.
     let end = named.iter().rposition(|b| !matches!(b, b'\n' | b'\r')).map_or(0, |last| last + 1);
     let asked = vec![joined(top, plain(&named[..end])?), top.clone(), dir.to_string()];
-    let real: Vec<String> = host.real_paths(asked).map_err(|e| e.to_string())?.into_iter().flatten().collect();
+    let real: Vec<String> = host.real_paths(asked).map_err(|e| Doubt::about(dir, e))?.into_iter().flatten().collect();
     let [named, top, dir] = real.as_slice() else { return Ok(false) };
     Ok(named == git_dir && parts(git_dir).contains(&"modules") && parts(dir).starts_with(&parts(top)))
 }
@@ -171,34 +178,34 @@ pub(super) fn submodules(list: &[u8]) -> Result<Vec<String>, String> {
 }
 
 /// Whether git has a repository in the submodule at `dir`; it leaves the others alone.
-pub(super) fn is_checked_out(host: &dyn Host, dir: &str) -> Result<bool, String> {
-    super::facts::exists(host, &format!("{dir}/.git")).map_err(|e| unreadable(dir, &e))
+pub(super) fn is_checked_out(host: &dyn Host, dir: &str) -> Result<bool, Doubt> {
+    super::facts::is_there(host, &format!("{dir}/.git")).map_err(|e| Doubt::about(dir, e))
 }
 
 /// The folders below `top` that hold a `.git`, relative to it, on the disk: a branch, a stash or a commit that is applied can
 /// make any of them a submodule, also one in an ignored folder. What cannot be listed can still be entered, so it is an error.
-pub(super) fn repositories_inside(host: &dyn Host, top: &str) -> Result<Vec<String>, String> {
+pub(super) fn repositories_inside(host: &dyn Host, top: &str) -> Result<Vec<String>, Doubt> {
     /// More is not waited for.
     const MAX_FILES: u32 = 300_000;
-    let files = host.hash_tree(top, vec!["**/.git/**".into()], false, MAX_FILES, None).map_err(|e| e.to_string())?;
+    let files = host.hash_tree(top, vec!["**/.git/**".into()], false, MAX_FILES, None).map_err(|e| Doubt::about(top, e))?;
     let mut found = Vec::new();
     loop {
         match files.next() {
             Some(HashEvent::Records(records)) => {
                 // Another folder can have the name this one is shown with.
                 if let Some(record) = records.iter().find(|r| r.path.contains(char::REPLACEMENT_CHARACTER)) {
-                    return Err(unreadable(&record.path, t("its name is not UTF-8")));
+                    return Err(unreadable(&record.path, t("its name is not UTF-8")).into());
                 }
                 if let Some((path, why)) = records.iter().find_map(|r| Some((&r.path, r.error.as_ref()?))) {
-                    return Err(unreadable(path, why));
+                    return Err(unreadable(path, why).into());
                 }
                 found.extend(records.iter().filter_map(|r| r.path.rsplit_once('/')).filter(|(_, name)| is_git_name(name)).map(|(dir, _)| dir.to_string()))
             }
             Some(HashEvent::Done { truncated: false, cancelled: false, .. }) => return Ok(found),
             Some(HashEvent::Done { .. }) => {
-                return Err(tf("it has more than {} files, ignored ones included, to look through for other repositories", &[&MAX_FILES]));
+                return Err(tf("it has more than {} files, ignored ones included, to look through for other repositories", &[&MAX_FILES]).into());
             }
-            Some(HashEvent::Failed(e)) => return Err(unreadable(top, &e.to_string())),
+            Some(HashEvent::Failed(e)) => return Err(unreadable(top, &e.to_string()).into()),
             None => return Err(lost()),
         }
     }

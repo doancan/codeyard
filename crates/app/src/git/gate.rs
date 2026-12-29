@@ -202,6 +202,40 @@ fn changes_no_file(command: &str, options: &[&str]) -> bool {
     }
 }
 
+/// Why a repository could not be judged harmless.
+#[derive(Debug)]
+pub(super) enum Doubt {
+    /// Something about the repository itself, a file that cannot be read included: trusting the folder is the way on.
+    Reason(String),
+    /// The question about it got no answer (a lost connection, a git that did not run): nothing is known, and trust changes nothing.
+    NoAnswer(String),
+}
+
+impl Doubt {
+    /// `host` could not say something about `path`.
+    pub(super) fn about(path: &str, error: HostError) -> Self {
+        match error {
+            HostError::Op(e) => Doubt::Reason(layout::unreadable(path, &e.to_string())),
+            HostError::Disconnected(_) | HostError::Uncertain(_) => Doubt::NoAnswer(error.to_string()),
+        }
+    }
+}
+
+impl From<String> for Doubt {
+    fn from(reason: String) -> Self {
+        Doubt::Reason(reason)
+    }
+}
+
+/// The value or the reason against the repository; `Err` when there was no answer.
+pub(super) fn answered<T>(result: Result<T, Doubt>) -> Result<Result<T, String>, String> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(Doubt::Reason(reason)) => Ok(Err(reason)),
+        Err(Doubt::NoAnswer(why)) => Err(why),
+    }
+}
+
 /// `args` for a folder that is not trusted, or why git is not run there: the settings of its repository, or of one inside it,
 /// are not known to be harmless (`programs`), or its control files can change while git runs (`layout`).
 pub(super) fn restrict(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<Vec<String>, String> {
@@ -213,7 +247,10 @@ pub(super) fn restrict(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<Vec<
         return Ok(with_overrides(args, &[]));
     }
     let going_on = GO_ON.contains(&command) && !args.contains(&"--abort");
-    let judged = known(host, cwd).filter(|_| !going_on).unwrap_or_else(|| Rc::new(judge(host, cwd, None, going_on)));
+    let judged = match known(host, cwd).filter(|_| !going_on) {
+        Some(judged) => judged,
+        None => Rc::new(judge(host, cwd, None, going_on)?),
+    };
     let mut reasons = judged.reasons.clone();
     let mut option = None;
     let mut leaves_the_files = true;
@@ -225,7 +262,7 @@ pub(super) fn restrict(host: &dyn Host, cwd: &str, args: &[&str]) -> Result<Vec<
             // A repository that is refused already is not looked through.
             if let Some(top) = judged.top.as_ref().filter(|_| reasons.is_empty()) {
                 let inside = if leaves_the_files { reasons_in_submodules(host, top, &judged.values) } else { reasons_inside(host, top) };
-                reasons = inside.unwrap_or_else(|e| vec![e]);
+                reasons = answered(inside)?.unwrap_or_else(|e| vec![e]);
             }
         }
     }
@@ -250,9 +287,19 @@ fn with_overrides(args: &[&str], more: &[String]) -> Vec<String> {
 
 /// A question git answers without running a program of the repository, asked to judge it. Whether the folder is trusted is not
 /// looked up again: that led here.
-pub(super) fn exec_to_judge(host: &dyn Host, dir: &str, args: &[&str]) -> Result<host::ExecOutput, String> {
-    let args = with_overrides(args, &[]);
-    super::run_logged(host, dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)
+pub(super) fn exec_to_judge(host: &dyn Host, dir: &str, args: &[&str]) -> Result<host::ExecOutput, Doubt> {
+    exec_with(host, dir, args, &[])
+}
+
+/// `exec_to_judge` with the `values` of a repository that is judged already.
+fn exec_with(host: &dyn Host, dir: &str, args: &[&str], values: &[String]) -> Result<host::ExecOutput, Doubt> {
+    let args = with_overrides(args, values);
+    let out = super::run_logged(host, dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), None).map_err(Doubt::NoAnswer)?;
+    match out.code {
+        None => Err(Doubt::NoAnswer(super::failure_text(&out))),
+        Some(super::NOT_INSTALLED) => Err(Doubt::NoAnswer(super::not_installed())),
+        Some(_) => Ok(out),
+    }
 }
 
 type Kept = Option<Vec<((String, String), Rc<Judged>)>>;
@@ -312,40 +359,40 @@ struct Judged {
 }
 
 /// Judges the settings of the repository around `dir`, `.lfsconfig` included (Git LFS reads it), and where its control files
-/// are. `outer` is the work tree it is inside of. What cannot be read is a reason too.
-fn judge(host: &dyn Host, dir: &str, outer: Option<&str>, going_on: bool) -> Judged {
+/// are. `outer` is the work tree it is inside of. What cannot be read is a reason too; `Err` when a question got no answer.
+fn judge(host: &dyn Host, dir: &str, outer: Option<&str>, going_on: bool) -> Result<Judged, String> {
     const LFS: &str = ".lfsconfig";
     let mut judged = Judged { reasons: Vec::new(), values: Vec::new(), top: None };
     // Side by side: over a connection each question is a round trip.
     let (settings, place) = std::thread::scope(|s| {
         let place = s.spawn(|| layout::place(host, dir));
-        (programs::settings(host, dir), place.join().unwrap_or_else(|_| Err("the look at the repository panicked".into())))
+        (programs::settings(host, dir), place.join().unwrap_or_else(|_| Err(layout::lost())))
     });
     let mut worktree = None;
-    match settings {
+    match answered(settings)? {
         Ok(settings) => (judged.reasons, judged.values, worktree) = (settings.reasons, settings.of_the_user, settings.worktree),
         Err(e) => judged.reasons.push(e),
     }
-    let place = match place {
+    let place = match answered(place)? {
         Ok(place) => place,
         Err(e) => {
             judged.reasons.push(e);
-            return judged;
+            return Ok(judged);
         }
     };
     if going_on {
-        judged.reasons.extend(reasons_in_operation(host, &place.git_dir));
+        judged.reasons.extend(reasons_in_operation(host, &place.git_dir)?);
     }
     // Without a work tree git writes no file.
     if let Some(top) = &place.top {
-        let control = layout::control(host, dir, &place, outer.unwrap_or(top), worktree.as_deref(), going_on, format!("{top}/{LFS}"));
+        let control = layout::control(host, dir, &place, outer.unwrap_or(top), worktree.as_deref(), going_on, format!("{top}/{LFS}"))?;
         judged.reasons.extend(control.reasons);
         if control.has_also {
-            judged.reasons.extend(programs::reasons_in_lfs_file(host, top, LFS));
+            judged.reasons.extend(programs::reasons_in_lfs_file(host, top, LFS)?);
         }
     }
     judged.top = place.top;
-    judged
+    Ok(judged)
 }
 
 /// Far above what a repository has inside; more is not waited for.
@@ -356,27 +403,30 @@ fn too_many_repositories() -> String {
 }
 
 /// The reasons of the repository in `dir` of the work tree `top`, and the values for its transports.
-fn judge_inside(host: &dyn Host, top: &str, dir: &str) -> Judged {
-    let mut judged = judge(host, &format!("{top}/{dir}"), Some(top), false);
+fn judge_inside(host: &dyn Host, top: &str, dir: &str) -> Result<Judged, Doubt> {
+    let mut judged = judge(host, &format!("{top}/{dir}"), Some(top), false).map_err(Doubt::NoAnswer)?;
     judged.reasons = judged.reasons.iter().map(|reason| format!("{dir}: {reason}")).collect();
-    judged
+    Ok(judged)
 }
 
 /// The reasons of all repositories below `top`, submodules or not.
-fn reasons_inside(host: &dyn Host, top: &str) -> Result<Vec<String>, String> {
+fn reasons_inside(host: &dyn Host, top: &str) -> Result<Vec<String>, Doubt> {
     let inside = layout::repositories_inside(host, top)?;
     if inside.len() > MAX_REPOSITORIES {
-        return Err(too_many_repositories());
+        return Err(too_many_repositories().into());
     }
-    Ok(inside.iter().flat_map(|dir| judge_inside(host, top, dir).reasons).collect())
+    let mut reasons = Vec::new();
+    for dir in &inside {
+        reasons.extend(judge_inside(host, top, dir)?.reasons);
+    }
+    Ok(reasons)
 }
 
 /// The reasons of the submodules in the index of the repository at `top`, and of theirs.
-fn reasons_in_submodules(host: &dyn Host, top: &str, values: &[String]) -> Result<Vec<String>, String> {
-    let submodules_of = |dir: &str, values: &[String]| {
-        let args = with_overrides(&["ls-files", "-s", "-z"], values);
-        let out = super::run_logged(host, dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), None)?;
-        if out.ok() { layout::submodules(&out.stdout) } else { Err(super::failure_text(&out)) }
+fn reasons_in_submodules(host: &dyn Host, top: &str, values: &[String]) -> Result<Vec<String>, Doubt> {
+    let submodules_of = |dir: &str, values: &[String]| -> Result<Vec<String>, Doubt> {
+        let out = exec_with(host, dir, &["ls-files", "-s", "-z"], values)?;
+        if out.ok() { Ok(layout::submodules(&out.stdout)?) } else { Err(super::failure_text(&out).into()) }
     };
     let (mut reasons, mut seen) = (Vec::new(), 0);
     let mut left = submodules_of(top, values)?;
@@ -387,9 +437,9 @@ fn reasons_in_submodules(host: &dyn Host, top: &str, values: &[String]) -> Resul
         }
         seen += 1;
         if seen > MAX_REPOSITORIES {
-            return Err(too_many_repositories());
+            return Err(too_many_repositories().into());
         }
-        let judged = judge_inside(host, top, &dir);
+        let judged = judge_inside(host, top, &dir)?;
         if judged.reasons.is_empty() {
             left.extend(submodules_of(&at, &judged.values)?.iter().map(|inner| format!("{dir}/{inner}")));
         }
@@ -399,8 +449,8 @@ fn reasons_in_submodules(host: &dyn Host, top: &str, values: &[String]) -> Resul
 }
 
 /// Reasons in the operation the repository is in the middle of: a rebase can run commands, and a merge strategy is the name of
-/// a program that can lead back into the repository. A file that cannot be read counts as one.
-fn reasons_in_operation(host: &dyn Host, git_dir: &str) -> Vec<String> {
+/// a program that can lead back into the repository. A file that cannot be read counts as one; `Err` when there was no answer.
+fn reasons_in_operation(host: &dyn Host, git_dir: &str) -> Result<Vec<String>, String> {
     const STEPS: [&str; 24] = [
         "pick",
         "p",
@@ -442,13 +492,19 @@ fn reasons_in_operation(host: &dyn Host, git_dir: &str) -> Vec<String> {
         // A settings file; git writes the strategy only when one was asked for.
         ("sequencer/opts", &|text| text.to_lowercase().contains("strategy")),
     ];
-    let runs_one = |(file, runs): &(&str, &dyn Fn(&str) -> bool)| match host.read(&format!("{git_dir}/{file}")) {
-        Ok((text, _)) => runs(&String::from_utf8_lossy(&text)),
-        Err(HostError::Op(proto::Error::NotFound(_))) => false,
-        Err(_) => true,
-    };
-    let reason = |file: &str| tf("the operation in progress can run a command or a merge program of its own: {}", &[&file]);
-    states.iter().filter(|state| runs_one(state)).map(|(file, _)| reason(file)).collect()
+    let mut reasons = Vec::new();
+    for (file, runs) in states {
+        let runs_one = match host.read(&format!("{git_dir}/{file}")) {
+            Ok((text, _)) => runs(&String::from_utf8_lossy(&text)),
+            Err(HostError::Op(proto::Error::NotFound(_))) => false,
+            Err(HostError::Op(_)) => true,
+            Err(e) => return Err(e.to_string()),
+        };
+        if runs_one {
+            reasons.push(tf("the operation in progress can run a command or a merge program of its own: {}", &[&file]));
+        }
+    }
+    Ok(reasons)
 }
 
 /// Where the command is in `args`, after git's own options.

@@ -124,10 +124,15 @@ fn has_no_repository(host: &dyn Host, dir: &str) -> Result<bool, String> {
 
 /// Whether something is at `path`, a link that leads nowhere included.
 pub(crate) fn exists(host: &dyn Host, path: &str) -> Result<bool, String> {
+    is_there(host, path).map_err(|e| e.to_string())
+}
+
+/// `exists`, for a caller that tells the host's refusal from a lost connection.
+pub(super) fn is_there(host: &dyn Host, path: &str) -> host::Result<bool> {
     match host.lstat(path) {
         Ok(_) => Ok(true),
         Err(host::HostError::Op(proto::Error::NotFound(_))) => Ok(false),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e),
     }
 }
 
