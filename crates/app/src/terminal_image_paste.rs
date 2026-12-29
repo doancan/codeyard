@@ -1,14 +1,23 @@
-//! Store a clipboard image on the terminal's remote host and return its path.
+//! Store a picture where a terminal's program can open it and return its path.
 //!
 //! The file remains available after pasting because a terminal program may read
 //! it later. It is created privately, in a folder of its own, and the system's
 //! temporary-file cleanup can remove it after use.
 
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
 use gpui::{Image, ImageFormat};
 use host::{ExecOutput, Host};
+use image::ImageDecoder as _;
 
 // Leave room for protocol framing and bound memory and transfer time.
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// TIFF and BMP hold their pixels as they are, or nearly; they are sent as PNG, which is a fraction of that.
+const MAX_BITMAP_BYTES: usize = 256 * 1024 * 1024;
+/// Two 6K displays in one screenshot fit.
+const MAX_BITMAP_PIXELS: u64 = 1 << 26;
 
 // All arguments are fixed by this module. Image bytes are passed via stdin,
 // never interpolated into a shell command. mktemp atomically creates a fresh
@@ -17,13 +26,98 @@ const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 // BSD mktemp fills in only trailing X's, so every paste would get the same name.
 const SAVE_SCRIPT: &str = r#"umask 077
 d=$(mktemp -d /tmp/codeyard-paste-XXXXXXXX) || exit 1
+trap 'rm -rf -- "$d"; exit 1' HUP INT TERM
 f="$d/image.$1"
 if ! cat > "$f"; then rm -rf -- "$d"; exit 1; fi
 printf '%s' "$f""#;
 
-/// Runs on a background executor; Host calls are blocking.
-pub fn save_remote_image(host: &dyn Host, image: Image) -> Result<String, String> {
-    save_with(image, |extension, data| host.exec("sh", &["-c", SAVE_SCRIPT, "codeyard", extension], None, Some(data)).map_err(|e| e.to_string()))
+/// Why a picture was not saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// The user stopped it.
+    Cancelled,
+    Because(String),
+}
+
+/// Whether pictures can be saved on `host`: `SAVE_SCRIPT` needs a POSIX shell.
+fn can_save(host: &dyn Host) -> Result<(), Failed> {
+    if host.is_remote() && host.info().os == "windows" {
+        let error = crate::i18n::t("Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.");
+        return Err(Failed::Because(error.into()));
+    }
+    Ok(())
+}
+
+/// Saves a `prepared` picture. Runs on a background executor; Host calls are blocking.
+pub fn save(host: &dyn Host, (extension, bytes): (&'static str, Vec<u8>), cancel: &AtomicBool) -> Result<String, Failed> {
+    can_save(host)?;
+    if host.info().os == "windows" {
+        return save_in(&std::env::temp_dir(), extension, &bytes).map_err(Failed::Because);
+    }
+    save_with(extension, bytes, |extension, data| {
+        host.exec_cancellable("sh", &["-c", SAVE_SCRIPT, "codeyard", extension], None, Some(data), cancel).map_err(|e| match e {
+            host::HostError::Op(proto::Error::Cancelled) => Failed::Cancelled,
+            e => Failed::Because(e.to_string()),
+        })
+    })
+}
+
+/// Saves in a new folder under `dir`, without a shell: Windows has none with `mktemp`, and its temporary folder is the user's own.
+fn save_in(dir: &Path, extension: &str, bytes: &[u8]) -> Result<String, String> {
+    let failed = |e: std::io::Error| crate::i18n::tf("Could not save the picture in {0}: {1}", &[&dir.display(), &e]);
+    let folder = tempfile::Builder::new().prefix("codeyard-paste-").tempdir_in(dir).map_err(failed)?;
+    let path = folder.path().join(format!("image.{extension}"));
+    std::fs::write(&path, bytes).map_err(failed)?;
+    let _kept = folder.keep();
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn wrong_size() -> String {
+    crate::i18n::t("Clipboard image is empty or exceeds the 32 MiB limit").into()
+}
+
+fn unsupported() -> String {
+    crate::i18n::t("Unsupported or invalid clipboard image format").into()
+}
+
+/// The extension and bytes of the picture as it is saved: TIFF, which some Mac apps offer alone, and BMP become PNG, because
+/// programs in terminals do not take them. Takes a while for a large one: not for the main thread.
+pub fn prepared(image: Image) -> Result<(&'static str, Vec<u8>), String> {
+    let format = match image.format {
+        ImageFormat::Tiff => image::ImageFormat::Tiff,
+        ImageFormat::Bmp => image::ImageFormat::Bmp,
+        _ => return image_extension(&image).map(|extension| (extension, image.bytes)),
+    };
+    if image.bytes.is_empty() || image.bytes.len() > MAX_BITMAP_BYTES {
+        return Err(wrong_size());
+    }
+    let png = to_png(&image.bytes, format)?;
+    if png.len() > MAX_IMAGE_BYTES { Err(wrong_size()) } else { Ok(("png", png)) }
+}
+
+fn to_png(bytes: &[u8], format: image::ImageFormat) -> Result<Vec<u8>, String> {
+    let invalid = |_: image::ImageError| unsupported();
+    let mut limits = image::Limits::default();
+    // Eight bytes a pixel (16-bit colours) and as much again to work with.
+    limits.max_alloc = Some(MAX_BITMAP_PIXELS * 16);
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(invalid)?;
+    let (width, height) = decoder.dimensions();
+    if width as u64 * height as u64 > MAX_BITMAP_PIXELS {
+        return Err(crate::i18n::t("The picture has too many pixels").into());
+    }
+    // Without the display's colour profile a screenshot looks washed out.
+    let profile = decoder.icc_profile().ok().flatten();
+    let pixels = image::DynamicImage::from_decoder(decoder).map_err(invalid)?.into_rgba8();
+    let mut png = Vec::new();
+    let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+    if let Some(profile) = profile {
+        // Only fails for formats that have none.
+        let _ = image::ImageEncoder::set_icc_profile(&mut encoder, profile);
+    }
+    pixels.write_with_encoder(encoder).map_err(invalid)?;
+    Ok(png)
 }
 
 /// The image of a clipboard item, when it carries one (a screenshot, "Copy Image" in a browser).
@@ -35,9 +129,9 @@ pub fn from_clipboard(item: gpui::ClipboardItem) -> Option<Image> {
 }
 
 /// The file extension of a clipboard image, after the size cap and a check that the bytes really are that format.
-pub fn image_extension(image: &Image) -> Result<&'static str, String> {
+fn image_extension(image: &Image) -> Result<&'static str, String> {
     if image.bytes.is_empty() || image.bytes.len() > MAX_IMAGE_BYTES {
-        return Err(crate::i18n::t("Clipboard image is empty or exceeds the 32 MiB limit").into());
+        return Err(wrong_size());
     }
     // Codex and other tools can consume these image types. Do not upload SVG or
     // unknown types as a mislabeled image.
@@ -46,22 +140,23 @@ pub fn image_extension(image: &Image) -> Result<&'static str, String> {
         ImageFormat::Jpeg if image.bytes.starts_with(b"\xff\xd8\xff") => Ok("jpg"),
         ImageFormat::Webp if image.bytes.starts_with(b"RIFF") && image.bytes.get(8..12) == Some(b"WEBP") => Ok("webp"),
         ImageFormat::Gif if image.bytes.starts_with(b"GIF87a") || image.bytes.starts_with(b"GIF89a") => Ok("gif"),
-        _ => Err(crate::i18n::t("Unsupported or invalid clipboard image format").into()),
+        _ => Err(unsupported()),
     }
 }
 
-fn save_with(image: Image, exec: impl FnOnce(&str, Vec<u8>) -> Result<ExecOutput, String>) -> Result<String, String> {
-    let ext = image_extension(&image)?;
-    let output = exec(ext, image.bytes)?;
+fn save_with(ext: &str, bytes: Vec<u8>, exec: impl FnOnce(&str, Vec<u8>) -> Result<ExecOutput, Failed>) -> Result<String, Failed> {
+    let output = exec(ext, bytes)?;
     if !output.ok() {
-        return Err(format!("Could not save clipboard image on the remote host: {}", String::from_utf8_lossy(&output.stderr).trim()));
+        let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(Failed::Because(crate::i18n::tf("Could not save the picture: {}", &[&why])));
     }
-    let path = std::str::from_utf8(&output.stdout).map_err(|_| "Invalid image path returned by remote host")?;
+    let invalid = || Failed::Because(crate::i18n::t("The host returned an unexpected path for the picture").into());
+    let path = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
     // Do not feed arbitrary terminal control characters or shell syntax into a
     // terminal, even if the remote process returns an unexpected result.
     let folder = path.strip_prefix("/tmp/codeyard-paste-").and_then(|s| s.strip_suffix(&format!("/image.{ext}")));
     if !folder.is_some_and(|name| name.len() == 8 && name.bytes().all(|b| b.is_ascii_alphanumeric())) {
-        return Err("Invalid image path returned by remote host".into());
+        return Err(invalid());
     }
     Ok(path.to_owned())
 }
@@ -77,8 +172,7 @@ mod tests {
     #[test]
     fn sends_image_bytes_and_returns_safe_path() {
         let data = b"\x89PNG\r\n\x1a\nimage".to_vec();
-        let image = Image::from_bytes(ImageFormat::Png, data.clone());
-        let path = save_with(image, |ext, sent| {
+        let path = save_with("png", data.clone(), |ext, sent| {
             assert_eq!(ext, "png");
             assert_eq!(sent, data);
             Ok(output(Some(0), b"/tmp/codeyard-paste-Abc123XY/image.png", b""))
@@ -90,10 +184,13 @@ mod tests {
     #[test]
     fn rejects_bad_formats_and_unsafe_remote_paths() {
         let invalid = Image::from_bytes(ImageFormat::Png, b"not png".to_vec());
-        assert!(save_with(invalid, |_, _| panic!("invalid image must not be sent")).is_err());
+        assert!(prepared(invalid).is_err());
         let oversized = Image::from_bytes(ImageFormat::Png, vec![0; MAX_IMAGE_BYTES + 1]);
-        assert!(save_with(oversized, |_, _| panic!("oversized image must not be sent")).unwrap_err().contains("32 MiB"));
-        let image = Image::from_bytes(ImageFormat::Png, b"\x89PNG\r\n\x1a\n".to_vec());
+        assert!(prepared(oversized).unwrap_err().contains("32 MiB"));
+        let because = |result: Result<String, Failed>| match result {
+            Err(Failed::Because(error)) => error,
+            other => panic!("{other:?}"),
+        };
         for unsafe_path in [
             &b"/tmp/codeyard-paste-Abc123XY/image.png\x1b"[..],
             b"/tmp/codeyard-paste-Abc123XY.png",
@@ -101,9 +198,9 @@ mod tests {
             b"/tmp/codeyard-paste-Abc/23XY/image.png",
             b"/tmp/codeyard-paste-../../x/image.png",
         ] {
-            assert!(save_with(image.clone(), |_, _| Ok(output(Some(0), unsafe_path, b""))).is_err(), "{}", String::from_utf8_lossy(unsafe_path));
+            assert!(!because(save_with("png", vec![], |_, _| Ok(output(Some(0), unsafe_path, b"")))).is_empty(), "{}", String::from_utf8_lossy(unsafe_path));
         }
-        assert!(save_with(image, |_, _| Ok(output(Some(1), b"", b"disk full"))).unwrap_err().contains("disk full"));
+        assert!(because(save_with("png", vec![], |_, _| Ok(output(Some(1), b"", b"disk full")))).contains("disk full"));
     }
 
     /// Removes the pasted file and its folder when the test ends, also when it fails.
@@ -121,7 +218,7 @@ mod tests {
 
     #[cfg(unix)]
     fn paste_locally(bytes: &[u8]) -> Pasted {
-        Pasted(save_remote_image(&host::local(), Image::from_bytes(ImageFormat::Png, bytes.to_vec())).unwrap())
+        Pasted(save(&host::local(), ("png", bytes.to_vec()), &AtomicBool::new(false)).unwrap())
     }
 
     #[cfg(unix)]
@@ -146,5 +243,47 @@ mod tests {
         assert_ne!(first.0, second.0);
         assert_eq!(std::fs::read(&first.0).unwrap(), b"\x89PNG\r\n\x1a\nfirst");
         assert_eq!(std::fs::read(&second.0).unwrap(), b"\x89PNG\r\n\x1a\nsecond");
+    }
+
+    fn encoded(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        let pixels = image::RgbaImage::from_fn(width, height, |x, y| image::Rgba([x as u8, y as u8, 200, 255]));
+        pixels.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn tiff_and_bmp_become_the_same_picture_as_png() {
+        for (format, name) in [(ImageFormat::Tiff, image::ImageFormat::Tiff), (ImageFormat::Bmp, image::ImageFormat::Bmp)] {
+            let bytes = encoded(name, 7, 5);
+            let (extension, png) = prepared(Image::from_bytes(format, bytes.clone())).unwrap();
+            assert_eq!(extension, "png");
+            let png = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap().into_rgba8();
+            assert_eq!((png.dimensions(), png.get_pixel(6, 4).0), ((7, 5), [6, 4, 200, 255]));
+            // Cut anywhere it is an error or a picture, never a panic.
+            for end in 0..bytes.len() {
+                let _ = prepared(Image::from_bytes(format, bytes[..end].to_vec()));
+            }
+            assert!(prepared(Image::from_bytes(format, b"not a picture".to_vec())).is_err());
+        }
+    }
+
+    #[test]
+    fn a_bitmap_that_says_it_is_huge_takes_no_memory() {
+        let mut bmp = encoded(image::ImageFormat::Bmp, 4, 4);
+        bmp[18..22].copy_from_slice(&60_000i32.to_le_bytes());
+        bmp[22..26].copy_from_slice(&60_000i32.to_le_bytes());
+        assert!(prepared(Image::from_bytes(ImageFormat::Bmp, bmp)).is_err());
+    }
+
+    #[test]
+    fn without_a_shell_it_is_saved_in_a_folder_of_its_own() {
+        let dir = crate::test_tmp::root().join("image paste ğ");
+        std::fs::create_dir_all(&dir).unwrap();
+        let [first, second] = [b"first", b"other"].map(|bytes| save_in(&dir, "png", bytes).unwrap());
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"first");
+        assert!(first.starts_with(&*dir.to_string_lossy()) && first.ends_with("image.png"));
+        assert!(save_in(&dir.join("missing"), "png", b"x").is_err());
     }
 }

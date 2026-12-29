@@ -2584,6 +2584,11 @@ Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
 Finished: {}	Bitti: {}
 Copy text selected with the mouse: while Claude Code or Codex runs, always, or never	Fareyle seçilen metni kopyala: Claude Code veya Codex çalışırken, her zaman ya da hiçbir zaman
 Hold Shift or ⌥ to select text	Metin seçmek için Shift veya ⌥ tuşuna basılı tutun
+Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	Codeyard henüz bir Windows sunucusuna görsel kaydedemiyor. Görseli oraya kopyalayıp yolunu yazın.
+Could not save the picture: {}	Görsel kaydedilemedi: {}
+Could not save the picture in {0}: {1}	Görsel {0} içine kaydedilemedi: {1}
+The host returned an unexpected path for the picture	Sunucu görsel için beklenmeyen bir yol döndürdü
+The picture has too many pixels	Görselde çok fazla piksel var
 Terminal: Go to Previous Command	Terminal: Önceki Komuta Git
 Terminal: Go to Next Command	Terminal: Sonraki Komuta Git
 Terminal: Copy Last Command Output	Terminal: Son Komutun Çıktısını Kopyala

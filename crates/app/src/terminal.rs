@@ -977,7 +977,14 @@ impl TerminalView {
         }
         let host = self.host.clone();
         let pty = self.pty;
-        let task = cx.background_executor().spawn(async move { crate::terminal_image_paste::save_remote_image(host.as_ref(), image) });
+        let task = cx.background_executor().spawn(async move {
+            use crate::terminal_image_paste::{Failed, prepared, save};
+            let saved = prepared(image).map_err(Failed::Because).and_then(|picture| save(host.as_ref(), picture, &std::sync::atomic::AtomicBool::new(false)));
+            saved.map_err(|failed| match failed {
+                Failed::Because(error) => error,
+                Failed::Cancelled => String::new(),
+            })
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -1014,8 +1021,7 @@ impl TerminalView {
         // Text wins: a spreadsheet or a document puts a picture of the selection on the clipboard beside its text. A picture alone
         // (a screenshot) is saved to a private temporary file and its path is pasted, which is how programs such as Claude Code
         // take an image in a terminal. Locally Ctrl+V is left to the program, which reads the clipboard itself.
-        if (self.host.is_remote() || cfg!(unix))
-            && item.text().is_none_or(|t| t.trim().is_empty())
+        if item.text().is_none_or(|t| t.trim().is_empty())
             && let Some(image) = crate::terminal_image_paste::from_clipboard(item.clone())
         {
             self.paste_image(image, cx);

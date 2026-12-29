@@ -469,6 +469,7 @@ Codeyard Runtime is missing from this build.
 Codeyard already has Full Disk Access.	
 Codeyard can check for updates daily. You can change this in Settings.	
 Codeyard can't replace itself in {}: your account can't write there. Download the new version and drag it in yourself.	
+Codeyard can't save pictures on a Windows host yet. Copy the picture there and type its path.	
 Codeyard can't update itself on this system. Download the new version yourself.	
 Codeyard could not start the new version: {}. The update is installed; open Codeyard again to use it.	
 Codeyard couldn't reach the update server. Check your internet connection and try again.	
@@ -777,6 +778,8 @@ Could not save files before debugging: {}
 Could not save the Antigravity account: {}	
 Could not save the open folders of the Explorer; they will not be restored next time.	
 Could not save the pasted image in {0}: {1}	
+Could not save the picture in {0}: {1}	
+Could not save the picture: {}	
 Could not save the recent terminal commands: {}	
 Could not save the report: {}	
 Could not save the theme: {}	
@@ -3610,6 +3613,7 @@ The forward was not changed: {}. Back on {}
 The full report is in the crash reports folder and stays on this computer. Help: Report Issue… opens a new issue with the version filled in.	
 The graph does not show the current branch's latest commit. Reload it and try again.	
 The host name was not found. Check its spelling, your network and your VPN.	
+The host returned an unexpected path for the picture	
 The host stopped responding. Installation files were retained because a process may still be running. Reconnect and inspect the destination before retrying.	
 The input “{0}” is of type “{1}”, which would run a command; use promptString or pickString.	
 The input “{}” would run an editor command; use promptString or pickString.	
@@ -3645,6 +3649,7 @@ The output image is no longer in the local store.
 The patch is too large.	
 The patch was not applied: {}	
 The pattern does not parse: {0} (line {1}, column {2})	
+The picture has too many pixels	
 The preLaunchTask “{0}” did not succeed ({1}), so debugging was not started. Check its terminal, then start debugging again.	
 The problem matcher of “{}” skipped a line it could not read (too long, or the pattern took too long). Problems from that task may be missing.	
 The profile “{}” cannot be read now. The default profile is active until it can.	
