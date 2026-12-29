@@ -453,3 +453,14 @@ fn a_picture_beside_a_letter_with_a_mark_is_said_over_its_own_cells(cx: &mut Tes
     assert_eq!(term.read_with(cx, |t, _| t.screen_text().trim_end().to_string()), format!("s\u{327} {label}|"));
     assert_eq!(term.read_with(cx, |t, _| t.scrollback_text().trim_end().to_string()), format!("s\u{327} {:30}|", ""));
 }
+
+/// Letters before a picture that take more or fewer characters than cells do not make its rows different pictures.
+#[gpui::test]
+fn a_picture_is_said_once_whatever_is_before_its_rows(cx: &mut TestAppContext) {
+    for before in ["s\u{327} ", "日"] {
+        let (term, cx) = setup(cx);
+        feed(&term, cx, &format!("{before}\r\n\x1b[H\x1b[2C{}", at_cursor("")));
+        let text = term.read_with(cx, |t, _| t.screen_text());
+        assert_eq!(text.matches("Pic").count(), 1, "{text}");
+    }
+}

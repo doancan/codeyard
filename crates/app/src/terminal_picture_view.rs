@@ -273,6 +273,7 @@ impl TerminalView {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
         let (mut reader, mut blocks) = (picture_cells::Reader::default(), picture_cells::Blocks::default());
+        let mut places = HashMap::new();
         // The place of each cell in its row's text: a wide character is one, a letter with a mark is two.
         let mut column = 0;
         for cell in content.display_iter {
@@ -283,7 +284,9 @@ impl TerminalView {
                 continue;
             }
             if picture_cells::is_picture(cell.c) {
-                blocks.push((cell.point.line.0 + offset) as usize, column, reader.read(cell.point, &cell));
+                let row = (cell.point.line.0 + offset) as usize;
+                places.insert((row, cell.point.column.0), column);
+                blocks.push(row, cell.point.column.0, reader.read(cell.point, &cell));
             }
             column += 1 + cells::marks_of(&cell).len();
         }
@@ -296,7 +299,8 @@ impl TerminalView {
             let short = crate::i18n::t("Picture");
             let label = if full.chars().count() <= room { &full } else { short };
             let mut text: Vec<char> = row.chars().collect();
-            for (cell, letter) in text.iter_mut().skip(block.cols.0).zip(label.chars().take(room)) {
+            let start = places[&(block.rows.0, block.cols.0)];
+            for (cell, letter) in text.iter_mut().skip(start).zip(label.chars().take(room)) {
                 *cell = letter;
             }
             *row = text.into_iter().collect();

@@ -80,6 +80,10 @@ fn a_slice_writes_a_bounded_number_of_cells() {
         let (taken, _) = cut(output.as_bytes(), MOST_SLICE, 200, 50);
         assert_eq!(taken, flood.len() * MOST_CELLS.div_ceil(cells), "{flood:?}");
     }
+    for flood in ["\x1b\0#8", "\x1b\r[24S", "\x1b\x7f[65535b"] {
+        let (taken, _) = cut(flood.repeat(10_000).as_bytes(), MOST_SLICE, 200, 50);
+        assert!(taken <= flood.len(), "one a slice: {flood:?} {taken}");
+    }
     let text = "\x1b[1;32mok\x1b[0m text\r\n".repeat(1000);
     let (taken, same) = cut(text.as_bytes(), MOST_SLICE, 200, 50);
     assert!((MOST_SLICE..MOST_SLICE + 8).contains(&taken) && *same == text.as_bytes()[..taken], "{taken}");
@@ -96,6 +100,7 @@ fn a_slice_moves_a_bounded_number_of_rows() {
         ("\x1bE", 1),
         ("\x1b[9S", 9),
         ("\x1b[99S", 24),
+        ("\x1b[99M", 24),
         ("\x1b[02J", 24),
         ("\x1b[160b", 2),
         ("\x1b[\n\nm", 2),

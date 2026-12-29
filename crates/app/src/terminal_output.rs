@@ -195,6 +195,8 @@ fn cut(data: &[u8], most: usize, cols: usize, rows: usize) -> (usize, Cow<'_, [u
                 copied = at;
                 0
             }
+            // The parser goes on with the sequence after a control character. No program sends that: one is enough for a slice.
+            Some(0..0x20 | 0x7f) => MOST_CELLS,
             _ => 0,
         };
         cells += cost;
@@ -277,7 +279,7 @@ impl Sequence {
     /// How many rows it moves into the history at most, with those of the control characters in it.
     fn rows(&self, cols: usize, rows: usize) -> usize {
         let own = match self.last {
-            b'S' => self.count.clamp(1, rows),
+            b'S' | b'M' => self.count.clamp(1, rows),
             b'J' if self.count == 2 => rows,
             b'b' => (self.count / cols).min(rows),
             _ => 0,
