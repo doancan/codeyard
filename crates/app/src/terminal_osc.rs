@@ -61,6 +61,11 @@ pub enum Query {
 }
 
 impl OscEvent {
+    /// It says something about the row the cursor is in, so all output before it must have been applied.
+    pub fn marks_a_row(&self) -> bool {
+        matches!(self, OscEvent::PromptStart | OscEvent::PromptEnd | OscEvent::CommandStart | OscEvent::CommandEnd(_))
+    }
+
     /// The parser would answer it too, and wrongly: it does not know the mode.
     pub fn is_ours_alone(&self) -> bool {
         matches!(self, OscEvent::Ask(Query::FollowsTheme))

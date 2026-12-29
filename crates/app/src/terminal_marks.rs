@@ -211,6 +211,9 @@ impl TerminalView {
     }
 
     pub(super) fn on_osc(&mut self, ev: OscEvent) {
+        if ev.marks_a_row() {
+            self.settle_output();
+        }
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
             OscEvent::CutStart => self.advance_marked(b"\x18"),

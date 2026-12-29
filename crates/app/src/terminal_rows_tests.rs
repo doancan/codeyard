@@ -121,6 +121,17 @@ fn marks_are_followed_through_a_full_history_whatever_the_rows_say(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_prompt_in_a_synchronized_update_is_marked_where_it_lands(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx, 1000);
+    term.update(cx, |t, _| {
+        t.feed(b"\x1b[?2026hone\r\ntwo\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07file\r\n\x1b[?2026l");
+        let mark = &t.marks.list[0];
+        assert_eq!(t.line_text(mark.prompt).as_deref(), Some("$ ls"));
+        assert_eq!(mark.command.as_deref(), Some("ls"));
+    });
+}
+
+#[gpui::test]
 fn marks_stay_when_a_full_history_gets_narrow_and_when_the_panel_grows_under_a_program(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx, 5_000);
     term.update(cx, |t, _| {
