@@ -110,9 +110,8 @@ scripts/memcheck.sh        # rerun once if the first Rust-file row spikes (GPU t
 scripts/perf/run.sh --baseline <tag> && scripts/perf/compare.py target/perf/baseline.json target/perf/candidate.json
 ```
 
-CI runs fmt, clippy, arch-check, docs-check, tests, `cargo deny` and the audit. `scripts/memcheck.sh` also runs on the macOS CI
-runner as a blocking step, but that runner has a 1x display and measures lower, so it only catches gross regressions; the
-authoritative numbers come from a Retina Mac. GitHub tag releases sign and notarize using Apple credentials in Actions
+CI runs fmt, clippy, arch-check, docs-check, tests, `cargo deny` and the audit. It does not run `scripts/memcheck.sh`: a hosted
+macOS runner has a 1x display and measures lower, so the numbers come from a Retina Mac. GitHub tag releases sign and notarize using Apple credentials in Actions
 Secrets. The signed dry run and six mocked notarization/credential-cleanup tests are described in `releasing.md`.
 
 `scripts/memcheck.sh` starts the release app in a scripted window, lets it settle and measures `footprint`; see
@@ -151,51 +150,64 @@ such a list silently drops every new test (until 2026-10 it ran 322 of the app's
 
 The job prints every test's output (`--nocapture`), so the `SKIPPED` lines are in its log.
 
-## CI build scheduling and caches
+## CI: when a commit may be merged
 
-What a pull request has to wait for is short, about three minutes: `fast-checks` (formatting, the architecture and documentation
-checks) and `clippy-linux` (clippy for the libraries and binaries of the workspace), both behind the `lint` check, `windows-check`
-(`cargo clippy --workspace --lib --bins` on Windows, which fails on anything that no longer compiles there; behind the `windows`
-check) and `licenses`, `deny` and `audit`. All of them run on plentiful Linux and Windows runners: the macOS ones are few, and a
-pull request that waited for one queued behind every other run. clippy on macOS (`macos-lint`, test code included) runs on every push.
-The tests run on every pull request too, but they are advisory there: a red one shows in the pull request, it does not hold it up.
+One run of `ci.yml` answers it. The check **`merge-ready`** is green when the commit passed everything on Linux, macOS and Windows, and
+its summary lists what was not run and why. No second, manual run is needed. `scripts/ci-gate.py` holds the rules (tests:
+`scripts/test-ci-gate.py`, which also compares `ci.yml` with them); the job `plan` picks one of five plans:
 
-- `linux-shard`: the app crate's tests, which are nearly all of them, in three parallel jobs on Linux (plentiful four-core runners;
-  macOS runners are few, and a pull request that needs several of them queues behind every other run). `scripts/ci-shard.sh` lists
-  the tests, deals them out one by one so every module is spread over all shards, and runs each shard by exact name. The test
-  binary is built incrementally: `linux-incremental` (a push to `develop` or `main`) saves the incremental build state under the
-  commit and the shards restore the newest one, so a pull request recompiles what it changed and not the whole app crate.
-  The same tests run on macOS (`macos-tests`) on every push.
-- `linux-tests`: the crates without GPUI, the extension SDKs and examples.
+| Plan | When | What runs |
+| --- | --- | --- |
+| full | a pull request that is ready for review; the nightly run; a push or a manual run of a tree without a result | everything |
+| quick | a draft pull request | Linux tests, clippy, Windows build check. The check is called `draft, not ready to merge`; `merge-ready` stays open. *Ready for review* starts the full plan |
+| docs | a pull request that changes only documentation no test reads | no tests. A page that the code names (`user-guide.md`, `settings.md`, `CHANGELOG.md`, `docs/extensions/reference/`) is tested like code |
+| reuse | a full run of this repository passed for exactly this git tree in the last seven days | no tests; the summary links that run |
+| wait | a pull request from `develop` into `main` | waits for the run of `develop`'s commit |
 
-Where the tests are the gate is `develop`. A push to `develop` or `main` also runs `macos-tests` (every test of the workspace),
-`macos-budgets` (the memory and size budgets, a release build) and `linux-tests`, about twenty minutes. A pull request from
-`develop` into `main` runs none of them again: `release-ready` passes when that run of `develop` succeeded for the same commit (it
-waits for the run if it is still going) and fails when it failed. A pull request into `main` from any other branch has to pass the
-shards and `linux-tests` itself. The nightly run and a manual run (`workflow_dispatch`) add the slowest checks: every test natively
-on Windows (`windows-tests`), the standalone Windows build (`windows-standalone`) and the full Linux app run (`linux-app`,
-which also runs the registry rehearsal). A release goes out from sources whose full run did not fail (`scripts/find-prebuilt.sh`).
+`fast-checks`, `licenses`, `deny` and `audit` run every time: they take a minute, and advisories appear without a commit.
 
-The checks branch protection asks for on `main` are `licenses`, `deny`, `audit`, `lint`, `windows` and `release-ready`.
+**The same tree is not tested twice.** A pull request's run tests the merge of its branch into the base, so the push of that merge to
+`develop` has the same tree, unless another pull request was merged in between: then the tree is new and everything runs. A full run
+that passed leaves the artifact `tested-tree-<tree>`; before it counts, GitHub is asked whether that run belongs to `ci.yml` and to this
+repository (never to a fork), succeeded, and checked out a commit with that tree. The nightly run always tests, because the compiler and
+the runner images change without a commit; **Actions → ci → Run workflow** with *fresh* does the same by hand. A tag needs such a result
+too (at most 35 days old, `release.yml`): a failed, cancelled or missing run stops the release.
+
+**The tests run in parts** (`scripts/ci-tests.py`, tests: `scripts/test-ci-tests.py`), the same way on every system: `1/N` to `N/N` share
+the app crate's own tests, dealt out one by one, and `rest` is every other crate and the integration tests. A part fails when a test it
+was given reported no result, and when a test returned early (a `SKIPPED` line) for a reason `scripts/ci-skips.txt` does not list for that
+system. That file is therefore the list of what CI does not test; every part repeats it with counts in its summary. A test that
+returns early must print `SKIPPED` and the reason. Nothing is retried: a flaky test fails the run, and
+`gh run rerun <id> --failed` repeats only the failed jobs.
+
+The Linux parts start from the incremental build state that `linux-incremental` saves on every push to `develop`; only the newest is
+kept. `linux-tests` (the crates without GPUI, the extension SDKs and examples, the agent's size) and `clippy-linux` run on the
+self-hosted runner `ci05`, one job at a time: with several runs at once they queue there. A pull request from a fork uses a hosted runner for
+them. GitHub runs at most five macOS jobs of an account at once; a full run has four.
+
+A newer commit cancels the run of an older one of the same branch, also on `develop`. On `main` runs always finish.
+
+The checks branch protection asks for on `main` are `licenses`, `deny`, `audit`, `lint`, `windows` and `release-ready`; the last one passes
+with `merge-ready`. `develop` asks for none, so there a person has to look at `merge-ready`.
+
+### Caches
 
 CI uses separate Rust dependency caches for macOS tests, macOS lint, Windows, Linux library tests, the Linux app and
-coverage. macOS memory/size checks use the production release dependency cache (`app-macos`) and the same macOS deployment
-target as the release bundle. Workspace crates are rebuilt normally; Cargo invalidates changed dependencies, manifests,
+coverage. Workspace crates are rebuilt normally; Cargo invalidates changed dependencies, manifests,
 features, compiler versions and flags. Cache writes happen on `develop`, `main` and explicit manual runs; pull request jobs
 restore the cache of their base branch (`develop`) without saving a separate copy, so a pull request that does not touch
 `Cargo.lock` starts from a warm build. Coverage artifacts use a separate key.
 
 `windows-check` keeps the `ci-windows` cache; the Windows native tests keep `ci-windows-tests` (their `release-test`
-dependencies and the clippy pass `check-windows.ps1` runs first), saved even when a test fails. The standalone job reuses
+dependencies), saved even when a test fails. The standalone job reuses
 the production `app-windows` cache and invokes `build-windows.ps1 -Profile Release`, including GUI/icon/embedded-agent
-verification. Only CI calls `check-windows.ps1 -SkipStandalone`; the default local command still runs every check.
+verification. Only CI calls `check-windows.ps1 -SkipStandalone -SkipLint -Part …`; the default local command still runs every check.
 
 `cargo-audit` and optional `cargo-llvm-cov` are installed from prebuilt tools rather than compiled on each runner.
 RustSec advisories are still fetched and checked on every audit run. Metal's compiler is downloaded only if missing;
 CI still fails before compilation if it cannot be invoked. GitHub checkout/artifact/cache actions run on Node.js 24.
 A normal manual CI run does not start coverage; select the `coverage` input to request the instrumented report.
-The Linux app job was promoted from experimental status after four consecutive successful full workspace test runs;
-its errors now fail CI. The completed one-off Linux-to-Windows benchmark workflow is retired; its archived data remains
+The completed one-off Linux-to-Windows benchmark workflow is retired; its archived data remains
 in `docs/benchmarks/windows-msvc-2026-10-26.json`.
 
 ### CI timings on 2026-10-26
