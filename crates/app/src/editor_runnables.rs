@@ -132,3 +132,17 @@ impl EditorView {
         self.buffer.lsp_position(self.buffer.len_chars())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Marks of different features live in one buffer: a shared key would make one overwrite the other (a snippet filled in
+    /// inside a test file, say).
+    #[test]
+    fn every_feature_keeps_its_marks_under_a_key_of_its_own() {
+        use super::super::*;
+        const BUFFER_AUTO_CLOSERS: usize = 99;
+        let keys = [TEST_MARKS, SNIPPET_STOP_START, LINK_MARKS, BREAKPOINT_MARKS, SNIPPET_MARKS, BOOKMARK_MARKS, BUFFER_AUTO_CLOSERS];
+        assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), keys.len(), "{keys:?}");
+        assert!(keys.iter().all(|key| *key < FIND_SCOPE_MARKS), "below the keys counted per view");
+    }
+}
