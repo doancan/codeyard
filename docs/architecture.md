@@ -13,6 +13,7 @@ crates/
   buffer/   rope buffer, edits, undo, cursors and selections; no UI dependency
   proto/    agent protocol: request/response types, frame codec, VERSION
   agent/    remote binary: file system, search, watch, pty, child processes, big-file index, daemon
+  test-home/ test-only: gives a test process, and all it starts, a scratch home folder
   host/     `Host` trait: LocalHost (agent in a thread) and RemoteHost (system ssh); askpass bridge,
             file transfer, ~/.ssh/config editing
   syntax/   tree-sitter grammars and highlight queries

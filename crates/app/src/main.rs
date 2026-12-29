@@ -10,6 +10,9 @@
 // Tests build one-range inputs on purpose (`vec![0..5]` as "a single range").
 #![cfg_attr(test, allow(clippy::single_range_in_vec_init))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 mod access;
 mod agent_accounts;
 mod agent_limits;

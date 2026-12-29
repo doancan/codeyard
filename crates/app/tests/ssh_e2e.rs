@@ -4,6 +4,8 @@
 //! Skipped (loudly) if sshd or the agent binary is missing; CODEYARD_REQUIRE_SSHD=1 makes that a failure.
 #![cfg(unix)]
 
+test_home::isolate!();
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -39,14 +41,16 @@ fn connect_upload_use_and_forward_over_real_ssh() {
     let dir = std::fs::canonicalize(&dir).unwrap();
     keygen(&dir.join("host_key"));
     keygen(&dir.join("user_key"));
-    std::fs::copy(dir.join("user_key.pub"), dir.join("authorized_keys")).unwrap();
+    let public = std::fs::read_to_string(dir.join("user_key.pub")).unwrap();
+    std::fs::write(dir.join("authorized_keys"), test_home::authorized_key(&public, "")).unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let d = dir.display();
     std::fs::write(
         dir.join("sshd_config"),
         format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\nAuthorizedKeysFile {d}/authorized_keys\n\
-             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n"
+             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n{}",
+            test_home::sshd_config()
         ),
     )
     .unwrap();

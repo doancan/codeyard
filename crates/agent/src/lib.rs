@@ -3,6 +3,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 pub mod bigfile;
 pub mod daemon;
 mod file_identity;
@@ -10,6 +13,8 @@ mod fileops;
 mod fingerprint;
 pub mod guard;
 pub mod hashtree;
+#[cfg(all(unix, debug_assertions))]
+mod home_guard;
 mod line_breaks;
 mod new_file;
 mod preview;

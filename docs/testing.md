@@ -4,6 +4,27 @@
 agent, proto, buffer, syntax, state, theme). Runtime depends on installed integration tools and machine load;
 the 2026-10-27 local run passed 1,516 tests, with three documented manual/data-dependent tests ignored.
 
+## No test touches your home folder
+
+A login shell reads your start files and rewrites your history file, so a test never starts one with your home. Every test binary
+says `test_home::isolate!()` (`crates/test-home`): before its first thread the process gets an empty home of its own in `/tmp`
+(Windows: the temporary folder), `HISTFILE=/dev/null` and no `XDG_*` folders, and everything it starts inherits that. Only
+`CARGO_HOME` and `RUSTUP_HOME` still point at yours, for the toolchain and downloaded crates. `sshd` takes the home from the user
+database, so a fixture with an `sshd` also uses `test_home::sshd_config()` and `test_home::authorized_key()`.
+`scripts/arch-check.sh` fails when the root file of any test binary or an `sshd` fixture lacks its part, and the agent of a debug
+build starts no program for a test binary that has no scratch home. Scripts that measure the app start it with
+`scripts/scratch-home.sh`.
+
+Two consequences for the ignored tests: a Docker context of yours is not seen (set `DOCKER_HOST`), and the Keychain test links your
+keychains into the scratch home, because changing them is what it is for.
+
+**Not covered on Windows.** The system itself looks up some folders, without asking `USERPROFILE`, `APPDATA` or `LOCALAPPDATA`, so a
+test there still gets yours:
+
+- in Codeyard, everything the `dirs` crate returns: the home (`.ssh`), the caches, `Downloads`, and the settings of
+  other editors, which are only read. Its own settings and state are moved with `CODEYARD_CONFIG_DIR` and `CODEYARD_STATE_DIR`;
+- in PowerShell, the profiles in `Documents`, and possibly the history of PSReadLine.
+
 ## Layers
 
 - **Unit tests** next to the code (`#[cfg(test)] mod tests`): pure logic such as the buffer, parsers, schema walker,

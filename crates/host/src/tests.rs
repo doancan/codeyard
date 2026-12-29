@@ -1,3 +1,4 @@
+use super::handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
 use super::*;
 
 #[test]
