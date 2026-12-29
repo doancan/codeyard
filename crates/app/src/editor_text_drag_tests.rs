@@ -309,3 +309,107 @@ fn the_view_scrolls_while_the_pointer_rests_at_its_edge(cx: &mut TestAppContext)
     cx.simulate_keystrokes("escape");
     release(middle, Modifiers::none(), cx);
 }
+
+fn show_other_tab(wb: &Entity<Workbench>, ed: &Entity<EditorView>, cx: &mut VisualTestContext) {
+    let dir = std::path::PathBuf::from(ed.read_with(cx, |e, _| e.path.clone())).parent().unwrap().to_path_buf();
+    std::fs::write(dir.join("other.txt"), "zz\nyy\n").unwrap();
+    open_in(wb, &dir.join("other.txt"), cx);
+}
+
+/// The source's tab is hidden during the drag, the button is let go outside every editor: the next click is a click.
+#[gpui::test]
+fn a_drag_whose_source_got_hidden_does_not_survive_the_release(cx: &mut TestAppContext) {
+    let (wb, eds, cx) = side_by_side(cx, "drag-hidden", &[LINES]);
+    let a = &eds[0];
+    select(a, &[4..8], cx);
+    let from = at(a, 5, cx);
+    press(from, cx);
+    move_to(from + point(px(8.), px(0.)), cx);
+    show_other_tab(&wb, a, cx);
+    move_to(point(px(2.), px(2.)), cx);
+    release(point(px(3.), px(3.)), Modifiers::none(), cx);
+    let other = wb.read_with(cx, |wb, _| wb.active_editor_entity()).unwrap();
+    assert_ne!(other.entity_id(), a.entity_id());
+    let alive = cx.update(|_, cx| current(cx).is_some());
+    // A plain click in the other file.
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.run_until_parked();
+    press(from, cx);
+    release(from, Modifiers::none(), cx);
+    assert_eq!((text(a, cx).as_str(), text(&other, cx).as_str(), alive), (LINES, "zz\nyy\n", false));
+}
+
+#[gpui::test]
+fn crlf_and_emoji_move_between_files_and_save(cx: &mut TestAppContext) {
+    let (_, eds, cx) = side_by_side(cx, "drag-crlf", &["İ👩‍👩‍👧ı\r\ne\u{301}ş\r\nson\r\n", "x\ny\n"]);
+    let (a, b) = (&eds[0], &eds[1]);
+    // All of the first two lines.
+    let n = a.read_with(cx, |e, _| e.buffer.line_to_char(2));
+    select(a, &[0..n], cx);
+    let (from, to) = (at(a, 0, cx), at_in(b, 1, 2, cx));
+    drag(from, to, Modifiers::none(), cx);
+    assert_eq!((text(a, cx).as_str(), text(b, cx).as_str()), ("son\n", "x\nİ👩‍👩‍👧ı\ne\u{301}ş\ny\n"));
+    let (pa, pb) = (a.read_with(cx, |e, _| e.path.clone()), b.read_with(cx, |e, _| e.path.clone()));
+    for e in [a, b] {
+        e.update(cx, |e, cx| e.save_now(cx));
+    }
+    crate::qa_integration_tests::wait_secs(cx, 15, "save", |cx| {
+        cx.run_until_parked();
+        std::fs::read_to_string(&pa).unwrap().starts_with("son")
+    });
+    assert_eq!(std::fs::read(&pa).unwrap(), b"son\r\n");
+    crate::qa_integration_tests::wait_secs(cx, 15, "save", |cx| {
+        cx.run_until_parked();
+        std::fs::read_to_string(&pb).unwrap() == "x\nİ👩‍👩‍👧ı\ne\u{301}ş\ny\n"
+    });
+}
+
+#[gpui::test]
+fn a_source_reloaded_during_the_drag_keeps_its_text(cx: &mut TestAppContext) {
+    let (_, eds, cx) = side_by_side(cx, "drag-reloaded", &[LINES, "x\n"]);
+    let (a, b) = (eds[0].clone(), eds[1].clone());
+    select(&a, &[4..8], cx);
+    let (from, to) = (at(&a, 5, cx), at_in(&b, 1, 0, cx));
+    press(from, cx);
+    move_to(from + point(px(8.), px(0.)), cx);
+    // Same start, other content behind it.
+    let pa = a.read_with(cx, |e, _| e.path.clone());
+    std::fs::write(&pa, "bir XX üç\nyeni\n").unwrap();
+    a.update(cx, |e, cx| e.reload(cx));
+    crate::qa_integration_tests::wait_secs(cx, 15, "reload", |cx| {
+        cx.run_until_parked();
+        text(&a, cx).contains("XX")
+    });
+    move_to(to, cx);
+    release(to, Modifiers::none(), cx);
+    assert_eq!((text(&a, cx).as_str(), text(&b, cx).as_str()), ("bir XX üç\nyeni\n", "x\n"));
+}
+
+/// The release was not seen, and what comes next is no release: a movement without the button, or another press. Neither may
+/// leave a drag behind, whichever views are on screen.
+#[gpui::test]
+fn a_drag_whose_release_was_missed_ends(cx: &mut TestAppContext) {
+    let (wb, eds, cx) = side_by_side(cx, "drag-missed", &[LINES]);
+    let a = &eds[0];
+    let start = |cx: &mut VisualTestContext| {
+        select(a, &[4..8], cx);
+        let from = at(a, 5, cx);
+        press(from, cx);
+        move_to(from + point(px(8.), px(0.)), cx);
+        assert!(cx.update(|_, cx| current(cx).is_some()));
+        from
+    };
+    let from = start(cx);
+    press(from, cx);
+    assert!(cx.update(|_, cx| current(cx).is_none()), "a second press");
+    release(from, Modifiers::none(), cx);
+    start(cx);
+    cx.simulate_event(gpui::MouseExitEvent { position: point(px(-1.), px(-1.)), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::none() });
+    assert!(cx.update(|_, cx| current(cx).is_none()), "the pointer left the window");
+    release(from, Modifiers::none(), cx);
+    start(cx);
+    show_other_tab(&wb, a, cx);
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    assert!(cx.update(|_, cx| current(cx).is_none()), "a movement without the button");
+    assert_eq!(text(a, cx), LINES);
+}

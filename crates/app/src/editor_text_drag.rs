@@ -1,9 +1,10 @@
 //! Editor: dragging the selected text to another place, in this editor or another one of the window
 //! (`editor.dragAndDrop`). A press on a selection waits: a small movement starts the drag, a release places the caret.
 //!
-//! There is one pointer, so the drag is kept once for the app and not in an editor: the editor it began in follows the
-//! pointer and ends it, the editor under the pointer shows where the text would go and takes it. The text is taken from the
-//! source only after the target has it, and only if the source still reads as it did when the drag began.
+//! There is one pointer, so the drag is kept once for the app and not in an editor. The window ends it (`watch`), because the
+//! editor it began in may be hidden meanwhile; the editor under the pointer shows where the text would go and takes it. The
+//! text is taken from the source only after the target has it, and only if the source still reads as it did when the drag
+//! began.
 
 use gpui::{BorrowAppContext, CursorStyle, EntityId, WeakEntity};
 
@@ -107,7 +108,6 @@ impl EditorView {
         if ev.pressed_button != Some(MouseButton::Left) {
             // The release was not seen (it happened over another program).
             self.text_press = None;
-            end(cx);
             return true;
         }
         if let TextPress::Waiting { slot, from, range, .. } = press
@@ -254,7 +254,7 @@ impl EditorView {
         }
     }
 
-    /// The button came up, wherever that was: a press without a movement places the caret, a drag is over.
+    /// The button came up, wherever that was: a press without a movement places the caret.
     pub(super) fn release_text_press(&mut self, cx: &mut Context<Self>) {
         match self.text_press.take() {
             Some(TextPress::Waiting { slot, at, .. }) => {
@@ -266,29 +266,54 @@ impl EditorView {
                 cx.emit(EditorEvent::Changed);
                 cx.notify();
             }
-            // The view under the pointer hears of the same release, maybe later.
-            Some(TextPress::Dragging) => cx.defer(|cx| drop(end(cx))),
-            None => {}
+            Some(TextPress::Dragging) | None => {}
         }
     }
+}
+
+/// Part of every window that shows editors: ends a drag whose button is up, whether or not its source is still on screen. A
+/// drag left behind would drop its text at the next click.
+pub fn watch() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|ev: &MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || current(cx).is_none() {
+                    return;
+                }
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    end(cx);
+                } else if let Some(over) = cx.update_global::<Current, _>(|current, _| current.0.as_mut()?.over.take()) {
+                    // The view that was under the pointer is forgotten; the one that is there now says so afterwards.
+                    cx.notify(over.editor);
+                }
+            });
+            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    end(cx);
+                }
+            });
+            window.on_mouse_event(|ev: &MouseUpEvent, phase, _, cx| {
+                // The view under the pointer takes the text on this same release: the drag ends after it.
+                if phase == gpui::DispatchPhase::Capture && ev.button == MouseButton::Left {
+                    cx.defer(|cx| drop(end(cx)));
+                }
+            });
+            window.on_mouse_event(|_: &gpui::MouseExitEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    end(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Painted over a view: the mark where the text would go, and for the view the drag began in the shape of the pointer.
 pub(super) fn paint(editor: &Entity<EditorView>, window: &mut Window, cx: &mut App) {
     let e = editor.read(cx);
     let source = e.text_press.is_some().then(|| editor.entity_id());
-    if source.is_some() {
-        // First the view that was under the pointer is forgotten, then the one that is there now says so.
-        window.on_mouse_event(|_: &MouseMoveEvent, phase, _, cx| {
-            if phase == gpui::DispatchPhase::Capture
-                && current(cx).is_some()
-                && let Some(over) = cx.update_global::<Current, _>(|current, _| current.0.as_mut()?.over.take())
-            {
-                cx.notify(over.editor);
-            }
-        });
-    }
-    let e = editor.read(cx);
     let Some(drag) = current(cx) else { return };
     let own = drag.source.entity_id() == editor.entity_id();
     let copy = copies(window.modifiers());

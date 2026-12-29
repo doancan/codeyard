@@ -889,6 +889,7 @@ impl SlotListener for Context<'_, EditorView> {
 
 #[path = "editor_text_drag.rs"]
 mod text_drag;
+pub use text_drag::watch as watch_text_drag;
 
 #[path = "editor_slots.rs"]
 mod slots;

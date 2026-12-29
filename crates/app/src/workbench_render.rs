@@ -541,6 +541,7 @@ impl Render for Workbench {
                     this.end_tab_drag(ev.position, window, cx);
                 }
             }))
+            .child(editor::watch_text_drag())
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
