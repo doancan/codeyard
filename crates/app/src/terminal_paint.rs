@@ -103,7 +103,7 @@ impl Element for TerminalElement {
         let may_resize = self.view.read(cx).may_set_size(me, cx);
         self.view.update(cx, |v, cx| {
             if may_resize {
-                v.set_size(cols, rows);
+                v.fit(cols, rows, cx);
             }
             v.grid = (origin, cell_w);
             v.refresh_find_soon(cx);

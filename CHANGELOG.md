@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Terminal: searching a long history no longer holds up the window, and while the panel's edge is dragged a long history takes only some of the widths on the way.
 - Terminal tabs are named after the coding agent in them, the program's title, a command that runs for more than a second or the folder, instead of "terminal". A name you or a profile gave stays.
 - Closing a terminal, its window or Codeyard asks first while a coding agent works in it: `terminal.confirmOnClose` has the new value `agent`, now the default. A value you set stays; `never` asks nothing.
 - While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it instead of to a Codeyard shortcut: F10 in htop, Ctrl+B in tmux, Ctrl+W and Ctrl+P in the shell on Windows and Linux. ⌘K clears the terminal at once on macOS. List a command in `terminal.commandsToSkipShell` to keep its shortcut there.

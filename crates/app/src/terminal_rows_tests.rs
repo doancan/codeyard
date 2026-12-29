@@ -132,6 +132,39 @@ fn a_prompt_in_a_synchronized_update_is_marked_where_it_lands(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_long_history_takes_the_first_and_the_last_width_of_a_drag(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx, 10_000);
+    let sizes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let drag = |cx: &mut VisualTestContext| {
+        sizes.borrow_mut().clear();
+        term.update(cx, |t, cx| {
+            for step in 0..20 {
+                t.fit(60 + step, 20 + step, cx);
+                sizes.borrow_mut().push((t.size.cols, t.size.rows));
+            }
+        });
+        let mut widths: Vec<usize> = sizes.borrow().iter().map(|size| size.0).collect();
+        widths.dedup();
+        widths.len()
+    };
+    term.update(cx, |t, _| t.feed("short\r\n".repeat(100).as_bytes()));
+    assert_eq!(drag(cx), 20, "a short one follows the edge");
+    term.update(cx, |t, _| t.feed("long\r\n".repeat(6_000).as_bytes()));
+    assert!(drag(cx) < 20, "a long one takes some of them");
+    assert_eq!(sizes.borrow().last().unwrap().1, 39, "the height follows at once");
+    term.update(cx, |t, _| t.feed(b"\x1b[?1049h"));
+    assert!(drag(cx) < 20, "nor below a full-screen program");
+    // The panel is drawn again when the time has come.
+    term.update(cx, |t, _| assert!(t.rewrap.due.is_some()));
+    term.update(cx, |t, cx| {
+        t.rewrap.last = Some((std::time::Instant::now(), std::time::Duration::ZERO));
+        t.fit(79, 39, cx);
+        assert_eq!(t.size.cols, 79);
+        assert!(t.rewrap.due.is_none());
+    });
+}
+
+#[gpui::test]
 fn marks_stay_when_a_full_history_gets_narrow_and_when_the_panel_grows_under_a_program(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx, 5_000);
     term.update(cx, |t, _| {
@@ -142,6 +175,7 @@ fn marks_stay_when_a_full_history_gets_narrow_and_when_the_panel_grows_under_a_p
         for mark in &t.marks.list {
             assert!(t.line_text(mark.prompt - t.marks.shift).unwrap().starts_with("$ cmd-"));
         }
+        assert!(!t.scrollback_text().chars().any(|ch| ch as u32 >= FIRST_LABEL), "no label is left");
         let kept = t.marks.list.len();
         t.set_size(80, 24);
         t.feed(b"\x1b[?1049h\x1b[Hthe program");

@@ -15,6 +15,21 @@ const PIECE: usize = 512;
 /// The first of the private-use characters that number the rows during a change of width.
 const FIRST_LABEL: u32 = 0xF0000;
 
+/// Rows of history from which wrapping everything again is felt.
+const LONG: usize = 5_000;
+/// The shortest time between two widths of a long history, and how many times the last one's own time it is at least.
+const REWRAP_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+const REWRAP_REST: u32 = 3;
+
+/// The last change of width.
+#[derive(Default)]
+pub(super) struct Rewrap {
+    /// When it was done, and how long to leave it at that.
+    last: Option<(std::time::Instant, std::time::Duration)>,
+    /// Draws again once the width may change.
+    due: Option<gpui::Task<()>>,
+}
+
 pub(super) fn config(scrollback: usize) -> Config {
     Config { scrolling_history: scrollback + SPARE_ROWS, ..Config::default() }
 }
@@ -66,6 +81,27 @@ impl TerminalView {
         self.scrollback = scrollback;
         self.term.set_options(config(scrollback));
         self.count_rows();
+    }
+
+    /// The panel has room for this size now. While its edge is dragged a long history takes only some of the widths, and the
+    /// last one: wrapping it again at each would hold up the window.
+    pub(super) fn fit(&mut self, cols: usize, rows: usize, cx: &mut Context<Self>) {
+        // Below a full-screen program the history is out of sight, but it is wrapped again too.
+        let long = self.term.columns() != cols.max(2) && self.marks.history_seen as usize >= LONG;
+        if !long {
+            return self.set_size(cols, rows);
+        }
+        let wait = self.rewrap.last.and_then(|(at, rest)| rest.checked_sub(at.elapsed())).filter(|wait| !wait.is_zero());
+        if let Some(wait) = wait {
+            self.rewrap.due = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }));
+            return self.set_size(self.term.columns(), rows);
+        }
+        let started = std::time::Instant::now();
+        self.set_size(cols, rows);
+        self.rewrap = Rewrap { last: Some((std::time::Instant::now(), REWRAP_PAUSE.max(started.elapsed() * REWRAP_REST))), due: None };
     }
 
     /// Gives the terminal another size; the recorded lines stay with their rows.
