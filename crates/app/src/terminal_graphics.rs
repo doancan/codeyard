@@ -25,7 +25,6 @@ pub(super) struct Command {
     pub too_long: bool,
 }
 
-#[allow(dead_code, reason = "read by the picture store")]
 /// The keys of a command. Keys that are not known are ignored, as the protocol asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Header {

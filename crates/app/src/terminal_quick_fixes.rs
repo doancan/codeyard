@@ -22,7 +22,7 @@ impl TerminalView {
         }
         let from = GridPoint::new(self.grid_line(first)?, Column(0));
         let to = GridPoint::new(self.grid_line(last)?, self.term.last_column());
-        let text = self.term.bounds_to_string(from, to);
+        let text = picture_cells::without_pictures(self.term.bounds_to_string(from, to));
         let mut cut = text.len().saturating_sub(MAX_TAIL);
         while !text.is_char_boundary(cut) {
             cut += 1;

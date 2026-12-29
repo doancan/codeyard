@@ -98,7 +98,7 @@ impl TerminalView {
 
     /// The mouse let go of a selection: copy it when `terminal.copyOnSelection` says so.
     pub(super) fn copy_on_select(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.term.selection_to_string().filter(|s| !s.is_empty()) else { return };
+        let Some(text) = self.selection_text() else { return };
         match cx.global::<crate::settings::Settings>().terminal_copy_on_selection.as_str() {
             "always" => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             "agents" if self.runs_agent_here() => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -109,7 +109,7 @@ impl TerminalView {
                 cx.spawn(async move |this, cx| {
                     let name = ask.await;
                     this.update(cx, |this, cx| {
-                        let still = this.term.selection_to_string().is_some_and(|s| s == text);
+                        let still = this.selection_text().is_some_and(|s| s == text);
                         if still && name.as_deref().is_some_and(is_agent) {
                             cx.write_to_clipboard(ClipboardItem::new_string(text));
                         }

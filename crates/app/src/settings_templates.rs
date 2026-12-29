@@ -261,6 +261,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.history.persist": true,
   // A failed command with a usual way out gets a light bulb on its mark (Terminal: Show Quick Fixes); a fix is typed, never run.
   // "terminal.quickFixes.enabled": true,
+  // Pictures programs draw in the terminal (Kitty's graphics protocol: Claude Code, chafa, timg); false shows blanks instead.
+  // "terminal.images": true,
   // The command whose output you are reading stays pinned at the top while its prompt is above the view; a click scrolls to it.
   // "terminal.stickyScroll.enabled": true,
   // "terminal.sanitizePaste": "auto",

@@ -57,15 +57,13 @@ impl TerminalView {
         let data = self.graphics.admit(data);
         let mut rest = &data[..];
         while let Some(piece) = self.graphics.next(&mut rest) {
-            match piece {
-                graphics::Piece::Text(text) => self.feed_text(&text),
-                graphics::Piece::Command(_) | graphics::Piece::Cut => {}
-            }
+            self.on_graphics(piece);
         }
     }
 
     /// Full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`).
-    fn feed_text(&mut self, data: &[u8]) {
+    pub(super) fn feed_text(&mut self, data: &[u8]) {
+        self.forget_pictures_on_reset(data);
         // Plain output cannot start an erase sequence, but it can complete one split across reads.
         if self.clear_carry.is_empty() && memchr::memchr(0x1b, data).is_none() {
             return self.feed_chunk(data);

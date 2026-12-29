@@ -5221,6 +5221,9 @@ Type a value	Bir değer yazın
 Type an address	Bir adres yazın
 Review Changes	Değişiklikleri İncele
 This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
+Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	Terminaldeki programların çizdiği görselleri göster. Yeni terminaller bunu Claude Code'a da bildirir
+Picture, {0} by {1} pixels	Görsel, {0} x {1} piksel
+Picture	Görsel
 Pin the command whose output you are reading while its prompt is above the view	Çıktısını okuduğunuz komutu, istemi görünümün üstünde kaldığı sürece sabitle
 Scroll to command: {}	Komuta kaydır: {}
 Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	Silinen dosyaları geri getirilebilsin diye sakla: Çöp Kutusu'nda ya da SSH sunucusunda en fazla 7 gün

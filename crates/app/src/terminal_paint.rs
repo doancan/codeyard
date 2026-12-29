@@ -21,6 +21,7 @@ pub(super) struct Frame {
     link: Option<(usize, usize, usize)>,
     /// Command marks on screen: (row, how it ended).
     marks: Vec<(usize, marks::MarkState)>,
+    pictures: picture_paint::Drawing,
     cell_w: Pixels,
     line_h: Pixels,
 }
@@ -102,6 +103,8 @@ impl Element for TerminalElement {
                 v.set_size(cols, rows);
             }
             v.grid = (origin, cell_w);
+            let scale = window.scale_factor();
+            v.pictures.cell = (cell_w / px(1.) * scale, line_h / px(1.) * scale);
             v.refresh_find_soon(cx);
         });
 
@@ -128,6 +131,7 @@ impl Element for TerminalElement {
             cursor: None,
             link: view.hover_link.clone().map(|(r, c)| (r, c.start, c.end)),
             marks: view.visible_marks(rows),
+            pictures: Default::default(),
             cell_w,
             line_h,
         };
@@ -138,6 +142,7 @@ impl Element for TerminalElement {
         // A screen normally contains only a handful of colour pairs. Resolve their contrast once
         // per frame, rather than doing luminance calculations for every terminal cell.
         let mut foregrounds = std::collections::HashMap::new();
+        let mut parts = picture_paint::Cells::default();
         for cell in content.display_iter {
             let row = (cell.point.line.0 + offset) as usize;
             let col = cell.point.column.0;
@@ -174,6 +179,10 @@ impl Element for TerminalElement {
                     _ => frame.backgrounds.push((row, col, end, bg)),
                 }
             }
+            if picture_cells::is_picture(cell.c) {
+                parts.push(row, col, cell.point, &cell, selection.is_some_and(|s| s.contains(cell.point)));
+                continue;
+            }
             let ch = if cell.c == '\0' || cell.c == '\t' { ' ' } else { cell.c };
             let (bold, italic, underline) =
                 (cell.flags.contains(Flags::BOLD), cell.flags.contains(Flags::ITALIC), cell.flags.intersects(Flags::ALL_UNDERLINES));
@@ -196,6 +205,7 @@ impl Element for TerminalElement {
                 runs.push(Run { col: col + 2, end: col + 2, text: String::new(), fg, bold, italic, underline });
             }
         }
+        frame.pictures = parts.finish(&view.pictures);
         let cur = content.cursor;
         let cur_row = cur.point.line.0 + offset;
         if cur.shape != CursorShape::Hidden && cur_row >= 0 && (cur_row as usize) < rows && view.exit.is_none() {
@@ -222,6 +232,7 @@ impl Element for TerminalElement {
         for (row, a, b, color) in &frame.backgrounds {
             window.paint_quad(fill(Bounds::new(cell(*row, *a), size(frame.cell_w * (b - a) as f32, line_h)), c(*color)));
         }
+        frame.pictures.paint(origin, frame.cell_w, line_h, &p, window);
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         for (row, runs) in std::mem::take(&mut frame.rows).into_iter().enumerate() {

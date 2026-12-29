@@ -108,6 +108,8 @@ pub struct Settings {
     pub terminal_scrollback: usize,
     /// A program may erase the whole history with `CSI 3 J` (`terminal.allowClearHistory`); off: it cannot.
     pub terminal_allow_clear_history: bool,
+    /// Programs may draw pictures (`terminal.images`).
+    pub terminal_images: bool,
     /// The command whose output fills the view stays pinned at the top (`terminal.stickyScroll.enabled`).
     pub terminal_sticky_scroll: bool,
     /// Lines of each terminal's history saved for the next start (`terminal.persistentScrollback`; 0: none).
@@ -429,6 +431,7 @@ impl Default for Settings {
             terminal_line_height: crate::terminal::LINE_HEIGHT,
             terminal_scrollback: 50_000,
             terminal_allow_clear_history: false,
+            terminal_images: true,
             terminal_sticky_scroll: true,
             terminal_persistent_scrollback: 0,
             terminal_persistent_session_timeout: 5,

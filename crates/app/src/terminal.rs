@@ -68,6 +68,16 @@ mod overlays;
 mod paint;
 pub(crate) use paint::LINE_HEIGHT;
 use paint::{PAD_X, PAD_Y, TerminalElement, metrics};
+#[path = "terminal_picture_cells.rs"]
+mod picture_cells;
+#[path = "terminal_picture_decode.rs"]
+mod picture_decode;
+#[path = "terminal_picture_paint.rs"]
+mod picture_paint;
+#[path = "terminal_picture_view.rs"]
+mod picture_view;
+#[path = "terminal_pictures.rs"]
+mod pictures;
 #[path = "terminal_quick_fixes.rs"]
 mod quick_fixes;
 #[path = "terminal_sticky.rs"]
@@ -81,6 +91,7 @@ pub use keys::key_to_bytes;
 #[cfg(test)]
 use keys::macos_line_editing;
 pub use marks::{Activity, Finished, QUIET_GAP};
+use picture_cells::text_char;
 
 #[path = "terminal_mouse.rs"]
 mod mouse;
@@ -289,6 +300,8 @@ pub struct TerminalView {
     clear_carry: Vec<u8>,
     /// Graphics commands in the output (terminal_graphics.rs).
     graphics: graphics::Scanner,
+    /// The pictures they brought (terminal_pictures.rs).
+    pictures: pictures::Pictures,
     /// "Hold Shift to select": shown for a moment when a drag went to a program that reads the mouse; when it last showed.
     shift_hint: bool,
     shift_hint_last: Option<std::time::Instant>,
@@ -372,6 +385,7 @@ impl TerminalView {
             out.push(b);
         }
         self.feed(&out);
+        self.work_on_pictures(cx);
         cx.notify();
     }
 
@@ -391,6 +405,8 @@ impl TerminalView {
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         let config = Config { scrolling_history: scrollback, ..Config::default() };
         let term = Term::new(config, &size, events.clone());
+        let id = cx.entity_id();
+        cx.on_release(move |t, cx| t.drop_pictures(id, cx)).detach();
         TerminalView {
             title: "terminal".into(),
             cwd,
@@ -419,6 +435,7 @@ impl TerminalView {
             allow_clear_history: cx.global::<crate::settings::Settings>().terminal_allow_clear_history,
             clear_carry: Vec::new(),
             graphics: Default::default(),
+            pictures: pictures::Pictures::new(cx.global::<crate::settings::Settings>().terminal_images),
             shift_hint: false,
             shift_hint_last: None,
             program_mouse: Default::default(),
@@ -513,6 +530,7 @@ impl TerminalView {
             cx.emit(TerminalEvent::ActivityChanged);
         }
         self.report_marks(cx);
+        self.work_on_pictures(cx);
         let events: Vec<TermEvent> = std::mem::take(&mut *self.events.0.borrow_mut());
         for ev in events {
             match ev {
@@ -656,7 +674,8 @@ impl TerminalView {
         let mut out = String::new();
         for i in grid.topmost_line().0..=grid.bottommost_line().0 {
             let row = &grid[Line(i)];
-            let text: String = (0..cols).map(|c| &row[Column(c)]).filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|cell| cell.c).collect();
+            let text: String =
+                (0..cols).map(|c| &row[Column(c)]).filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|cell| text_char(cell.c)).collect();
             if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
                 out.push_str(&text);
             } else {
@@ -699,9 +718,10 @@ impl TerminalView {
         for cell in content.display_iter {
             let row = (cell.point.line.0 + offset) as usize;
             if row < rows.len() && !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                rows[row].push(cell.c);
+                rows[row].push(text_char(cell.c));
             }
         }
+        self.describe_pictures(&mut rows);
         let cur_row = content.cursor.point.line.0 + offset;
         let cursor = (cur_row >= 0 && (cur_row as usize) < rows.len()).then_some((cur_row as usize, content.cursor.point.column.0));
         (rows.into_iter().map(|r| r.trim_end().to_string()).collect(), cursor)
@@ -760,7 +780,7 @@ impl TerminalView {
             && !k.modifiers.shift
             && !k.modifiers.alt
             && !k.modifiers.platform
-            && let Some(text) = self.term.selection_to_string().filter(|s| !s.is_empty())
+            && let Some(text) = self.selection_text()
         {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.term.selection = None;
@@ -902,7 +922,7 @@ impl TerminalView {
 
     #[cfg(test)]
     pub fn selected_text(&self) -> Option<String> {
-        self.term.selection_to_string()
+        self.selection_text()
     }
 
     /// Center of the cell (row, column) in window coordinates (for tests).
@@ -1015,7 +1035,7 @@ impl TerminalView {
     }
 
     fn copy(&mut self, _: &TermCopy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.term.selection_to_string() {
+        if let Some(s) = self.selection_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(s));
         }
     }
@@ -1072,6 +1092,7 @@ impl Render for TerminalView {
             metrics(s.terminal_font_size, s.terminal_line_height)
         };
         self.allow_clear_history = cx.global::<crate::settings::Settings>().terminal_allow_clear_history;
+        self.show_pictures(cx.global::<crate::settings::Settings>().terminal_images, cx);
         // A changed `terminal.scrollback` applies to open terminals too.
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         if scrollback != self.scrollback {

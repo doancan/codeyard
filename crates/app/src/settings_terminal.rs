@@ -33,6 +33,7 @@ pub(super) const KEYS: &[&str] = &[
     "terminal.allowClipboardWrite",
     "terminal.rightClick",
     "terminal.allowClearHistory",
+    "terminal.images",
     "terminal.stickyScroll.enabled",
 ];
 
@@ -73,6 +74,9 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     }
     if let Some(v) = r.bool("terminal.allowClearHistory") {
         s.terminal_allow_clear_history = v;
+    }
+    if let Some(v) = r.bool("terminal.images") {
+        s.terminal_images = v;
     }
     if let Some(v) = r.bool("terminal.stickyScroll.enabled") {
         s.terminal_sticky_scroll = v;

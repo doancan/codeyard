@@ -230,6 +230,7 @@ pub const CATALOG: &[Entry] = &[
         crate::i18n::tr("Let programs in the terminal erase its scrollback (some full-screen tools do on every redraw, and the history is lost)"),
         Kind::Bool,
     ),
+    e("terminal.images", crate::i18n::tr("Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can"), Kind::Bool),
     e("terminal.stickyScroll.enabled", crate::i18n::tr("Pin the command whose output you are reading while its prompt is above the view"), Kind::Bool),
     e(
         "terminal.allowClipboardWrite",
@@ -601,6 +602,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "terminal.allowClipboardWrite" => json!(s.terminal_allow_clipboard_write),
         "terminal.rightClick" => json!(s.terminal_right_click),
         "terminal.allowClearHistory" => json!(s.terminal_allow_clear_history),
+        "terminal.images" => json!(s.terminal_images),
         "terminal.stickyScroll.enabled" => json!(s.terminal_sticky_scroll),
         "terminal.fontSize" => json!(s.terminal_font_size),
         "terminal.fontFamily" => json!(s.terminal_font_family.clone().unwrap_or_default()),

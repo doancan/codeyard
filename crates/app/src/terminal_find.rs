@@ -120,7 +120,7 @@ impl TerminalView {
             }
         };
         // Opening the bar with a selection searches for it.
-        if let Some(selected) = self.term.selection_to_string().filter(|s| !s.is_empty() && !s.contains('\n')) {
+        if let Some(selected) = self.selection_text().filter(|s| !s.is_empty() && !s.contains('\n')) {
             field.update(cx, |f, cx| f.set_text(&selected, cx));
             self.find_query_changed(cx);
         }
@@ -385,7 +385,7 @@ impl TerminalView {
             f.field.update(cx, |f, cx| f.set_text(query, cx));
         }
         self.find_query_changed(cx);
-        (self.find.as_ref().map_or(0, |f| f.total), self.term.selection_to_string())
+        (self.find.as_ref().map_or(0, |f| f.total), self.selection_text())
     }
 
     /// (find bar has focus, match count).
@@ -397,7 +397,7 @@ impl TerminalView {
     #[cfg(test)]
     pub fn find_step_for_test(&mut self, down: bool, cx: &mut Context<Self>) -> Option<String> {
         self.find_step(if down { Direction::Right } else { Direction::Left }, cx);
-        self.term.selection_to_string()
+        self.selection_text()
     }
 
     /// Scroll the view through the history (keys bound in `main.rs`).

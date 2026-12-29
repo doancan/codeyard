@@ -2474,6 +2474,8 @@ Pick a stash to pop
 Pick a stash to show	
 Pick lines to stage them, or use a change's button	
 Pick lines to unstage them, or use a change's button	
+Picture	
+Picture, {0} by {1} pixels	
 Pin	
 Pin session	
 Pin the command whose output you are reading while its prompt is above the view	
@@ -3228,6 +3230,7 @@ Show the editor tab bar
 Show the file path above the editor	
 Show the latest versions of your dependencies? This contacts index.crates.io with the names of the crates in this file.	
 Show the minimap	
+Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can	
 Show the projects of this group	
 Show the short commit hash on Source Control graph rows	
 Show the status bar	

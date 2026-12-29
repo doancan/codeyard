@@ -168,6 +168,7 @@ impl TerminalView {
         let cleanup_host = Arc::downgrade(&host);
         let (cols, rows) = (self.size.cols as u16, self.size.rows as u16);
         let integration = cx.global::<crate::settings::Settings>().terminal_shell_integration;
+        let env = self.with_picture_support(env, cx);
         let spawn = cx.background_executor().spawn(async move {
             let cwd = match folders.as_slice() {
                 [] | [_] => folders.into_iter().next(),
@@ -307,7 +308,7 @@ impl TerminalView {
                     }
                     if backlog.take_dropped() {
                         t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
-                        t.graphics.note_gap();
+                        t.note_output_gap();
                     }
                     t.drain_events(cx);
                     cx.notify();
@@ -427,7 +428,7 @@ impl TerminalView {
             self.marks.doubt();
             let notice = crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&lost]);
             self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
-            self.graphics.note_gap();
+            self.note_output_gap();
         }
     }
 
@@ -527,7 +528,7 @@ impl TerminalView {
         }
         self.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
         if dropped > 0 {
-            self.graphics.note_gap();
+            self.note_output_gap();
         }
         self.source.seen.store(from, Ordering::Relaxed);
     }
