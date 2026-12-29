@@ -186,6 +186,42 @@ fn a_change_of_width_hides_the_commands_from_before(cx: &mut TestAppContext) {
     assert_eq!(pinned(&term, cx).as_deref(), Some("$ make again"));
 }
 
+/// Every row of the output says whose it is, also a row that is the rest of a wrapped line: wherever the view stands, the pinned
+/// command is the one whose output is on the first row, or there is none. Returns how often one was pinned.
+fn check_everywhere(term: &Entity<TerminalView>, cx: &mut VisualTestContext, when: &str) -> usize {
+    let history = term.read_with(cx, |t, _| t.term.grid().history_size());
+    scroll(term, cx, -(history as i32));
+    let mut shown = 0;
+    for up in 0..=history {
+        if let Some(command) = pinned(term, cx) {
+            let top = top_row(term, cx);
+            let whose = command.trim_end().chars().last().unwrap();
+            assert!(!top.is_empty() && top.trim_end().chars().all(|c| c == whose), "{when}, {up} rows up: “{command}” over “{top}”");
+            shown += 1;
+        }
+        scroll(term, cx, 1);
+    }
+    scroll(term, cx, -(history as i32));
+    shown
+}
+
+/// Marks from before a change of width sit on other rows after it (they are wrapped again), also once the width is back.
+#[gpui::test]
+fn after_a_resize_no_command_is_pinned_over_the_output_of_another(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    let run = |name: char| typed(&format!("run {name}")) + &format!("{}\r\n", name.to_string().repeat(70)).repeat(20) + &ended(0);
+    let mut names = 'a'..='z';
+    feed(&term, cx, &names.by_ref().take(6).map(run).collect::<String>());
+    assert!(check_everywhere(&term, cx, "at first") > 0);
+    for (width, height) in [(320., 300.), (640., 300.), (640., 120.), (640., 420.), (320., 160.), (900., 300.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        check_everywhere(&term, cx, &format!("{width} x {height}"));
+        feed(&term, cx, &names.by_ref().take(3).map(run).collect::<String>());
+        assert!(check_everywhere(&term, cx, &format!("{width} x {height}, with new commands")) > 0);
+    }
+}
+
 #[gpui::test]
 fn a_clear_hides_the_command_whose_output_it_erased(cx: &mut TestAppContext) {
     let (term, cx) = setup(cx);
