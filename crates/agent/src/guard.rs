@@ -6,9 +6,10 @@
 //! them after a short grace period, then exits.
 //!
 //! Lines on the pipe: `t <pgid>` (a task, process or language server), `p <pgid>` (a terminal's shell), `- <pgid>`
-//! (reaped or stopped by the owner: forget it). The owner forgets a group before it reaps the leader, so the group id
-//! cannot have been reused when the guard acts on it. Groups are only ever process group ids of the owner's own
-//! unreaped children; the guard never acts on a single pid.
+//! (reaped or stopped by the owner: forget it), `f <shell> <pgid>` (the group in front of that shell's terminal, which is
+//! another one under job control; the shell's own: none). The owner forgets a group before it reaps the leader, so the
+//! group id cannot have been reused when the guard acts on it; a group in front is not the owner's child, so the guard acts
+//! on it only while it belongs to that shell's session. The guard never acts on a single pid.
 //!
 //! Windows needs no guard: tasks run in a job object that kills its processes when its last handle closes, which the
 //! system does when the owner dies; a terminal's pseudo console closes the same way and ends its console processes.
@@ -71,6 +72,11 @@ mod imp {
         send(&format!("p {pgid}\n"));
     }
 
+    /// Another process group is in front of the terminal of `shell`; its own: no other program is.
+    pub(crate) fn front_changed(shell: i32, pgid: i32) {
+        send(&format!("f {shell} {pgid}\n"));
+    }
+
     /// The owner is about to reap the group's leader, or has stopped the group itself.
     pub(crate) fn forget(pgid: u32) {
         send(&format!("- {pgid}\n"));
@@ -84,17 +90,33 @@ mod imp {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
             libc::signal(libc::SIGINT, libc::SIG_IGN);
         }
-        let groups = read_groups(io::BufReader::new(input));
-        end(&groups, PTY_GRACE);
+        end(&read_groups(io::BufReader::new(input)), PTY_GRACE);
     }
 
-    fn read_groups(input: impl BufRead) -> HashMap<i32, Kind> {
-        let mut groups = HashMap::new();
+    /// What the owner left.
+    #[derive(Default, PartialEq, Eq, Debug)]
+    struct Left {
+        groups: HashMap<i32, Kind>,
+        /// By shell: the other group in front of its terminal. It can outlive the shell.
+        fronts: HashMap<i32, i32>,
+    }
+
+    fn read_groups(input: impl BufRead) -> Left {
+        let Left { mut groups, mut fronts } = Left::default();
         for line in input.split(b'\n') {
             let Ok(line) = line else { break };
             let Some((op, id)) = std::str::from_utf8(&line).ok().and_then(|l| l.split_once(' ')) else { continue };
             // Only positive ids above 1: `kill(-1)` and `kill(0)` would reach far more than one group.
-            let Some(id) = id.trim().parse::<i32>().ok().filter(|id| *id > 1) else { continue };
+            let group = |id: &str| id.trim().parse::<i32>().ok().filter(|id| *id > 1);
+            if op == "f" {
+                match id.split_once(' ').map(|(shell, front)| (group(shell), group(front))) {
+                    Some((Some(shell), Some(front))) if front != shell => drop(fronts.insert(shell, front)),
+                    Some((Some(shell), Some(_))) => drop(fronts.remove(&shell)),
+                    _ => {}
+                }
+                continue;
+            }
+            let Some(id) = group(id) else { continue };
             match op {
                 "t" => {
                     groups.insert(id, Kind::Task);
@@ -108,7 +130,13 @@ mod imp {
                 _ => {}
             }
         }
-        groups
+        Left { groups, fronts }
+    }
+
+    /// Whether process group `group` belongs to the terminal session of `shell` (an id can be used again once its group ended).
+    pub(crate) fn in_session(group: i32, shell: i32) -> bool {
+        // SAFETY: getsid only reads the session id of a process.
+        group > 1 && unsafe { libc::getsid(group) } == shell
     }
 
     pub(crate) fn alive(pgid: i32) -> bool {
@@ -129,9 +157,10 @@ mod imp {
 
     /// Tasks: SIGKILL now. Terminals: SIGHUP (and SIGCONT, so a stopped job sees it), then SIGKILL after `grace` for
     /// whatever is still there.
-    fn end(groups: &HashMap<i32, Kind>, grace: Duration) {
-        let mut ptys = Vec::new();
-        for (&pgid, &kind) in groups {
+    fn end(left: &Left, grace: Duration) {
+        let mut ptys: Vec<i32> = left.fronts.iter().filter(|(shell, front)| in_session(**front, **shell)).map(|(_, front)| *front).collect();
+        ptys.iter().for_each(|front| hang_up(*front));
+        for (&pgid, &kind) in &left.groups {
             match kind {
                 Kind::Task => signal(pgid, libc::SIGKILL),
                 Kind::Pty => {
@@ -157,8 +186,14 @@ mod imp {
         #[test]
         fn lines_register_and_forget_groups_and_ignore_anything_else() {
             let input = b"t 100\np 200\nt 300\n- 100\nx 400\nt -5\nt 0\nt 1\nt nope\np\n";
-            let groups = read_groups(&input[..]);
-            assert_eq!(groups, HashMap::from([(200, Kind::Pty), (300, Kind::Task)]));
+            let left = read_groups(&input[..]);
+            assert_eq!(left, Left { groups: HashMap::from([(200, Kind::Pty), (300, Kind::Task)]), fronts: HashMap::new() });
+        }
+
+        #[test]
+        fn the_group_in_front_is_the_last_one_told_and_outlives_its_shell() {
+            let left = read_groups(&b"p 200\nf 200 201\nf 200 202\np 300\nf 300 301\nf 300 300\nf 1 5\nf 5 0\nf 5\nf\n- 200\n"[..]);
+            assert_eq!(left, Left { groups: HashMap::from([(300, Kind::Pty)]), fronts: HashMap::from([(200, 202)]) });
         }
     }
 }

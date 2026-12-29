@@ -101,6 +101,9 @@ pub struct Pty {
 mod end;
 #[cfg(unix)]
 pub use end::wait_for_endings;
+#[cfg(unix)]
+#[path = "pty_front.rs"]
+mod front;
 
 #[cfg(windows)]
 #[path = "pty_job.rs"]
@@ -232,8 +235,8 @@ mod imp {
         libc::winsize { ws_row: rows.max(1), ws_col: cols.max(1), ws_xpixel: 0, ws_ypixel: 0 }
     }
 
-    /// Start the shell; the returned `File` is for reading output (a copy of the master).
-    pub fn spawn_with(spec: Spawn) -> io::Result<(Pty, File)> {
+    /// Start the shell; the returned `Output` is for reading what it prints.
+    pub fn spawn_with(spec: Spawn) -> io::Result<(Pty, front::Output)> {
         let Spawn { cols, rows, cwd, shell, args, mut env, integration } = spec;
         let (cwd, shell) = (cwd.as_deref(), shell.as_deref());
         let (mut master, mut slave) = (0, 0);
@@ -315,7 +318,7 @@ mod imp {
 
     /// Give the started shell its reader and writer threads. If a handle cannot be made (out of file descriptors), the shell is
     /// stopped and reaped here: it is not yet owned by a `Pty`, whose `Drop` would otherwise do it.
-    pub(super) fn attach(mut child: Child, master: File, try_clone: impl Fn(&File) -> io::Result<File>) -> io::Result<(Pty, File)> {
+    pub(super) fn attach(mut child: Child, master: File, try_clone: impl Fn(&File) -> io::Result<File>) -> io::Result<(Pty, front::Output)> {
         let (reader, mut writer) = match try_clone(&master).and_then(|reader| Ok((reader, try_clone(&master)?))) {
             Ok(handles) => handles,
             Err(e) => {
@@ -325,7 +328,8 @@ mod imp {
                 return Err(e);
             }
         };
-        Ok((Pty { master, child: end::Shell::new(child), input: Input::start(move |chunk| writer.write_all(chunk)) }, reader))
+        let output = front::Output::new(reader, child.id() as libc::pid_t);
+        Ok((Pty { master, child: end::Shell::new(child), input: Input::start(move |chunk| writer.write_all(chunk)) }, output))
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {

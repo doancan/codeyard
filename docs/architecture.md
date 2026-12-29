@@ -305,14 +305,16 @@ mode of the much smaller agent binary uses 1.5 MB, so a dedicated helper is the 
 **Closing a terminal (`agent::pty_end`).** The same order while the app runs: SIGHUP and SIGCONT to the shell and to the
 program in front, then SIGKILL after 2 s for what is left. A thread waits, never the request or the session's end; a process
 that is about to exit (`--stdio`, an idle daemon) waits for those threads. Jobs started with `nohup` or let go with `disown`
-live on, as in every terminal. On Windows the pseudo console is closed (its programs get the close event) and the shell is
+live on, as in every terminal. The guard hangs up and ends the program in front as well: with job control it is a group of
+its own, and the system forgets which one it was as soon as the terminal closes, so the reader of the output
+(`agent::pty_front`) tells the guard whenever it changes, a moment after the output pauses. On Windows the pseudo console is closed (its programs get the close event) and the shell is
 terminated after 2 s.
 
 What the guard does not cover:
 
 - A descendant that moves to a process group or session of its own (`setsid`, a daemonizing tool), on any platform.
 - A group whose leader was already reaped while descendants still ran.
-- The instant between `spawn` and the registration line.
+- The instant between `spawn` and the registration line; for a program that comes to the front of a terminal, 0.3 s.
 - Remote hosts: there the daemon (`docs/remote.md`) owns the processes and ties them to the connection.
 
 **Terminals that outlive the app (#82).** A window's terminals, in the panel, in editor groups and in windows of their own,
