@@ -444,20 +444,22 @@ impl ScmPanel {
                 let log = s.spawn(|| graph::log(host, &dir, limit, scope));
                 let incoming = s.spawn(|| graph::incoming(host, &dir, limit));
                 let outgoing = s.spawn(|| graph::outgoing(host, &dir, limit));
-                let remote = s.spawn(|| git::remotes(host, &dir).is_ok_and(|r| !r.is_empty()));
+                let remote = s.spawn(|| git::remotes(host, &dir).ok().map(|r| !r.is_empty()));
                 let stashes = s.spawn(|| git::stash_list(host, &dir).ok());
-                let identity = git::identity(host, &dir);
+                let identity = git::identity(host, &dir).ok();
                 let join = |what: &str| format!("the {what} read panicked");
                 let log = log.join().unwrap_or_else(|_| Err(join("history")));
-                let (incoming, outgoing) = (incoming.join().unwrap_or_default(), outgoing.join().unwrap_or_default());
-                let log = log.map(|mut commits| {
+                let incoming = incoming.join().unwrap_or_else(|_| Err(join("incoming commits")));
+                let outgoing = outgoing.join().unwrap_or_else(|_| Err(join("outgoing commits")));
+                let log = log.and_then(|mut commits| {
+                    let (incoming, outgoing) = (incoming?, outgoing?);
                     for c in &mut commits {
                         c.incoming = incoming.contains(&c.hash);
                         c.outgoing = outgoing.contains(&c.hash);
                     }
-                    commits
+                    Ok(commits)
                 });
-                (log, identity, stashes.join().unwrap_or(None), remote.join().unwrap_or(false))
+                (log, identity, stashes.join().unwrap_or(None), remote.join().unwrap_or(None))
             })
         });
         let loaded_from = self.host.clone();
@@ -473,10 +475,13 @@ impl ScmPanel {
                     return;
                 }
                 this.history = target;
-                this.identity = Some(identity);
-
-                this.has_remote = has_remote;
-                // A failed `git stash list` keeps the list as it was: the section does not vanish without a word.
+                // What could not be read stays as it was: a list or a button does not vanish without a word.
+                if identity.is_some() {
+                    this.identity = identity;
+                }
+                if let Some(has_remote) = has_remote {
+                    this.has_remote = has_remote;
+                }
                 if let Some(stashes) = stashes {
                     this.stashes = stashes;
                 }
@@ -1261,19 +1266,24 @@ impl ScmPanel {
         let Some(target) = repo.or_else(|| self.history.clone()).or_else(|| self.target(None).ok()) else { return };
         let CommitOp::Reset(mode) = op else { return self.run_commit_op(target, hash, op, None, cx) };
         let (host, root, at) = (self.host.clone(), target.root.clone(), hash.clone());
-        let count = cx.background_executor().spawn(async move { crate::git::leaving(host.as_ref(), &root, &at).ok() });
+        let count = cx.background_executor().spawn(async move { crate::git::leaving(host.as_ref(), &root, &at) });
         let multi = self.repos.len() > 1;
         cx.spawn_in(window, async move |this, cx| {
             let leaving = count.await;
             this.update_in(cx, |this, window, cx| {
+                let leaving = match leaving {
+                    Ok(leaving) => leaving,
+                    // Without the count nobody knows what the reset would take.
+                    Err(why) => return this.refuse(target.id.map(|id| id.key), why, cx),
+                };
                 let short = hash[..hash.len().min(7)].to_string();
                 let repository = multi.then_some(target.root.as_str());
-                let question = match (mode, &leaving) {
-                    (graph::ResetMode::Hard, l) => Some(crate::questions::hard_reset(&short, repository, l.as_ref())),
-                    (_, Some(l)) if l.pushed > 0 => l.upstream.as_deref().map(|up| crate::questions::reset_pushed(l.pushed, up, repository)),
+                let question = match mode {
+                    graph::ResetMode::Hard => Some(crate::questions::hard_reset(&short, repository, &leaving)),
+                    _ if leaving.pushed > 0 => leaving.upstream.as_deref().map(|up| crate::questions::reset_pushed(leaving.pushed, up, repository)),
                     _ => None,
                 };
-                let expect = leaving.map(|l| l.head);
+                let expect = Some(leaving.head);
                 let Some(question) = question else { return this.run_commit_op(target, hash, op, expect, cx) };
                 let answer = question.ask(window, cx);
                 cx.spawn(async move |this, cx| {

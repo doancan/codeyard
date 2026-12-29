@@ -1,15 +1,20 @@
 name: ci
-# What a pull request has to wait for is short: formatting, clippy, a Windows build check and the dependency and licence
-# gates (about four minutes). The tests (the app's in parallel shards, the crates without GPUI on Linux) run on every pull
-# request too but are advisory there: a red one shows in the pull request, it does not hold it up. They are the gate where it
-# matters: a push to develop runs the whole workspace on macOS (advisory: it takes the longest and a macOS failure shows
-# in the run, it does not hold a release) and the Linux tests, clippy and formatting on the self-hosted runner, and a pull
-# request from develop into main (`release-ready`) passes as soon as those gating jobs succeeded for the same commit. The nightly run and
-# a manual run add the slowest checks: every test natively on Windows, the standalone Windows build and the full Linux app run.
+# One run answers whether its commit may be merged: the job `merge-ready` succeeds when the commit passed every test on Linux, macOS
+# and Windows, and its summary says what was not run and why. scripts/ci-gate.py decides what a run has to test (the job `plan`):
+#   full   everything. A pull request that is ready for review, the nightly run, and a push or manual run whose tree is new.
+#   quick  the Linux tests, clippy and the Windows build check: a draft pull request, which cannot be merged. Its check has another
+#          name, so `merge-ready` stays open until the pull request is marked ready for review.
+#   docs   no tests: only documentation changed that no test reads.
+#   reuse  no tests: a full run of this repository passed for exactly this git tree in the last week. This is the usual case for the
+#          push of a merge to develop, for main and for a tag; a tree that differs in one byte is tested.
+#   wait   a pull request from develop into main waits for the run of develop's own commit.
+# docs/testing.md ("CI") has the details and the measurements.
 on:
   push:
     branches: [main, develop]
   pull_request:
+    # Not `edited`: it also comes for a title, and a run that then skips its jobs would turn red checks green (docs/testing.md).
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     - cron: "43 3 * * *"
   workflow_dispatch:
@@ -18,71 +23,73 @@ on:
         description: Also run the optional instrumented coverage job
         type: boolean
         default: false
+      fresh:
+        description: Test everything even if a full run of the same tree passed
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A new push to a PR supersedes the previous run; runs on main always finish.
+# A newer commit supersedes the run of an older one of the same branch, also on develop: it contains the older one, and a run that
+# waited for its predecessor started up to half an hour late. Runs on main always finish. Different events do not share a group:
+# a push to main and the nightly run would wait for each other.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Whether a pull request changes anything that is built or tested. One that only touches documentation (docs/, Markdown, the
-  # changelog) skips clippy, the Linux tests and the Windows build check; the gates below count a skip as passing. fast-checks
-  # (formatting, architecture and the documentation checks) always run. A push, a schedule or a manual run always builds.
-  changes:
+  # What this run has to test: see the top of this file.
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.files.outputs.code }}
+      mode: ${{ steps.plan.outputs.mode }}
+      proof: ${{ steps.plan.outputs.proof }}
+      tree: ${{ steps.plan.outputs.tree }}
+      # Whether anything is built and tested, and whether on every system.
+      code: ${{ steps.plan.outputs.mode == 'full' || steps.plan.outputs.mode == 'quick' }}
+      full: ${{ steps.plan.outputs.mode == 'full' }}
     steps:
-      - id: files
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+      - id: plan
+        run: python3 -I scripts/ci-gate.py plan
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
+          FRESH: ${{ inputs.fresh }}
           PR: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          # GitHub lists at most 3000 files: a pull request that large builds.
-          count=$(printf '%s\n' "$files" | grep -c . || true)
-          code=$(printf '%s\n' "$files" | grep -Ev '^(docs/.*|.*\.md)$' | grep -c . || true)
-          echo "$count changed files, $code outside the documentation"
-          if [ "$count" -ge 3000 ] || [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
-  # The check branch protection asks for: what a pull request waits for besides Windows and the dependency gates. The tests are
-  # advisory there (see the top of this file); `release-ready` is what holds main back. clippy runs on Linux for a pull request
-  # (plentiful runners; the macOS ones queue) and on macOS as well on every push, which lints the code only macOS builds.
+  # A check branch protection asks for on main: the quick answer about style, before the tests are through.
   lint:
-    needs: [changes, clippy-linux, fast-checks]
+    needs: [plan, clippy-linux, fast-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - name: Require clippy, formatting, and the architecture and documentation checks
+        run: python3 -I scripts/ci-gate.py verdict --jobs clippy-linux,fast-checks
         env:
-          CHANGES: ${{ needs.changes.result }}
-          CLIPPY: ${{ needs.clippy-linux.result }}
-          FAST: ${{ needs.fast-checks.result }}
-        run: |
-          # A skip counts only when the changes job said there was nothing to build (not when it failed).
-          test "$CHANGES" = success
-          echo "clippy: $CLIPPY; formatting, architecture and documentation: $FAST"
-          case "$CLIPPY" in success|skipped) ;; *) exit 1 ;; esac
-          test "$FAST" = success
+          NEEDS: ${{ toJSON(needs) }}
+          REPO: ${{ github.repository }}
 
-  # clippy for the workspace on Linux: libraries and binaries on a pull request, test code too on a push.
+  # clippy for the workspace on Linux, test code included.
   # On the self-hosted runner (ci05, a build directory that survives between runs) for this repository's own branches and pushes; a
   # pull request from a fork runs on a hosted runner instead, so no fork code reaches the maintainer's machine.
   clippy-linux:
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    needs: [plan]
+    if: needs.plan.outputs.code == 'true'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -95,7 +102,7 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           shared-key: ci-linux-clippy
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       # The checkout removes untracked files, so `target` is a link to a folder outside the workspace that keeps the build state.
       - name: Persistent build directory
         if: runner.environment == 'self-hosted'
@@ -113,10 +120,7 @@ jobs:
           sudo -n apt-get install -y --no-install-recommends $deps
       # Our crates only: the patched copies under vendor/ are not linted.
       # --keep-going: every finding of a run is reported, not only the first.
-      - run: cargo clippy --locked --workspace --keep-going -- -D warnings
-        if: github.event_name == 'pull_request'
       - run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
-        if: github.event_name != 'pull_request'
 
   # The usual PR gate checks formatting, architecture, documentation and release verification
   # while clippy is building. These checks need neither GPUI nor signing credentials.
@@ -132,15 +136,18 @@ jobs:
       - run: scripts/arch-check.sh   # also checks the vendor patches (scripts/check-gpui-patches.sh)
       - run: scripts/docs-check.sh
       - run: cargo fmt --all --check
-      - name: Test the prebuild lookup and the notarization and Windows predecessor orchestration
+      - name: Test the CI gate, the prebuild lookup and the notarization and Windows predecessor orchestration
         run: |
+          python3 -I -B scripts/test-ci-gate.py
+          python3 -I -B scripts/test-ci-tests.py
           python3 -I -B scripts/test-find-prebuilt.py
           python3 -I -B scripts/test-macos-notarization.py
           pwsh -NoLogo -NoProfile -NonInteractive -File scripts/test-windows-predecessor-verification.ps1
 
-  # clippy on macOS, on every push (not on a pull request: see `lint`): it lints what only macOS builds, test code included.
+  # clippy on macOS: it lints what only macOS builds, test code included.
   macos-lint:
-    if: github.event_name != 'pull_request'
+    needs: [plan]
+    if: needs.plan.outputs.full == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -152,7 +159,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
           shared-key: ci-macos-lint
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       - name: Metal toolchain (GPUI shaders)
         run: |
           if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
@@ -162,17 +169,19 @@ jobs:
       # Our crates only: the patched copies under vendor/ are not linted.
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-  # The app crate holds nearly all of the tests. A pull request runs them in three parallel shards (scripts/ci-shard.sh) on Linux:
-  # the runners there are plentiful and have four cores (a macOS runner has three, and a pull request that needs four of them
-  # queues behind every other run); macos-tests runs the same tests on macOS on every push. The test binary is built
-  # incrementally from the state the last push to develop saved (`linux-incremental`), so a pull request compiles what it changed.
-  linux-shard:
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'develop')
+  # Every test of the workspace on Linux, macOS and Windows, in parallel parts (scripts/ci-tests.py): shares of the app crate's tests,
+  # which are nearly all of them, and `rest`, the other crates and the integration tests. scripts/test-ci-gate.py checks that the
+  # parts named here are all there are.
+  # A skipped SSH test is a failure on Linux and macOS (CODEYARD_REQUIRE_SSHD), and so is a skipped test of an extension that runs
+  # in codeyard-exthost inside the OS sandbox. CODEYARD_TEST_TIMEOUT_SCALE only loosens the wall-clock budgets of the tests (debug
+  # builds on shared runners are several times slower than a laptop); a quadratic blow-up still fails them.
+  linux-app:
+    needs: [plan]
+    if: needs.plan.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        part: [1/3, 2/3, 3/3, rest]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -191,27 +200,50 @@ jobs:
             build-essential pkg-config git openssh-server \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libfontconfig-dev libfreetype-dev libwayland-dev libvulkan-dev
+      # The app's test binary is built incrementally from the state the last push to develop saved (`linux-incremental`), so a
+      # pull request compiles what it changed.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part != 'rest'
         with:
           path: target/debug/incremental
           key: incr-app-tests-linux-${{ github.sha }}
           restore-keys: incr-app-tests-linux-
-      # The exthost and the agent are built first: the extension tests of the app run the real exthost inside the OS
-      # sandbox, and the SSH tests start the agent through the throw-away sshd (`cargo test -p app` does not build them).
-      - run: cargo build --locked -p ext-host -p agent
-      - run: scripts/ci-shard.sh ${{ matrix.shard }} 3
+      - run: python3 -I scripts/ci-tests.py ${{ matrix.part }}
         env:
-          CARGO_INCREMENTAL: "1"
+          CARGO_INCREMENTAL: ${{ matrix.part == 'rest' && '0' || '1' }}
           CODEYARD_REQUIRE_SSHD: "1"
           CODEYARD_TEST_TIMEOUT_SCALE: "3"
           CODEYARD_REQUIRE_TOOLS: codeyard-exthost
+      # #182 end to end: `cyx new view` (Rust and TypeScript) built by cyx, installed and drawn by the window with the
+      # real exthost (ext_template_views_tests.rs). After the other tests, so only this test sees the wasm32-wasip2
+      # target; with CODEYARD_REQUIRE_WASM a missing target, cyx, exthost or Node.js fails it instead of skipping it.
+      - run: rustup target add wasm32-wasip2
+        if: matrix.part == '1/3'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.part == '1/3'
+        with:
+          node-version: "24"
+      - run: cargo build --locked -p cyx -p ext-host && cargo test --locked -p app --bin codeyard -- ext_template_views
+        if: matrix.part == '1/3'
+        env:
+          CARGO_INCREMENTAL: "1"
+          CODEYARD_REQUIRE_WASM: "1"
+          CODEYARD_TEST_TIMEOUT_SCALE: "3"
+      # The public registry end to end on this runner (#70, docs/registry.md "Rehearsal"): ceremony with throwaway keys,
+      # publish, install with the app, revoke, expired index.
+      - run: deploy/rehearse.sh
+        if: matrix.part == 'rest'
 
-  # Keeps the incremental build state of the app's test binary for the shards of the next pull requests: the same build a shard
-  # does, saved under the commit. Pushes to develop and main only.
+  # Keeps the build state the Linux tests of the next pull requests start from: the dependencies, and the incremental state of the
+  # app's test binary, saved under the commit. Only the newest is ever restored, so the older ones (0.9 GB each) go: with four
+  # of them the repository was over the 10 GB GitHub keeps, and it then drops whatever was used longest ago.
   linux-incremental:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      actions: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
@@ -220,7 +252,6 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
           shared-key: ci-linux-app
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       - name: GPUI build dependencies
         run: |
           sudo apt-get update
@@ -240,12 +271,26 @@ jobs:
         with:
           path: target/debug/incremental
           key: incr-app-tests-linux-${{ github.sha }}
+      - name: Drop the older incremental states
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: incr-app-tests-linux-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          keys=$(gh cache list --key incr-app-tests-linux- --limit 100 --json id,key --jq '.[] | select(.key != env.KEEP) | .id')
+          for id in $keys; do gh cache delete "$id"; done
 
-  # Every test of the workspace: pushes to develop and main, the nightly run and manual runs.
+  # Like the Windows tests it starts after the checks that find a broken push in three minutes; when one fails it is skipped, and
+  # `merge-ready` is red.
   macos-tests:
-    if: github.event_name != 'pull_request'
+    needs: [plan, fast-checks, windows-check]
+    if: needs.plan.outputs.full == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2, rest]
     runs-on: macos-latest
-    # The workspace tests take about 35 minutes.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
@@ -255,21 +300,18 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
           shared-key: ci-macos-tests
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          # One part saves it: they share the key.
+          save-if: ${{ matrix.part == '1/2' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
       - name: Metal toolchain (GPUI shaders)
         run: |
           if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain || echo "::warning::xcodebuild -downloadComponent MetalToolchain failed"
           fi
           xcrun -sdk macosx metal --version || { echo "::error::The Metal compiler is not available: GPUI cannot compile its shaders"; exit 1; }
-      # macOS runners ship sshd: a skipped SSH test is a failure here, not a silent pass.
-      # The scale only loosens the wall-clock budgets of the tests (debug builds on shared runners are several times
-      # slower than a laptop); a quadratic blow-up still fails them.
-      - run: cargo test --locked --workspace
+      - run: python3 -I scripts/ci-tests.py ${{ matrix.part }}
         env:
           CODEYARD_REQUIRE_SSHD: "1"
           CODEYARD_TEST_TIMEOUT_SCALE: "3"
-          # Code extensions run in codeyard-exthost inside the OS sandbox, which this runner has: their tests must run.
           CODEYARD_REQUIRE_TOOLS: codeyard-exthost
 
   # Dependency gate: licences, known vulnerabilities, yanked versions, sources (deny.toml).
@@ -278,7 +320,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   # RustSec scan of Cargo.lock; accepted exceptions are in .cargo/audit.toml (scripts/audit.sh).
   audit:
@@ -307,7 +349,6 @@ jobs:
       - run: scripts/licenses.sh
       # Release signing and verification logic (good release, tampered asset, tampered sums, wrong key, missing signature).
       - run: scripts/verify-release.sh --self-test
-      - run: python3 scripts/test-macos-notarization.py
       - run: cargo fetch --locked
       - run: python3 -I scripts/test-crate-licenses.py
       - run: python3 -I scripts/crate-licenses.py --check
@@ -332,7 +373,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
           shared-key: ci-coverage
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       - name: Metal toolchain (GPUI shaders)
         run: |
           if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
@@ -354,13 +395,12 @@ jobs:
   # The crates that do not depend on GPUI, plus the musl agent and its size limit
   # (the agent runs on Linux servers), and the extension SDKs and examples (the only job with the wasm32-wasip2 target
   # and Node.js for TypeScript extensions).
-  # Runs on the self-hosted runner (ci05) with a build directory that survives between runs, so it compiles only what changed. It
-  # never runs code from a fork: a pull request from another repository is skipped (the runner is a machine of the maintainer's).
+  # Runs on the self-hosted runner (ci05) with a build directory that survives between runs, so it compiles only what changed. No code
+  # from a fork reaches that machine: a pull request from another repository runs on a hosted runner.
   linux-tests:
-    # Not for the pull request from develop into main: develop's own full run already tested the same commit.
-    needs: [changes]
-    if: ${{ needs.changes.outputs.code == 'true' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') }}
+    needs: [plan]
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","ci05"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
@@ -385,7 +425,7 @@ jobs:
         if: runner.environment != 'self-hosted'
         with:
           shared-key: ci-linux-tests
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       # The checkout removes untracked files, so `target` is a link to a folder outside the workspace that keeps the build state.
       - name: Persistent build directory
         if: runner.environment == 'self-hosted'
@@ -409,91 +449,43 @@ jobs:
       # "A command in under 5 minutes" (docs/plugin-architecture.md §9): cyx new, unit tests and cyx test from an empty
       # folder, Rust and TypeScript, each step timed; fails past 300 s.
       - run: scripts/check-five-minutes.sh
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.full == 'true'
       # The shipped Linux agents are built with cargo-zigbuild (release.yml, docs/releasing.md), so the size gate builds
       # the same way. A plain `cargo build` with the system linker produces a static-PIE (+170 KB of relocations) and
       # measures ~1.7 MB: not the artifact users get. pip installs cargo-zigbuild together with zig.
-      # The agent size gate and the five-minute check are part of the full tier: they take minutes and a pull request rarely
-      # touches what they measure.
+      # The agent size gate and the five-minute check take minutes and a change rarely touches what they measure: not for a draft.
       # --break-system-packages: the runner's Python is managed by apt (PEP 668); this installs into the user's own site only.
       - run: |
           command -v cargo-zigbuild >/dev/null || pip3 install --user --break-system-packages cargo-zigbuild
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.full == 'true'
       - run: cargo zigbuild --locked --profile release-agent -p agent --target x86_64-unknown-linux-musl
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.full == 'true'
       - name: Agent size budget
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.full == 'true'
         run: |
           SIZE=$(du -k target/x86_64-unknown-linux-musl/release-agent/codeyard-agent | cut -f1)
           echo "agent: ${SIZE} KB (budget 1792 KB)"
           test "$SIZE" -le 1792
 
-  # Full workspace and GPUI on Linux. Promoted after four consecutive successful
-  # workspace test runs; failures now fail CI instead of being converted to warnings.
-  linux-app:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
-        with:
-          shared-key: ci-linux-app
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
-      - name: GPUI build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config git openssh-server \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
-            libfontconfig-dev libfreetype-dev libwayland-dev libvulkan-dev
-      # The scale only loosens the wall-clock budgets of the tests (debug builds on shared runners are several times
-      # slower than a laptop); a quadratic blow-up still fails them.
-      - run: cargo test --locked --workspace
-        env:
-          CODEYARD_REQUIRE_SSHD: "1"
-          CODEYARD_TEST_TIMEOUT_SCALE: "3"
-          # Code extensions run in codeyard-exthost inside the OS sandbox, which this runner has: their tests must run.
-          CODEYARD_REQUIRE_TOOLS: codeyard-exthost
-      # #182 end to end: `cyx new view` (Rust and TypeScript) built by cyx, installed and drawn by the window with the
-      # real exthost (ext_template_views_tests.rs). After the workspace tests, so only this test sees the wasm32-wasip2
-      # target; with CODEYARD_REQUIRE_WASM a missing target, cyx, exthost or Node.js fails it instead of skipping it.
-      - run: rustup target add wasm32-wasip2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-      - run: cargo build --locked -p cyx -p ext-host && cargo test --locked -p app --bin codeyard -- ext_template_views
-        env:
-          CODEYARD_REQUIRE_WASM: "1"
-          CODEYARD_TEST_TIMEOUT_SCALE: "3"
-      # The public registry end to end on this runner (#70, docs/registry.md "Rehearsal"): ceremony with throwaway keys,
-      # publish, install with the app, revoke, expired index.
-      - run: deploy/rehearse.sh
-
-  # The check branch protection asks for: does everything still compile and pass clippy on Windows (about three minutes
-  # with the warm cache). The native tests and the standalone build run in the nightly and manual runs.
+  # A check branch protection asks for on main: everything compiles and passes clippy on Windows (about three minutes with a warm
+  # cache). The native tests (`windows-tests`) and the standalone build count in `merge-ready`.
   windows:
-    needs: [changes, windows-check]
+    needs: [plan, windows-check]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
       - name: Require the Windows build check
+        run: python3 -I scripts/ci-gate.py verdict --jobs windows-check
         env:
-          CHANGES: ${{ needs.changes.result }}
-          RESULT: ${{ needs.windows-check.result }}
-        run: |
-          test "$CHANGES" = success
-          echo "Windows build check: $RESULT"
-          case "$RESULT" in success|skipped) ;; *) exit 1 ;; esac
+          NEEDS: ${{ toJSON(needs) }}
+          REPO: ${{ github.repository }}
 
   windows-check:
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    needs: [plan]
+    if: needs.plan.outputs.code == 'true'
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
@@ -505,13 +497,18 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
           shared-key: ci-windows
-          save-if: ${{ github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       - run: cargo clippy --locked --workspace --lib --bins -- -D warnings
 
+  # One test at a time, after a `release-test` build.
   windows-tests:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [plan, fast-checks, windows-check]
+    if: needs.plan.outputs.full == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2, rest]
     runs-on: windows-2022
-    # Every test of the workspace, one at a time, after a `release-test` build.
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
@@ -525,7 +522,7 @@ jobs:
         with:
           shared-key: ci-windows-tests
           cache-on-failure: "true"
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ matrix.part == '1/2' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
       - name: Windows native checks
         shell: pwsh
         run: |
@@ -547,14 +544,16 @@ jobs:
               Start-Sleep 60
             }
           }
-          try { ./scripts/check-windows.ps1 -SkipStandalone } finally { Stop-Job $sampler; Get-Content $log }
+          # `windows-check` and `fast-checks` do the linting, `windows-standalone` the release EXE.
+          try { ./scripts/check-windows.ps1 -SkipStandalone -SkipLint -Part '${{ matrix.part }}' } finally { Stop-Job $sampler; Get-Content $log }
         # The wall-clock budgets of the tests get an allowance for a shared runner: 3 on macOS and Linux, 4 here (the Windows runner
         # measures a keystroke on a folded 50k-line file at 51 ms against a 50 ms budget).
         env:
           CODEYARD_TEST_TIMEOUT_SCALE: "4"
 
   windows-standalone:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [plan, fast-checks, windows-check]
+    if: needs.plan.outputs.full == 'true'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -565,64 +564,70 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2, Node.js 24
         with:
           shared-key: app-windows
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
       - name: Build and validate the standalone release EXE
         shell: pwsh
         run: ./scripts/build-windows.ps1 -Profile Release
 
-  # Holds main back; for any other pull request it passes at once. A pull request from develop into main passes when develop's
-  # own run of this workflow succeeded for the same commit (it tests the whole workspace and the memory budgets, so nothing is
-  # tested twice); it waits for that run if it is still going. Any other pull request into main has to pass the shards and the
-  # Linux tests of its own run. One job and no `needs`: a job waits for the jobs it needs even when it would be skipped.
-  release-ready:
+  # A pull request from develop into main tests nothing itself: it passes when a full run of the same tree did. Usually there is one
+  # already; otherwise this waits for the run of develop's commit.
+  develop-result:
+    needs: [plan]
+    if: needs.plan.outputs.mode == 'wait'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 100
     permissions:
       actions: read
       contents: read
     steps:
-      - name: Wait for the tests that gate main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+      - run: python3 -I scripts/ci-gate.py find "$TREE" --commit "$SHA" --wait-minutes 90
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-          HEAD: ${{ github.head_ref }}
-          SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
-          RUN: ${{ github.run_id }}
+          TREE: ${{ needs.plan.outputs.tree }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+
+  # The one answer: this commit may be merged. `always()`, and not `!cancelled()`: GitHub counts a skipped check as passed.
+  merge-ready:
+    name: ${{ needs.plan.outputs.mode == 'quick' && 'draft, not ready to merge' || 'merge-ready' }}
+    needs: [plan, fast-checks, deny, audit, licenses, clippy-linux, windows-check, linux-tests, linux-app, macos-lint, macos-tests, windows-tests, windows-standalone, develop-result]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node.js 24
+      - id: verdict
+        run: python3 -I scripts/ci-gate.py verdict
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          REPO: ${{ github.repository }}
+      # What a later run of the same tree looks for (scripts/ci-gate.py), also after a failure: the newest full run decides. Not for a fork, whose runs do not count.
+      - name: Note the commit
+        if: ${{ always() && steps.verdict.outputs.record == 'true' }}
+        run: git rev-parse HEAD > commit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node.js 24
+        if: ${{ always() && steps.verdict.outputs.record == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        with:
+          name: tested-tree-${{ needs.plan.outputs.tree }}
+          path: commit
+          if-no-files-found: error
+          overwrite: true
+          # As long as the files of a signed rehearsal: a tag needs both.
+          retention-days: 35
+
+  # A check branch protection asks for on main: `merge-ready` under the name it has there, and red for a draft. It says the same for
+  # every base: a pull request keeps its checks when its base changes, so a pass for "not into main" would open main.
+  release-ready:
+    needs: [plan, merge-ready]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Hold main back until everything passed
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          RESULT: ${{ needs.merge-ready.result }}
         run: |
-          if [ "$EVENT" != pull_request ] || [ "$BASE" != main ]; then echo "not a pull request into main: nothing to hold back"; exit 0; fi
-          for i in $(seq 1 80); do
-            if [ "$HEAD" = develop ]; then
-              # The jobs that gate main in develop's full run of this commit: clippy, formatting and the Linux tests. The macOS tests of
-              # that run are advisory and take the longest: a release does not wait for them.
-              run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=develop&event=push&head_sha=$SHA" \
-                --jq '[.workflow_runs[] | select(.head_sha == env.SHA)] | sort_by(.created_at) | last | .id // empty')
-              jobs=""
-              [ -z "$run" ] || jobs=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
-                --jq '[.jobs[] | select(.name | test("^(clippy-linux|fast-checks|linux-tests)$")) | .conclusion // "pending"] | join(",")')
-              echo "gating jobs of $SHA on develop: ${jobs:-none yet}"
-              count=$(printf '%s' "$jobs" | tr ',' '\n' | grep -c . || true)
-              case ",$jobs," in
-                *,failure,*|*,cancelled,*|*,timed_out,*) state="completed failure" ;;
-                *,pending,*) state="in_progress" ;;
-                *) if [ "$count" -eq 3 ]; then state="completed success"; else state="in_progress"; fi ;;
-              esac
-            else
-              jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
-                --jq '[.jobs[] | select(.name | test("^(linux-shard|linux-tests)")) | .conclusion // "pending"] | join(",")')
-              echo "tests of this run: ${jobs:-not started}"
-              case ",$jobs," in
-                *,failure,*|*,cancelled,*) state="completed failure" ;;
-                *,pending,*|",,") state="in_progress" ;;
-                *) state="completed success" ;;
-              esac
-            fi
-            case "$state" in
-              "completed success") exit 0 ;;
-              "completed "*) echo "::error::The tests that gate main failed (see above): fix them first"; exit 1 ;;
-            esac
-            sleep 30
-          done
-          echo "::error::The tests that gate main did not finish in 40 minutes"
-          exit 1
+          echo "merge-ready: $RESULT (plan: $MODE)"
+          test "$RESULT" = success && test "$MODE" != quick

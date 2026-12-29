@@ -28,7 +28,7 @@ impl State {
         State {
             on: false,
             family: st::family("Rust").expect("Rust is a family"),
-            pattern: cx.new(|cx| TextField::new(crate::i18n::tr("Pattern, e.g. foo($X, $$$REST)"), cx).multiline()),
+            pattern: cx.new(|cx| TextField::new(crate::i18n::tr("Pattern, e.g. foo($X, $$$REST)"), cx).query_input()),
             error: None,
             generation: 0,
             cancel: None,

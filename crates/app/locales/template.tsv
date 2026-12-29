@@ -258,7 +258,7 @@ Breakpoints are active.
 Breakpoints are deactivated: the program runs past them.	
 Breaks when the value is written; for this debug session only.	
 Brightness	
-Bring a folder's tabs and unsaved changes back when you open it	
+Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	
 Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	
 Build and Open	
 Build failed: {}	
@@ -531,7 +531,6 @@ Commit on GitHub
 Commit or stash your changes first	
 Commit {}	
 Commits	
-Commits after it leave this branch and every uncommitted change is lost. This can't be undone.	
 Commits are signed with SSH (gpg.format ssh), but no key is set: set user.signingkey to your public key file, or turn commit.gpgsign off.	
 Commits as {0} <{1}>	
 Commits can only be rewritten on a branch, and HEAD is detached.	
@@ -810,7 +809,7 @@ Could not switch the Antigravity account: {}
 Could not switch to {0}: {1}	
 Could not take back the change in {}: it was edited since. Undo it in the editor.	
 Could not take back {0}: {1}. Check it before going on.	
-Could not tell whether it is merged ({}): git will refuse if commits would be lost.	
+Could not tell whether {0} is merged: {1}	
 Could not write {0}: {1}	
 Could not write {}.	
 Could not write {}: {}	
@@ -1372,7 +1371,7 @@ Find All References
 Find in Files	
 Find in Folder…	
 Find in Terminal	
-Find in file (searched on the host)	
+Find in file, line by line (searched on the host)	
 Find in files	
 Find in selection (⌥⌘L)	
 Find the program using the port	
@@ -1431,10 +1430,12 @@ Git Sync
 Git could not sign in to {}. Set up credentials (credential helper, SSH key or `gh auth login`) and try again	
 Git does not trust this folder because another user owns it. If you trust it, run: git config --global --add safe.directory {}	
 Git doesn't know who you are on this host. Run these in the terminal: {0} and {1}	
+Git failed without a message (exit code {}).	
 Git identity is not set on this host: commits will be refused. Set user.name and user.email (git config --global …).	
-Git is paused in this folder: its repository settings run programs ({}). Trust the folder to use Git here.	
+Git is paused in this folder: {}. To use Git here, trust the folder: click Restricted Mode in the status bar or run “Workspace: Trust This Folder”.	
 Git reused a recorded resolution (rerere) and staged it for: {}. Check the result before you commit.	
 Git reused a recorded resolution (rerere) for: {}. Those files are resolved but not staged: check them, then stage them.	
+Git was stopped before it finished (the system or another program ended it).	
 Git: Abort Cherry-pick or Revert	
 Git: Abort Merge	
 Git: Abort Rebase	
@@ -2533,6 +2534,7 @@ Preview Replace
 Preview URL copied.	
 Preview of {}	
 Preview port (0: choose a free port automatically)	
+Preview stopped.	
 Preview {}	
 Previous Match	
 Previous Problem	
@@ -2573,6 +2575,7 @@ Progress
 Project display name	
 Project lifecycle commands will run. Rebuild replaces the container; persistent volumes are kept.	
 Project name	
+Project not saved: {0} could not be read ({1}). Correct the file and save the project again.	
 Project settings that start programs	
 Projects	
 Projects in this list, including custom groups: {}	
@@ -3109,6 +3112,7 @@ Search: Structural Replace…
 Search: Structural Search…	
 Search: Undo Last Replace	
 Search: {}	
+Searching this file takes too long with this pattern: not changed.	
 Searching…	
 Secondary Side Bar	
 Secondary side bar: {}	
@@ -3541,6 +3545,7 @@ The checked-out commit changed while you were asked. Nothing was pushed: try aga
 The chosen commits are not one run of this branch.	
 The classic set with the widest coverage of file names	
 The clipboard has no text.	
+The commit before the last one is not in this shallow clone, so the last commit cannot be undone.	
 The commit stays on {}: the next Sync brings it back. To remove it there too, push with force after undoing (Git: Push (Force)…).	
 The complete file list is available in Output.	
 The connection closed before it finished.	
@@ -3584,6 +3589,7 @@ The file changed meanwhile. Try again.
 The file changed on disk while you were editing. Nothing was saved.	
 The file changed on disk; resolve the conflict first.	
 The file changed since this diff was shown. It has been reloaded: pick the lines again.	
+The file check failed	
 The file could not be read.	
 The file is empty.	
 The file is not open any more.	
@@ -3761,6 +3767,7 @@ There is no agent session in this project to mark.
 There is no breakpoint on this line (F9 adds one).	
 There is no commit above to swap with	
 There is no commit below to swap with	
+There is no commit to amend	
 There is no commit to undo	
 There is no coverage tool for these tests. Rust (cargo-llvm-cov), Go, Jest and Vitest are supported.	
 There is no file operation to undo.	
@@ -3947,6 +3954,7 @@ Unknown outcome, check before retrying: {0} ({1})
 Unknown theme '{0}'. Available: {1}	
 Unpin	
 Unpin session	
+Unsaved changes are kept for {}. They come back when you open the folder.	
 Unsaved changes stay open in their tabs; saving recreates the file.	
 Unstage	
 Unstage All Changes	
@@ -4199,6 +4207,7 @@ Your open files and unsaved changes come back after the restart.
 Your open files come back after the restart.	
 Your public key (~/.ssh/id_ed25519.pub; created if you have none) is added to the server's authorized_keys, so later connections need no password. You may be asked for the server's password once.	
 Your uncommitted changes would be overwritten by the switch. They go into a stash first; Git: Pop Latest Stash brings them back.	
+Your unsaved changes come back after the restart.	
 Zoom	
 Zoom In	
 Zoom Out	
@@ -4342,10 +4351,8 @@ function
 function breakpoint	
 function name, e.g. main or app::run	
 git blame gave no answer	
-git commit failed	
 git failed	
 git is not installed on this host	
-git {} failed	
 goes to an address whose host cannot be read reliably	
 goes to {}, which you have not sent anything to in this session	
 goto	
@@ -4364,12 +4371,25 @@ invalid “{}”
 it appeared after the scan	
 it changed after the scan	
 it could not be compared	
+it has more than {} files, ignored ones included, to look through for other repositories	
+it has more than {} other repositories inside	
 it is a file on one side and a folder or link on the other	
+it is not a list	
 it is not a regular file or folder	
 it used {0} MB of memory, over the limit of {1} MB, and was stopped	
+its Git folder could not be read: {}	
+its Git folder is among its own files, which Git changes while it runs: {}	
+its Git settings are not all known to be harmless: {}	
+its Git settings could not be read: {}	
+its Git settings include another file, which can change while Git runs: {}	
+its Git settings name another folder for its files: {}	
+its list of files is too long to look for submodules	
 its name differs from another entry only in letter case	
+its name is not UTF-8	
 its pattern must capture at least file, line (or location) and message	
 its structure could not be read safely	
+its {0} could not be read: {1}	
+its {0} has settings that are not known to be harmless: {1}	
 join needs a string separator, got {}	
 just now	
 keymap preset “{0}” is not installed (installed: {1})	
@@ -4517,6 +4537,7 @@ the GitHub token contains characters that cannot be sent
 the archive does not contain js-debug/src/dapDebugServer.js	
 the checksum does not match: the download is incomplete or was altered	
 the connection to the host is down; following resumes when it is back	
+the connection to the host was lost	
 the connection was lost	
 the conversation could not be resumed; started a new shell	
 the debug adapter did not report that it is ready	
@@ -4546,7 +4567,11 @@ the keychain did not answer
 the keychain refused the account: {}	
 the launch file is not an object	
 the launch file is not valid JSON: {}	
+the list is not complete	
+the list is too long	
+the operation in progress can run a command or a merge program of its own: {}	
 the path is now a folder, not a file	
+the path of its Git folder has characters that can be misread	
 the pattern cannot be evaluated	
 the regular expression is invalid ({})	
 the repository may be private: sign in with `gh auth login` or set GITHUB_TOKEN	
@@ -4621,6 +4646,7 @@ yanked: {}
 your words	
 {0} (+{1} more)	
 {0} (from {1})	
+{0} (incomplete: this pattern takes too long in some files)	
 {0} (line {1}, column {2})	
 {0} (saved) ↔ {1} (editor)	
 {0} (stopped at {1})	
@@ -4647,6 +4673,7 @@ your words
 {0} could not be opened ({1}), so its unsaved changes from the last run were not restored. They are kept for the next start; opening and closing the file before then discards them.	
 {0} could not be read ({1})	
 {0} could not be read as a task list, so it was left unchanged.	
+{0} could not be read: {1}	
 {0} could not draw this view: {1}	
 {0} could not start: {1}	
 {0} errors, {1} warnings	
@@ -4692,6 +4719,8 @@ your words
 {0} says why: “{1}”	
 {0} stays stopped: the registry revoked the installed version ({1}) and has no other version to install	
 {0} was not installed from a registry, so it has no package for {1}; install the package built for {1}	
+{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.	
+{0} was not staged: it could not be checked for merge conflict markers. {1}	
 {0} was stopped: it needs {1}, which was stopped	
 {0} was stopped: the registry revoked this version ({1})	
 {0} was updated to version {1}.	
@@ -4721,6 +4750,7 @@ your words
 {0}. Choose another symbol at this level.	
 {0}. The search stopped at the result limit, so the results are incomplete.	
 {0}. The search was cancelled, so the results are incomplete.	
+{0}. This pattern takes too long in some files, so the results are incomplete.	
 {0}/{1} passed	
 {0}: a TOML array holds one kind of value, but this one has {1} and {2}	
 {0}: each entry needs {1} and {2}	
@@ -4791,6 +4821,7 @@ your words
 {} cannot be rounded	
 {} cannot receive native programs	
 {} cannot run: codeyard-exthost is missing beside Codeyard.	
+{} changed in the meantime: nothing was deleted.	
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	

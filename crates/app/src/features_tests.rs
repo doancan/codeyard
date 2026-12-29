@@ -965,7 +965,7 @@ fn http_confirm_remote_asks_once_per_new_host(cx: &mut TestAppContext) {
 #[gpui::test]
 fn http_confirm_approval_is_remembered_per_host(cx: &mut TestAppContext) {
     let Some(ip) = lan_ip() else {
-        eprintln!("no network address on this machine: skipped");
+        eprintln!("SKIPPED: no network address on this machine");
         return;
     };
     let (port, stop) = http_fixture_on("0.0.0.0");

@@ -367,9 +367,9 @@ fn operation_state_is_read_per_repository() {
     let _ = crate::test_git::git().args(["rebase", "-q", "side"]).current_dir(&rebasing).output();
     let host = host::local();
     let dir = |p: &Path| s(&p.join(".git"));
-    assert_eq!(OpState::read(&host, &dir(&merging)), OpState::Merging);
-    assert_eq!(OpState::read(&host, &dir(&rebasing)), OpState::Rebasing);
-    assert_eq!(OpState::read(&host, &dir(&clean)), OpState::Idle);
+    assert_eq!(OpState::read(&host, &dir(&merging)), Ok(OpState::Merging));
+    assert_eq!(OpState::read(&host, &dir(&rebasing)), Ok(OpState::Rebasing));
+    assert_eq!(OpState::read(&host, &dir(&clean)), Ok(OpState::Idle));
     assert_eq!(OpState::Merging.label(), Some("Merge in progress"));
     assert_eq!(OpState::Idle.label(), None);
     let _ = std::fs::remove_dir_all(w);

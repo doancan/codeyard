@@ -516,6 +516,15 @@ entries.
 this file" on a result) does not write anything: it opens a Search Editor with a replacement
 preview, described below.
 
+**Several lines.** ⇧↵ in the search field adds a line break (↵ searches), and pasted text keeps its lines; a query with a
+line break finds text that spans lines. In a regular expression `\n` does the same: `\{\n\s*\}` finds a block with nothing in
+it. A line break in the query matches both LF and CRLF line endings, so it cannot tell them apart, and `$` and `^` still mean the
+end and the start of a line. Only such queries look across lines: without a line break or `\n`, `\s+` or `[^x]` never leaves its
+line. A result is listed at its first line with "↵" for each line break, and opening it selects the whole match. A file in which
+such a pattern takes longer than five seconds is given up, and the status says that the results are incomplete. Files over 4 MB
+are left out, as in every folder search. The field shows six lines and follows the caret; ↑ and ↓ move between the lines first, Home and End stay on the line, and a
+click puts the caret where it lands.
+
 **Scopes.** Under the file filter, *Search in:* chooses what Find in files looks in: **Workspace** (the default),
 **Open Editors** (the files that are open now), **Changed Files** (what Git reports as changed: staged, unstaged and
 untracked) or **Current Folder** (the folder of the file in front, and below it). A line under the chips says what the
@@ -561,6 +570,10 @@ at once; the Search panel stays free for other queries.
   The plan is made from the current text of each file: an open editor's unsaved text wins over
   the disk. Nothing is written before "Apply 3 changes in 2 files" (the button counts the selected
   changes and files).
+- **Joined lines.** A change that replaces a line break joins lines, so its row shows all of them, with "↵" for each break. In a
+  file that mixes line endings a CRLF reads "␍↵" where a row has both kinds, so you see which one is written.
+- **Stop.** While a preview is being made, its button reads Stop. A file in which a pattern across lines takes longer than
+  five seconds is listed and not changed.
 - **Apply.** Apply is refused while the results are incomplete or out of date ("Search results
   are incomplete; rerun before replacing."). Open files change in their editors, one undo step
   each, and are not saved. Closed files are written one at a time, each atomically and only if it
@@ -572,7 +585,8 @@ at once; the Search panel stays free for other queries.
   not a multi-file transaction: the report lists what changed, what did not and why, and any file
   whose outcome is unknown (for example when the connection drops), with no automatic retry.
 - **Replacement text.** In regex mode `$1`, `${name}`, `$&` and `\n` work as in the find bar;
-  line breaks become the file's line ending. Matching is per line, as in the search, and empty
+  line breaks become the file's line ending. A typed line break (⇧↵ in the field) does the same.
+  Matching is the search's: per line, or across lines when the query has a line break. Empty
   matches (`^`, `\b`, `x*` where there is no `x`) are never replaced. "Preserve case" follows
   each match's letter case.
 - **Undo.** "Undo Replace" in the tab, or "Search: Undo Last Replace", takes the whole batch back
@@ -638,7 +652,7 @@ unchanged, so nothing you typed is lost.
 **Large files:** files over 32 MB open read-only, a few hundred lines at a time (the line
 index lives in the agent), so a 500 MB log opens in about the memory of a small one.
 ⌃G works there too, and ⌘F searches the file on the machine where it is (it is never copied
-over SSH); ↵ / ⇧↵ step through the matches. Cancelling a search also stops while a very long line is being read or skipped.
+over SSH), line by line: a match never spans lines there; ↵ / ⇧↵ step through the matches. Cancelling a search also stops while a very long line is being read or skipped.
 
 **Suggestions without a language server:** after two letters, words from the file are
 suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns this off.
@@ -670,8 +684,9 @@ you close it (it fails, as with any editor that is not closed, if Codeyard quits
 starts Codeyard first. An option Codeyard does not know is refused with a short message instead of being opened as a file;
 a file whose name starts with `-` goes after `--`. An empty editor
 shows the Welcome content unless the setting is `"blank"`; "Help: Welcome" opens it as a tab.
-`"window.restoreSession"` is separate: it brings a folder's tabs and unsaved changes back whenever
-you open that folder. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
+`"window.restoreSession"` is separate: it brings a folder's tabs back whenever
+you open that folder. Changes you had not saved come back with the folder whatever it says (`files.hotExit`); when nothing is
+reopened at the start, a notice names the folders that have some. Right-click the Dock icon (macOS) for your open windows (at most six, the front one first), New Window,
 Open Folder in New Window…, Connect to SSH Host…, a *Recent Projects* submenu and Settings…; recent projects are also under
 File ▸ Open Recent. The first window opens where the last one was closed; a new window (New Window, the Dock's Open Folder in New Window…)
 opens at the size of the window in front, a little down and right of it, with a projects list of its own; a project opened from
@@ -943,9 +958,31 @@ you confirm; the old file is kept beside it as `settings.backup-<time>.jsonc`.
 programs. Until you trust a folder, its project settings cannot set `terminal.shell`, `lsp.servers` or schema
 associations (the status bar says which keys were ignored), **language servers do not start** (a notice says so once;
 they can run the project's build scripts), `$schema` addresses are only downloaded from SchemaStore, and running a task,
-a test or the debugger first asks "Do you trust the authors of this folder?". A repository whose own Git settings name a
-program (a filter, diff or merge driver, an ssh or credential command, a hooks folder) gets **no Git at all** until it is
-trusted: `git status` alone would run its filters. A notice names the settings. Folders you had already opened before this
+a test or the debugger first asks "Do you trust the authors of this folder?". In a repository
+Git accepts only settings that are known to be harmless, such as remotes, branches, line endings, colors and your name. With any
+other one in its own settings or its `.lfsconfig` (a filter, a diff or merge program, an ssh or credential command, a rewritten
+address (`url.*.insteadOf`), an alias, another settings file, or a setting Codeyard does not know) it gets **no Git at all** until it is trusted: `git status` alone would run its
+filters. A message names the setting and how to trust the folder. The same happens when the folder's Git data is among the files
+Git itself changes, when the path of that data has characters that can be misread, and when Git cannot open the repository (a
+damaged one, or one that belongs to another user). Commands that change files (stash, switch, merge, pull, …) also stop when a repository inside the folder, such
+as a submodule, has such a setting, when a folder in it cannot be listed, or when there are more than 300,000 files to look
+through, ignored ones included; staging and committing only look at the submodules. In every other untrusted repository Git works,
+with these limits:
+
+- **Hooks are skipped without a message**: the ones in the repository, the ones in your own global `core.hooksPath`, and the
+  `pre-push` hook of Git LFS. So a commit is not checked by a pre-commit hook, and a push does not upload LFS files. Only hooks
+  your own settings name as commands (`hook.<name>.command`) still run.
+- Fetch, pull and push reach `https`, `http`, `ssh` and `git` addresses only. A path or `file://` address is refused, since a push
+  to it would run the hooks of the repository there. An address that leads back to your own computer is not recognized: with an
+  `ssh` address your keys open, or a git server you run yourself, a push there does run the hooks of the repository it names.
+  Before you push from a folder you do not trust, run `git config --get-regexp '^remote|remote$'` in a terminal: it lists every
+  address the repository can name, those of its branches too, which `git remote -v` leaves out.
+- Commits and tags are signed only when your own settings say so (`commit.gpgSign`, `tag.gpgSign`); the repository can choose
+  the key (`user.signingKey`), but not switch signing on.
+- Git does not clean up by itself (`gc.auto`); it does so again once the folder is trusted.
+- The changes inside a submodule are not shown, only that it is at another commit.
+
+Folders you had already opened before this
 rule existed are trusted once. Trusting is remembered per folder (per host over SSH) and starts the language servers at once;
 `Workspace: Trust This Folder` does it without a question. A folder trusted through its parent can only be removed
 through the parent's record in the list. With a workspace file open, trust covers the workspace as a
@@ -1179,7 +1216,7 @@ version, shows nothing. The notes are those of `CHANGELOG.md`, compiled into the
 was in front is in front again, and the other projects are reopened hidden behind it, as before the restart; it does not matter what
 `window.startup` says, because a restart is not a launch. Windows that showed the
 start page stay away. What a window shows again is the same as after any quit: its tabs, cursors and layout when `window.restoreSession`
-is on, and the edits you had not saved when `files.hotExit` is on as well (with hot exit off you are asked before a restart that would
+is on, and the edits you had not saved when `files.hotExit` is on (with hot exit off you are asked before a restart that would
 lose edits). The dialog lists only what will happen with your settings. A window on an SSH host reconnects like *continue* does, which
 can ask for a password again; terminals and agents are taken back, still running (the terminal daemon keeps them for at least an hour
 after an update's restart; see *Terminals after a restart*), and a folder that has been deleted is reported
@@ -1573,11 +1610,13 @@ it does not untrack a file git already tracks.
 **Merge conflicts:** conflicted files are listed under "Merge Changes". In the editor the two
 sides are tinted and the `<<<<<<<` line has "Accept Current | Accept Incoming | Accept Both";
 the palette has accept all and next/previous conflict, and the status bar counts them.
-Staging a file (marking it resolved) is refused while it still has conflict markers. With `rerere.enabled`, git resolves a
+Staging a file (marking it resolved) is refused while it still has conflict markers, or when it cannot be read to look for
+them (one above 32 MB: use `git add` in the terminal). With `rerere.enabled`, git resolves a
 conflict it has seen before by itself: the notice of the pull, merge or rebase names those files and says whether git also
 staged them (`rerere.autoUpdate`), so they are checked rather than taken for untouched conflicts.
 
-Click the branch in the status bar to switch or create branches. A switch that local changes would block offers
+Click the branch in the status bar to switch or create branches. A branch, a remote branch and a tag can share one name: every
+command takes the one you picked, where git alone would take the tag. A switch that local changes would block offers
 *Stash & Switch*: the changes (untracked files too) go into a stash first and stay there until *Git: Pop Latest Stash* brings
 them back. In a folder that is not a repository the view offers *Initialize Repository* and *Clone Repository…*. While a merge,
 rebase, cherry-pick or revert is half done, a line under the branch says so with the number of conflicts and an Abort button (and
@@ -1618,7 +1657,7 @@ pick is added to the message as a `Co-authored-by:` trailer, below a `Signed-off
 
 Under the Commit button two quick buttons sit side by side. **Amend** adds the staged changes to the last commit and, when the
 message box has text, gives the commit that message (the same as *Git: Commit (Amend)*); when that commit is already on the
-upstream or a remote branch it asks first, because the branch then differs from the remote and needs a force push. **Stash**
+upstream or a remote branch it asks first (the command does too), because the branch then differs from the remote and needs a force push. **Stash**
 puts the changes aside (*Git: Stash*): new files stay unless you hold Shift, or they are all there is; the Stashes section
 lists the result. Neither runs while conflicts wait or another operation of the panel is running.
 

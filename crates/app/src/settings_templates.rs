@@ -277,7 +277,7 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // hosts are listed, nothing reconnects by itself), "continue" (like a browser: the last folder or SSH
   // host and its tabs come back) or "blank" (an empty window).
   "window.startup": "welcome",
-  // Bring a folder's tabs and unsaved changes back whenever you open that folder.
+  // Bring a folder's tabs back whenever you open that folder. Unsaved changes come back either way (files.hotExit).
   "window.restoreSession": true,
 
   // Language servers run where the files are (locally or on the SSH host).

@@ -139,6 +139,20 @@ fn the_keyboard_selects_folds_and_opens(cx: &mut TestAppContext) {
     assert_eq!(v.read_with(cx, |v, _| v.cursor_for_test()), Some(rows(&v, cx).len() - 1));
 }
 
+/// The row of a change that others join lines to starts on an earlier line; the place it names and opens is the change's own.
+#[gpui::test]
+fn a_change_on_joined_lines_opens_at_its_own_place(cx: &mut TestAppContext) {
+    let d = dir("joined");
+    std::fs::write(d.join("a.rs"), "a,\n  b,\n  c\n").unwrap();
+    let join = |line: u32, from: u32| json!({ "range": { "start": { "line": line, "character": from }, "end": { "line": line + 1, "character": 2 } }, "newText": "; " });
+    let edit = json!({ "documentChanges": [text_edit(&d.join("a.rs"), vec![join(0, 1), join(1, 3)])] });
+    let (v, events) = view(cx, plan_of(&d, &edit));
+    v.update(cx, |v, cx| v.set_context_for_test(0, cx));
+    press(&v, cx, &["down", "down", "down", "enter"]);
+    assert_eq!(events.borrow().last().unwrap(), "open a.rs 2:3:4");
+    assert!(rows(&v, cx)[3].contains("Line 2, column 4:"), "{:?}", rows(&v, cx));
+}
+
 #[gpui::test]
 fn apply_asks_once_and_discard_goes_back_one_step_at_a_time(cx: &mut TestAppContext) {
     let (d, edit) = project("apply");

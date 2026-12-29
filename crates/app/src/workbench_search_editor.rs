@@ -190,17 +190,17 @@ impl Workbench {
                     ed.update(cx, |e, cx| e.set_workspace_matches(false, cx));
                     return;
                 }
-                self.tabs.pending_reveal = Some((path.clone(), *line, *column, *len));
+                self.tabs.pending_reveal = Some((path.clone(), *line, *column, len.clone()));
                 self.open_file(path.clone(), window, cx);
             }
             SearchEditorEvent::Rerun => self.rerun_search_editor(&ed, cx),
             SearchEditorEvent::Preview => self.preview_replace(ed, cx),
             SearchEditorEvent::Apply => self.apply_replace(ed, cx),
-            SearchEditorEvent::Cancel => {
-                if let Some(Busy::Applying(flag) | Busy::Undoing(flag)) = &ed.read(cx).busy {
-                    flag.store(true, Ordering::SeqCst);
-                }
-            }
+            SearchEditorEvent::Cancel => match &ed.read(cx).busy {
+                Some(Busy::Previewing(preview)) => preview.stop(),
+                Some(Busy::Applying(flag) | Busy::Undoing(flag)) => flag.store(true, Ordering::SeqCst),
+                None => {}
+            },
             SearchEditorEvent::Undo => self.undo_replace(cx),
             SearchEditorEvent::Changed => self.persist_search_editors_soon(cx),
         }
@@ -267,7 +267,7 @@ impl Workbench {
                 Some((p.clone(), Source::Buffer { text: e.buffer_text(), epoch: e.epoch, version: e.version(), encoding: e.encoding() }))
             })
             .collect();
-        ed.update(cx, |e, cx| e.set_busy(Some(Busy::Previewing), cx));
+        ed.update(cx, |e, cx| e.set_busy(Some(Busy::Previewing(pattern.stopper())), cx));
         self.searches.plan_hosts.retain(|(id, _)| *id != ed.entity_id());
         let read_host = host.clone();
         let task = cx.background_executor().spawn(async move {
@@ -312,6 +312,7 @@ impl Workbench {
                             e.set_message(crate::i18n::t("Nothing to replace: the files no longer contain matches."), false, cx)
                         }
                         Ok(plan) => e.set_plan(Arc::new(plan), cx),
+                        Err(PlanError::Stopped) => e.set_message(crate::i18n::t("Preview stopped."), false, cx),
                         Err(PlanError::TooLarge) => {
                             e.set_message(crate::i18n::t("This replacement is too large to preview. Narrow the search (fewer files or matches)."), true, cx)
                         }
