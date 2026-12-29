@@ -32,7 +32,7 @@ impl Workbench {
     /// Go to a position (without writing to history).
     pub(super) fn navigate_to(&mut self, (path, line, col): NavPos, window: &mut Window, cx: &mut Context<Self>) {
         self.nav.navigating = true;
-        self.tabs.pending_reveal = Some((path.clone(), line, col, 0));
+        self.tabs.pending_reveal = Some((path.clone(), line, col, 0.into()));
         match self.tabs.editors.iter().position(|e| e.read(cx).path == path) {
             Some(ix) => self.activate(ix, window, cx),
             None => self.open_file(path, window, cx),

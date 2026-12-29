@@ -290,7 +290,7 @@ impl Workbench {
             }
             RefactorEvent::Undo => self.undo_refactor(window, cx),
             RefactorEvent::Open { path, line, column, len } => {
-                self.tabs.pending_reveal = Some((path.clone(), *line, *column, *len));
+                self.tabs.pending_reveal = Some((path.clone(), *line, *column, (*len).into()));
                 self.open_file(path.clone(), window, cx);
             }
         }

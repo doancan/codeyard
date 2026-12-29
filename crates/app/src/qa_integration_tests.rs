@@ -54,7 +54,14 @@ fn open(wb: &Entity<Workbench>, path: &Path, cx: &mut VisualTestContext) {
 }
 
 pub(crate) fn wait_secs(cx: &mut VisualTestContext, secs: u64, what: &str, done: impl FnMut(&mut VisualTestContext) -> bool) {
-    wait_secs_describing(cx, secs, what, |_| String::new(), done);
+    wait_secs_describing(cx, secs, what, connection_state, done);
+}
+
+/// For a window on a server, or on its way to one: how far its connection is. A test that waits for anything there can fail
+/// because of it.
+fn connection_state(cx: &mut VisualTestContext) -> String {
+    let wb = cx.update(|window, _| window.root::<Workbench>()).flatten();
+    wb.map_or(String::new(), |wb| wb.read_with(cx, |wb, _| wb.connection_report_for_test()))
 }
 
 /// Like [`wait_secs`], and a timeout also says what the application looked like then (`state`), so a failure on a busy machine
@@ -2170,6 +2177,21 @@ pub(crate) fn ssh_workbench<'a>(cx: &'a mut TestAppContext, dir: &Path) -> (Enti
     });
     open(&wb, dir, cx);
     (wb, cx)
+}
+
+/// What a timeout says about the connection, from the first step to the listed ports.
+#[gpui::test]
+fn a_timeout_names_the_state_of_the_connection(cx: &mut TestAppContext) {
+    let Some(_sshd) = crate::test_sshd::start("connection-report") else { return };
+    let (wb, cx) = setup(cx);
+    assert_eq!(connection_state(cx), "", "a local window has nothing to say");
+    wb.update_in(cx, |wb, window, cx| wb.connect(crate::test_sshd::ALIAS.into(), window, cx));
+    assert_eq!(connection_state(cx), "connection connecting (probing the server)");
+    wait_secs(cx, 30, "connected", |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        wb.read_with(cx, |wb, _| wb.ports_ready())
+    });
+    assert_eq!(connection_state(cx), "connection connected (ports listed)");
 }
 
 /// Opens `file` over ssh and returns its editor.

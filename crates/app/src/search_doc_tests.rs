@@ -117,6 +117,36 @@ fn rows_show_context_once_and_never_over_a_match() {
 }
 
 #[test]
+fn a_run_cut_below_its_limit_was_given_up_by_the_agent() {
+    let mut d = doc();
+    d.spec.pattern = "needle\n".into();
+    d.begin();
+    d.add("/w/a".into(), vec![lm(1, "needle", &[(0, 6)])]);
+    d.finish(true, false);
+    assert!(d.gave_up(2) && !d.gave_up(1), "at the limit it is the limit that stopped it");
+    d.finish(false, false);
+    assert!(!d.gave_up(2));
+    d.finish(true, false);
+    assert!(!restore(&save(&[&d]))[0].gave_up(2));
+    d.spec.pattern = "needle".into();
+    assert!(!d.gave_up(2), "a file is only given up on when matches may span lines");
+}
+
+/// A match over lines 3 and 4: the context after it is line 5, and a match on line 5 is not hidden by it.
+#[test]
+fn context_starts_after_the_last_line_of_a_match() {
+    let mut d = doc();
+    d.begin();
+    d.add("/w/a".into(), vec![lm(3, "needle\n4 needle", &[(0, 8)]), lm(6, "needle 6\n", &[(0, 9)])]);
+    d.finish(false, false);
+    d.set_context(0, 0, vec!["two".into()], vec!["five".into()]);
+    d.set_context(0, 1, vec!["five".into()], vec!["seven".into()]);
+    let rows = [Row::File(0), Row::Context(0, 0, 2), Row::Match(0, 0), Row::Context(0, 0, 5), Row::Match(0, 1), Row::Context(0, 1, 7)];
+    assert_eq!(d.rows(), rows, "a match that ends with its line break covers that line only");
+    assert_eq!((d.context_text(0, 0, 2), d.context_text(0, 0, 5), d.context_text(0, 1, 7)), ("two", "five", "seven"));
+}
+
+#[test]
 fn long_lines_are_clipped_on_character_boundaries() {
     let mut d = doc();
     d.begin();

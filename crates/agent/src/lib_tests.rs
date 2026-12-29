@@ -625,6 +625,30 @@ fn session_streams_search_results() {
     assert_eq!(chunks[0].matches.iter().map(|m| m.line).collect::<Vec<_>>(), [1, 3]);
 }
 
+/// The protocol is the one of a single-line search: a match that spans lines is a result on its first line.
+#[test]
+fn session_streams_results_that_span_lines() {
+    let d = tmpdir("session-search-lines");
+    fs::write(d.join("a.txt"), "x\r\niğne\r\niplik\r\n").unwrap();
+    let mut c = Client::new();
+    let query = proto::SearchQuery {
+        root: s(&d),
+        pattern: "iğne\niplik".into(),
+        regex: false,
+        case_sensitive: true,
+        whole_word: false,
+        include: vec![],
+        exclude: vec![],
+        max_results: 100,
+    };
+    c.send(5, Request::Search(query));
+    let Response::SearchChunk(files) = c.recv().body else { panic!("results first") };
+    let preview = "iğne\niplik".to_string();
+    let ranges = vec![(0, preview.len() as u32)];
+    assert_eq!(files[0].matches, [proto::LineMatch { line: 2, preview, ranges, column: 0 }]);
+    assert!(matches!(c.recv().body, Response::SearchDone { matches: 1, truncated: false, .. }));
+}
+
 #[cfg(unix)]
 #[test]
 fn session_runs_a_shell_in_a_pty() {
