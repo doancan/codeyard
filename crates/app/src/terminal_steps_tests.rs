@@ -115,6 +115,21 @@ fn a_step_leaves_its_message_and_its_command_uncovered(cx: &mut TestAppContext) 
     assert_eq!((rows(&term, cx)[0].as_str(), pinned(cx)), ("$ claude", None), "nothing is pinned over the command itself");
 }
 
+/// The first row below the command would be the one that the command is pinned over.
+#[gpui::test]
+fn a_message_right_below_its_command_is_seen_at_its_stop(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    feed(&term, cx, "before\r\n\x1b]133;A\x07$ \x1b]133;B\x07claude\r\n\x1b]133;C\x07");
+    term.update(cx, |t, _| {
+        let line = t.live_top() + t.term.grid().cursor.point.line.0 as i64;
+        t.marks.steps.messages.push_back(line);
+    });
+    feed(&term, cx, &("> hello\r\n".to_string() + &"answer\r\n".repeat(60)));
+    let shown = step(&term, cx, true);
+    assert_eq!(shown[..2], ["$ claude", "> hello"]);
+    assert_eq!(term.read_with(cx, |t, _| t.sticky_for_test()), None);
+}
+
 #[gpui::test]
 fn no_step_leads_to_an_erased_row(cx: &mut TestAppContext) {
     for (erase, left) in [("\x1b[2J\x1b[H", 1), ("\x1b[?2026h\x1b[2J\x1b[H\x1b[?2026l", 1), ("\x1bc", 0)] {

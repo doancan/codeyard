@@ -30,8 +30,23 @@ pub fn read() -> (isize, Vec<PathBuf>) {
 /// Files on the clipboard with `text` beside them. A Mac says that at once; on Linux two programs are asked, so only when the
 /// text could be what a file manager adds for its files (their paths or URIs), or there is none.
 pub fn files_beside(text: Option<&str>) -> Vec<PathBuf> {
-    let could_be_files = text.is_none_or(|text| text.starts_with('/') || text.starts_with("file:") || text.starts_with("x-special/"));
-    if cfg!(target_os = "linux") && !could_be_files { Vec::new() } else { read().1 }
+    if cfg!(target_os = "linux") && !text.is_none_or(is_beside_files_on_linux) { Vec::new() } else { read().1 }
+}
+
+/// Whether a Linux file manager may have put `text` beside the files it copied: their absolute paths or URIs, one per line, or
+/// the list as Nautilus has it in its text. No one puts bare names there.
+fn is_beside_files_on_linux(text: &str) -> bool {
+    ["/", "file:", "x-special/"].iter().any(|start| text.starts_with(start))
+}
+
+#[test]
+fn the_text_a_linux_file_manager_adds_is_told_from_other_text() {
+    for text in ["/home/me/a b.txt\n/home/me/ğ.png", "file:///home/me/a%20b.txt\r\n", "x-special/nautilus-clipboard\ncopy\nfile:///home/me/a.txt\n"] {
+        assert!(is_beside_files_on_linux(text), "{text}");
+    }
+    for text in ["", "echo hi", "a.txt", "https://example.com/a.txt", " /tmp"] {
+        assert!(!is_beside_files_on_linux(text), "{text}");
+    }
 }
 
 /// The picture on the clipboard, also when there is text beside it: gpui gives the text alone then.

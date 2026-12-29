@@ -107,8 +107,9 @@ impl TerminalView {
     /// The lines to stop at, each with where the view then starts.
     fn stops(&self) -> impl Iterator<Item = i64> + '_ {
         let commands = self.marks.list.iter().filter(|m| m.output.is_some()).map(|m| m.prompt);
-        // Below the command they were sent in, which is a stop of its own.
-        let first = |line: i64| self.marks.list.iter().rev().find(|m| m.prompt < line).map_or(self.marks.shift, |m| m.prompt + 1);
+        // Below the command they were sent in, which is a stop of its own; one right below it shares that stop: the command would
+        // be pinned over it.
+        let first = |line: i64| self.marks.list.iter().rev().find(|m| m.prompt < line).map_or(self.marks.shift, |m| (m.prompt + 1).min(line - 1));
         let messages = self.marks.steps.messages.iter().map(move |line| (line - MESSAGE_LEAD).max(first(*line)));
         commands.chain(messages)
     }

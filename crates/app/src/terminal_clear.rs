@@ -35,7 +35,7 @@ fn find_clear(data: &[u8]) -> Option<usize> {
 }
 
 /// How many bytes at the end of `data` start an erase sequence (`ESC [`, `ESC [ 2`, `ESC [ 3`) that the next read completes.
-/// A lone ESC is not held: an incomplete sequence is held by the parser anyway, so nothing shows later for it.
+/// A lone ESC does not get here: it could start a graphics command, so terminal_graphics.rs waits for what follows it.
 fn partial_erase_at_end(data: &[u8]) -> usize {
     match data {
         [.., 0x1b, b'[', b'2' | b'3'] => 3,
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(partial_erase_at_end(b"abc\x1b["), 2);
         assert_eq!(partial_erase_at_end(b"abc\x1b[3"), 3);
         assert_eq!(partial_erase_at_end(b"\x1b[2"), 3);
-        assert_eq!(partial_erase_at_end(b"abc\x1b"), 0, "a lone ESC is passed on");
+        assert_eq!(partial_erase_at_end(b"abc\x1b"), 0);
         assert_eq!(partial_erase_at_end(b"\x1b[1"), 0, "another sequence is not ours");
         assert_eq!(partial_erase_at_end(b"abc"), 0);
     }
@@ -277,6 +277,54 @@ mod tests {
             t.on_exit(Some(0), cx);
             assert_eq!(first(t), "a\u{fffd}\u{fffd}b\u{fffd}", "the output ended in the middle of a character");
         });
+    }
+
+    /// The parser would carry them out itself: the frame would go into the history, or the history would go.
+    #[gpui::test]
+    fn a_clear_works_the_same_wherever_a_read_ends(cx: &mut TestAppContext) {
+        for clear in [&b"\x1b[2J"[..], b"\x1b[3J"] {
+            for split in 1..clear.len() {
+                let (term, cx) = setup(cx);
+                term.update(cx, |t, _| {
+                    t.feed(&b"line\r\n".repeat(100));
+                    let history = t.a11y_scroll().1;
+                    t.feed(&clear[..split]);
+                    t.feed(&clear[split..]);
+                    assert_eq!(t.a11y_scroll().1, history, "{clear:?} after {split}");
+                    // A lone ESC does not keep what follows it from being shown.
+                    t.feed(b"\x1b");
+                    t.feed(b"[Hhome");
+                    assert!(t.screen_text().starts_with("home"));
+                });
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_clear_in_an_update_forgets_the_marks_of_the_rows_it_erases(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        for clear in ["\x1b[2J", "\x1b[?2026h\x1b[2J\x1b[?2026l"] {
+            term.update(cx, |t, _| {
+                t.feed(b"\x1b[H\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07file\r\n\x1b]133;D;0\x07");
+                assert!(!t.marks.list.is_empty());
+                t.feed(clear.as_bytes());
+                assert!(t.marks.list.is_empty() && !t.can_step(true), "{clear:?}");
+            });
+        }
+    }
+
+    /// A run that ended in the middle of a character, a sequence or an update leaves nothing for the next one.
+    #[gpui::test]
+    fn a_new_run_starts_without_the_rest_of_the_last(cx: &mut TestAppContext) {
+        let (term, cx) = setup(cx);
+        for rest in [&b"\xc3"[..], b"\x1b[2", b"\x1b", b"\x1b[?2026hheld", b"\x1b_Ga=T;AAAA"] {
+            term.update(cx, |t, cx| {
+                t.append(rest, cx);
+                t.reset_output(cx);
+                t.append(b"Jnext", cx);
+                assert_eq!(t.screen_text().trim_end(), "Jnext", "{rest:?}");
+            });
+        }
     }
 
     #[gpui::test]

@@ -441,6 +441,11 @@ impl TerminalView {
 
     /// Clears an output-only terminal for a new run.
     pub fn reset_output(&mut self, cx: &mut Context<Self>) {
+        // What the last run left unfinished is not part of the next.
+        self.read_carry.clear();
+        self.updates = Default::default();
+        self.graphics = Default::default();
+        self.pictures.forget_transfer();
         // Our own clear, not a program's: it takes the history along.
         // Screen first, then the history: the other way round the cleared screen would end up in it.
         self.feed_chunk(b"\x1b[H\x1b[2J\x1b[3J");
