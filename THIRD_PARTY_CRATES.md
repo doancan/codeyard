@@ -373,7 +373,7 @@ Crates marked vendored live in `vendor/`.
 | lebe | 0.5.3 | BSD-3-Clause |  |
 | libc | 0.2.191 | MIT OR Apache-2.0 |  |
 | libfuzzer-sys | 0.4.13 | (MIT OR Apache-2.0) AND NCSA |  |
-| libgit2-sys | 0.18.8+1.9.7 | MIT OR Apache-2.0 |  |
+| libgit2-sys | 0.18.9+1.9.8 | MIT OR Apache-2.0 |  |
 | libloading | 0.8.9 | ISC |  |
 | libm | 0.2.16 | MIT |  |
 | libmimalloc-sys | 0.1.49 | MIT |  |
