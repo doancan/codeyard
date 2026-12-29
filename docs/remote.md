@@ -129,7 +129,7 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
 ## `codeyard FILE` in a terminal on the server
 
 The terminals of an SSH window, a container or a WSL distribution have a `codeyard` command that opens a file of that machine in
-the window ([decision 0007](decisions/0007-opening-files-from-ssh-terminals.md)). It is the agent itself, started through a link in
+the window ([decision 0008](decisions/0008-opening-files-from-ssh-terminals.md)). It is the agent itself, started through a link in
 `<agent>.bin/` (`crates/agent/src/remote_command.rs`; the daemon's side is `opens.rs`, the window's `workbench_remote_open.rs`).
 
 - **Start:** the client says `AcceptOpens` before it starts a terminal. The agent then gives each terminal `PATH` with the link's folder first,

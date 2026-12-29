@@ -1,4 +1,4 @@
-# 0007: `codeyard FILE` in SSH terminals asks through the agent daemon
+# 0008: `codeyard FILE` in SSH terminals asks through the agent daemon
 
 - **Status:** Accepted
 - **Date:** 2026-12-29
