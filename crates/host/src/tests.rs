@@ -912,14 +912,55 @@ fn the_writer_thread_ends_with_the_host() {
     stream_dropped.recv_timeout(std::time::Duration::from_secs(5)).expect("writer thread still alive");
 }
 
-/// A slow link: every write goes out in small pieces with a pause between them.
-struct Throttled<W> {
-    inner: W,
+/// One direction of a link the test holds in its hands: while it is closed a write waits, and each piece let through is at most 16 KB.
+#[cfg(unix)]
+#[derive(Default)]
+struct Valve {
+    state: Mutex<ValveState>,
+    changed: std::sync::Condvar,
 }
 
-impl<W: Write> Write for Throttled<W> {
+#[cfg(unix)]
+#[derive(Default)]
+struct ValveState {
+    closed: bool,
+    /// Writes that may pass although it is closed.
+    pieces: usize,
+    waiting: bool,
+}
+
+#[cfg(unix)]
+impl Valve {
+    fn set(&self, change: impl FnOnce(&mut ValveState)) {
+        change(&mut self.state.locked());
+        self.changed.notify_all();
+    }
+
+    fn wait_until_a_write_waits(&self) {
+        let limit = std::time::Duration::from_secs(20);
+        let (state, _) = self.changed.wait_timeout_while(self.state.locked(), limit, |s| !s.waiting).unwrap();
+        assert!(state.waiting, "the big frame is on its way");
+    }
+}
+
+#[cfg(unix)]
+struct Valved<W> {
+    inner: W,
+    valve: Arc<Valve>,
+}
+
+#[cfg(unix)]
+impl<W: Write> Write for Valved<W> {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut state = self.valve.state.locked();
+        while state.closed && state.pieces == 0 {
+            state.waiting = true;
+            self.valve.changed.notify_all();
+            state = self.valve.changed.wait(state).unwrap();
+        }
+        state.waiting = false;
+        state.pieces = state.pieces.saturating_sub(1);
+        drop(state);
         self.inner.write(&b[..b.len().min(16 * 1024)])
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -927,27 +968,29 @@ impl<W: Write> Write for Throttled<W> {
     }
 }
 
-/// A reconnectable connection to a local agent over a throttled link (both directions), with a stand-in process as its
-/// ssh: the heartbeat drops a connection by killing that process.
+/// Lets everything through when the test is over, also when it failed: a thread in the middle of a transfer can end then.
 #[cfg(unix)]
-fn throttled_host(name: &str) -> RemoteHost {
-    let connector: Connector = Arc::new(|| {
-        let (req_r, req_w) = std::io::pipe().unwrap();
-        let (resp_r, resp_w) = std::io::pipe().unwrap();
-        std::thread::spawn(move || agent::serve(req_r, Throttled { inner: resp_w }));
-        let ssh = Command::new("sleep").arg("60").spawn().unwrap();
-        Ok(Transport { child: Some(ssh), ..Transport::pipes(Box::new(resp_r), Box::new(Throttled { inner: req_w })) })
-    });
-    // SAFETY: read once by the heartbeat thread `connect` starts; a test that opens a host meanwhile only probes more often.
-    unsafe { std::env::set_var("CODEYARD_HEARTBEAT_MILLIS", "300") };
-    let host = RemoteHost::connect(connector, name.into(), "ssh://throttled").unwrap();
-    // SAFETY: as above.
-    unsafe { std::env::remove_var("CODEYARD_HEARTBEAT_MILLIS") };
-    host
+struct OpenAtEnd<'a>(&'a Valve);
+
+#[cfg(unix)]
+impl Drop for OpenAtEnd<'_> {
+    fn drop(&mut self) {
+        self.0.set(|valve| valve.closed = false);
+    }
+}
+
+#[cfg(unix)]
+fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// A big transfer on a slow link keeps the heartbeat's reply waiting behind it, in both directions: the link is busy,
-/// not dead, so the connection is kept.
+/// not dead, so the unanswered probe is not a miss. The link moves when the test says so, not with the clock: on a busy machine
+/// the heartbeat of a link with real pauses missed two short probes while the agent was still preparing its answer.
 #[cfg(unix)]
 #[test]
 fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
@@ -955,12 +998,46 @@ fn the_heartbeat_keeps_a_connection_that_is_busy_with_a_big_transfer() {
     let file = dir.join("big.bin").to_string_lossy().into_owned();
     let data: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
     std::fs::write(&file, &data).unwrap();
-    let host = throttled_host("heartbeat-busy");
-    let started = std::time::Instant::now();
-    assert_eq!(host.read(&file).unwrap().0, data, "the download arrives whole");
-    host.write(&file, data.iter().rev().copied().collect(), None).unwrap();
-    assert!(started.elapsed() > std::time::Duration::from_secs(3), "the transfers took longer than two missed probes");
-    assert!(host.shared.child.locked().is_some(), "the busy connection was dropped as unresponsive");
+    let (to_agent, to_client) = (Arc::new(Valve::default()), Arc::new(Valve::default()));
+    let valves = (to_agent.clone(), to_client.clone());
+    let connector: Connector = Arc::new(move || {
+        let (req_r, req_w) = std::io::pipe().unwrap();
+        let (resp_r, resp_w) = std::io::pipe().unwrap();
+        let (to_agent, to_client) = valves.clone();
+        std::thread::spawn(move || agent::serve(req_r, Valved { inner: resp_w, valve: to_client }));
+        Ok(Transport::pipes(Box::new(resp_r), Box::new(Valved { inner: req_w, valve: to_agent })))
+    });
+    let host = RemoteHost::connect(connector, "heartbeat-busy".into(), "ssh://valve").unwrap();
+    let shared = &host.shared;
+    // The heartbeat's own first probe is through; its next one is 15 seconds away.
+    eventually("the first round trip", || shared.round_trip_micros.load(Ordering::Relaxed) > 0);
+
+    // A probe behind the frame that waits at `valve`, as the heartbeat makes it.
+    let probe = |valve: &Valve| {
+        valve.wait_until_a_write_waits();
+        let before = shared.traffic();
+        assert!(!shared.ping(std::time::Duration::from_millis(50)), "the reply waits behind the big frame");
+        eventually("a link that moves nothing is a miss", || !shared.moved_since(before));
+        valve.set(|valve| valve.pieces = 1);
+        eventually("one piece of the frame shows that the link is alive", || shared.moved_since(before));
+    };
+    to_client.set(|valve| valve.closed = true);
+    std::thread::scope(|scope| {
+        let _open = OpenAtEnd(&to_client);
+        let download = scope.spawn(|| host.read(&file).unwrap().0);
+        probe(&to_client);
+        to_client.set(|valve| valve.closed = false);
+        assert!(download.join().unwrap() == data, "the download arrives whole");
+    });
+    to_agent.set(|valve| valve.closed = true);
+    std::thread::scope(|scope| {
+        let _open = OpenAtEnd(&to_agent);
+        let upload = scope.spawn(|| host.write(&file, data.iter().rev().copied().collect(), None).unwrap());
+        probe(&to_agent);
+        to_agent.set(|valve| valve.closed = false);
+        upload.join().unwrap();
+    });
+    assert!(std::fs::read(&file).unwrap().iter().eq(data.iter().rev()), "the upload arrives whole");
 }
 
 /// An agent that stops answering (no byte comes back) is still dropped by the heartbeat, also while the user keeps typing:
@@ -988,7 +1065,7 @@ fn the_heartbeat_drops_a_connection_that_stays_silent() {
         let ssh = Command::new("sleep").arg("60").spawn().unwrap();
         Ok(Transport { child: Some(ssh), ..Transport::pipes(Box::new(resp_r), Box::new(req_w)) })
     });
-    // SAFETY: see `throttled_host`.
+    // SAFETY: read once by the heartbeat thread `connect` starts; a test that opens a host meanwhile only probes more often.
     unsafe { std::env::set_var("CODEYARD_HEARTBEAT_MILLIS", "300") };
     let host = RemoteHost::connect(connector, "heartbeat-silent".into(), "ssh://frozen").unwrap();
     // SAFETY: as above.
