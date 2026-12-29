@@ -1,0 +1,13 @@
+# Why a test may return early on a CI runner and still count as passed (scripts/ci-tests.py): `<linux|macos|windows>: <part of what
+# the test prints after SKIPPED>`. Any other skip fails the job, so a runner that loses a tool does not turn its tests into no-ops.
+# What is listed for every system runs on no CI runner at all.
+
+windows: needs codeyard-exthost, which cannot run here (its OS sandbox is unavailable
+windows: /usr/sbin/sshd is missing
+windows: needs sh, which cannot run here (Windows has no /bin/sh
+windows: needs python3,debugpy, which is unavailable
+windows: needs rust-analyzer,cargo, which is unavailable
+windows: needs clang,lldb-dap,xcrun, which is unavailable
+windows: needs cargo,lldb-dap,xcrun, which is unavailable
+windows: needs go,dlv, which is unavailable
+windows: at 200 % on Windows: the title bar and the menu bar leave less than one view button
