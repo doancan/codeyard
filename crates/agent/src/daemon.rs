@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use proto::{Error, Frame, Request, Response};
 
+use crate::link::Attached;
 use crate::{Locked, Session, hello};
 
 /// A dropped session waits this long (terminals keep running).
@@ -76,10 +77,11 @@ impl Registry {
             Err(e) => return proto::write_frame(&mut output, &Frame { id, body: &Response::Error(e) }),
         };
         let key = session.unwrap_or_else(new_session_id);
-        let (sess, resumed) = {
+        let mut output: Box<dyn Write + Send> = Box::new(output);
+        let (sess, result) = loop {
             let mut map = self.sessions.locked();
             // One that ended on purpose stays listed until its last connection is through: whoever comes then gets a new session.
-            match map.get_mut(&key).filter(|e| !e.session.is_stopped()) {
+            let (sess, resumed) = match map.get_mut(&key).filter(|e| !e.session.is_stopped()) {
                 // An exclusive session is not taken from a connection that is still there.
                 Some(e) if key.starts_with(proto::EXCLUSIVE_SESSION) && e.connections > 0 => {
                     let refused = Response::Error(Error::PermissionDenied("the session is in use by another connection".into()));
@@ -95,10 +97,26 @@ impl Registry {
                     map.insert(key.clone(), Entry { session: s.clone(), detached_since: None, connections: 1 });
                     (s, false)
                 }
+            };
+            // The session's writer may be busy for long: the other sessions do not wait for it.
+            drop(map);
+            info.resumed = resumed;
+            match sess.out.attach(output, Some(Frame { id, body: Response::Hello(info.clone()) })) {
+                Ok(Attached::Generation(generation)) => {
+                    let result = sess.run(&mut input, generation, None);
+                    break (sess, result);
+                }
+                // Its client ended it (`Bye`) after it was looked up: it makes room for a new one.
+                Ok(Attached::Ending(unused)) => {
+                    output = unused;
+                    let mut map = self.sessions.locked();
+                    if map.get(&key).is_some_and(|e| Arc::ptr_eq(&e.session, &sess)) {
+                        map.remove(&key);
+                    }
+                }
+                Err(e) => break (sess, Err(e)),
             }
         };
-        info.resumed = resumed;
-        let result = sess.run(&mut input, Box::new(output), Some(Frame { id, body: Response::Hello(info) }), None);
         let mut map = self.sessions.locked();
         let Some(e) = map.get_mut(&key).filter(|e| Arc::ptr_eq(&e.session, &sess)) else { return result };
         e.connections = e.connections.saturating_sub(1);
@@ -559,6 +577,19 @@ mod tests {
         }
         assert!(Arc::ptr_eq(&reg.sessions.lock().unwrap()["s"].session, &session));
         assert!(!session.is_stopped());
+    }
+
+    /// The session ends after a new client was given it and before that client is attached: seen here as one that ends without
+    /// being marked as over yet.
+    #[test]
+    fn a_client_whose_session_ends_before_it_is_attached_gets_a_new_one() {
+        let reg = Arc::new(Registry::default());
+        let (_old, _) = connect(&reg, Some("s"));
+        let ending = reg.sessions.lock().unwrap()["s"].session.clone();
+        ending.out.stop_waiting();
+        let (_new, info) = connect(&reg, Some("s"));
+        assert!(!info.resumed, "a session of its own");
+        assert!(!Arc::ptr_eq(&reg.sessions.lock().unwrap()["s"].session, &ending), "the new one is listed");
     }
 
     #[cfg(unix)]
