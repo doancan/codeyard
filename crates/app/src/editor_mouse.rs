@@ -422,7 +422,7 @@ impl EditorView {
                     .into_any_element(),
             );
         }
-        if self.deleted_on_disk {
+        if self.deleted_on_disk && !self.new_file {
             return Some(
                 div()
                     .flex()

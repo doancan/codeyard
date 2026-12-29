@@ -5275,6 +5275,9 @@ Type a value	Bir değer yazın
 Type an address	Bir adres yazın
 Review Changes	Değişiklikleri İncele
 This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
+wants to open {}	{} dosyasını açmak istiyor
+A command in the terminal “{0}” wants to open {1}. Go to that terminal to open it.	“{0}” terminalindeki bir komut {1} dosyasını açmak istiyor. Açmak için o terminale geçin.
+The terminal “{0}” asks for many files: at most {1} a minute are opened, the others were held back.	“{0}” terminali çok sayıda dosya istiyor: dakikada en çok {1} dosya açılır, diğerleri açılmadı.
 Pin the command whose output you are reading while its prompt is above the view	Çıktısını okuduğunuz komutu, istemi görünümün üstünde kaldığı sürece sabitle
 Scroll to command: {}	Komuta kaydır: {}
 Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	Silinen dosyaları geri getirilebilsin diye sakla: Çöp Kutusu'nda ya da SSH sunucusunda en fazla 7 gün

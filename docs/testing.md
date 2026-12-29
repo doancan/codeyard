@@ -164,8 +164,8 @@ such a list silently drops every new test (until 2026-10 it ran 322 of the app's
   sandbox (on Windows the AppContainer sandbox is off until its hardware check passes, `crates/ext-proto/src/appcontainer.rs`).
   Tests whose extension never runs load it with `ext_runtime::load_without_exthost_for_test` and run everywhere.
 - Where the tool must be there, a skip is a failure: `CODEYARD_REQUIRE_SSHD=1`, `CODEYARD_REQUIRE_TOOLS` (a list, or `1`
-  for all) and `CODEYARD_REQUIRE_WASM`. The macOS and Linux app jobs require `codeyard-exthost`, so its tests cannot
-  pass there by skipping.
+  for all) and `CODEYARD_REQUIRE_WASM`. The macOS and Linux app jobs require `codeyard-exthost`, and the Linux ones
+  `zsh` and `fish`, so their tests cannot pass there by skipping.
 - Expected paths are built with `crate::ui::local_path` (Windows paths can carry the `\\?\` prefix after
   `canonicalize`), and expected text does not assume `\n` where a file or a process may give `\r\n`.
 

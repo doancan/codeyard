@@ -358,7 +358,9 @@ tokens and rules apply.
   while it is open and this one only at quit (docs/remote.md). The local daemon
   exits 10 minutes after its last session.
 - **Protocol:** version 16 added `PtyToken`, `PtyAttach` and `PtyList`; version 17 adds `KeepFor`, and version 18 `RealPaths`
-  for the extension broker (docs/plugin-architecture.md §6.2). The static Linux agent
+  for the extension broker (docs/plugin-architecture.md §6.2). `OpenFile`, `AcceptOpens` and `OpenAnswer` came later without a
+  new version: they are for the agents on servers only, and this daemon, which may be from an older release, is never sent them
+  (docs/remote.md, "`codeyard FILE` in a terminal on the server"). The static Linux agent
   stays within its budget (1792 KB).
 
 On Windows the terminal daemon listens on a named pipe instead of a socket (`agent/src/daemon_windows.rs`), with the

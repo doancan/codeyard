@@ -17,10 +17,14 @@ pub mod hashtree;
 mod home_guard;
 mod line_breaks;
 mod new_file;
+pub mod open_target;
+mod opens;
 mod preview;
 pub mod proc;
 pub mod pty;
 mod reattach;
+#[cfg(unix)]
+pub mod remote_command;
 pub mod search;
 mod set_aside;
 mod shell_integration;
@@ -107,6 +111,9 @@ pub fn handle(req: Request) -> Response {
         | Request::PtyAttach { .. }
         | Request::PtyList
         | Request::KeepFor { .. }
+        | Request::OpenFile { .. }
+        | Request::AcceptOpens
+        | Request::OpenAnswer { .. }
         | Request::LineIndex { .. }
         | Request::ReadLines { .. } => Err(Error::Unsupported("streaming request outside a session".into())),
         Request::ListFiles { root, limit } => list_files(&expand(&root), limit as usize).map(|(paths, truncated)| Response::Files { paths, truncated }),
@@ -135,6 +142,8 @@ pub struct Session {
     ptys: Arc<Mutex<HashMap<u32, pty::Pty>>>,
     /// Each terminal's secret, once a client asked for its token (`reattach`).
     secrets: Mutex<HashMap<u32, String>>,
+    /// Files that `codeyard` commands in the terminals asked for (`opens`).
+    opens: Arc<opens::Opens>,
     /// Seconds the daemon keeps this session after its connection ends (`KeepFor`; `u64::MAX`: the daemon's default).
     pub(crate) keep_for: AtomicU64,
     next_pty: AtomicU32,
@@ -187,6 +196,7 @@ impl Default for Session {
             cancels: Arc::default(),
             ptys: Arc::default(),
             secrets: Mutex::default(),
+            opens: Arc::default(),
             keep_for: AtomicU64::new(u64::MAX),
             next_pty: AtomicU32::new(1),
             procs: Arc::default(),
@@ -212,6 +222,7 @@ impl Session {
         for flag in self.cancels.locked().values() {
             flag.store(true, Ordering::Relaxed);
         }
+        self.opens.end();
         self.ptys.locked().clear(); // Drop: ends the shells
         self.procs.locked().clear();
     }
@@ -219,6 +230,7 @@ impl Session {
     /// Run the request loop of the connection that was attached to this session as `generation`. When it returns
     /// the connection is over (not the session itself).
     fn run(&self, input: &mut impl Read, generation: u64, first: Option<Frame<Request>>) -> io::Result<()> {
+        self.opens.connected();
         let result = (|| -> io::Result<()> {
             if let Some(Frame { id, body }) = first {
                 self.dispatch(generation, id, body)?;
@@ -277,15 +289,21 @@ impl Session {
     /// Opens a terminal and streams its output until the shell exits.
     fn spawn_pty(&self, id: u32, spec: pty::Spawn) -> io::Result<()> {
         let reply = |body: Response| if id == 0 { Ok(()) } else { send(&self.out, id, body) };
-        let spec = pty::Spawn { cwd: spec.cwd.map(|c| expand(&c).to_string_lossy().into_owned()), ..spec };
+        // Numbered before it starts: its first program may already ask for a file.
+        let pid = self.next_pty.fetch_add(1, Ordering::Relaxed);
+        let mut spec = pty::Spawn { cwd: spec.cwd.map(|c| expand(&c).to_string_lossy().into_owned()), ..spec };
+        let command = self.opens.environment(pid, &spec.env);
+        spec.env.extend(command);
         match pty::spawn_with(spec) {
-            Err(e) => reply(Response::Error(Error::Other(format!("terminal: {e}")))),
+            Err(e) => {
+                self.opens.forget(pid);
+                reply(Response::Error(Error::Other(format!("terminal: {e}"))))
+            }
             Ok((p, mut reader)) => {
-                let pid = self.next_pty.fetch_add(1, Ordering::Relaxed);
                 self.ptys.locked().insert(pid, p);
                 // Response first, then output: so output doesn't arrive before the client has registered the terminal.
                 reply(Response::PtySpawned { pty: pid })?;
-                let (out, ptys) = (self.out.clone(), self.ptys.clone());
+                let (out, ptys, opens) = (self.out.clone(), self.ptys.clone(), self.opens.clone());
                 std::thread::spawn(move || {
                     let mut buf = vec![0u8; 16 * 1024];
                     // Keep reading even if the connection drops: output goes to the buffer, the shell keeps running.
@@ -316,6 +334,7 @@ impl Session {
                             }
                         }
                     };
+                    opens.forget(pid);
                     let _ = send(&out, 0, Response::PtyExit { pty: pid, code });
                 });
                 Ok(())
@@ -413,6 +432,14 @@ impl Session {
                 self.spawn_pty(id, pty::Spawn { cols, rows, cwd, shell, args, env, integration })
             }
             Request::PtyToken { .. } | Request::PtyAttach { .. } | Request::PtyList | Request::KeepFor { .. } => self.reattach_request(id, body),
+            Request::AcceptOpens => {
+                self.opens.accept(&self.out);
+                reply(Response::Done)
+            }
+            Request::OpenAnswer { open, state } => {
+                self.opens.answer(open, state, &self.out);
+                reply(Response::Done)
+            }
             Request::PtyStatus { pty: pid } => {
                 let status = self.ptys.locked().get(&pid).map(pty::Pty::status).unwrap_or_default();
                 reply(Response::PtyStatus { busy: status.busy, name: status.name, cwd: status.cwd })

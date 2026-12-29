@@ -369,6 +369,11 @@ impl EditorView {
         self.deleted_on_disk = true;
     }
 
+    /// The file does not exist yet: saving makes it.
+    pub fn mark_new_file(&mut self) {
+        (self.deleted_on_disk, self.new_file) = (true, true);
+    }
+
     pub fn uses_host(&self, host: &Arc<dyn Host>) -> bool {
         std::ptr::addr_eq(Arc::as_ptr(&self.host), Arc::as_ptr(host))
     }
@@ -377,6 +382,11 @@ impl EditorView {
     /// connection (another window's).
     pub fn on_same_machine(&self, host: &Arc<dyn Host>) -> bool {
         self.uses_host(host) || (self.host.is_remote() == host.is_remote() && (!host.is_remote() || self.host.label() == host.label()))
+    }
+
+    /// Its connection was replaced by another one to the same machine.
+    pub fn move_to_host(&mut self, host: Arc<dyn Host>) {
+        self.host = host;
     }
 
     /// The watcher reported that the file changed externally.
@@ -398,6 +408,11 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let Ok(loaded) = task.await else { return };
             this.update(cx, |this, cx| {
+                // An empty file where this one is to be made holds nothing: a save of ours that got no further, for one.
+                if this.new_file && loaded.hash == proto::content_hash(b"") {
+                    return;
+                }
+                this.new_file = false;
                 if loaded.hash == this.disk_hash || this.saving {
                     return; // same content (our own save, or only the timestamp changed)
                 }
@@ -543,6 +558,8 @@ impl EditorView {
         let line_ending = self.buffer.line_ending();
         // A file known to be deleted is saved back as new; otherwise the agent refuses to recreate a vanished file.
         let expect = (!force && !self.deleted_on_disk).then_some(self.disk_hash);
+        // Another program may have made the file since.
+        let make = self.new_file && !force;
         let (known, fallback) = (self.disk_hash, cx.global::<Settings>().fallback_encoding);
         let host = self.host.clone();
         let path = self.path.clone();
@@ -554,7 +571,18 @@ impl EditorView {
                 .filter(|(_, hash)| *hash != known)
                 .and_then(|(bytes, _)| crate::encoding::decode(&bytes, fallback))
                 .map(|(text, _)| text);
-            (host.write(&path, data, expect), replaced)
+            // Made empty first, which every file system does without overwriting (NFS has no such rename, which `write_new` needs).
+            // An empty file that is there already is taken as this one: an earlier save may have got no further, and nothing is
+            // lost in it. A file with text in it is a conflict.
+            let result = if make {
+                match host.create_file(&path) {
+                    Ok(()) | Err(HostError::Op(proto::Error::AlreadyExists(_))) => host.write(&path, data, Some(proto::content_hash(b""))),
+                    Err(e) => Err(e),
+                }
+            } else {
+                host.write(&path, data, expect)
+            };
+            (result, replaced)
         });
         cx.spawn(async move |this, cx| {
             let (result, replaced) = task.await;
@@ -570,7 +598,7 @@ impl EditorView {
                         this.saved_version = version;
                         this.saved_line_ending = line_ending;
                         this.conflict = false;
-                        this.deleted_on_disk = false;
+                        (this.deleted_on_disk, this.new_file) = (false, false);
                         if let Some(c) = this.lsp.as_ref().filter(|c| c.wants_save()) {
                             c.notify("textDocument/didSave", serde_json::json!({ "textDocument": { "uri": crate::lsp::path_to_uri(&this.path) } }));
                         }
