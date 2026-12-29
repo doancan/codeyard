@@ -1087,6 +1087,7 @@ task	görev
 # ---- Terminal panel, tasks and tests, panel header ----
 Process exited with code {}. Press any key to close.	Süreç {} koduyla çıktı. Kapatmak için bir tuşa basın.
 Process ended. Press any key to close.	Süreç sona erdi. Kapatmak için bir tuşa basın.
+Waiting for the connection to this terminal's shell.	Bu terminalin kabuğuna bağlantı bekleniyor.
 Could not start a shell: {}	Kabuk başlatılamadı: {}
 Close a terminal first: at most {} can be open.	Önce bir terminali kapatın: en fazla {} terminal açık olabilir.
 Open a folder first: tasks come from its package.json, Makefile, Cargo.toml or tasks.jsonc.	Önce bir klasör açın: görevler klasörün package.json, Makefile, Cargo.toml ya da tasks.jsonc dosyasından gelir.
@@ -1550,7 +1551,9 @@ Connection lost: {}	Bağlantı koptu: {}
 The folder could not be read on the server: {}	Klasör sunucuda okunamadı: {}
 The connection to {} dropped. Reconnecting…	{} sunucusuyla bağlantı koptu. Yeniden bağlanılıyor…
 Reconnected. Terminals kept running.	Yeniden bağlanıldı. Terminaller çalışmaya devam etti.
-Reconnected, but the server session had expired: terminals were closed.	Yeniden bağlanıldı ancak sunucu oturumunun süresi dolmuştu: terminaller kapatıldı.
+Reconnected, but the session on the server had ended. Terminals keep their text and have new shells.	Yeniden bağlanıldı ancak sunucudaki oturum sonlanmıştı. Terminaller metinlerini koruyor ve yeni kabuklarla açıldı.
+The session on the server had ended: this is a new shell	Sunucudaki oturum sonlanmıştı: bu yeni bir kabuk
+The shell ended while the connection was away: its exit code is not known, and output may be missing	Kabuk, bağlantı yokken sona erdi: çıkış kodu bilinmiyor ve çıktının bir kısmı eksik olabilir
 Lost the connection to {}: {}. Your open files stay here and unsaved changes are kept, but they cannot be saved until you reconnect (File: Save a Copy to This Computer… keeps one locally).	{0} sunucusuyla bağlantı koptu: {1}. Açık dosyalarınız burada kalır ve kaydedilmemiş değişiklikler korunur, ancak yeniden bağlanana kadar kaydedilemez (Dosya: Bu Bilgisayara Kopya Kaydet… bir kopyayı yerelde saklar).
 Lost the connection to {}: {}. Your open files stay here.	{0} sunucusuyla bağlantı koptu: {1}. Açık dosyalarınız burada kalır.
 Trusted “{}”	“{}” güvenilir olarak işaretlendi
@@ -3406,6 +3409,7 @@ skipped	atlandı
 {} test|{} tests	{} test
 # ---- Terminal restore ----
 Lines of each terminal's history kept for the next start, as plain text on this computer (0: none)	Her terminalin geçmişinden bir sonraki açılış için bu bilgisayarda düz metin olarak saklanan satır sayısı (0: hiç)
+Minutes an SSH project's terminals keep running on the server when the connection drops, while Codeyard tries to reconnect (0: they end with the connection)	Bağlantı koptuğunda bir SSH projesinin terminallerinin, Codeyard yeniden bağlanmayı denerken sunucuda çalışmaya devam ettiği dakika (0: bağlantıyla birlikte sonlanır)
 Minutes the terminals keep running for the next start after Codeyard quits, crashes or is killed (0: not kept)	Codeyard kapandıktan, çöktükten ya da sonlandırıldıktan sonra terminallerin bir sonraki açılış için çalışmaya devam ettiği dakika (0: tutulmaz)
 Saved terminal history cleared	Kaydedilen terminal geçmişi temizlendi
 Terminal session could not be restored: {}	Terminal oturumu geri yüklenemedi: {}

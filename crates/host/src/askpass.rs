@@ -15,8 +15,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
 
+use crate::Locked as _;
+
 /// Env variable that switches on client mode (set for ssh only).
 pub const SOCK_ENV: &str = "CODEYARD_ASKPASS_SOCK";
+/// The attempt to connect ([`Attempt`]) an ssh was started for.
+const ATTEMPT_ENV: &str = "CODEYARD_ASKPASS_ATTEMPT";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskKind {
@@ -87,6 +91,53 @@ impl Drop for Quiet {
     fn drop(&mut self) {
         QUIET.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// Attempts to connect that go on by themselves, by number, and whether each put a question to the user.
+static ATTEMPTS: std::sync::Mutex<std::collections::BTreeMap<u64, bool>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+thread_local! {
+    /// The attempt this thread makes: every ssh it starts names it when it asks something.
+    static CURRENT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// One attempt to connect, made on the thread that began it: it can tell whether it (and no other connection) asked the user
+/// something. Something that repeats by itself must not ask again and again.
+pub(crate) struct Attempt(u64);
+
+impl Attempt {
+    pub(crate) fn begin() -> Attempt {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ATTEMPTS.locked().insert(id, false);
+        CURRENT.set(Some(id));
+        Attempt(id)
+    }
+
+    pub(crate) fn asked(&self) -> bool {
+        ATTEMPTS.locked().get(&self.0).copied().unwrap_or(false)
+    }
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        ATTEMPTS.locked().remove(&self.0);
+        CURRENT.set(None);
+    }
+}
+
+/// Put `request`, asked by `attempt` if one says so, to the user, unless a background operation is running.
+#[cfg(unix)]
+fn put(request: AskRequest, attempt: Option<u64>, handler: &(dyn Fn(AskRequest) -> Option<String> + Send + Sync)) -> Option<String> {
+    if is_quiet() {
+        return None;
+    }
+    let mut attempts = ATTEMPTS.locked();
+    if let Some(asked) = attempt.and_then(|id| attempts.get_mut(&id)) {
+        *asked = true;
+    }
+    drop(attempts);
+    handler(request)
 }
 
 #[cfg(unix)]
@@ -209,7 +260,7 @@ fn process_alive(pid: i32) -> bool {
     signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Wire format: client sends `ask\n` or `confirm\n` + prompt and closes its write side;
+/// Wire format: client sends `ask\n` or `confirm\n` (either may name its attempt: `ask 7\n`) + prompt and closes its write side;
 /// server answers `ok\n<reply>` or `cancel\n`.
 #[cfg(unix)]
 fn answer(mut stream: UnixStream, handler: &(dyn Fn(AskRequest) -> Option<String> + Send + Sync)) {
@@ -219,8 +270,9 @@ fn answer(mut stream: UnixStream, handler: &(dyn Fn(AskRequest) -> Option<String
     }
     let text = String::from_utf8_lossy(&buf);
     let (head, prompt) = text.split_once('\n').unwrap_or(("ask", &text));
+    let (head, attempt) = head.split_once(' ').map_or((head, None), |(head, attempt)| (head, attempt.parse().ok()));
     let request = AskRequest { kind: classify(head == "confirm", prompt), prompt: prompt.trim_end().to_string() };
-    let reply = match if is_quiet() { None } else { handler(request) } {
+    let reply = match put(request, attempt, handler) {
         Some(answer) => format!("ok\n{answer}"),
         None => "cancel\n".to_string(),
     };
@@ -237,7 +289,8 @@ pub fn request(_: &Path, _: bool, _: &str) -> std::io::Result<Option<String>> {
 pub fn request(socket: &Path, confirm_only: bool, prompt: &str) -> std::io::Result<Option<String>> {
     let mut stream = UnixStream::connect(socket)?;
     let head = if confirm_only { "confirm" } else { "ask" };
-    stream.write_all(format!("{head}\n{prompt}").as_bytes())?;
+    let attempt = std::env::var(ATTEMPT_ENV).map(|id| format!(" {id}")).unwrap_or_default();
+    stream.write_all(format!("{head}{attempt}\n{prompt}").as_bytes())?;
     stream.shutdown(std::net::Shutdown::Write)?;
     let mut reply = String::new();
     stream.read_to_string(&mut reply)?;
@@ -273,6 +326,9 @@ pub fn configure(cmd: &mut Command) -> bool {
 /// `exe`: binary that runs as the askpass client (normally the app itself).
 pub fn configure_with(cmd: &mut Command, socket: &Path, exe: &Path) {
     cmd.env("SSH_ASKPASS", exe).env("SSH_ASKPASS_REQUIRE", "force").env(SOCK_ENV, socket);
+    if let Some(attempt) = CURRENT.get() {
+        cmd.env(ATTEMPT_ENV, attempt.to_string());
+    }
     // OpenSSH < 8.4 only uses askpass when DISPLAY is set.
     if std::env::var_os("DISPLAY").is_none() {
         cmd.env("DISPLAY", ":0");
@@ -390,5 +446,35 @@ mod tests {
         drop(bridge);
         assert!(!own.exists(), "the bridge's own folder goes with it");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Two windows connect at the same time and one of them asks for a password: only that attempt has asked.
+    #[cfg(unix)]
+    #[test]
+    fn a_question_belongs_to_the_attempt_that_asked_it() {
+        let _turn = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+        let bridge = serve(Arc::new(|_| None)).unwrap();
+        let (began_tx, began) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            let attempt = Attempt::begin();
+            began_tx.send(()).unwrap();
+            wait.recv().unwrap();
+            attempt.asked()
+        });
+        began.recv().unwrap();
+        let mine = Attempt::begin();
+        let mut ssh = Command::new("ssh");
+        configure_with(&mut ssh, bridge.socket(), Path::new("/bin/true"));
+        let named = ssh.get_envs().find(|(k, _)| *k == ATTEMPT_ENV).and_then(|(_, v)| v).unwrap().to_str().unwrap().to_string();
+        assert!(!mine.asked());
+        let mut stream = UnixStream::connect(bridge.socket()).unwrap();
+        stream.write_all(format!("ask {named}\nayse@db's password: ").as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert_eq!(reply, "cancel\n");
+        go.send(()).unwrap();
+        assert!(mine.asked() && !other.join().unwrap());
     }
 }

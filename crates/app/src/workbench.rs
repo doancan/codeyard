@@ -286,6 +286,7 @@ mod task_run_glue;
 pub mod tasks;
 #[path = "workbench_term_daemon.rs"]
 mod term_daemon_glue;
+pub use term_daemon_glue::leave_servers;
 #[path = "workbench_term_tabs.rs"]
 mod term_tabs_glue;
 #[path = "workbench_view_windows.rs"]
@@ -1460,10 +1461,14 @@ impl Workbench {
                 term_daemon: None,
                 term_socket: None,
                 term_restoring: false,
+                restore_turn: 0,
+                restore_asked_at: 0,
+                restore_same_session: false,
                 panel_restoring: false,
                 terminal_wanted: false,
                 pending_moved: None,
                 moved_back: Default::default(),
+                parked: None,
                 keeping_terminals: false,
                 remote_claim: None,
             },
@@ -1475,11 +1480,13 @@ impl Workbench {
                 pending_path: None,
                 wanted_path: None,
                 connection_origin: None,
+                reconnect_hold: None,
                 ssh_hosts: host::ssh::list_hosts(),
                 bundle: Arc::new(crate::bundled_agents::discover()),
                 asks: Default::default(),
                 transfer: None,
                 view: Default::default(),
+                reconnects: 0,
                 #[cfg(test)]
                 resumed_reconnects: 0,
             },

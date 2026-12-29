@@ -221,7 +221,7 @@ fn cleanup_upload_tree(shell: Shell, stage: &str) {
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Wait for `child` to exit on its own (its stdin is closed), killing it only when it does not within [`STOP_GRACE`].
-fn stop_gracefully(child: &mut Child) {
+pub(crate) fn stop_gracefully(child: &mut Child) {
     let start = std::time::Instant::now();
     while start.elapsed() < STOP_GRACE {
         if !matches!(child.try_wait(), Ok(None)) {

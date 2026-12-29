@@ -15,7 +15,7 @@ const VERSION: u32 = 1;
 /// Terminals saved per window (the panel opens at most this many anyway).
 pub const MAX_TERMINALS: usize = 8;
 const MAX_TITLE: usize = 256;
-/// Longest `terminal.persistentSessionTimeout` (a day).
+/// Longest `terminal.persistentSessionTimeout` and `terminal.disconnectedSessionTimeout` (a day).
 pub const MAX_SESSION_MINUTES: u64 = 24 * 60;
 /// History kept per terminal, at most, whatever the setting says.
 pub const MAX_HISTORY_LINES: usize = 10_000;
@@ -55,6 +55,18 @@ pub struct SavedPty {
     pub pty: u32,
     pub instance: String,
     pub secret: String,
+}
+
+impl SavedPty {
+    /// Stands for a shell that is still to be started in a terminal that lost its own: terminals are numbered from 1 and no
+    /// daemon knows the secret, so it takes nothing back, but the window finds the terminal's view by it after a reload.
+    pub fn unstarted() -> Self {
+        Self { pty: 0, instance: String::new(), secret: host::random_token() }
+    }
+
+    pub fn is_unstarted(&self) -> bool {
+        self.pty == 0
+    }
 }
 
 impl SavedTerminal {

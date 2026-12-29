@@ -10,6 +10,33 @@ use super::*;
 const ORPHAN_BYTES: usize = 256 * 1024;
 const ORPHAN_TERMINALS: usize = 16;
 
+/// How long leaving a session waits for the daemon to have read it: a dead connection must not hold the window or the quit.
+pub(super) const LEAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Finding the terminals whose end was sent into a connection that was already dead.
+pub(super) enum EndCheck {
+    /// Open before the reconnect; the daemon was asked what it still has.
+    Listed(Vec<u32>),
+    /// Not among those. The daemon takes an ended terminal off its list a moment before it says how it ended, so it was asked
+    /// something else: with that answer a late exit is here too.
+    Missing(Vec<u32>),
+}
+
+/// What arrived of one terminal's output on this host's connections.
+#[derive(Default)]
+pub(super) struct Arrived {
+    pub(super) bytes: u64,
+    /// Where the first of them is in all the terminal has written, once the daemon said how much that is.
+    from: u64,
+}
+
+impl Arrived {
+    /// The terminal had written `sequence` bytes when the daemon answered; what it sent before the answer has arrived.
+    pub(super) fn note_position(&mut self, sequence: u64) {
+        self.from = sequence.saturating_sub(self.bytes);
+    }
+}
+
 impl Shared {
     /// Count `received` more bytes of `pty`'s output and give the receipts due for them: the agent stops reading a terminal
     /// that is a window ahead of them, so one that prints without end cannot fill the connection the others share.
@@ -27,6 +54,50 @@ impl Shared {
         }
     }
 
+    /// The session was resumed: end again what was to end, and find out which terminals of this client (`ptys`: those opened
+    /// from now on are not in question) ended unheard.
+    pub(super) fn check_ends(&self) {
+        let kills: Vec<u32> = self.kills.locked().iter().copied().collect();
+        for pty in kills {
+            let _ = self.post(0, &Request::PtyKill { pty });
+        }
+        let open: Vec<u32> = self.ptys.locked().keys().copied().collect();
+        self.ask_for_ends(&Request::PtyList, EndCheck::Listed(open));
+    }
+
+    fn ask_for_ends(&self, request: &Request, check: EndCheck) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.waiters.locked().insert(id, Waiter::Ends(check));
+        // A connection that is gone again is checked at the next reconnect.
+        if self.post(id, request).is_err() {
+            self.waiters.locked().remove(&id);
+        }
+    }
+
+    pub(super) fn settle_ends(&self, check: EndCheck, answer: Response) {
+        match (check, answer) {
+            (EndCheck::Listed(open), Response::PtyList(running)) => {
+                self.kills.locked().retain(|pty| running.contains(pty));
+                let missing: Vec<u32> = open.into_iter().filter(|pty| !running.contains(pty)).collect();
+                if !missing.is_empty() {
+                    self.ask_for_ends(&Request::Ping, EndCheck::Missing(missing));
+                }
+            }
+            (EndCheck::Missing(missing), _) => {
+                for pty in missing {
+                    if let Some(tx) = self.ptys.locked().remove(&pty) {
+                        self.unconfirmed.locked().remove(&pty);
+                        self.arrived.locked().remove(&pty);
+                        self.ended_unseen.locked().insert(pty);
+                        let _ = tx.send(PtyEvent::Exit(None));
+                    }
+                }
+            }
+            // An agent that cannot say.
+            (EndCheck::Listed(_), _) => {}
+        }
+    }
+
     pub(super) fn give_receipt(&self, pty: u32) {
         if let Err(e) = self.post(0, &Request::PtyStatus { pty })
             && e.kind() == std::io::ErrorKind::WouldBlock
@@ -38,23 +109,34 @@ impl Shared {
     /// An event of a terminal nobody listens to (yet).
     pub(super) fn orphan(&self, pty: u32, event: PtyEvent) {
         let mut orphans = self.orphans.locked();
+        let size = |e: &PtyEvent| if let PtyEvent::Output(d) = e { d.len() } else { 0 };
+        // What nobody will get did not arrive.
+        let drop_bytes = |cut: usize| {
+            if let Some(arrived) = self.arrived.locked().get_mut(&pty) {
+                arrived.bytes = arrived.bytes.saturating_sub(cut as u64);
+            }
+        };
         if !orphans.contains_key(&pty) && orphans.len() >= ORPHAN_TERMINALS {
-            return;
+            return drop_bytes(size(&event));
         }
         let events = orphans.entry(pty).or_default();
         events.push(event);
-        let mut bytes: usize = events.iter().map(|e| if let PtyEvent::Output(d) = e { d.len() } else { 0 }).sum();
+        let mut bytes: usize = events.iter().map(size).sum();
         while bytes > ORPHAN_BYTES && events.len() > 1 {
-            if let PtyEvent::Output(d) = events.remove(0) {
-                bytes -= d.len();
-            }
+            let cut = size(&events.remove(0));
+            bytes -= cut;
+            drop_bytes(cut);
         }
     }
 }
 
 impl RemoteHost {
     /// Take terminal `pty` of this session back with its token (see `Host::pty_adopt`).
-    pub(super) fn adopt(&self, pty: u32, instance: String, secret: String) -> Result<(Pty, u64)> {
+    pub(super) fn adopt(&self, pty: u32, instance: String, secret: String) -> Result<TakenBack> {
+        if self.shared.session_lost.load(Ordering::Relaxed) {
+            return Err(ids::lost());
+        }
+        let pty = self.shared.ids.locked().ours(pty);
         let (tx, rx) = mpsc::channel();
         {
             // Registered before asking, so nothing that arrives meanwhile is lost; what came before goes first.
@@ -69,12 +151,42 @@ impl RemoteHost {
             table.insert(pty, tx);
         }
         match self.pty_attach(pty, instance, secret) {
-            Ok((_, dropped)) => Ok((Pty { id: pty, events: rx }, dropped)),
+            Ok((_, dropped)) => {
+                let from = self.shared.arrived.locked().get(&pty).map_or(0, |a| a.from);
+                Ok(TakenBack { pty: Pty { id: pty, events: rx }, dropped, from })
+            }
             Err(e) => {
                 self.shared.ptys.locked().remove(&pty);
+                // For the next one who asks: another try, or `remains` when the terminal ended. Not in a session that numbers anew.
+                if !self.shared.session_lost.load(Ordering::Relaxed) {
+                    self.shared.orphans.locked().insert(pty, rx.try_iter().collect());
+                }
                 Err(e)
             }
         }
+    }
+
+    /// See `Host::pty_remains`.
+    pub(super) fn remains(&self, pty: u32) -> Option<Vec<PtyEvent>> {
+        let arrived = self.shared.orphans.locked().remove(&pty).unwrap_or_default();
+        (!self.shared.session_lost.load(Ordering::Relaxed)).then_some(arrived)
+    }
+
+    /// See `Host::leave`.
+    pub(super) fn leave_session(&self, secs: u64) {
+        let deadline = std::time::Instant::now() + LEAVE_LIMIT;
+        if self.shared.broken().is_none() {
+            let (tx, answered) = mpsc::channel();
+            let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+            self.shared.waiters.locked().insert(id, Waiter::Once(tx));
+            // The daemon answers in order: once it has answered the second it has read the first.
+            if self.shared.post(0, &Request::KeepFor { secs }).is_ok() && self.shared.post(id, &Request::Ping).is_ok() {
+                let _ = answered.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+            }
+            self.shared.waiters.locked().remove(&id);
+        }
+        self.shared.closing.store(true, Ordering::Relaxed);
+        self.shared.reconnect.notify();
     }
 
     /// End the session now (`Bye`): the daemon closes its terminals at once instead of keeping them for a restart.
@@ -201,7 +313,7 @@ mod tests {
         let (second, resumed) = RemoteHost::attach_session(t, close, "host-window", "Local").unwrap();
         assert!(resumed);
         assert!(second.pty_attach(pty.id, instance.clone(), "0".repeat(32)).is_err(), "a wrong secret is refused");
-        let (back, dropped) = second.pty_adopt(pty.id, instance, secret).unwrap();
+        let TakenBack { pty: back, dropped, .. } = second.pty_adopt(pty.id, instance, secret).unwrap();
         assert_eq!(dropped, 0, "nothing lost");
         let back = &back;
         read_until(back, "written-while-away");
@@ -240,7 +352,7 @@ mod tests {
         let (t, close) = transport(&sock);
         let (second, resumed) = RemoteHost::attach_session(t, close, "receipts", "Local").unwrap();
         assert!(resumed);
-        let (back, _) = second.pty_adopt(pty.id, instance, secret).unwrap();
+        let TakenBack { pty: back, .. } = second.pty_adopt(pty.id, instance, secret).unwrap();
         flood(&second, &back);
         second.end_session();
         let _ = std::fs::remove_dir_all(&dir);
@@ -271,7 +383,7 @@ mod tests {
         assert!(resumed);
         assert_eq!(second.session().as_deref(), Some("adopt-window"));
         std::thread::sleep(Duration::from_millis(300)); // the replay arrives before anyone adopts the terminal
-        let (back, dropped) = second.pty_adopt(pty.id, instance.clone(), secret).unwrap();
+        let TakenBack { pty: back, dropped, .. } = second.pty_adopt(pty.id, instance.clone(), secret).unwrap();
         assert_eq!(dropped, 0);
         read_until(&back, "replayed-for-later");
         second.pty_input(pty.id, b"echo adopted\n".to_vec());

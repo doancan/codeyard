@@ -48,12 +48,13 @@ pub(crate) struct SavedTerminal {
     agent: Option<crate::terminal_session::AgentRef>,
 }
 
-/// Terminals outside the panel the window's session gave back (by position, with their events and the output they lost), and
+/// Terminals outside the panel the window's session gave back (by position), and
 /// the positions of those whose processes are proven gone (`term_daemon_glue::Adopted`).
 #[derive(Default)]
 pub(crate) struct MovedBack {
-    pub(crate) back: Vec<(usize, host::Pty, u64)>,
+    pub(crate) back: Vec<(usize, host::TakenBack)>,
     pub(crate) gone: Vec<usize>,
+    pub(crate) ended: Vec<(usize, Vec<host::PtyEvent>)>,
 }
 
 /// Where a terminal was: an editor group (by id), or a window of its own (x, y, width, height, when known).
@@ -128,6 +129,9 @@ impl Workbench {
     /// Save which group holds which terminal and where the detached terminal windows are (with the session).
     pub(in crate::workbench) fn persist_moved_terminals(&self, cx: &mut App) {
         let (Some(ws), Some(s)) = (self.persist.workspace_id, &self.persist.state) else { return };
+        if self.terminals_on_their_way() {
+            return;
+        }
         let mut terminals = Vec::new();
         // What `parse` would refuse is left out, so one long title or folder does not lose the whole arrangement.
         let fits = |s: Option<String>, max: usize| s.filter(|s| s.len() <= max && !s.contains('\0'));
@@ -196,7 +200,7 @@ impl Workbench {
             self.report_moved_restored(cx);
             return;
         }
-        let MovedBack { mut back, gone } = moved_back;
+        let MovedBack { mut back, gone, mut ended } = moved_back;
         let root = self.active_root(cx);
         let local = !self.remote.host.is_remote();
         let displays: Vec<Bounds<Pixels>> = cx.primary_display().into_iter().chain(cx.displays()).map(|d| d.bounds()).collect();
@@ -207,18 +211,22 @@ impl Workbench {
             }
         }
         for (ix, saved) in saved.terminals.into_iter().enumerate() {
-            if let Some(at) = back.iter().position(|(i, _, _)| *i == ix) {
-                let (_, pty, dropped) = back.swap_remove(at);
-                let shown = crate::terminal_session::SavedTerminal {
-                    cwd: saved.cwd.clone(),
-                    color: saved.color.clone(),
-                    icon: saved.icon.clone(),
-                    title: saved.title.clone(),
-                    token: saved.token.clone(),
-                    agent: saved.agent.clone(),
-                    ..Default::default()
-                };
-                let term = self.reattached_terminal(pty, &shown, dropped, window, cx);
+            let shown = crate::terminal_session::SavedTerminal {
+                cwd: saved.cwd.clone(),
+                color: saved.color.clone(),
+                icon: saved.icon.clone(),
+                title: saved.title.clone(),
+                token: saved.token.clone(),
+                agent: saved.agent.clone(),
+                ..Default::default()
+            };
+            if let Some(at) = back.iter().position(|(i, _)| *i == ix) {
+                let (_, taken) = back.swap_remove(at);
+                let term = self.reattached_terminal(taken, &shown, window, cx);
+                self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
+                continue;
+            }
+            if let Some(term) = self.view_without_shell(&shown, super::term_daemon_glue::fate_of(&ix, &gone, &mut ended), window, cx) {
                 self.put_moved_terminal(term, saved.place, &displays_unique, window, cx);
                 continue;
             }
