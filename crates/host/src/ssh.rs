@@ -682,47 +682,13 @@ pub(crate) fn reset_master(alias: &str) {
 }
 
 fn run_once(alias: &str, script: &str, stdin: Option<&[u8]>) -> Result<String> {
-    use std::io::{Read, Write};
     check_target(alias)?;
     let mut cmd = script_command(alias, &mark_output(script))?;
-    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null());
     let program = cmd.get_program().to_string_lossy().into_owned();
-    let mut child = cmd.spawn().map_err(|e| HostError::Disconnected(format!("could not start {program}: {e}")))?;
-    // Upload on its own thread: if the target exits early (EPIPE), the real cause is read from stderr.
-    let writer = stdin.zip(child.stdin.take()).map(|(data, mut w)| {
-        let data = data.to_vec();
-        std::thread::spawn(move || {
-            let _ = w.write_all(&data);
-        })
-    });
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
-        })
-    };
-    let out_t = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err_t = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() > RUN_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(HostError::Disconnected(format!("{program} did not answer within {} s", RUN_TIMEOUT.as_secs())));
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
-            Err(e) => return Err(HostError::Disconnected(e.to_string())),
-        }
-    };
-    if let Some(w) = writer {
-        let _ = w.join();
-    }
-    let (stdout, stderr) = (out_t.join().unwrap_or_default(), err_t.join().unwrap_or_default());
+    let std::process::Output { status, stdout, stderr } = crate::forward::output_of(&mut cmd, stdin, RUN_TIMEOUT).map_err(|e| {
+        HostError::Disconnected(if e.kind() == std::io::ErrorKind::TimedOut { e.to_string() } else { format!("could not start {program}: {e}") })
+    })?;
     if !status.success() {
         let err = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(HostError::Disconnected(if err.is_empty() { format!("{program} exited with {status}") } else { err }));

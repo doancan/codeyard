@@ -742,6 +742,11 @@ fn test_panel_keychain(
     press: impl Fn(&mut gpui::VisualTestContext, &'static str),
 ) {
     use std::process::Command;
+    // Whoever runs this has asked for their own keychain to be changed. macOS looks for it in the home, which is a scratch one.
+    let user = String::from_utf8(Command::new("/usr/bin/id").arg("-P").output().unwrap().stdout).unwrap();
+    let keychains = std::path::Path::new(user.trim_end().rsplit(':').nth(1).unwrap()).join("Library/Keychains");
+    std::fs::create_dir_all(test_home::home().join("Library")).unwrap();
+    std::os::unix::fs::symlink(keychains, test_home::home().join("Library/Keychains")).unwrap();
     let (host, trust, untrust) = match zone {
         PanelTrustZone::Localhost => ("ui-web.localhost", "domains-trust-localhost", "domains-untrust-localhost"),
         PanelTrustZone::Alias => ("ui-web.codeyard.local", "domains-trust-codeyard.local", "domains-untrust-codeyard.local"),
@@ -1450,16 +1455,14 @@ fn containers_panel_updates_vm_resources(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-#[ignore = "requires an isolated home, a stopped runtime, and the bundled runtime engine beside the test binary"]
+#[ignore = "requires a stopped runtime and the bundled runtime engine beside the test binary"]
 fn containers_panel_sets_runtime_start_at_login(cx: &mut gpui::TestAppContext) {
     let store = std::path::PathBuf::from(std::env::var_os("CODEYARD_RUNTIME_STORE").unwrap());
-    let home = std::path::PathBuf::from(std::env::var_os("CODEYARD_TEST_LOGIN_HOME").unwrap());
-    assert_eq!(Some(home.as_os_str()), std::env::var_os("HOME").as_deref());
-    assert_eq!(Some(home.join("config").as_os_str()), std::env::var_os("XDG_CONFIG_HOME").as_deref());
+    let home = test_home::home();
     let entry = if cfg!(target_os = "macos") {
         home.join("Library/LaunchAgents/dev.codeyard.runtime.plist")
     } else {
-        home.join("config/autostart/dev.codeyard.runtime.desktop")
+        home.join(".config/autostart/dev.codeyard.runtime.desktop")
     };
     assert!(!entry.exists() && !store.join("docker.sock").exists());
     let (wb, cx) = crate::qa_workbench_tests::setup(cx);

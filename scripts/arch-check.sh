@@ -32,14 +32,19 @@ n=$(awk '/^pub struct Workbench( |<|\{)/{f=1} f{c++} f&&/^}/{print c; exit}' cra
 case "$n" in ''|*[!0-9]*) echo "FAIL Workbench struct: 'pub struct Workbench {' ... '}' not found in crates/app/src/workbench.rs"; fail=1 ;; *)
   if [ "$n" -gt 80 ]; then echo "FAIL Workbench struct $n lines (limit 80): put the new field in a state group"; fail=1; else echo "ok   Workbench struct: $n / 80"; fi ;;
 esac
-# No test has the developer's own home (the test-home crate): every test binary of a crate that starts programs says so, and
-# so does every fixture with an `sshd`, which would look the home up in the user database.
-bare=""
-isolated() { grep -rq '^ *\(test_home::\)\{0,1\}isolate!();' "$1"; }
-for crate in $(grep -rlE --include='*.rs' '^[^/]*std::process::(Command|\{[^}]*Command)' crates | grep -v -e /testdata/ -e /guests/ | cut -d/ -f1-2 | sort -u); do
-  isolated "$crate/src" || { grep -rq '#\[cfg(test)\]' "$crate/src" && bare="$bare $crate/src"; }
-  for f in "$crate"/tests/*.rs; do [ ! -f "$f" ] || isolated "$f" || bare="$bare $f"; done
-done
+# No test has the developer's own home (the test-home crate): every test binary that cargo builds says so in its root file, whether
+# or not it starts programs today, and so does every fixture with an `sshd`, which would look the home up in the user database.
+if roots=$(cargo metadata --no-deps --format-version 1 2>/dev/null | python3 -I -c '
+import json, sys
+for package in json.load(sys.stdin)["packages"]:
+    for target in package["targets"]:
+        if target["test"]:
+            print(target["src_path"])') && [ -n "$roots" ]; then
+  bare=""
+  while IFS= read -r f; do
+    grep -Eq '^(test_home::)?isolate!\(\);' "$f" || bare="$bare ${f#"$PWD"/}"
+  done <<< "$roots"
+else bare=" (cargo metadata failed)"; fi
 for f in $(grep -rlF --include='*.rs' '\nHostKey ' crates); do
   { grep -q 'test_home::sshd_config()' "$f" && grep -q 'test_home::authorized_key(' "$f"; } || bare="$bare $f"
 done

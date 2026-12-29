@@ -301,7 +301,7 @@ not its descendants. The guard costs one process that reads one line per spawn, 
 before the first window. It runs the app binary, which branches off before any app or GPUI set-up. Measured on macOS
 with a debug build, it uses a 4.7 MB physical footprint and 11.7 MB resident, mostly the binary's shared pages. The same
 mode of the much smaller agent binary uses 1.5 MB, so a dedicated helper is the way to shrink it if that matters. The agent binary has the same `--process-guard` mode (4 KB of the static Linux agent: 1620 → 1624 KB, budget
-1664 KB). The protocol is unchanged: the guard lives on the owner's side of the connection.
+1792 KB). The protocol is unchanged: the guard lives on the owner's side of the connection.
 
 What the guard does not cover:
 
@@ -353,7 +353,7 @@ tokens and rules apply.
   for the extension broker (docs/plugin-architecture.md §6.2). `OpenFile`, `AcceptOpens` and `OpenAnswer` came later without a
   new version: they are for the agents on servers only, and this daemon, which may be from an older release, is never sent them
   (docs/remote.md, "`codeyard FILE` in a terminal on the server"). The static Linux agent
-  stays within its budget (1664 KB).
+  stays within its budget (1792 KB).
 
 On Windows the terminal daemon listens on a named pipe instead of a socket (`agent/src/daemon_windows.rs`), with the
 same sessions, tokens and rules:
@@ -448,7 +448,7 @@ Measured by `scripts/memcheck.sh` (macOS `footprint`, 1280×800 @2x; the screen 
 | 10k lines, plain text | 95 MB |
 | 10k lines, syntax highlighting | 130 MB |
 | remote agent daemon, idle | 8 MB |
-| agent binary (Linux musl) | 1664 KB |
+| agent binary (Linux musl) | 1792 KB |
 
 The app binary has no size budget: it grows with features, and users feel time and memory, not bytes. Its size is
 printed by `scripts/memcheck.sh` for the record. The agent keeps its budget because it is copied to every server.

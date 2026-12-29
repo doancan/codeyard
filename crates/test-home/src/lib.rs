@@ -6,13 +6,18 @@
 //! `sshd` takes the home of a login from the user database instead: [`sshd_config`] and [`authorized_key`] put that right.
 //!
 //! `scripts/arch-check.sh` fails for a test binary without `isolate!` and for an `sshd` fixture without the two others;
-//! the agent of a debug build refuses a terminal that would still get the real home (`agent::pty`).
+//! the agent of a debug build refuses to start a program for a test that would still get the real home (`agent::home_guard`).
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Holds the scratch home. A process that has it keeps it (a test that runs its own binary again), and an agent takes it as
-/// the sign that it was started by a test.
+/// Holds the scratch home. A test binary started by a test shares the home of that one, and an agent takes it as the sign that
+/// it was started by a test.
 pub const MARK: &str = "CODEYARD_TEST_HOME";
+
+/// Codeyard's own settings and state. The system looks their folders up without asking the environment on Windows.
+const OWN_FOLDERS: [&str; 2] = ["CODEYARD_CONFIG_DIR", "CODEYARD_STATE_DIR"];
 
 /// What would lead a shell or a tool back to the user's own files.
 const LEADS_HOME: [&str; 11] = [
@@ -51,10 +56,9 @@ macro_rules! isolate {
 /// For [`isolate!`] only: it changes the environment, which is sound only while the process has a single thread.
 #[doc(hidden)]
 pub fn isolate_now() {
-    if std::env::var_os(MARK).is_some_and(|home| Path::new(&home).is_dir()) {
-        return;
-    }
-    let home = create().unwrap_or_else(|e| panic!("no scratch home for the tests: {e}"));
+    // The mark alone proves nothing: it may name any folder, and `HOME` may have been changed since.
+    let given = std::env::var_os(MARK).map(PathBuf::from).filter(|home| is_scratch_home(home));
+    let home = given.map_or_else(create, Ok).unwrap_or_else(|e| panic!("no scratch home for the tests: {e}"));
     let mut vars: Vec<(&str, PathBuf)> = vec![(MARK, home.clone()), ("HISTFILE", null_file().into())];
     // Toolchains and downloaded crates, not a user's settings: without them no test could build anything offline.
     for (var, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
@@ -66,6 +70,8 @@ pub fn isolate_now() {
         vars.push(("USERPROFILE", home.clone()));
         vars.push(("APPDATA", home.join("AppData").join("Roaming")));
         vars.push(("LOCALAPPDATA", home.join("AppData").join("Local")));
+        // An opt-in test asks for empty ones by name (`windows_project_tests`).
+        vars.extend(OWN_FOLDERS.iter().filter(|var| std::env::var_os(var).is_none()).map(|var| (*var, home.join(var))));
     }
     if cfg!(unix) || std::env::var_os("HOME").is_some() {
         vars.push(("HOME", home));
@@ -73,6 +79,9 @@ pub fn isolate_now() {
     // SAFETY: called before `main` (see `isolate!`): no other thread exists that could read the environment.
     unsafe {
         LEADS_HOME.iter().for_each(|var| std::env::remove_var(var));
+        if !cfg!(windows) {
+            OWN_FOLDERS.iter().for_each(|var| std::env::remove_var(var));
+        }
         vars.iter().for_each(|(var, value)| std::env::set_var(var, value));
     }
 }
@@ -107,72 +116,112 @@ pub fn home() -> &'static Path {
     HOME.get_or_init(|| std::env::var_os(MARK).map(PathBuf::from).unwrap_or_else(|| panic!("this test binary has no `test_home::isolate!()`")))
 }
 
-#[cfg(windows)]
-fn create() -> std::io::Result<PathBuf> {
-    let home = std::env::temp_dir().join(format!("codeyard-test-home-{}", std::process::id()));
+const PREFIX: &str = "cy-test-home-";
+
+static CREATED_BY: AtomicU32 = AtomicU32::new(0);
+
+/// A new folder of this process, for this user only. It is removed when the process exits, or by a later run.
+fn create() -> io::Result<PathBuf> {
+    let base = os::base()?;
+    remove_abandoned(&base);
+    let pid = std::process::id();
+    let home = path_of(&base, pid);
     let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(home.join("AppData").join("Roaming"))?;
-    std::fs::create_dir_all(home.join("AppData").join("Local"))?;
+    // Fails for a folder that is there: another user's would not be ours to use.
+    os::make_private(&home)?;
+    CREATED_BY.store(pid, Ordering::Relaxed);
+    // SAFETY: `remove_own` is a plain function without arguments that lives as long as the process.
+    unsafe { libc::atexit(remove_own) };
     Ok(home)
 }
 
-#[cfg(unix)]
-use unix::create;
+fn path_of(base: &Path, pid: u32) -> PathBuf {
+    base.join(format!("{PREFIX}{pid}"))
+}
+
+/// Whether `create` made `home`, in this process or the one that started it.
+fn is_scratch_home(home: &Path) -> bool {
+    let named = home.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PREFIX));
+    named && os::base().is_ok_and(|base| home.parent() == Some(&base)) && std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir() && os::is_ours(&m))
+}
+
+extern "C" fn remove_own() {
+    let pid = std::process::id();
+    // A process forked from this one has the handler too, and exits first.
+    if CREATED_BY.load(Ordering::Relaxed) != pid {
+        return;
+    }
+    if let Ok(base) = os::base() {
+        let _ = std::fs::remove_dir_all(path_of(&base, pid));
+    }
+}
+
+/// Those of runs that were killed.
+fn remove_abandoned(base: &Path) {
+    for entry in std::fs::read_dir(base).into_iter().flatten().flatten() {
+        let pid = entry.file_name().to_str().and_then(|n| n.strip_prefix(PREFIX)).and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0);
+        let Some(pid) = pid else { continue };
+        if entry.metadata().is_ok_and(|m| m.is_dir() && os::is_ours(&m) && os::is_abandoned(pid, &m)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
 
 #[cfg(unix)]
-mod unix {
+mod os {
+    use std::fs::Metadata;
+    use std::io;
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     use std::path::{Path, PathBuf};
 
-    /// In `/tmp`: `ssh` keeps its control sockets in the home, and their path has to stay short (macOS's `$TMPDIR` is not).
-    const BASE: &str = "/tmp";
-    const PREFIX: &str = "cy-test-home-";
-
-    static CREATED_BY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-    /// A new folder of this process, for this user only. It is removed when the process exits, and those of runs that were
-    /// killed by a later one.
-    pub(super) fn create() -> std::io::Result<PathBuf> {
-        let base = std::fs::canonicalize(BASE)?;
-        remove_abandoned(&base);
-        let pid = std::process::id();
-        let home = path_of(&base, pid);
-        let _ = std::fs::remove_dir_all(&home);
-        // Fails for a folder that is there: another user's would not be ours to use.
-        std::fs::DirBuilder::new().mode(0o700).create(&home)?;
-        CREATED_BY.store(pid, std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: `remove_own` is a plain function without arguments that lives as long as the process.
-        unsafe { libc::atexit(remove_own) };
-        Ok(home)
+    /// `/tmp`: `ssh` keeps its control sockets in the home, and their path has to stay short (macOS's `$TMPDIR` is not).
+    pub(super) fn base() -> io::Result<PathBuf> {
+        std::fs::canonicalize("/tmp")
     }
 
-    fn path_of(base: &Path, pid: u32) -> PathBuf {
-        base.join(format!("{PREFIX}{pid}"))
+    pub(super) fn make_private(home: &Path) -> io::Result<()> {
+        std::fs::DirBuilder::new().mode(0o700).create(home)
     }
 
-    extern "C" fn remove_own() {
-        let pid = std::process::id();
-        // A process forked from this one has the handler too, and exits first.
-        if CREATED_BY.load(std::sync::atomic::Ordering::Relaxed) != pid {
-            return;
-        }
-        if let Ok(base) = std::fs::canonicalize(BASE) {
-            let _ = std::fs::remove_dir_all(path_of(&base, pid));
-        }
-    }
-
-    fn remove_abandoned(base: &Path) {
+    pub(super) fn is_ours(folder: &Metadata) -> bool {
         // SAFETY: geteuid has no preconditions and cannot fail.
-        let user = unsafe { libc::geteuid() };
-        for entry in std::fs::read_dir(base).into_iter().flatten().flatten() {
-            let pid = entry.file_name().to_str().and_then(|n| n.strip_prefix(PREFIX)).and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0);
-            let Some(pid) = pid else { continue };
-            // SAFETY: signal 0 sends nothing, it only asks whether the process exists.
-            let gone = unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-            if gone && entry.metadata().is_ok_and(|m| m.is_dir() && m.uid() == user) {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
+        folder.uid() == unsafe { libc::geteuid() }
+    }
+
+    pub(super) fn is_abandoned(pid: i32, _: &Metadata) -> bool {
+        // SAFETY: signal 0 sends nothing, it only asks whether the process exists.
+        unsafe { libc::kill(pid, 0) != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
+    }
+}
+
+#[cfg(windows)]
+mod os {
+    use std::fs::Metadata;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    /// No test run takes this long.
+    const ABANDONED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// The user's own temporary folder, which other users cannot write to.
+    pub(super) fn base() -> io::Result<PathBuf> {
+        Ok(std::env::temp_dir())
+    }
+
+    pub(super) fn make_private(home: &Path) -> io::Result<()> {
+        std::fs::create_dir(home)?;
+        std::fs::create_dir_all(home.join("AppData").join("Roaming"))?;
+        std::fs::create_dir_all(home.join("AppData").join("Local"))
+    }
+
+    pub(super) fn is_ours(_: &Metadata) -> bool {
+        true
+    }
+
+    /// By age: a test run that fails ends with `ExitProcess`, which runs no `atexit` handler.
+    pub(super) fn is_abandoned(_: i32, folder: &Metadata) -> bool {
+        folder.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_AFTER))
     }
 }
 
@@ -190,11 +239,42 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("started in {}\nhistory in /dev/null\n", home().display()));
     }
 
+    /// What this binary has for `HOME`, `HISTFILE` and the mark when it is started again with these for `HOME` and the mark.
+    fn homes_of_another(started_with: &Path, mark: &Path) -> Vec<String> {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", "tests::shows_its_home", "--ignored", "--nocapture"]);
+        let out = again.env("HOME", started_with).env("HISTFILE", started_with.join("history")).env(MARK, mark).output().unwrap();
+        assert!(out.status.success());
+        let out = String::from_utf8(out.stdout).unwrap();
+        out.lines().filter_map(|l| l.split_once("home: ")).map(|(_, home)| home.to_string()).collect()
+    }
+
+    #[test]
+    #[ignore = "run by the tests below, in a process of its own"]
+    fn shows_its_home() {
+        for var in ["HOME", "HISTFILE", MARK] {
+            println!("\nhome: {}", std::env::var(var).unwrap());
+        }
+    }
+
     /// A test that runs its own binary again gives it the same home, which stays when that one exits.
     #[test]
     fn a_test_process_started_by_another_keeps_its_home() {
-        let again = std::process::Command::new(std::env::current_exe().unwrap()).arg("--list").output().unwrap();
-        assert!(again.status.success() && home().is_dir());
+        let own = home().to_str().unwrap();
+        assert_eq!(homes_of_another(home(), home()), [own, "/dev/null", own]);
+        assert!(home().is_dir());
+    }
+
+    #[test]
+    fn a_mark_does_not_vouch_for_another_home() {
+        let users = home().join("a-user");
+        std::fs::create_dir_all(&users).unwrap();
+        let own = home().to_str().unwrap();
+        assert_eq!(homes_of_another(&users, home()), [own, "/dev/null", own], "the mark is right, the home is not");
+        let homes = homes_of_another(&users, &users);
+        assert!(homes[0].contains(PREFIX) && !homes[0].starts_with(own), "the mark names the user's home: {homes:?}");
+        assert_eq!(homes, [homes[0].as_str(), "/dev/null", &homes[0]]);
+        assert!(!Path::new(&homes[0]).exists(), "removed when that process ended");
     }
 
     #[test]

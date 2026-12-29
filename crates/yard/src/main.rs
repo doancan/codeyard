@@ -16,6 +16,9 @@
 //! yard review reject CONFIG ID VERSION REASON… refuse one; its files are deleted
 //! ```
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;

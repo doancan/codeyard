@@ -14,6 +14,9 @@
 //! Errors follow the API's shape: [`Error::Denied`] carries the permission and why, the rest are `invalid`, `timeout`,
 //! `cancelled` and `other`. Every message says what to change. No UI here; the app wires it to the broker.
 
+#[cfg(test)]
+test_home::isolate!();
+
 pub mod addr;
 mod body;
 pub mod direct_https;

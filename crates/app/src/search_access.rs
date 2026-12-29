@@ -105,18 +105,11 @@ impl SearchPanel {
             Status::Idle => None,
             Status::Searching => Some((crate::i18n::t("Searching…").into(), false)),
             Status::Stopped => Some((crate::i18n::t("Stopped.").into(), false)),
-            Status::Done { matches: 0, files, .. } => Some((crate::i18n::tn("No results in {} file.", "No results in {} files.", *files as usize, &[]), false)),
-            Status::Done { files: _, matches, truncated } => {
-                let n = self.results.len();
-                let mut s = if n == 1 {
-                    crate::i18n::tn("{} result in 1 file", "{} results in 1 file", *matches as usize, &[])
-                } else {
-                    crate::i18n::tn("{0} result in {1} files", "{0} results in {1} files", *matches as usize, &[&n])
-                };
-                if *truncated {
-                    s = crate::i18n::tf("{0} (stopped at {1})", &[&s, &cx.global::<crate::settings::Settings>().search_max_results]);
-                }
-                Some((s, false))
+            Status::Done { files, matches, truncated } => {
+                let max = cx.global::<crate::settings::Settings>().search_max_results;
+                let across_lines = !self.st.on && self.query(cx).is_some_and(|q| agent::search::spans_lines(&q));
+                let cut = truncated.then_some(if across_lines && !self.scope.needs_paths() && *matches < max { Cut::TooSlow } else { Cut::Limit(max) });
+                Some((done_text(*matches, self.results.len(), *files, cut), false))
             }
             Status::Failed(e) => Some((e.to_string(), true)),
         }
@@ -171,7 +164,7 @@ impl SearchPanel {
                     let m = f.matches.get(mi)?;
                     Some(AccessRow {
                         key: AccessKey::Match(f.path.clone(), m.line, m.column),
-                        label: m.preview.trim().to_string(),
+                        label: lines::on_one_row(m.preview.trim()),
                         detail: crate::i18n::tf("line {0}, column {1}", &[&m.line, &(m.column + 1)]),
                         count: 0,
                         expanded: false,
@@ -305,5 +298,42 @@ impl SearchPanel {
             DISMISS_FILE => self.dismiss_file(fi, cx),
             _ => {}
         }
+    }
+}
+
+/// Why a search ended before it saw everything.
+#[derive(Clone, Copy)]
+enum Cut {
+    /// At this many results.
+    Limit(u32),
+    /// The agent gave up on a file (see `agent::search::Budget`).
+    TooSlow,
+}
+
+/// The status of a search that ended: its matches, the files they are in, and the files it looked at.
+fn done_text(matches: u32, found_in: usize, searched: u32, cut: Option<Cut>) -> String {
+    let found = match (matches, found_in) {
+        (0, _) => crate::i18n::tn("No results in {} file.", "No results in {} files.", searched as usize, &[]),
+        (_, 1) => crate::i18n::tn("{} result in 1 file", "{} results in 1 file", matches as usize, &[]),
+        _ => crate::i18n::tn("{0} result in {1} files", "{0} results in {1} files", matches as usize, &[&found_in]),
+    };
+    match cut {
+        Some(Cut::TooSlow) => crate::i18n::tf("{0} (incomplete: this pattern takes too long in some files)", &[&found.trim_end_matches('.')]),
+        Some(Cut::Limit(max)) if matches > 0 => crate::i18n::tf("{0} (stopped at {1})", &[&found, &max]),
+        _ => found,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_cut_short_never_reads_as_complete() {
+        let _en = crate::i18n::LangGuard::set("en");
+        assert_eq!(done_text(0, 0, 3, None), "No results in 3 files.");
+        assert_eq!(done_text(0, 0, 3, Some(Cut::TooSlow)), "No results in 3 files (incomplete: this pattern takes too long in some files)");
+        assert_eq!(done_text(2, 1, 3, Some(Cut::TooSlow)), "2 results in 1 file (incomplete: this pattern takes too long in some files)");
+        assert_eq!(done_text(9, 2, 3, Some(Cut::Limit(9))), "9 results in 2 files (stopped at 9)");
     }
 }

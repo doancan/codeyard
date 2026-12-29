@@ -13,11 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SSH: `codeyard FILE[:LINE[:COLUMN]]` works in a terminal on the server and opens the file in the window the terminal belongs to; `--wait` returns when its tab is closed, also after a dropped connection or *Reload Window*. Containers and WSL have it too. A file opens at once only for the terminal you are in; another terminal is marked and its file waits until you go there.
 - Command line: `codeyard FILE:LINE[:COLUMN]` no longer needs `-g`, unless a file has that whole name.
 - SSH: `git commit` and Git's other editor calls open in Codeyard in these terminals, unless you have chosen an editor (`GIT_EDITOR`, `core.editor`, `VISUAL`, `EDITOR`).
+- Find in Files and Replace in Files find text that spans lines: press ⇧↵ in the search field, paste several lines, or use `\n` in a
+  regular expression. A line break matches LF and CRLF files alike, a result shows it as "↵", and opening the result selects the whole
+  match. The replacement field takes several lines too. Queries without a line break still match line by line.
 
 ### Changed
 
+- Extensions: `workspace.search` with a line break in the pattern reports matches that span lines; the range ends on the last one.
 - SSH: a dropped connection is waited for 3 hours instead of 5 minutes, on the server and in the app, also while this computer sleeps. Programs in the terminals therefore keep running on the server that long after a crash of the app or the computer too.
 - SSH: reconnecting stops at once when only you can help (a changed host key, a refused login), and never asks for a password again and again.
+- CI: a pull request is tested on Linux, macOS and Windows before it is merged, and a release needs such a result for exactly its sources.
+- The Linux agent's size budget is 1792 KB (was 1664 KB): new features on SSH hosts took it over the old one.
 
 ### Fixed
 

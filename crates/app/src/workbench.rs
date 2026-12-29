@@ -1152,7 +1152,7 @@ impl Workbench {
             cx.subscribe_in(&tree, window, |this, _, event: &TreeEvent, window, cx| this.on_tree_event(event, window, cx)),
             cx.subscribe_in(&search, window, |this, _, event: &SearchEvent, window, cx| match event {
                 SearchEvent::Open { path, line, column, len } => {
-                    this.tabs.pending_reveal = Some((path.clone(), *line, *column, *len));
+                    this.tabs.pending_reveal = Some((path.clone(), *line, *column, len.clone()));
                     this.open_file(path.clone(), window, cx);
                 }
                 SearchEvent::OpenInEditor(spec) => drop(this.open_search_editor(spec.clone(), None, window, cx)),
@@ -2219,7 +2219,7 @@ impl Workbench {
         {
             let ed = self.tabs.editors[ix].clone();
             self.refresh_active_flags(cx);
-            ed.update(cx, |e, cx| e.reveal(line as usize, col as usize, len as usize, window, cx));
+            ed.update(cx, |e, cx| e.reveal_match(line as usize, col as usize, &len, window, cx));
             self.persist_session(cx);
             cx.notify();
             return;

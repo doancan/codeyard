@@ -1,6 +1,9 @@
 //! Local state: recently opened folders, hosts, session. SQLite, WAL.
 //! `schema.sql` at the crate root is the single source of the schema.
 
+#[cfg(test)]
+test_home::isolate!();
+
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 

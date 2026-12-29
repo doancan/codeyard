@@ -38,6 +38,7 @@ def run(root, binaries):
     suffix = ".exe" if os.name == "nt" else ""
     config, state, yard = root / "config", root / "state", root / "yard"
     config.mkdir()
+    (root / "home").mkdir()
     state.mkdir()
     metrics = root / "market.jsonl"
     handler = partial(SimpleHTTPRequestHandler, directory=str(yard))
@@ -50,7 +51,7 @@ def run(root, binaries):
         settings = {"update.check": "manual", "extensions.registries": [json.loads(registry)]}
         (config / "settings.jsonc").write_text(json.dumps(settings), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("CODEYARD_PERF")}
-        env.update(CODEYARD_CONFIG_DIR=str(config), CODEYARD_STATE_DIR=str(state),
+        env.update(HOME=str(root / "home"), CODEYARD_CONFIG_DIR=str(config), CODEYARD_STATE_DIR=str(state),
                    CODEYARD_PERF=str(metrics), CODEYARD_PERF_MARKET=str(KEYS), CODEYARD_PERF_EXIT="1")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

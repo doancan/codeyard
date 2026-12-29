@@ -1,0 +1,44 @@
+# Why a test may return early on a CI runner and still count as passed (scripts/ci-tests.py): `<linux|macos|windows>: <part of what
+# the test prints after SKIPPED>`. Any other skip fails the job, so a runner that loses a tool does not turn its tests into no-ops.
+
+# On no runner: the tests against the real debugpy, delve and rust-analyzer run only on a developer's machine that has them.
+linux: needs python3,debugpy, which is unavailable
+macos: needs python3,debugpy, which is unavailable
+windows: needs python3,debugpy, which is unavailable
+linux: needs go,dlv, which is unavailable
+macos: needs go,dlv, which is unavailable
+windows: needs go,dlv, which is unavailable
+linux: needs rust-analyzer,cargo, which is unavailable
+macos: needs rust-analyzer,cargo, which is unavailable
+windows: needs rust-analyzer,cargo, which is unavailable
+macos: needs rust-src, which is unavailable
+
+# On macOS only: lldb-dap and clangd come with Xcode, and the runner's sshd finds Cargo and rustup.
+linux: needs clang,lldb-dap,xcrun, which is unavailable
+linux: needs cargo,lldb-dap,xcrun, which is unavailable
+linux: needs clangd, which is unavailable
+linux: needs cargo on the SSH server's PATH, which is unavailable
+linux: needs rustup on the SSH server's PATH, which is unavailable
+windows: needs clang,lldb-dap,xcrun, which is unavailable
+windows: needs cargo,lldb-dap,xcrun, which is unavailable
+
+# Tests that need cyx or its WebAssembly target: `linux-tests` runs those of cyx and the step `ext_template_views` those of the app,
+# both with CODEYARD_REQUIRE_WASM.
+linux: the wasm32-wasip2 target is not installed
+macos: the wasm32-wasip2 target is not installed
+windows: the wasm32-wasip2 target is not installed
+linux: cyx is not built
+macos: cyx is not built
+windows: codeyard-exthost is not built (cargo build -p ext-host) or the sandbox is missing
+
+# No runner has it; the test covers its start file for the `codeyard` command.
+linux: fish is not installed
+macos: fish is not installed
+
+# Not on Windows.
+windows: needs codeyard-exthost, which cannot run here (its OS sandbox is unavailable
+windows: /usr/sbin/sshd is missing
+windows: codeyard-agent is missing
+windows: needs sh, which cannot run here (Windows has no /bin/sh
+windows: no zip tool
+windows: at 200 % on Windows: the title bar and the menu bar leave less than one view button

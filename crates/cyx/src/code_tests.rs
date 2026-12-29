@@ -35,7 +35,7 @@ fn toolchain() -> Option<PathBuf> {
     match missing {
         Some(why) if std::env::var_os("CODEYARD_REQUIRE_WASM").is_some() => panic!("CODEYARD_REQUIRE_WASM is set, but {why}"),
         Some(why) => {
-            eprintln!("skipped: {why}");
+            eprintln!("SKIPPED: {why}");
             None
         }
         None => exthost,
@@ -532,7 +532,7 @@ fn node() -> bool {
     match ok {
         false if std::env::var_os("CODEYARD_REQUIRE_WASM").is_some() => panic!("CODEYARD_REQUIRE_WASM is set, but Node.js 22 or newer is not on PATH"),
         false => {
-            eprintln!("skipped: Node.js 22 or newer is not on PATH");
+            eprintln!("SKIPPED: Node.js 22 or newer is not on PATH");
             false
         }
         true => true,

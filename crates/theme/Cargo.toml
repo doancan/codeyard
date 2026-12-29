@@ -12,3 +12,6 @@ serde_json = "1.0.154"
 
 [build-dependencies]
 serde_json = "1.0.154"
+
+[dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }

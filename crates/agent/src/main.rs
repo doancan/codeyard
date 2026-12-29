@@ -3,6 +3,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(test)]
+test_home::isolate!();
+
 fn main() {
     // The link the terminals of a server have on their PATH (see `agent::remote_command`).
     #[cfg(unix)]

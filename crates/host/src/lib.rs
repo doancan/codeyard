@@ -26,8 +26,6 @@ pub mod transfer;
 mod transport;
 
 use handshake::handshake;
-#[cfg(test)]
-use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
 pub use opens::OpenEvent;
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
 pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
@@ -1461,3 +1459,5 @@ mod opens_tests;
 mod reconnect_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+test_home::isolate!();

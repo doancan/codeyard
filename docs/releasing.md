@@ -25,11 +25,13 @@ variable `MACOS_RUNNER` to a JSON list of its labels, for example `["self-hosted
 is back on a hosted runner. Mind what it means: the job runs with the Apple signing secrets on a tag, so the Mac must be one you trust
 and keep updated; and the prebuild of a pull request (from this repository only, never a fork) builds on it too, without any secret.
 
-**What holds a release back.** A pull request from `develop` into `main` passes `release-ready` as soon as `clippy-linux`, `fast-checks`
-and `linux-tests` of `develop`'s run for the same commit succeeded. The macOS tests of that run are advisory (they take the longest and
-a macOS failure shows in the run), the memory and size budgets are not run in CI at all (`scripts/check.sh --budgets` on a Retina Mac
-is where they count), and `linux-tests` runs on the self-hosted runner `ci05`, whose build directory survives between runs; it never
-runs for a pull request from a fork. `clippy-linux` runs there too for this repository's own branches. While `ci05` is offline those two
+**What holds a release back.** A tag and a pull request from `develop` into `main` (`release-ready`) both need a full run of `ci.yml` that
+succeeded for exactly the same git tree, on Linux, macOS and Windows (`scripts/ci-gate.py find`; [testing.md](testing.md)); the newest one decides. Usually the
+pull request's run before the merge is that result. Both wait up to 90 minutes for one that is still going; a run that failed, was
+cancelled or never existed stops them, also with `RELEASE_BUILD_ON_TAG`. Then run the workflow `ci` on the commit, or rerun its failed
+jobs, and rerun the stopped job. The memory and size budgets are not run in CI at all (`scripts/check.sh --budgets` on a Retina Mac
+is where they count). `linux-tests` and `clippy-linux` run on the self-hosted runner `ci05`, whose build directory survives between runs,
+never for a pull request from a fork. While `ci05` is offline those two
 jobs wait in the queue and so does every pull request: set the repository variable `CI_LINUX_RUNNER` to `["ubuntu-latest"]` (Settings → Secrets and
 variables → Actions → Variables, or `gh variable set CI_LINUX_RUNNER --body '["ubuntu-latest"]'`) to run them on GitHub's runners (slower: no
 surviving build directory), and delete the variable when `ci05` is back. Without a matching run (a commit made straight on `main`, a run older than 14 days, a failed prebuild)
@@ -56,7 +58,7 @@ For the portable archive, the accepted Apple submission ID and the submitted exe
 writes) must also match the tested portable `codeyard`. The package check rejects bundled Docker clients,
 VM files and Codeyard Runtime helpers. The app still includes the Linux ARM64 agent for offline SSH connections.
 
-The pull request gate runs the notarization orchestration tests (`scripts/test-macos-notarization.py`), the prebuild lookup test and
+The check `fast-checks` runs the notarization orchestration tests (`scripts/test-macos-notarization.py`), the prebuild lookup test and
 the Windows predecessor test with disposable inputs. Signed rehearsals run them again before producing packages.
 
 **Build caches.** Every build job restores a `rust-cache` of the dependencies, so a release compiles only Codeyard's own crates (a few

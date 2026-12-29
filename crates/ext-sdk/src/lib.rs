@@ -27,6 +27,9 @@
 //!
 //! Design: docs/plugin-architecture.md §5.2.
 
+#[cfg(test)]
+test_home::isolate!();
+
 extern crate self as codeyard_extension;
 
 mod context;

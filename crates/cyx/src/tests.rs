@@ -262,7 +262,7 @@ fn a_vsix_is_unpacked() {
     let vsix = root.join("owl.vsix");
     let zipped = std::process::Command::new("zip").arg("-qr").arg(&vsix).arg("extension").current_dir(&stage).status();
     if !zipped.is_ok_and(|s| s.success()) {
-        eprintln!("skipping: no zip tool");
+        eprintln!("SKIPPED: no zip tool");
         return;
     }
     let r = vscode::import(&vsix, Some(&root.join("out"))).unwrap();
