@@ -196,10 +196,22 @@ impl ScmPanel {
             move |h, root| {
                 for rel in &conflicted {
                     let abs = format!("{}/{rel}", root.trim_end_matches('/'));
-                    let text = match h.read(&abs) {
+                    // Only a file has markers. A submodule is a folder, and of a link git keeps where it leads.
+                    let read = match h.lstat(&abs) {
+                        Ok(meta) if meta.kind != proto::Kind::File => continue,
+                        Ok(_) => h.read(&abs),
+                        Err(e) => Err(e),
+                    };
+                    let text = match read {
                         Ok((text, _)) => text,
                         // Deleting the file is a way to resolve the conflict.
                         Err(host::HostError::Op(proto::Error::NotFound(_))) => continue,
+                        Err(host::HostError::Op(proto::Error::TooLarge { limit, .. })) => {
+                            return Err(crate::i18n::tf(
+                                "{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.",
+                                &[&ui::file_name(rel), &(limit >> 20)],
+                            ));
+                        }
                         Err(e) => {
                             let why = e.to_string();
                             return Err(crate::i18n::tf(

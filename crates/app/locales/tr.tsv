@@ -576,6 +576,7 @@ Close details	Ayrıntıları kapat
 Copy the full hash	Tam özeti kopyala
 Loading…	Yükleniyor…
 Could not read the commit: {}	Commit okunamadı: {}
+{0} was not staged: files above {1} MB are not checked for merge conflict markers. When it is resolved, stage it with `git add` in the terminal.	{0} stage'e alınmadı: {1} MB'tan büyük dosyalarda birleştirme çakışma işaretlerine bakılmaz. Çakışmayı çözdükten sonra dosyayı terminalde `git add` ile stage'e alın.
 {0} was not staged: it could not be checked for merge conflict markers. {1}	{0} stage'e alınmadı: birleştirme çakışma işaretleri kalıp kalmadığına bakılamadı. {1}
 {} still has merge conflict markers. Resolve them (Accept Current / Incoming / Both) and save first.	{} içinde hâlâ birleştirme çakışma işaretleri var. Önce bunları çözün (Geçerli / Gelen / İkisini de Kabul Et) ve kaydedin.
 No changes to discard	Atılacak değişiklik yok
