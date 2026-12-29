@@ -959,7 +959,7 @@ pub fn connect_session(alias: &str, bundle: &AgentBundle, session: Option<String
         Target::DevContainerRuntime { engine, .. } => format!("devcontainer://{engine}"),
         Target::Wsl(d) => format!("wsl://{d}"),
     };
-    RemoteHost::connect(connector, session.unwrap_or_else(crate::random_token), label)
+    RemoteHost::connect(connector, session.unwrap_or_else(crate::random_token), label).map(RemoteHost::offering_opens)
 }
 
 /// Forward a local port to a server port (or remove it with `cancel`). Reuses the open

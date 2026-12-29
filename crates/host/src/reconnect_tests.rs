@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 use super::*;
 
 /// A daemon on a socket of its own, and the connections made to it.
-struct Daemon {
+pub(super) struct Daemon {
     dir: std::path::PathBuf,
-    sock: std::path::PathBuf,
+    pub(super) sock: std::path::PathBuf,
 }
 
 impl Daemon {
-    fn start(name: &str) -> Self {
+    pub(super) fn start(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("cy-reconnect-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("d.sock");
@@ -43,7 +43,7 @@ const AWAY: Duration = Duration::from_millis(300);
 
 /// A network that can go away: connections are cut, and attempts wait until it is back.
 #[derive(Default)]
-struct Network {
+pub(super) struct Network {
     down: AtomicBool,
     /// Connections stay open and carry nothing, as when the network is gone and nobody has noticed yet.
     dead: Arc<AtomicBool>,
@@ -77,7 +77,7 @@ impl Write for Carried {
 }
 
 impl Network {
-    fn connector(self: &Arc<Self>, sock: &std::path::Path) -> Connector {
+    pub(super) fn connector(self: &Arc<Self>, sock: &std::path::Path) -> Connector {
         let (network, sock) = (self.clone(), sock.to_path_buf());
         Arc::new(move || {
             while network.down.load(Ordering::SeqCst) {
@@ -98,7 +98,7 @@ impl Network {
     }
 
     /// Away, and known to be, while `meanwhile` runs.
-    fn drop_while(&self, host: &RemoteHost, meanwhile: impl FnOnce()) {
+    pub(super) fn drop_while(&self, host: &RemoteHost, meanwhile: impl FnOnce()) {
         self.down.store(true, Ordering::SeqCst);
         self.cut();
         wait_for("the drop", || host.shared.broken().is_some());
@@ -158,7 +158,7 @@ impl Drop for Daemon {
     }
 }
 
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < deadline, "{what}");

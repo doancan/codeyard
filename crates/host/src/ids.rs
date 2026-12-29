@@ -37,6 +37,7 @@ impl Ids {
             | Response::PtyOutput { pty: id, .. }
             | Response::PtyExit { pty: id, .. }
             | Response::PtyAttached { pty: id, .. }
+            | Response::OpenFile { pty: id, .. }
             | Response::ProcSpawned { proc: id }
             | Response::ProcOutput { proc: id, .. }
             | Response::ProcExit { proc: id, .. } => *id = self.ours(*id),
@@ -104,6 +105,7 @@ impl Shared {
         for (_, tx) in self.ptys.locked().drain() {
             let _ = tx.send(PtyEvent::Exit(None));
         }
+        self.tell_open(OpenEvent::AllEnded);
     }
 
     /// The terminals still to be ended, by the server's numbers.

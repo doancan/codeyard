@@ -11,6 +11,7 @@ pub use clock::use_skipping_clock;
 pub mod forward;
 mod handshake;
 mod ids;
+mod opens;
 mod outbox;
 mod programs;
 mod reconnect;
@@ -27,6 +28,7 @@ mod transport;
 use handshake::handshake;
 #[cfg(test)]
 use handshake::{SHELL_NOISE_LIMIT, skip_to_attach_sync};
+pub use opens::OpenEvent;
 pub use programs::{codeyard_runtime_helper, find_program, process_command};
 pub use reconnect::{RECONNECT_WINDOW, ReconnectHold};
 use reconnect::{Reconnect, reader_loop};
@@ -353,6 +355,13 @@ pub trait Host: Send + Sync + 'static {
     fn fs_events(&self) -> mpsc::Receiver<FsChanges>;
     /// Connection state (reconnection).
     fn status_events(&self) -> mpsc::Receiver<ConnStatus>;
+    /// Files that `codeyard` commands in this server's terminals want opened. Terminals started after this was first called
+    /// have the command. `None`: this machine's terminals have the app's own.
+    fn open_requests(&self) -> Option<mpsc::Receiver<OpenEvent>> {
+        None
+    }
+    /// What became of the request `open` ([`OpenEvent::Asked`]). Not said while the connection is down: the server asks again.
+    fn answer_open(&self, _open: u64, _state: proto::OpenState) {}
     /// Start a long-running process (language server). `Exit(None)` arrives if the connection drops.
     fn proc_spawn(&self, program: &str, args: Vec<String>, cwd: Option<String>) -> Result<Proc>;
     /// LSP/DAP readers treat a disconnected output stream as a failed service.
@@ -581,6 +590,8 @@ struct Shared {
     child: Mutex<Option<Child>>,
     stderr: Mutex<Arc<Mutex<String>>>,
     status: Mutex<Vec<mpsc::Sender<ConnStatus>>>,
+    /// Files the server's terminals want opened (opens.rs).
+    opens: Mutex<opens::Taking>,
     /// Watch set to resend on reconnect.
     last_watch: Mutex<Option<Vec<String>>>,
     closing: std::sync::atomic::AtomicBool,
@@ -734,6 +745,8 @@ impl Shared {
                         let _ = tx.send(changes);
                     }
                 }
+                Response::OpenFile { open, pty, file } => self.tell_open(OpenEvent::Asked { open, pty, file }),
+                Response::OpenEnded { open } => self.tell_open(OpenEvent::Ended { open }),
                 Response::ProcOutput { proc, data } => {
                     let mut procs = self.procs.locked();
                     if let Some(tx) = procs.get(&proc)
@@ -1377,6 +1390,12 @@ impl Host for RemoteHost {
     fn status_events(&self) -> mpsc::Receiver<ConnStatus> {
         RemoteHost::status_events(self)
     }
+    fn open_requests(&self) -> Option<mpsc::Receiver<OpenEvent>> {
+        self.take_opens()
+    }
+    fn answer_open(&self, open: u64, state: proto::OpenState) {
+        self.say_opened(open, state);
+    }
 }
 
 /// A request that changes files: once sent, an unanswered one may still have been carried out.
@@ -1436,6 +1455,8 @@ impl Drop for RemoteHost {
 mod copy_tests;
 #[cfg(test)]
 mod exec_cancel_tests;
+#[cfg(all(test, unix))]
+mod opens_tests;
 #[cfg(all(test, unix))]
 mod reconnect_tests;
 #[cfg(test)]
