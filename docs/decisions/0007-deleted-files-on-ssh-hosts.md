@@ -32,7 +32,7 @@ file for good.
   be as it was made (empty, or these bytes) when it is looked at after its `Fingerprint` was taken. So an edit made right after
   the operation counts as an edit.
 - **Removing is done by handles.** On Unix each folder is opened as itself (`O_NOFOLLOW`), given its owner's permissions through that
-  handle, and emptied relative to it, so a folder swapped for a link meanwhile leads nowhere else. On Windows the standard
+  handle (on Linux by its path in `/proc/self/fd`), and emptied relative to it, so a folder swapped for a link meanwhile leads nowhere else. On Windows the standard
   library's `remove_dir_all` does the same (`NtOpenFile` relative to the parent, reparse points not followed, the read-only
   attribute ignored on NTFS). Not covered there: a single file's read-only attribute is cleared by its path.
 
@@ -46,6 +46,9 @@ file for good.
   twice and deleted for good. A program that opened a file before that and writes to it after the second comparison of that file
   loses what it writes. That is the time between the comparison and the removal of a tree: milliseconds, longer for thousands of
   files.
+- Contents are not compared: an edit that keeps a file's length and falls into the same tick of the file system's clock as the copy
+  (a few milliseconds, up to 16 on Windows) is not seen. The entry with the edit is then in the folder, or gone where it cannot be
+  kept.
 - Deleting does not free disk space at once, and what was deleted, secrets too, can be read by the user (and root) on the server for
   up to 7 days. Entries stay longer when nobody connects any more. The user guide says how to empty the folder.
 - **The clock.** The age is in the entry's name, by the machine's clock. When that is put forward, entries of earlier connections go

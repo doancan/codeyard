@@ -134,14 +134,15 @@ fn a_changed_entry_whose_name_was_taken_stays_where_it_is() {
     fs::write(&path, "copied").unwrap();
     let value = of(&path).unwrap();
     fs::rename(&path, &hidden).unwrap();
-    fs::write(&hidden, "edited").unwrap();
+    // Longer: of the same length, within one tick of the file system's clock, it could not be told from the copy.
+    fs::write(&hidden, "edited since").unwrap();
     fs::write(&path, "another").unwrap();
     let Err(Error::Conflict { path: at, .. }) = return_if_changed(&hidden, &path, value) else { panic!() };
     assert_eq!(Path::new(&at), hidden);
-    assert_eq!((fs::read_to_string(&path).unwrap(), fs::read_to_string(&hidden).unwrap()), ("another".into(), "edited".into()));
+    assert_eq!((fs::read_to_string(&path).unwrap(), fs::read_to_string(&hidden).unwrap()), ("another".into(), "edited since".into()));
     fs::remove_file(&path).unwrap();
     let Err(Error::Conflict { path: at, .. }) = return_if_changed(&hidden, &path, value) else { panic!() };
-    assert_eq!((Path::new(&at), fs::read_to_string(&path).unwrap()), (path.as_path(), "edited".into()));
+    assert_eq!((Path::new(&at), fs::read_to_string(&path).unwrap()), (path.as_path(), "edited since".into()));
 }
 
 /// A copy answers how it was left before anyone else could reach it.

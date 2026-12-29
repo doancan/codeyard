@@ -28,8 +28,7 @@ fn walk(path: &Path, depth: usize, remaining: &mut usize) -> io::Result<u64> {
     }
     *remaining -= 1;
     let meta = fs::symlink_metadata(path)?;
-    // Windows gives a file the creation time of the one that had its name seconds ago, so there a move can change the entry's own.
-    let mut seen = if cfg!(windows) && depth == 0 { Vec::new() } else { identity(&meta) };
+    let mut seen = identity(path, &meta)?;
     if meta.is_dir() {
         seen.push(b'd');
         let mut entries: Vec<_> = fs::read_dir(path)?.map(|entry| entry.map(|e| e.file_name())).collect::<io::Result<_>>()?;
@@ -53,16 +52,15 @@ fn walk(path: &Path, depth: usize, remaining: &mut usize) -> io::Result<u64> {
 }
 
 #[cfg(unix)]
-fn identity(meta: &fs::Metadata) -> Vec<u8> {
+fn identity(_: &Path, meta: &fs::Metadata) -> io::Result<Vec<u8>> {
     use std::os::unix::fs::MetadataExt;
-    [meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat()
+    Ok([meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat())
 }
 
-/// Windows: see `file_id`.
+/// The creation time would not do: Windows gives a file the one of the file that had its name until seconds ago.
 #[cfg(not(unix))]
-fn identity(meta: &fs::Metadata) -> Vec<u8> {
-    let created = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
-    created.as_nanos().to_le_bytes().to_vec()
+fn identity(path: &Path, _: &fs::Metadata) -> io::Result<Vec<u8>> {
+    Ok(super::file_identity::entry(path)?.to_le_bytes().to_vec())
 }
 
 /// Take `path` away if its fingerprint is still `expected`; otherwise `Conflict`, naming where the entry is.

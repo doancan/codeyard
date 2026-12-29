@@ -482,7 +482,8 @@ pub struct Meta {
     /// The file's identity on its filesystem (Unix: device and inode mixed into one value); 0 where unknown.
     /// Writing to a file or into a folder keeps it; deleting and creating the path again changes it.
     pub file_id: u64,
-    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it.
+    /// Creation time in Unix epoch milliseconds; 0 where the filesystem does not keep it, and in an `Lstat` on Windows, whose
+    /// `file_id` identifies the entry (`Stat` has none there).
     pub created_ms: i64,
 }
 

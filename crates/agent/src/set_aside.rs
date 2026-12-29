@@ -111,7 +111,7 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
             continue;
         }
         let going = format!("{PURGE}{name}");
-        let removed = match dir.rename(&name, &dir, &going) {
+        let removed = match retry_while_open(|| dir.rename(&name, &dir, &going)) {
             Ok(()) => remove_in(&dir, &folder.join(going)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
@@ -124,6 +124,21 @@ pub(super) fn clean(folder: &Path, now: Duration, running: Duration) -> Result<(
         }
     }
     first_error.map_or(Ok(()), Err)
+}
+
+/// Windows does not rename a folder while anything in it is open, as another client that measures it has it for a moment.
+fn retry_while_open(rename: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    for _ in 0..50 {
+        match rename() {
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return other,
+        }
+    }
+    rename()
 }
 
 /// The time and the process in a name `keep` made: `<milliseconds>-<process>-<count>`.
@@ -153,7 +168,7 @@ fn make_folder(folder: &Path) -> io::Result<()> {
     }
     let dir = open_ours(folder)?;
     #[cfg(unix)]
-    dir.into_std_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    super::fileops::owner_only(&dir)?;
     #[cfg(not(unix))]
     drop(dir);
     Ok(())

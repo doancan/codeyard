@@ -208,25 +208,41 @@ fn remove_entry(parent: &Dir, name: &std::ffi::OsStr) -> io::Result<()> {
     if !parent.symlink_metadata(name)?.is_dir() {
         return parent.remove_file(name);
     }
-    let owner_only = || cap_std::fs::Permissions::from_mode(0o700);
     let dir = match parent.open_dir_nofollow(name) {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            // It cannot be opened to be changed by its handle. Neither call leaves `parent`; the first one is not there on
-            // older Linux kernels, the second needs /proc.
-            parent.set_symlink_permissions(name, owner_only()).or_else(|_| parent.set_permissions(name, owner_only()))?;
+            // macOS: it cannot be opened to be changed by its handle. Linux opens it whatever its permissions are.
+            parent.set_symlink_permissions(name, cap_std::fs::Permissions::from_mode(0o700))?;
             parent.open_dir_nofollow(name)?
         }
         opened => opened?,
     };
-    let dir = dir.into_std_file();
-    dir.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    let dir = Dir::from_std_file(dir);
+    owner_only(&dir)?;
     let names: Vec<_> = dir.entries()?.map(|entry| entry.map(|e| e.file_name())).collect::<io::Result<_>>()?;
     for child in names {
         gone_is_removed(remove_entry(&dir, &child))?;
     }
     drop(dir);
     parent.remove_dir(name)
+}
+
+/// Give the open folder to its owner alone (0700).
+#[cfg(unix)]
+pub(super) fn owner_only(dir: &Dir) -> io::Result<()> {
+    use cap_std::fs::PermissionsExt;
+    if dir.dir_metadata()?.permissions().mode() & 0o777 == 0o700 {
+        return Ok(());
+    }
+    let permissions = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    // On Linux the handle is an `O_PATH` one, which `fchmod` refuses; this path names what is open, not what has its name now.
+    #[cfg(target_os = "linux")]
+    {
+        fs::set_permissions(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(dir)), permissions)
+            .map_err(|e| io::Error::other(format!("could not change its permissions through /proc: {e}")))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        dir.try_clone()?.into_std_file().set_permissions(permissions)
+    }
 }
 
 /// Windows: the standard library removes a folder by handles, follows no link and ignores the read-only attribute.
