@@ -258,6 +258,8 @@ pub struct TerminalView {
     transient: bool,
     /// The token to take this terminal back after a restart (a terminal kept by the terminal daemon).
     token: Option<crate::terminal_session::SavedPty>,
+    /// Where its output comes from now (terminal_attach.rs).
+    source: attach::Source,
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
     events: Listener,
@@ -393,6 +395,7 @@ impl TerminalView {
             has_shell: false,
             transient: false,
             token: None,
+            source: Default::default(),
             term,
             parser: Processor::new(),
             events,
@@ -543,9 +546,15 @@ impl TerminalView {
         if self.exit.is_none() {
             // Nothing reads the mouse any more (the program is gone, or the SSH connection dropped under it): without this the
             // clicks go nowhere and the last output cannot be selected and copied.
-            self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>");
+            match code {
+                Some(_) => self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>"),
+                None => self.suspend_modes(),
+            }
             self.selecting = false;
             self.exit = Some(code);
+            if code.is_some() || self.source.ended_unseen {
+                self.pty = None;
+            }
             cx.emit(TerminalEvent::Exited);
             cx.notify();
         }
@@ -589,8 +598,11 @@ impl TerminalView {
         if self.closed.replace(true) {
             return;
         }
-        if let Some(id) = self.pty {
-            self.host.pty_kill(id);
+        // One that waits for its shell knows it by its token: the shell may run on, and nobody else would end it.
+        match (self.pty, &self.token) {
+            (Some(id), _) => self.host.pty_kill(id),
+            (None, Some(token)) if self.waits_for_its_shell() && !token.is_unstarted() => self.host.pty_kill_saved(token.pty),
+            _ => {}
         }
     }
 
@@ -1332,6 +1344,8 @@ impl Render for TerminalView {
             Some(c) => crate::i18n::tf("Process exited with code {}. Press any key to close.", &[&c]),
             None => crate::i18n::t("Process ended. Press any key to close.").to_string(),
         });
+        let exit_line =
+            exit_line.or_else(|| self.waits_for_its_shell().then(|| crate::i18n::t("Waiting for the connection to this terminal's shell.").to_string()));
         div()
             .id("terminal")
             .key_context("Terminal")

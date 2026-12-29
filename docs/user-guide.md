@@ -418,7 +418,9 @@ terminals come back on a daemon of the new version: agents resume their conversa
 the old daemon is ended, so programs that were running in plain terminals are ended (the terminals start as new shells).
 An update that keeps the protocol takes the same shells and agents back, still running.
 Environment variables from terminal profiles are not saved. Task and test output terminals are not restored. Over SSH, a
-dropped connection reconnects to the shells that are still running on the server (they are not restarted).
+dropped connection, *Developer: Reload Window* and *Remote: Reconnect* go on with the shells that are still running on the
+server, and the terminals show what they showed: the same screen, history, colors, full-screen program and command marks
+(see [Remote SSH](#remote-ssh)).
 
 Terminal line editing works as in Terminal.app: ⌘← / ⌘→ jump to the start / end of the line, ⌥← / ⌥→ move by word,
 ⌘⌫ deletes to the start of the line, ⌘⌦ to its end and ⌥⌦ the next word (these are the shell's own keys, Ctrl+A, Ctrl+E,
@@ -2731,9 +2733,9 @@ Only the last 8 KB of the failed command's output is looked at. `"terminal.quick
 
 Your own startup files are still read. `"terminal.shellIntegration": false` turns it off. bash before 4.4 (the macOS
 system bash is 3.2) marks prompts and the folder only, so it has no command dots or jumps, recent commands or quick fixes. On Windows, PowerShell
-(Windows PowerShell 5.1 and PowerShell 7) is marked where Windows' console host passes the marks on to the terminal, as
-current Windows 11 does; with an older console host PowerShell runs as before, unmarked. cmd has no way to mark its
-commands.
+(Windows PowerShell 5.1 and PowerShell 7) is marked; cmd has no way to mark its commands. The marks need the console host
+Codeyard ships (`conpty.dll` and `OpenConsole.exe`): keep both beside `Codeyard.exe`, or commands can be marked in
+the wrong place on Windows versions before 11 24H2.
 
 **Profiles.** *Terminal: New Terminal with Profile…* lists your profiles and the shells installed on the machine, and
 *Terminal: Select Default Profile…* picks the one new terminals use. Profiles are defined in `terminal.profiles.macos`,
@@ -3097,14 +3099,24 @@ copied to `~/.cache/codeyard/` on the server (SHA-256 checked). Passwords, key p
 one-time codes and unknown host keys are asked in the window (the app acts as `SSH_ASKPASS`
 over a private socket; nothing is written to disk or the environment).
 
-If the connection drops, the agent keeps running on the server for 5 minutes: the app
-reconnects on its own (status bar shows "Reconnecting") and terminals and language servers continue where they were.
+If the connection drops, your terminals keep running on the server for `terminal.disconnectedSessionTimeout` minutes (180 by
+default, at most 1440), and the app tries to reconnect as long (status bar shows "Reconnecting"), also after this computer
+slept: terminals and language servers continue where they were. The server cannot tell a lost network from a crash of this
+computer, so what you ran goes on that long after a crash too; set a shorter time if it should not. With 0 the terminals end
+when the connection drops; the app still tries to reconnect for 5 minutes. Quitting Codeyard is different: the terminals
+then wait for `terminal.persistentSessionTimeout`, and closing the window ends them at once. That needs the connection: when
+you quit or close the window while it is down, the server cannot be told and the terminals run on for up to
+`terminal.disconnectedSessionTimeout`. If the session on the server ended meanwhile (the time ran out, the
+server restarted), each terminal keeps its text and goes on with a new shell in the folder it was in, after a line that says
+so; nothing that ran before is started again. A terminal whose shell ended by itself stays ended, also when that happened while
+the connection was down: you see its last output and its exit code, or a line that says the code is not known.
+Reconnecting ends early when only you can help: a changed host key, a refused login, or a password question nobody answered.
 If it cannot reconnect, a message gives the reason and a **Reconnect** button; your open files and unsaved changes
 stay in their tabs (saving waits for the connection; *File: Save a Copy to This Computer…* keeps a local copy).
 **Remote: Reconnect** (also *Developer: Reload Window*) connects to the window's server again and puts everything back
 where it was: the folder and its tabs (files with unsaved changes come back from their hot-exit backups, so reconnecting
-does not ask you to save first), the terminals that kept running on the server, and the port forwards on the same local
-ports. It also works while the connection is up but stuck. Connection errors say what to do about them (changed host key,
+does not ask you to save first), the terminals that kept running on the server with everything they showed, and the port forwards on the same local
+ports. Terminals (and tabs) come back only with `window.restoreSession` on, the default; with it off, reloading closes the terminals. It also works while the connection is up but stuck. Connection errors say what to do about them (changed host key,
 refused key, unknown host, timeout, a broken jump host, …), and a stale shared connection is restarted on its own.
 A file that is deleted or changed on the server while you edit it shows a banner instead of being overwritten.
 

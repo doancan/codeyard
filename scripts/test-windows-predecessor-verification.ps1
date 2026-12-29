@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-release-predecessor.ps1')
 . (Join-Path $PSScriptRoot 'windows-package-version.ps1')
+. (Join-Path $PSScriptRoot 'windows-conpty.ps1')
 
 foreach ($version in @('0.0.0', '0.13.4', '0.13.4-preview.1', '0.13.4+build.01', '0.13.4-preview.1+build.01', '2147483647.0.0-0+0001')) {
     $name = "Codeyard-$version-windows-x64"

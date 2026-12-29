@@ -112,6 +112,9 @@ pub struct Settings {
     pub terminal_persistent_scrollback: usize,
     /// Minutes terminals keep running after Codeyard quits, crashes or is killed (`terminal.persistentSessionTimeout`; 0: not kept).
     pub terminal_persistent_session_timeout: u64,
+    /// Minutes an SSH project's terminals keep running on the server when the connection drops (`terminal.disconnectedSessionTimeout`;
+    /// 0: they end with the connection).
+    pub terminal_disconnected_session_timeout: u64,
     pub terminal_scroll_sensitivity: f32,
     /// When a program in the terminal may put text on the clipboard (OSC 52): "copy" (right after you copy in it: a drag or a
     /// double-click let go, or Ctrl+C), "always" or "off".
@@ -425,6 +428,7 @@ impl Default for Settings {
             terminal_allow_clear_history: false,
             terminal_persistent_scrollback: 0,
             terminal_persistent_session_timeout: 5,
+            terminal_disconnected_session_timeout: 180,
             terminal_scroll_sensitivity: 2.,
             terminal_allow_clipboard_write: "copy".into(),
             terminal_right_click: "menu".into(),

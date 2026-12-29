@@ -115,9 +115,10 @@ fn close(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The app quits (what `on_app_quit` does to every window, then the windows go): the session stays for the next start.
+/// The app quits (what `on_app_quit` does to every window, then the windows go): the session stays for the next start. The ssh
+/// connections of tests that run at the same time are left alone; `quit_over_ssh` closes them too.
 fn quit(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
-    wb.update(cx, |wb, cx| wb.keep_terminals_for_restart(cx));
+    cx.cx.update(tell_servers);
     close(wb, cx);
 }
 
@@ -289,10 +290,19 @@ fn pid_of(term: &Entity<crate::terminal::TerminalView>, cx: &mut gpui::VisualTes
 
 /// Every window of the app goes, as at quit (the main one marked to keep its terminals first).
 fn quit_all(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
-    wb.update(cx, |wb, cx| {
-        wb.persist_session(cx);
-        wb.keep_terminals_for_restart(cx);
-    });
+    wb.update(cx, |wb, cx| wb.persist_session(cx));
+    cx.cx.update(tell_servers);
+    close_every_window(wb, cx);
+}
+
+/// The whole of a quit with SSH folders open, as `main` does it. Only for tests that hold the test sshd.
+fn quit_over_ssh(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
+    wb.update(cx, |wb, cx| wb.persist_session(cx));
+    cx.cx.update(leave_servers);
+    close_every_window(wb, cx);
+}
+
+fn close_every_window(wb: Entity<Workbench>, cx: &mut gpui::VisualTestContext) {
     drop(wb);
     cx.update(|window, _| window.remove_window());
     // The terminal windows go too, as every window does when the app quits.
@@ -403,7 +413,7 @@ fn an_ssh_folders_terminal_is_taken_back_after_a_restart(cx: &mut gpui::TestAppC
         });
         // Nothing of the window may outlive it here: its connection must go as a quitting app's does.
         drop(term);
-        quit_all(wb, vcx);
+        quit_over_ssh(wb, vcx);
         wait_for_bridge_gone(&sshd);
         std::fs::write(&release, "go\n").unwrap();
         wait_for_file(&printed);
@@ -441,7 +451,7 @@ fn an_ssh_workspaces_terminal_is_taken_back_after_a_restart(cx: &mut gpui::TestA
         let term = wb.read_with(vcx, |wb, _| wb.terminals[0].clone());
         let pid = pid_of(&term, vcx, &dir.join("pid-1"));
         drop(term);
-        quit_all(wb, vcx);
+        quit_over_ssh(wb, vcx);
         wait_for_bridge_gone(&sshd);
         pid
     };
@@ -486,7 +496,7 @@ fn an_ssh_session_kept_for_a_restart_hands_its_shell_to_the_next_connection() {
     wait_for_bridge_gone(&sshd);
     std::fs::write(sshd.dir.join("release"), "go\n").unwrap();
     let second = host::ssh::connect_session(crate::test_sshd::ALIAS, &bundle, Some(session), |_| {}).unwrap();
-    let (back, _) = second.pty_adopt(id, token.0, token.1).unwrap();
+    let host::TakenBack { pty: back, .. } = second.pty_adopt(id, token.0, token.1).unwrap();
     read_until(&back, "printed-while-away");
     let pid = std::fs::read_to_string(&marker).unwrap().trim().to_string();
     second.pty_input(id, b"echo still-the-same-$$\n".to_vec());
@@ -534,7 +544,7 @@ impl Host for ScriptedDaemon {
     fn pty_spawn(&self, _: u16, _: u16, _: Option<String>, _: Option<String>) -> host::Result<host::Pty> {
         unimplemented!()
     }
-    fn pty_adopt(&self, _: u32, _: String, _: String) -> host::Result<(host::Pty, u64)> {
+    fn pty_adopt(&self, _: u32, _: String, _: String) -> host::Result<host::TakenBack> {
         Err((self.refuse_with)())
     }
     fn pty_input(&self, _: u32, _: Vec<u8>) {}
@@ -1248,3 +1258,9 @@ fn a_saved_session_on_the_unversioned_daemon_is_found_while_ours_runs(cx: &mut g
     assert_eq!(shell_pid(&wb, cx, &dir.join("pid-2")), first, "the same shell, from the unversioned daemon");
     assert!(!registry.any_attached(), "the empty session opened on ours is let go");
 }
+
+#[path = "workbench_term_reconnect_tests.rs"]
+mod reconnect;
+
+#[path = "workbench_term_link_tests.rs"]
+mod link;

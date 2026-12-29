@@ -241,5 +241,8 @@ Cheek), copied unchanged. The licence text is `crates/syntax/grammars/dockerfile
 
 - `vendor/gpui/`: GPUI 0.2.2 from Zed Industries, Apache-2.0, Copyright 2022 - 2025 Zed Industries, Inc., with local
   patches listed in `vendor/gpui/PATCHES.md`. The licence is `vendor/gpui/LICENSE-APACHE`.
+- `conpty.dll` and `OpenConsole.exe` (Windows packages only, not in the repository): Microsoft's console host from the
+  `Microsoft.Windows.Console.ConPTY` package (version in `scripts/windows-conpty.ps1`), MIT, Copyright (c) Microsoft Corporation,
+  unchanged. Its licence and notices are `installer/windows/conpty/LICENSE` and `NOTICE.md`.
 - `vendor/xattr/`: xattr 0.2.3 by Steven Allen, MIT or Apache-2.0, with a one-line Linux patch. Licences are
   `vendor/xattr/LICENSE-MIT` and `vendor/xattr/LICENSE-APACHE`.

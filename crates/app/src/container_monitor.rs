@@ -235,10 +235,18 @@ pub(crate) mod tests {
         pub fail_stats: AtomicBool,
         /// The agent daemon session it says it is attached to.
         session: Option<String>,
+        /// What it was told about keeping its session through a dropped connection (seconds).
+        pub kept: std::sync::Mutex<Vec<u64>>,
     }
     impl FixtureHost {
         pub fn new() -> Arc<Self> {
-            Arc::new(Self { inner: Arc::new(host::local()), calls: std::sync::atomic::AtomicUsize::new(0), fail_stats: AtomicBool::new(false), session: None })
+            Arc::new(Self {
+                inner: Arc::new(host::local()),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                fail_stats: AtomicBool::new(false),
+                session: None,
+                kept: Default::default(),
+            })
         }
 
         /// A host attached to the agent daemon session `id`.
@@ -258,6 +266,9 @@ pub(crate) mod tests {
         }
         fn session(&self) -> Option<String> {
             self.session.clone()
+        }
+        fn keep_through_drop(&self, secs: u64) {
+            self.kept.lock().unwrap().push(secs);
         }
         fn call(&self, r: proto::Request) -> host::Result<proto::Response> {
             self.inner.call(r)

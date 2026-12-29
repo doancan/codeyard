@@ -305,6 +305,12 @@ pub(super) struct PersistState {
     pub(super) term_socket: Option<super::term_daemon_glue::Sockets>,
     /// The window's session is being taken back; terminals outside the panel wait in `pending_moved` until it is.
     pub(super) term_restoring: bool,
+    /// Counts the restores of saved terminals: only the latest one places them.
+    pub(super) restore_turn: u64,
+    /// `remote.reconnects` when the latest restore asked for the saved terminals.
+    pub(super) restore_asked_at: u64,
+    /// The latest restore asked for them on an SSH connection to the session they ran in.
+    pub(super) restore_same_session: bool,
     /// The panel's terminals are being restored (any kind of restore, until it lands), and a new terminal was asked for
     /// meanwhile or before the restore started: it opens after them, so the restore is not dropped and the new shell
     /// runs where the window's do.
@@ -313,6 +319,8 @@ pub(super) struct PersistState {
     pub(super) pending_moved: Option<super::term_tabs_glue::restore::SavedTerminals>,
     /// Terminals outside the panel taken back before their places were restored (by position), waiting for them.
     pub(super) moved_back: super::term_tabs_glue::restore::MovedBack,
+    /// The views of a reloading window's terminals, until their shells are taken back (workbench_term_park.rs).
+    pub(super) parked: Option<super::term_daemon_glue::park::Parked>,
     /// The app is quitting and this window's terminals are kept for the next start: nothing ends them on the way out.
     pub(super) keeping_terminals: bool,
     /// The SSH session id this window resumed, so no other window of the app takes it.
@@ -332,6 +340,8 @@ pub(super) struct RemoteState {
     pub(super) conn: Conn,
     /// State of the still-open workspace while a different connection is pending.
     pub(super) connection_origin: Option<Conn>,
+    /// While Reload Window makes a new connection to this window's session: keeps the present one from taking it back.
+    pub(super) reconnect_hold: Option<host::ReconnectHold>,
     /// Folder to open once connected (if picked from recents).
     pub(super) pending_path: Option<String>,
     /// The folder of an SSH project whose first connection is being made or failed (nothing is open yet): the project is
@@ -345,6 +355,8 @@ pub(super) struct RemoteState {
     pub(super) transfer: Option<Arc<super::transfer::TransferRun>>,
     /// The Remote Explorer view.
     pub(super) view: super::remote_glue::RemoteView,
+    /// How many times the present connection, or one before it, came back by itself.
+    pub(super) reconnects: u64,
     /// Tests: how many times a dropped connection came back with its terminals kept. The notice says so too, but it goes away.
     #[cfg(test)]
     pub(super) resumed_reconnects: u32,

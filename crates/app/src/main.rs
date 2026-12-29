@@ -1461,16 +1461,10 @@ fn main() {
                 eprintln!("Codeyard Runtime shutdown: {err}");
             }
             workbench::remember_open_projects(cx);
-            host::ssh::close_all_masters();
+            workbench::leave_servers(cx);
             host::askpass::shutdown();
             if let Some(dir) = workbench::crash_dir() {
                 crash::session::end(&dir);
-            }
-            // Quitting is not closing: every window's terminals stay with the terminal daemon for the next start.
-            for window in cx.windows() {
-                if let Some(wb) = window.downcast::<Workbench>() {
-                    let _ = wb.update(cx, |wb, _, cx| wb.keep_terminals_for_restart(cx));
-                }
             }
             async {}
         })

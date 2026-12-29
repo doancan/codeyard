@@ -320,6 +320,15 @@ mod unix {
         }
     }
 
+    /// The session lets go of its writer when a newer connection takes it over (or this one ended): the socket closes then,
+    /// not when the far end does. A client whose network died says nothing for hours, and its connection would count as serving
+    /// the session all that time.
+    impl Drop for Peer {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     impl Peer {
         fn end(&self, error: &io::Error) {
             if error.kind() != io::ErrorKind::Interrupted {
@@ -794,8 +803,33 @@ mod tests {
         bye(&mut again.drain());
     }
 
+    /// A client whose network died without a word leaves a quiet connection behind: it ends as soon as the client's next
+    /// connection takes the session over, so the session is detached when that one ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_quiet_connection_ends_when_a_newer_one_takes_its_session() {
+        let daemon = StallDaemon::start("quiet", Duration::from_secs(60));
+        let mut old = daemon.open("s");
+        assert!(old.hello_within(Duration::from_secs(5)).is_some());
+        // Before the socket closes: macOS refuses it afterwards.
+        old.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut new = daemon.open("s");
+        assert!(new.hello_within(Duration::from_secs(5)).expect("answered").resumed);
+        let wait_for = |what: &str, f: &dyn Fn(&Entry) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !daemon.sessions_have("s", f) {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for("the old connection ends", &|e| e.connections == 1 && e.detached_since.is_none());
+        assert!(matches!(proto::read_frame::<Response>(&mut old.reader), Ok(None)), "its far end is told");
+        drop(new);
+        wait_for("the session is detached with its last connection", &|e| e.connections == 0 && e.detached_since.is_some());
+    }
+
     /// The old connection of a session resumed after a stall ends after the new one took the session (its socket is closed
-    /// when its write gives up): the session stays the new connection's. It is not marked detached, so reaping leaves it and
+    /// when its write gives up, or with the takeover): the session stays the new connection's. It is not marked detached, so reaping leaves it and
     /// its terminal alone; with `KeepFor 0` (end with the connection) it is not ended either. The two connections race for the
     /// session when the write gives up, so it is tried a few times. With `KeepFor 0` the old connection may still give up
     /// before the new one arrives on a very slow machine: the session has then ended with it, as asked, and the new connection gets a new one, so

@@ -16,6 +16,9 @@ type Handshake = (HostInfo, BufReader<Box<dyn Read + Send>>, BufWriter<Box<dyn W
 /// never answers.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Longest wait for what ssh says when it ends: its output closes a moment before the reason has been read.
+const REASON_LAG: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// [`HANDSHAKE_TIMEOUT`]; tests shorten it with `CODEYARD_HANDSHAKE_TIMEOUT_SECS`.
 fn handshake_timeout() -> std::time::Duration {
     std::env::var("CODEYARD_HANDSHAKE_TIMEOUT_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map_or(HANDSHAKE_TIMEOUT, std::time::Duration::from_secs)
@@ -28,6 +31,14 @@ pub(crate) fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake
     let disconnected = |m: String| {
         let tail = stderr.locked().trim().to_string();
         HostError::Disconnected(if tail.is_empty() { m } else { format!("{m}\n{tail}") })
+    };
+    let has_child = child.is_some();
+    let ended = |m: String| {
+        let started = std::time::Instant::now();
+        while has_child && stderr.locked().trim().is_empty() && started.elapsed() < REASON_LAG {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        disconnected(m)
     };
     let mut w = BufWriter::new(w);
     let hello = Request::Hello { client_version: proto::VERSION, session: session.map(str::to_string) };
@@ -52,8 +63,8 @@ pub(crate) fn handshake(t: Transport, session: Option<&str>) -> Result<Handshake
             Ok(Some(Frame { body: Response::Hello(info), .. })) => Ok((info, r)),
             Ok(Some(Frame { body: Response::Error(e), .. })) => Err(HostError::Op(e)),
             Ok(Some(other)) => Err(disconnected(format!("unexpected response: {:?}", other.body))),
-            Ok(None) => Err(disconnected("the agent closed the connection".into())),
-            Err(e) => Err(disconnected(e.to_string())),
+            Ok(None) => Err(ended("the agent closed the connection".into())),
+            Err(e) => Err(ended(e.to_string())),
         }
     })();
     match outcome {

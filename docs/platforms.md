@@ -48,7 +48,8 @@ SmartScreen warnings. The workflow requires Authenticode on new tags. [Windows s
 
 Native pieces:
 
-- The terminal uses ConPTY (Windows 10 1809 or newer); Git and language servers run without `/bin/sh`, resolve npm `.cmd`
+- The terminal uses ConPTY (Windows 10 1809 or newer) with Microsoft's current console host, shipped beside the EXE
+  ([decision 0005](decisions/0005-bundled-console-host.md)); Git and language servers run without `/bin/sh`, resolve npm `.cmd`
   launchers and hide console windows; the application menu bar replaces the macOS global menu.
 - Accessibility: the AccessKit tree reaches UI Automation (NVDA, JAWS, Narrator) through `accesskit_windows`; the window
   opens hidden and is shown once the adapter is attached. Not yet tried with a screen reader (see `accessibility.md`).
