@@ -164,6 +164,8 @@ pub fn exec_cancellable(
         use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
+    #[cfg(all(unix, debug_assertions))]
+    crate::home_guard::check(&cmd)?;
     let mut child = cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     #[cfg(windows)]
     let job = match job::Job::attach(&child) {
@@ -464,6 +466,8 @@ fn spawn_owned(mut cmd: Command) -> io::Result<(Proc, Option<std::process::Child
         // Assign ownership before any user code can run or create descendants.
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
+    #[cfg(all(unix, debug_assertions))]
+    crate::home_guard::check(&cmd)?;
     let mut child = cmd.spawn()?;
     drop(cmd);
     #[cfg(unix)]

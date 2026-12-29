@@ -27,6 +27,7 @@ ext-ui = { version = "0.25.0", path = "../ext-ui" }
 serde_json = "1.0.154"
 
 [dev-dependencies]
+test-home = { version = "0.25.0", path = "../test-home" }
 ext-core = { version = "0.25.0", path = "../ext-core", features = ["testing"] }
 ext-pkg = { version = "0.25.0", path = "../ext-pkg", features = ["testing"] }
 tokio = { version = "1.54.1", features = ["net", "rt", "time"] }

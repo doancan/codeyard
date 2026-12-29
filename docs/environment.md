@@ -63,6 +63,7 @@ All variables are optional. `scripts/docs-check.sh` fails when the code reads a 
 | `CODEYARD_ASKPASS_ATTEMPT` | Internal: the attempt to reconnect an `ssh` was started for, so that a question counts for that attempt only. |
 | `CODEYARD_ASKPASS_EXE`, `CODEYARD_ASKPASS_SOCK` | Internal: the executable `ssh` runs as `SSH_ASKPASS` and the socket it answers on. Tests point the first at a test binary. |
 | `CODEYARD_FUZZ_FULL` | Set to any value to make `fuzz_parsers_tests.rs` try every opener and shape at 100,000 characters (by default the largest size is 40,000 and only the nesting openers reach it). |
+| `CODEYARD_TEST_HOME` | Set by the tests themselves (`crates/test-home`) to their scratch home folder. A debug build of the agent that has it refuses to start a program with the home of the user database. |
 | `CODEYARD_QA_DIR`, `CODEYARD_QA_TMP` | Base folders for test scratch files. |
 | `CODEYARD_QA_SEEDS`, `CODEYARD_QA_SEED_BASE` | Number of random sessions and the first seed of `qa_random_new_commands_many_seeds`. |
 | `CODEYARD_BUFFER_FUZZ_SEEDS` | Number of random editing sessions of the buffer's fuzz test (default 200); raise it for a long run. |

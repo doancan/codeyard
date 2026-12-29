@@ -4,6 +4,16 @@
 agent, proto, buffer, syntax, state, theme). Runtime depends on installed integration tools and machine load;
 the 2026-10-27 local run passed 1,516 tests, with three documented manual/data-dependent tests ignored.
 
+## No test touches your home folder
+
+A login shell reads your start files and rewrites your history file, so a test never starts one with your home. Every test binary
+says `test_home::isolate!()` (`crates/test-home`): before its first thread the process gets an empty home of its own in `/tmp`
+(Windows: the temporary folder), `HISTFILE=/dev/null` and no `XDG_*` folders, and everything it starts inherits that. Only
+`CARGO_HOME` and `RUSTUP_HOME` still point at yours, for the toolchain and downloaded crates. `sshd` takes the home from the user
+database, so a fixture with an `sshd` also uses `test_home::sshd_config()` and `test_home::authorized_key()`.
+`scripts/arch-check.sh` fails when one of these is missing, and the agent of a debug build refuses to start a program for a test
+with the real home. On Windows, folders the system itself looks up (`Documents`, for PowerShell profiles) cannot be moved this way.
+
 ## Layers
 
 - **Unit tests** next to the code (`#[cfg(test)] mod tests`): pure logic such as the buffer, parsers, schema walker,
