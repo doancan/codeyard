@@ -13,12 +13,10 @@ macos: needs rust-analyzer,cargo, which is unavailable
 windows: needs rust-analyzer,cargo, which is unavailable
 macos: needs rust-src, which is unavailable
 
-# On macOS only: lldb-dap and clangd come with Xcode, and the runner's sshd finds Cargo and rustup.
+# On macOS only: lldb-dap and clangd come with Xcode.
 linux: needs clang,lldb-dap,xcrun, which is unavailable
 linux: needs cargo,lldb-dap,xcrun, which is unavailable
 linux: needs clangd, which is unavailable
-linux: needs cargo on the SSH server's PATH, which is unavailable
-linux: needs rustup on the SSH server's PATH, which is unavailable
 windows: needs clang,lldb-dap,xcrun, which is unavailable
 windows: needs cargo,lldb-dap,xcrun, which is unavailable
 
