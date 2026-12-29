@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Explorer: ⌘Z (Ctrl+Z) or *File: Undo File Operation* takes back the last delete, move, rename, new file, copy or paste, up to 50 steps per window. Nothing is ever overwritten, and a file that was changed or replaced since is left alone. A delete can be undone when `files.enableTrash` is on.
 - SSH: with `files.enableTrash` on, deleted files are kept on the server in `~/.cache/codeyard/deleted` for up to 7 days (at most 1 GB), so a delete there can be undone. Off, the default, they are deleted for good as before.
 - Terminal: step to the previous or next command, or to your previous or next message to Claude Code, with small buttons at the lower right or with ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), and back to the end, with the number of lines that came meanwhile. They replace *Jump to Bottom*, which was white on white in light themes.
+- Terminal: dead keys and input methods. Accented letters (`â` in "kâğıt", `é`), Japanese and Chinese are composed at the cursor and sent once; Esc gives them up. Dictation and the character picker work too.
 - Terminal: text can be struck through and underlined with a double, curly, dotted or dashed line, in the color the program asks for.
 
 ### Changed

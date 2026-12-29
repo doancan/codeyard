@@ -2710,6 +2710,9 @@ leaves the shell with keys like `^[[99;5u`, use *Reset Terminal*; with shell int
 private temporary file on the remote host and pastes its path, so programs running there, such as command-line assistants, can attach it. Images are
 limited to 32 MiB. The file remains available in the remote `/tmp` directory until the host cleans it up.
 
+**Accents and input methods.** Dead keys, input methods (Japanese, Chinese and others), dictation and the character picker write
+into the terminal. What is not finished is shown underlined at the cursor; Esc gives it up. A letter you hold down repeats.
+
 **Selecting and copying.** Drag to select, double-click for a word, triple-click for a line. The selection stays on its
 text while a program such as Claude Code or Codex redraws or adds lines below it. While Claude Code or Codex runs, a
 finished selection is copied right away, because those programs keep Ctrl+C for themselves

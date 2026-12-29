@@ -57,6 +57,8 @@ mod cells;
 mod clear;
 #[path = "terminal_colors.rs"]
 mod colors;
+#[path = "terminal_compose.rs"]
+mod compose;
 #[path = "terminal_find.rs"]
 mod find;
 #[path = "terminal_input.rs"]
@@ -331,6 +333,8 @@ pub struct TerminalView {
     keyboard: crate::terminal_keyboard::KeyboardModes,
     /// Keys whose press the program got and that are still down.
     keys_down: Vec<String>,
+    /// Text of an input method or a dead key that is not finished.
+    composing: compose::Composing,
     told: answers::Told,
     /// What the program says about its own work, and when that last caused a notice.
     status: crate::terminal_status::AgentStatus,
@@ -463,6 +467,7 @@ impl TerminalView {
             marks: Default::default(),
             keyboard: Default::default(),
             keys_down: Vec::new(),
+            composing: Default::default(),
             told: answers::Told::new(cx),
             status: Default::default(),
             status_told: None,

@@ -274,7 +274,8 @@ impl Element for TerminalElement {
             let at = cell(row, a);
             window.paint_quad(fill(Bounds::new(point(at.x, at.y + line_h - px(2.)), size(frame.cell_w * (b - a) as f32, px(1.))), c(p.accent)));
         }
-        if let Some((row, col, shape)) = frame.cursor {
+        let composing = self.paint_composing(bounds, window, cx);
+        if let Some((row, col, shape)) = frame.cursor.filter(|_| !composing) {
             let at = cell(row, col);
             let color = c(p.accent);
             let quad = match (shape, self.focused) {

@@ -11,6 +11,12 @@ impl TerminalView {
             return;
         }
         let k = &ev.keystroke;
+        if self.cancels_composing(k) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        self.send_held(cx);
         let action = if ev.is_held { KeyAction::Repeat } else { KeyAction::Press };
         let bytes = self.key_bytes(k, action);
         let printable = bytes.as_deref().and_then(|data| std::str::from_utf8(data).ok());
@@ -63,16 +69,25 @@ impl TerminalView {
         if k.key == "c" && k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
             self.program_mouse.note_copy_key();
         }
-        cx.stop_propagation();
-        self.term.selection = None;
-        self.term.scroll_display(Scroll::Bottom);
-        self.note_typed(k.key == "enter" && !k.modifiers.modified());
-        if k.key == "pageup" && !k.modifiers.modified() {
-            self.note_program_scroll();
-        }
         if !self.keys_down.contains(&k.key) {
             self.keys_down.push(k.key.clone());
         }
+        // Its text comes back from the input method (compose). One held down repeats here: the system would offer accents.
+        if !ev.is_held && super::compose::is_text(k, &bytes) {
+            return;
+        }
+        cx.stop_propagation();
+        self.send_typed(bytes, k.key == "enter" && !k.modifiers.modified(), cx);
+        if k.key == "pageup" && !k.modifiers.modified() {
+            self.note_program_scroll();
+        }
+    }
+
+    /// Send what the person typed; `enter`: with the Enter key.
+    pub(super) fn send_typed(&mut self, bytes: Vec<u8>, enter: bool, cx: &mut Context<Self>) {
+        self.term.selection = None;
+        self.term.scroll_display(Scroll::Bottom);
+        self.note_typed(enter);
         self.write(bytes);
         self.agent_answered(cx);
         cx.notify();
