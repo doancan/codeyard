@@ -26,6 +26,13 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// A copy that can be started at once. Another test's thread may fork while this process has a file open for writing, and the
+/// child keeps it open until it execs: starting that file then fails with "Text file busy". So another process writes it.
+fn copy_program(from: &Path, to: &Path) {
+    let copied = Command::new("/bin/sh").args(["-c", r#"cp "$1" "$2" && chmod 755 "$2""#, "sh"]).arg(from).arg(to).status().unwrap();
+    assert!(copied.success(), "could not copy {} to {}", from.display(), to.display());
+}
+
 struct Daemon {
     child: Child,
     dir: PathBuf,
@@ -42,9 +49,8 @@ impl Daemon {
         std::fs::create_dir_all(dir.join("work")).unwrap();
         let dir = std::fs::canonicalize(dir).unwrap();
         // Named as on a server; the command's link lies beside it.
-        std::fs::hard_link(env!("CARGO_BIN_EXE_codeyard-agent"), dir.join("agent-v19-test"))
-            .or_else(|_| std::fs::copy(env!("CARGO_BIN_EXE_codeyard-agent"), dir.join("agent-v19-test")).map(|_| ()))
-            .unwrap();
+        let built = Path::new(env!("CARGO_BIN_EXE_codeyard-agent"));
+        std::fs::hard_link(built, dir.join("agent-v19-test")).unwrap_or_else(|_| copy_program(built, &dir.join("agent-v19-test")));
         let child = Command::new(dir.join("agent-v19-test"))
             .arg("--daemon")
             .arg(dir.join("d.sock"))
@@ -72,8 +78,9 @@ impl Daemon {
         let folder = self.dir.join("editors");
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\nfor f; do :; done\nprintf '%s\\n' '{text}' > \"$f\"\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = folder.join(format!("{name}.text"));
+        std::fs::write(&script, format!("#!/bin/sh\nfor f; do :; done\nprintf '%s\\n' '{text}' > \"$f\"\n")).unwrap();
+        copy_program(&script, &file);
         file
     }
 }
