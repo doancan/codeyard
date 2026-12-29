@@ -76,7 +76,7 @@ fn files_copied_in_the_file_manager_are_pasted_as_quoted_paths(cx: &mut TestAppC
     // A file manager puts the names beside the files as text.
     cx.write_to_clipboard(ClipboardItem::new_string("plain.png\nEkran Resmi.png".into()));
     paste(&term, cx);
-    assert_eq!(pasted(&host), [format!("{dir}/plain.png '{dir}/Ekran Resmi.png' '{dir}/it'\\''s.txt' {dir}/çığ.pdf")]);
+    assert_eq!(pasted(&host), [format!("{dir}/plain.png '{dir}/Ekran Resmi.png' '{dir}/it'\"'\"'s.txt' {dir}/çığ.pdf")]);
     assert!(host.uploads.lock().unwrap().is_empty(), "a file has a path already");
     // No files: the text.
     crate::system_clipboard::set_for_test(Vec::new(), 2);

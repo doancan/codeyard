@@ -356,7 +356,9 @@ fn maps_uname() {
 
 #[test]
 fn quotes_for_shell() {
-    assert_eq!(sh_quote("/home/a b/x'y"), r"'/home/a b/x'\''y'");
+    assert_eq!(sh_quote("/home/a b/x'y"), r#"'/home/a b/x'"'"'y'"#);
+    // The login shell of a host may be fish, which reads `\'` inside single quotes as a quote.
+    assert_eq!(sh_quote(r"\'; touch p; #"), r#"''"\\"''"'"'; touch p; #'"#);
 }
 
 #[test]

@@ -600,8 +600,24 @@ fn decode_target_path(value: &str) -> Option<String> {
     (!path.contains(['\0', '\n', '\r']) && std::path::Path::new(&path).is_absolute()).then_some(path)
 }
 
-pub(crate) fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
+/// `s` as one word for the user's shell, which may be a POSIX one or fish. Inside single quotes fish still reads `\\` and
+/// `\'` as escapes, so the usual `'\''` lets a name such as `\'; touch p; #` run commands there. A single quote or a backslash
+/// is a double-quoted piece of its own instead (`"'"`, `"\\"`), which all of them read as that one character.
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", in_single_quotes(s))
+}
+
+/// `s` for the inside of a single-quoted string that is already open (and stays open after it), as `sh_quote` writes it.
+pub fn in_single_quotes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str(r#"'"'"'"#),
+            '\\' => out.push_str(r#"'"\\"'"#),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Pin both the SSH host and the remote Docker context in a reconnectable identity.

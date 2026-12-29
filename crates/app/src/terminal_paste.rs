@@ -97,7 +97,7 @@ pub fn quote_path(path: &str, shell: Family) -> Option<String> {
         Family::Cmd => crate::task_run::shell_word(&path.replace('/', "\\"), Family::Cmd),
         _ if plain => path.to_string(),
         Family::PowerShell => crate::task_run::powershell_single(path),
-        Family::Posix => format!("'{}'", path.replace('\'', "'\\''")),
+        Family::Posix => crate::shell_quote::quote(path),
     })
 }
 
@@ -171,9 +171,11 @@ mod tests {
     #[test]
     fn dropped_paths_are_quoted_for_the_shell() {
         assert_eq!(quote_path("/a/b.txt", Family::Posix).as_deref(), Some("/a/b.txt"));
-        assert_eq!(quote_path("/a b/it's.txt", Family::Posix).as_deref(), Some("'/a b/it'\\''s.txt'"));
+        assert_eq!(quote_path("/a b/it's.txt", Family::Posix).as_deref(), Some(r#"'/a b/it'"'"'s.txt'"#));
         assert_eq!(quote_path("/a;rm -rf ~", Family::Posix).as_deref(), Some("'/a;rm -rf ~'"));
         assert_eq!(quote_path("C:\\My Files\\a.txt", Family::Cmd).as_deref(), Some("\"C:\\My Files\\a.txt\""));
+        // fish reads `\'` inside single quotes as a quote.
+        assert_eq!(quote_path(r"\'; echo PWN; #", Family::Posix), Some(crate::shell_quote::quote(r"\'; echo PWN; #")));
         for shell in [Family::Posix, Family::Cmd, Family::PowerShell] {
             assert_eq!(quote_path("a\nb", shell), None, "a line break is never typed");
             assert_eq!(quote_path("", shell), None);

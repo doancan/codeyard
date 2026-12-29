@@ -201,7 +201,7 @@ fn redact(text: &str) -> String {
 pub fn command_line(args: &[&str]) -> String {
     let quoted = args.iter().map(|arg| {
         let plain = !arg.is_empty() && arg.chars().all(|c| !c.is_whitespace() && !matches!(c, '\'' | '"' | '\\' | '$' | '`'));
-        if plain { arg.to_string() } else { format!("'{}'", arg.replace('\'', r"'\''")) }
+        if plain { arg.to_string() } else { crate::shell_quote::quote(arg) }
     });
     // Secrets are taken out before the cut, which could otherwise leave a credential too short to be recognised.
     let line = redact(&std::iter::once("git".to_string()).chain(quoted).collect::<Vec<_>>().join(" "));

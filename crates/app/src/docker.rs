@@ -252,8 +252,7 @@ pub fn run(command: &Command, cancel: &AtomicBool, mut log: impl FnMut(String)) 
         return Err("Operation cancelled".into());
     }
     let mut cmd = if let Some(ssh) = &command.ssh {
-        let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-        let script = std::iter::once(&command.program).chain(&command.args).map(|s| quote(s)).collect::<Vec<_>>().join(" ");
+        let script = std::iter::once(&command.program).chain(&command.args).map(|s| host::ssh::sh_quote(s)).collect::<Vec<_>>().join(" ");
         host::ssh::script_command(ssh, &format!("exec {script}")).map_err(|e| e.to_string())?
     } else {
         host::process_command(&command.program, &command.args, command.cwd.as_ref().and_then(|p| p.to_str())).map_err(|e| e.to_string())?

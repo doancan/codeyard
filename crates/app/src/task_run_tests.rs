@@ -57,7 +57,7 @@ fn shell_tasks_quote_arguments_for_their_shell() {
     let posix = r#"{ "version": "2.0.0", "tasks": [ { "label": "s", "type": "shell", "command": "echo",
         "args": ["plain", "a b", "it's", { "value": "$HOME x", "quoting": "weak" }, { "value": "a b", "quoting": "escape" }] } ] }"#;
     let s = spawn(posix, "s", Platform::Linux, &[]).unwrap();
-    assert_eq!(s.command, proto::TaskCommand::Shell { shell: None, args: None, line: r#"echo plain 'a b' 'it'\''s' "$HOME x" a\ b"#.into() });
+    assert_eq!(s.command, proto::TaskCommand::Shell { shell: None, args: None, line: r#"echo plain 'a b' 'it'"'"'s' "$HOME x" a\ b"#.into() });
 
     let s = spawn(
         r#"{ "version": "2.0.0", "tasks": [ { "label": "w", "type": "shell", "command": "echo", "args": ["a \"b\"", "x&y"] } ] }"#,
@@ -79,6 +79,13 @@ fn shell_tasks_quote_arguments_for_their_shell() {
             line: "Write-Output 'it''s $x'".into()
         }
     );
+}
+
+/// fish is the shell of many: `\'` does not end a string there, so the usual `'\''` would let a value run commands.
+#[test]
+fn a_quoted_value_is_one_word_in_fish_too() {
+    let value = r"\'; touch p; #";
+    assert_eq!(quote(value, Some(Quoting::Strong), Family::Posix), crate::shell_quote::quote(value));
 }
 
 #[test]

@@ -102,7 +102,7 @@ fn the_latest_commands_of_a_host_are_read_without_the_rest() {
 #[test]
 fn arguments_are_quoted_as_a_shell_reads_them() {
     assert_eq!(command_line(&["commit", "-m", "İlk sürüm: \"ışık\" eklendi", ""]), "git commit -m 'İlk sürüm: \"ışık\" eklendi' ''");
-    assert_eq!(command_line(&["show", "it's"]), r"git show 'it'\''s'");
+    assert_eq!(command_line(&["show", "it's"]), r#"git show 'it'"'"'s'"#);
 }
 
 #[test]
