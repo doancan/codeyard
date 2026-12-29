@@ -231,6 +231,7 @@ impl TerminalView {
                 self.judge_bells();
                 self.settle_titles();
                 self.marks.keyboard_before = Some(self.keyboard.clone());
+                self.command_started();
                 if self.marks.prompt != PromptState::Unknown {
                     self.marks.prompt = PromptState::Running;
                 }
@@ -255,6 +256,7 @@ impl TerminalView {
                 if let Some(keyboard) = self.marks.keyboard_before.take() {
                     self.keyboard = keyboard;
                 }
+                self.command_ended();
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_some() && m.end.is_none()) {
                     m.end = Some((at, code));
                     self.marks.activity_changed = true;

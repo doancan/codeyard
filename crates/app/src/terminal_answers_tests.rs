@@ -82,6 +82,16 @@ fn focus_is_told_to_a_program_that_asked(cx: &mut TestAppContext) {
     assert_eq!(sent(&term, cx), "");
 }
 
+#[gpui::test]
+fn a_killed_program_leaves_no_reports_for_the_shell(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    ask(&term, cx, b"\x1b]133;A\x07$ \x1b]133;B\x07vim\r\n\x1b]133;C\x07\x1b[?1004;2031h");
+    let wishes = |cx: &mut gpui::VisualTestContext| term.read_with(cx, |t, _| (t.told.follows_theme, t.term.mode().contains(TermMode::FOCUS_IN_OUT)));
+    assert_eq!(wishes(cx), (true, true));
+    ask(&term, cx, b"\x1b]133;D;137\x07");
+    assert_eq!(wishes(cx), (false, false));
+}
+
 /// What was asked before a reconnect gets no answer after it: the shell would show it as typed. Modes still count.
 #[gpui::test]
 fn replayed_output_is_never_answered(cx: &mut TestAppContext) {

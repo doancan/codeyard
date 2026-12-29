@@ -15,6 +15,8 @@ pub(super) struct Told {
     dark: bool,
     /// The program wants to hear when that changes (mode 2031).
     pub(super) follows_theme: bool,
+    /// When the running command started: whether the theme was followed and the focus told.
+    before_command: Option<(bool, bool)>,
     /// The window whose focus is watched.
     watched: Option<(gpui::AnyWindowHandle, [gpui::Subscription; 3])>,
 }
@@ -59,6 +61,19 @@ impl TerminalView {
 
     pub(super) fn follow_theme(&mut self, follow: bool) {
         self.told.follows_theme = follow;
+    }
+
+    pub(super) fn command_started(&mut self) {
+        self.told.before_command = Some((self.told.follows_theme, self.term.mode().contains(TermMode::FOCUS_IN_OUT)));
+    }
+
+    /// A program that was killed leaves its wishes behind, and the shell would show the reports as typed.
+    pub(super) fn command_ended(&mut self) {
+        let Some((theme, focus)) = self.told.before_command.take() else { return };
+        self.told.follows_theme &= theme;
+        if !focus && self.term.mode().contains(TermMode::FOCUS_IN_OUT) {
+            self.advance_marked(b"\x1b[?1004l");
+        }
     }
 
     /// The colours changed: said to a program that follows them when they turned from light to dark or back.
