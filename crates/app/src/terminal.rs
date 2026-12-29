@@ -52,6 +52,8 @@ mod clear;
 mod colors;
 #[path = "terminal_find.rs"]
 mod find;
+#[path = "terminal_graphics.rs"]
+mod graphics;
 #[path = "terminal_keys.rs"]
 mod keys;
 #[path = "terminal_links.rs"]
@@ -285,6 +287,8 @@ pub struct TerminalView {
     allow_clear_history: bool,
     /// The start of an erase sequence that a read ended in the middle of (terminal_clear.rs).
     clear_carry: Vec<u8>,
+    /// Graphics commands in the output (terminal_graphics.rs).
+    graphics: graphics::Scanner,
     /// "Hold Shift to select": shown for a moment when a drag went to a program that reads the mouse; when it last showed.
     shift_hint: bool,
     shift_hint_last: Option<std::time::Instant>,
@@ -414,6 +418,7 @@ impl TerminalView {
             selecting: false,
             allow_clear_history: cx.global::<crate::settings::Settings>().terminal_allow_clear_history,
             clear_carry: Vec::new(),
+            graphics: Default::default(),
             shift_hint: false,
             shift_hint_last: None,
             program_mouse: Default::default(),

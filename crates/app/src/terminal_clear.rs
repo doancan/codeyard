@@ -49,8 +49,23 @@ fn partial_erase_at_end(data: &[u8]) -> usize {
 const CLEAR_IN_PLACE: &[u8] = b"\x1b7\x1b[H\x1b[J\x1b8";
 
 impl TerminalView {
-    /// Bytes from the program: full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`).
+    /// Bytes from the program: graphics commands are taken out (terminal_graphics.rs), the text between them goes on.
     pub(super) fn feed(&mut self, data: &[u8]) {
+        if self.graphics.is_plain(data) {
+            return self.feed_text(data);
+        }
+        let data = self.graphics.admit(data);
+        let mut rest = &data[..];
+        while let Some(piece) = self.graphics.next(&mut rest) {
+            match piece {
+                graphics::Piece::Text(text) => self.feed_text(&text),
+                graphics::Piece::Command(_) | graphics::Piece::Cut => {}
+            }
+        }
+    }
+
+    /// Full-screen clears are carried out here, the rest goes to the parser (`feed_chunk`).
+    fn feed_text(&mut self, data: &[u8]) {
         // Plain output cannot start an erase sequence, but it can complete one split across reads.
         if self.clear_carry.is_empty() && memchr::memchr(0x1b, data).is_none() {
             return self.feed_chunk(data);
