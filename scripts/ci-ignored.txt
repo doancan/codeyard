@@ -1,0 +1,61 @@
+# The tests marked #[ignore] and the doc examples marked `ignore`, on all systems together: no part of CI runs them (scripts/ci-tests.py).
+# An ignored test that is missing here fails the job, so that ignoring a test is a decision someone sees. Doc examples stand without
+# their line number, paths with /.
+
+appcontainer_refuses_every_escape
+cold_start
+crates/ext-sdk/src/context.rs - context::Context::command
+crates/ext-sdk/src/context.rs - context::Context::on_documents
+crates/ext-sdk/src/lib.rs -
+crates/ext-sdk/src/pulls.rs - pulls
+crates/ext-sdk/src/scm.rs - scm
+crates/ext-sdk/src/ui.rs - ui
+crates/ext-test/src/lib.rs -
+docker_tests::docker_process_fixture_failure
+docker_tests::docker_process_fixture_sleep
+docker_tests::docker_process_fixture_stdio
+exec_cancel_tests::an_older_agent_runs_a_cancelled_exec_to_its_end_and_keeps_the_connection
+ext_dev_tests::reload_time
+graph::preview::dump_graph_svg
+language_services_real_tests::managed_services_real_local_and_ssh_acceptance
+proc::tests::windows_fixture_background
+proc::tests::windows_fixture_flood
+proc::tests::windows_fixture_sleep
+proc::tests::windows_fixture_stdio
+proc::tests::windows_fixture_tree_descendant
+proc::tests::windows_fixture_tree_parent
+proc::windows_tests::fixture_grandchild
+proc::windows_tests::fixture_leader
+proc::windows_tests::fixture_owner
+pty::job::tests::helper_exits_with_an_open_terminal
+qa_debug_rust_tests::other_adapters_and_own_formatter_imports_are_left_alone
+qa_debug_rust_tests::rust_debugging_starts_with_the_toolchain_formatters_before_the_user_s_commands
+qa_integration_tests::terminal_fixture_cat_v
+tests::an_automatic_forward_goes_when_its_server_port_closes
+tests::the_site_is_served_beside_the_registry
+tests::turkish_dictionary_smoke
+update_install::tests::macos::update_mac_runtime_data_survives_bundle_replacement
+vscode::real_vscode_files
+windows_project_tests::native_project_window_handoff
+workbench::connect_glue::live_tests::live_ssh_container_acceptance
+workbench::docker_glue::tests::live_bundled_runtime_from_container_actions
+workbench::docker_glue::tests::mac_run_image_uses_the_installed_docker_cli
+workbench::local_containers::tests::build_security_scans_the_original_output_after_retag
+workbench::local_containers::tests::buildkit_steps_and_logs_survive_restart
+workbench::local_containers::tests::builds_page_shows_persisted_success_and_failure
+workbench::local_containers::tests::cleanup_rechecks_untagged_images_after_preview
+workbench::local_containers::tests::compose_project_removal_preserves_volume_and_other_project
+workbench::local_containers::tests::containers_panel_sets_runtime_start_at_login
+workbench::local_containers::tests::containers_panel_updates_vm_resources
+workbench::local_containers::tests::images_panel_configures_private_registry
+workbench::local_containers::tests::kubernetes_page_manages_a_real_cluster
+workbench::local_containers::tests::legacy_build_layers_follow_local_image_id
+workbench::local_containers::tests::local_dashboard_operates_a_real_container
+workbench::local_containers::tests::local_https_opens_an_unpublished_service
+workbench::local_containers::tests::registry_image_pull_can_be_cancelled_and_retried
+workbench::local_containers::tests::runtime_project_and_batch_controls_use_the_selected_project
+workbench::local_containers::tests::usb_page_attaches_and_releases_a_test_peripheral
+workbench::local_containers::tests::usb_page_lists_host_devices_with_the_engine_stopped
+workbench::project_rail::tests::rail_render_cost
+workbench::term_daemon_glue::tests::old_daemon_process_main
+workbench::web_preview_glue::tests::web_preview_browser_acceptance

@@ -8,8 +8,9 @@ The parts 1/N to N/N and `rest` together are `cargo test --workspace`; scripts/t
 all of them. The app's tests are listed by the test binary, dealt out one by one (so every module is spread over all parts)
 and run by exact name, some hundred per process.
 
-Three things that would otherwise look like success fail here: a test that was dealt out and did not run, a run with no tests,
-and a test that returned early (it prints SKIPPED) for a reason scripts/ci-skips.txt does not list for this system.
+What would otherwise look like success fails here: a test that was dealt out and did not run, a test process that ended early
+with status 0, a run with no tests, an ignored test that scripts/ci-ignored.txt does not name, and a test that returned early (it
+prints SKIPPED) for a reason scripts/ci-skips.txt does not list for this system.
 """
 import argparse
 import collections
@@ -26,6 +27,10 @@ SYSTEMS = {"linux": "linux", "darwin": "macos", "win32": "windows"}
 # Names per process: a process that ran thousands gets slower with every one. Windows allows 32,767 characters on a command line.
 MOST_NAMES, MOST_CHARACTERS = 600, 24_000
 RESULT = re.compile(r"test result: \S+ (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured")
+IGNORED = re.compile(r"\btest (\S.*?) \.\.\. ignored\b")
+# Cargo names each test binary and each crate's doc tests before starting them; the harness says how many tests it will run.
+STARTED = re.compile(r"^(?:\x1b\[[\d;]*m)* +(?:\x1b\[[\d;]*m)*(Running|Doc-tests)(?:\x1b\[[\d;]*m)* (.+?)\s*$")
+ANNOUNCED = re.compile(r"^running (\d+) tests?\s*$")
 SKIPPED = re.compile(r"\bSKIPPED:? (.*)")
 HINT = re.compile(r" \(set CODEYARD_\w+=1 to make this an error\)")
 
@@ -36,15 +41,33 @@ class Tally:
     def __init__(self):
         self.passed = self.failed = self.ignored = 0
         self.skips = []
+        self.ignored_names = []
+        self.announced = 0
+        # Started by Cargo and without a result so far.
+        self.waiting_for = None
+        self.silent = []
 
     def read(self, line):
-        if result := RESULT.search(line):
+        if start := STARTED.search(line):
+            self.finish()
+            self.waiting_for = f"{start[1]} {start[2]}"
+        elif announced := ANNOUNCED.search(line):
+            self.announced += int(announced[1])
+        elif ignored := IGNORED.search(line):
+            self.ignored_names.append(re.sub(r" \(line \d+\)", "", ignored[1]).replace("\\", "/"))
+        elif result := RESULT.search(line):
             passed, failed, ignored, measured = map(int, result.groups())
             self.passed += passed + measured
             self.failed += failed
             self.ignored += ignored
+            self.waiting_for = None
         elif skip := SKIPPED.search(line):
             self.skips.append(HINT.sub("", skip[1]).strip())
+
+    def finish(self):
+        if self.waiting_for:
+            self.silent.append(self.waiting_for)
+        self.waiting_for = None
 
     @property
     def total(self):
@@ -133,6 +156,10 @@ def run_rest(profile, harness, tally):
         status = run(["cargo", "test", "--locked", *selection, *profile, "--no-fail-fast", "--", *harness], tally, cwd=ROOT)
         if status:
             problems.append(f"cargo test {' '.join(selection)} ended with status {status}")
+        tally.finish()
+    problems += [f"it ended without a test result: {name}" for name in tally.silent]
+    if tally.announced != tally.total:
+        problems.append(f"{tally.announced} tests were started and {tally.total} reported a result")
     return problems
 
 
@@ -147,6 +174,15 @@ def allowed_skips(text, system):
             if name == system:
                 reasons.append(reason.strip())
     return reasons
+
+
+def unlisted_ignored(text, tally):
+    """What is wrong with the ignored tests, given the names in scripts/ci-ignored.txt."""
+    listed = {line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")}
+    problems = [f"ignored, and scripts/ci-ignored.txt does not name it: {name}" for name in sorted(set(tally.ignored_names) - listed)]
+    if len(tally.ignored_names) != tally.ignored:
+        problems.append(f"{tally.ignored} tests were ignored and {len(tally.ignored_names)} of them named")
+    return problems
 
 
 def report(part, system, tally, problems, allowed):
@@ -194,6 +230,7 @@ def main():
         if not share or int(share[1]) > int(share[2]):
             parser.error("PART is INDEX/COUNT with INDEX from 1 to COUNT, or 'rest'")
         problems = run_share(int(share[1]), int(share[2]), profile, harness, tally)
+    problems += unlisted_ignored((ROOT / "scripts" / "ci-ignored.txt").read_text(encoding="utf-8"), tally)
     return report(options.part, system, tally, problems, allowed)
 
 

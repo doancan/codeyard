@@ -25,7 +25,7 @@ elif "--no-run" in args:
     print("not json")
     print(json.dumps({"reason": "compiler-artifact", "profile": {"test": True}, "target": {"name": "codeyard"}, "executable": fixture["binary"]}))
 elif args[0] == "test":
-    print(fixture["rest"])
+    print(fixture["rest"] if "--workspace" in args else fixture["app_rest"])
     sys.exit(fixture["rest_status"])
 '''
 
@@ -59,12 +59,22 @@ class CiTestsTests(unittest.TestCase):
         (self.root / "crates" / "app").mkdir(parents=True)
         shutil.copy2(SCRIPT, self.root / "scripts")
         self.allow("")
+        (self.root / "scripts" / "ci-ignored.txt").write_text("# a comment\n\nslow::one\nsrc/lib.rs - example\n", encoding="utf-8")
         for name, text in (("cargo", CARGO), ("codeyard-test", BINARY)):
             (self.root / name).write_text(f"#!{sys.executable}\n{text}", encoding="utf-8")
             (self.root / name).chmod(0o700)
         self.fixture = {"binary": str(self.root / "codeyard-test"), "tests": [f"module::test_{n:04}" for n in range(1400)], "lost": [], "failing": [],
                         "skips": {}, "targets": [["bin", "codeyard"], ["test", "ssh"], ["custom-build", "build-script-build"]],
-                        "rest": "test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.1s", "rest_status": 0}
+                        "rest": self.binary("host", passed=5, ignored=["slow::one"]), "app_rest": self.binary("ssh", passed=2), "rest_status": 0}
+
+    @staticmethod
+    def binary(name, passed=1, ignored=(), result=True):
+        """What Cargo and the harness print for one test binary."""
+        lines = [f"\x1b[1m\x1b[92m     Running\x1b[0m unittests src/lib.rs (target/debug/deps/{name}-1)", "", f"running {passed + len(ignored)} tests"]
+        lines += [f"test {test} ... ignored, a reason" for test in ignored]
+        if result:
+            lines += ["", f"test result: ok. {passed} passed; 0 failed; {len(ignored)} ignored; 0 measured; 0 filtered out; finished in 0.1s", ""]
+        return "\n".join(lines)
 
     def allow(self, text):
         (self.root / "scripts" / "ci-skips.txt").write_text(text, encoding="utf-8")
@@ -134,6 +144,26 @@ class CiTestsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         tail = ["--profile", "release-test", "--no-fail-fast", "--", "--test-threads=1", "--nocapture"]
         self.assertEqual(self.calls()[1:], [["test", "--locked", "--workspace", "--exclude", "app", *tail], ["test", "--locked", "-p", "app", "--test", "*", *tail]])
+
+    def test_a_binary_of_the_rest_that_ends_early_with_status_0_fails(self):
+        whole = self.fixture["rest"]
+        for silent in (self.binary("agent", result=False), "     Running tests/agent.rs (target\\debug\\deps\\agent-1.exe)", "   Doc-tests agent"):
+            for output in (f"{silent}\n{whole}", f"{whole}\n{silent}"):
+                self.fixture["rest"] = output
+                self.fails_with("it ended without a test result: ", "rest")
+        self.fixture["rest"] = whole.replace("5 passed", "4 passed")
+        self.fails_with("8 tests were started and 7 reported a result", "rest")
+        # Doc tests of one crate can report twice.
+        self.fixture["rest"] = whole + "   Doc-tests host\n" + 2 * "running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        self.assertEqual(self.run_part("rest").returncode, 0)
+
+    def test_an_ignored_test_must_be_named(self):
+        self.fixture["rest"] = self.binary("sdk", ignored=["slow::one", "src\\lib.rs - example (line 12)"])
+        self.assertEqual(self.run_part("rest").returncode, 0)
+        self.fixture["rest"] = self.binary("sdk", ignored=["slow::one", "slow::two"])
+        self.fails_with("ci-ignored.txt does not name it: slow::two", "rest")
+        self.fixture["rest"] = self.binary("sdk", ignored=["slow::one"]).replace("test slow::one", "slow::one")
+        self.fails_with("1 tests were ignored and 0 of them named", "rest")
 
     def test_the_rest_fails_with_cargo_and_for_a_target_no_part_covers(self):
         self.fixture["rest_status"] = 101

@@ -178,8 +178,8 @@ GitHub's API is tried again, also while waiting, and is reported as such, not as
 
 **The tests run in parts** (`scripts/ci-tests.py`, tests: `scripts/test-ci-tests.py`), the same way on every system: `1/N` to `N/N` share
 the app crate's own tests, dealt out one by one, and `rest` is every other crate and the integration tests. A part fails when a test it
-was given reported no result, and when a test returned early (a `SKIPPED` line) for a reason `scripts/ci-skips.txt` does not list for that
-system. That file is therefore the list of what CI does not test; every part repeats it with counts in its summary. A test that
+was given or a test binary it started reported no result, when an ignored test is not named in `scripts/ci-ignored.txt`, and when a test returned early (a `SKIPPED` line) for a reason `scripts/ci-skips.txt` does not list for that
+system. Those two files are therefore the list of what CI does not test; every part repeats it with counts in its summary. A test that
 returns early must print `SKIPPED` and the reason. Nothing is retried: a flaky test fails the run, and
 `gh run rerun <id> --failed` repeats only the failed jobs.
 
