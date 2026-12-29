@@ -2816,8 +2816,8 @@ both halves of a split:
 **Safety.**
 
 - Closing a terminal never asks by default. Set `terminal.confirmOnClose` to `running` to be asked when a program runs in it, or to `always`.
-- Pasted text cannot end bracketed paste early. Control characters are removed when the shell does not use bracketed
-  paste (`terminal.sanitizePaste`).
+- Pasted text cannot end bracketed paste early. Control characters, such as a Ctrl+C that would end the paste and run
+  the next line, are removed too; tabs and line breaks stay (`terminal.sanitizePaste`: `auto` and `always` do the same, `off` keeps them).
 - A paste of several lines asks before it runs (`terminal.warnMultilinePaste`).
 - Programs may write to the clipboard (OSC 52) only right after you copy in them: let go of a drag or a double-click, or
   press Ctrl+C (`terminal.allowClipboardWrite`: `copy`, `always` or `off`). Output on its own, such as a file printed with

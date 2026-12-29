@@ -248,8 +248,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // A right click opens the terminal's menu, also in programs that read the mouse (Claude Code, vim, tmux, htop); "program"
   // gives it to such a program instead (Shift or ⌥ still opens the menu). A middle click goes to such a program anyway.
   // "terminal.rightClick": "menu",
-  // Pasting: "auto" removes control characters unless the shell reads the paste as text (bracketed paste), "always" or
-  // "off"; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
+  // Pasting: "auto" and "always" remove control characters (a pasted Ctrl+C would run the line behind it), "off" keeps
+  // them; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
   // ("unbracketed": when the shell would run each line at once, "always" or "never").
   // Closing a terminal never asks by default; "running" asks when a program other than the shell is in the foreground, "always" asks every time.
   // "terminal.confirmOnClose": "never",

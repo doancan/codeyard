@@ -2,8 +2,9 @@
 //! like one command and carries another. So:
 //! - the bracketed-paste markers (`ESC [200~`, `ESC [201~`, also as 8-bit CSI) are always removed from the text, or a
 //!   paste could end the bracketed mode early and have the shell run what follows;
-//! - other control characters (escape sequences, backspaces, C1 controls) are removed when the shell does not use
-//!   bracketed paste, or always if the user asks; tabs and line breaks stay;
+//! - other control characters (Ctrl+C, escape sequences, backspaces, C1 controls) are removed unless the user switches that
+//!   off; tabs and line breaks stay. Bracketed paste is no protection from them: the terminal driver, not the shell, reads a
+//!   Ctrl+C, and zsh leaves the paste at one and runs the lines behind it;
 //! - line breaks become carriage returns, as typed keys would be;
 //! - a very large paste is cut.
 
@@ -12,9 +13,10 @@ use crate::task_run::Family;
 /// `terminal.sanitizePaste`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sanitize {
-    /// Remove control characters unless the shell takes the paste as bracketed (it then reads it as text).
+    /// Remove control characters, whether the shell uses bracketed paste or not.
     #[default]
     Auto,
+    /// The same; kept for settings files that name it (`Auto` once left them in a bracketed paste).
     Always,
     /// Only the bracketed-paste markers are removed.
     Off,
@@ -117,11 +119,7 @@ pub fn prepare(text: &str, bracketed: bool, policy: Sanitize) -> Prepared {
             break;
         }
     }
-    let strip_controls = match policy {
-        Sanitize::Always => true,
-        Sanitize::Auto => !bracketed,
-        Sanitize::Off => false,
-    };
+    let strip_controls = policy != Sanitize::Off;
     let mut out = String::with_capacity(text.len());
     let mut truncated = false;
     let mut chars = text.chars().peekable();
@@ -206,15 +204,22 @@ mod tests {
     #[test]
     fn control_characters_follow_the_policy_and_line_breaks_become_returns() {
         let text = "ls\x1b[31m\x08\x7f\u{85}\tdone\r\nnext\n";
-        assert_eq!(sent(text, false, Sanitize::Auto), "ls[31m\tdone\rnext\r", "without bracketed paste they are removed");
-        assert_eq!(
-            sent(text, true, Sanitize::Auto),
-            "\x1b[200~ls\x1b[31m\x08\x7f\u{85}\tdone\rnext\r\x1b[201~",
-            "inside a bracketed paste the shell reads them as text"
-        );
-        assert_eq!(sent(text, true, Sanitize::Always), "\x1b[200~ls[31m\tdone\rnext\r\x1b[201~");
+        for policy in [Sanitize::Auto, Sanitize::Always] {
+            assert_eq!(sent(text, false, policy), "ls[31m\tdone\rnext\r");
+            assert_eq!(sent(text, true, policy), "\x1b[200~ls[31m\tdone\rnext\r\x1b[201~", "bracketed too");
+        }
+        assert_eq!(sent(text, true, Sanitize::Off), "\x1b[200~ls\x1b[31m\x08\x7f\u{85}\tdone\rnext\r\x1b[201~", "only when asked");
         let p = prepare(text, false, Sanitize::Auto);
         assert_eq!((p.lines, p.stripped), (2, 4));
+    }
+
+    /// zsh ends a bracketed paste at a Ctrl+C and runs the next line; Ctrl+Z, Ctrl+\\ and Ctrl+D act in other programs.
+    #[test]
+    fn a_pasted_key_that_acts_despite_bracketed_paste_is_removed() {
+        for key in ['\x03', '\x04', '\x0f', '\x1a', '\x1c'] {
+            let text = format!("echo hi{key}\ntouch /tmp/x\n");
+            assert_eq!(sent(&text, true, Sanitize::Auto), "\x1b[200~echo hi\rtouch /tmp/x\r\x1b[201~", "{key:?}");
+        }
     }
 
     #[test]
