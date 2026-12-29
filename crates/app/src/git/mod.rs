@@ -45,7 +45,7 @@ pub use lines::*;
 pub use log::*;
 pub use patch::{apply_patch, changes_patch};
 pub use permalink::file_url as web_file_url;
-pub use pull::checkout_pull;
+pub use pull::{checkout_fetched, checkout_pull};
 pub use refs::*;
 pub use rerere::{Reused, reused_note, reused_resolutions};
 pub use rewind::*;
@@ -142,6 +142,10 @@ mod gate_tests;
 #[cfg(test)]
 #[path = "unknown_tests.rs"]
 pub(crate) mod unknown_tests;
+
+#[cfg(test)]
+#[path = "same_name_tests.rs"]
+mod same_name_tests;
 
 #[cfg(test)]
 #[path = "states_tests.rs"]

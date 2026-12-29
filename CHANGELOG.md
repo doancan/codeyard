@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Git: when a command is refused, takes too long or loses its connection, Codeyard stops with the error instead of taking it for
   "no". Undo Last Commit could then delete the branch, Unstage could stage the file as deleted, and Stash, Amend, Push, Reset and
   Delete Branch acted on a guess. Undo Last Commit also stops at the end of a shallow clone.
+- Git: a branch and a tag of the same name are no longer mixed up. Delete Branch counted the tag's commits, called the branch
+  fully merged and deleted the only name of commits nobody else had; merge, rebase, pull from, compare, detached checkout and
+  a new branch from another one took the tag, and pull and force push could use the wrong name of the branch or refuse.
 - *Git: Commit (Amend)* asks before it changes a commit that is already on a remote, like the Amend button, and Delete Branch
   deletes nothing when the number of commits that would be lost cannot be counted or has changed since you were asked.
 - Restricted Mode: hooks are skipped, your global ones and the Git LFS `pre-push` hook too, and remotes that are a path or a

@@ -1581,7 +1581,8 @@ Staging a file (marking it resolved) is refused while it still has conflict mark
 conflict it has seen before by itself: the notice of the pull, merge or rebase names those files and says whether git also
 staged them (`rerere.autoUpdate`), so they are checked rather than taken for untouched conflicts.
 
-Click the branch in the status bar to switch or create branches. A switch that local changes would block offers
+Click the branch in the status bar to switch or create branches. A branch, a remote branch and a tag can share one name: every
+command takes the one you picked, where git alone would take the tag. A switch that local changes would block offers
 *Stash & Switch*: the changes (untracked files too) go into a stash first and stay there until *Git: Pop Latest Stash* brings
 them back. In a folder that is not a repository the view offers *Initialize Repository* and *Clone Repository…*. While a merge,
 rebase, cherry-pick or revert is half done, a line under the branch says so with the number of conflicts and an Abort button (and

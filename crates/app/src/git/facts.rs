@@ -37,7 +37,9 @@ pub fn head(host: &dyn Host, root: &str) -> Result<Option<String>, String> {
 
 /// The checked-out branch, without `refs/heads/`. `None`: `HEAD` is detached.
 pub(super) fn current_branch(host: &dyn Host, root: &str) -> Result<Option<String>, String> {
-    Ok(ask(host, root, &["symbolic-ref", "-q", "--short", "HEAD"], 1)?.map(|branch| branch.trim().to_string()))
+    // Not `--short`: with a tag of the same name that is `heads/x`.
+    let full = ask(host, root, &["symbolic-ref", "-q", "HEAD"], 1)?;
+    Ok(full.map(|name| name.trim().strip_prefix("refs/heads/").unwrap_or(name.trim()).to_string()))
 }
 
 /// The remote-tracking branch the checked-out branch follows, as a full ref name. `None`: it follows none, or one that is gone.

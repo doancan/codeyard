@@ -901,7 +901,10 @@ impl Workbench {
                     // --- git-refs ---
                     op => super::refs_glue::title_for(op),
                 };
-                let items = entries.iter().map(|(n, d)| PickItem { label: n.clone().into(), detail: d.clone().map(Into::into), keys: None }).collect();
+                let items = entries
+                    .iter()
+                    .map(|(n, d)| PickItem { label: super::refs_glue::label_for(op, n).to_string().into(), detail: d.clone().map(Into::into), keys: None })
+                    .collect();
                 let names = entries.into_iter().map(|(n, _)| n).collect();
                 let picker = cx.new(|cx| Picker::new(vec![PickSource::List { prefix: "", items }], &title, "", None, cx));
                 this.show_overlay(picker, OverlayKind::BranchOp { host: source_host, root, op, names }, window, cx);

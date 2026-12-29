@@ -3,6 +3,7 @@
 
 use host::Host;
 
+use super::branch::branch_ref;
 use super::facts::{current_branch, setting};
 use super::{failure_text, git, git_ok, has_unmerged, has_upstream, merge_in_progress, plain_name, rebase_in_progress, remotes, split_remote_branch};
 
@@ -42,10 +43,13 @@ pub struct ForceTarget {
 
 /// The upstream of the current branch as a force push target, with the commit it is at now.
 pub fn force_target(host: &dyn Host, root: &str) -> Result<ForceTarget, String> {
-    let upstream = git_ok(host, root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])?.trim().to_string();
+    let upstream = git_ok(host, root, &["rev-parse", "--symbolic-full-name", "@{upstream}"])?.trim().to_string();
     let list = remotes(host, root)?;
-    let (remote, branch) = split_remote_branch(&list, &upstream).ok_or_else(|| crate::i18n::tf("Cannot tell which remote {} belongs to", &[&upstream]))?;
-    let seen = git_ok(host, root, &["rev-parse", "--verify", &format!("refs/remotes/{upstream}")])?.trim().to_string();
+    let (remote, branch) = upstream
+        .strip_prefix("refs/remotes/")
+        .and_then(|name| split_remote_branch(&list, name))
+        .ok_or_else(|| crate::i18n::tf("Cannot tell which remote {} belongs to", &[&super::short_ref(&upstream)]))?;
+    let seen = git_ok(host, root, &["rev-parse", "--verify", &upstream])?.trim().to_string();
     let head = git_ok(host, root, &["rev-parse", "--verify", "HEAD"])?.trim().to_string();
     Ok(ForceTarget { remote: remote.to_string(), branch: branch.to_string(), seen, head })
 }
@@ -226,7 +230,7 @@ fn configured_pull(host: &dyn Host, root: &str) -> Result<Configured, String> {
 }
 
 /// `Ok(Some(_))`: the pull stopped on conflicts (a merge or a rebase is in progress; the caller says which to continue), with
-/// the files rerere resolved by itself. `from`: a remote and a branch to pull instead of the upstream.
+/// the files rerere resolved by itself. `from`: a remote and the full name of its branch, to pull instead of the upstream.
 fn pull(host: &dyn Host, root: &str, mode: PullMode, opts: SyncOptions, from: Option<(&str, &str)>) -> Result<Option<Vec<super::Reused>>, String> {
     if rebase_in_progress(host, root)? {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
@@ -303,8 +307,8 @@ pub fn sync(host: &dyn Host, root: &str, op: &SyncOp, opts: SyncOptions) -> Resu
         SyncOp::PullRebase => pull(host, root, PullMode::Rebase, opts, None).and_then(pulled),
         SyncOp::PullFrom { remote, branch } => {
             plain_name(remote)?;
-            plain_name(branch)?;
-            pull(host, root, opts.pull, opts, Some((remote, branch))).and_then(pulled)
+            // The full name: a tag that is called the same there would be merged instead.
+            pull(host, root, opts.pull, opts, Some((remote, &branch_ref(branch)?))).and_then(pulled)
         }
         SyncOp::Push => push(host, root, None).map(|_| SyncStep::Done),
         SyncOp::PushTo { remote } => {
@@ -318,7 +322,7 @@ pub fn sync(host: &dyn Host, root: &str, op: &SyncOp, opts: SyncOptions) -> Resu
             if git_ok(host, root, &["rev-parse", "--verify", "HEAD"])?.trim() != target.head {
                 return Err(crate::i18n::t("The checked-out commit changed while you were asked. Nothing was pushed: try again.").into());
             }
-            let lease = format!("--force-with-lease={}:{}", target.branch, target.seen);
+            let lease = format!("--force-with-lease=refs/heads/{}:{}", target.branch, target.seen);
             let refspec = format!("HEAD:refs/heads/{}", target.branch);
             git_ok(host, root, &["push", &lease, "--", &target.remote, &refspec]).map(|_| SyncStep::Done)
         }

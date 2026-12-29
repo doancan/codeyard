@@ -20,6 +20,26 @@ pub(crate) fn plain_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+/// Whether neither the remote's name in `origin/x` nor the branch could pose as an option.
+pub(super) fn plain_remote_branch(name: &str) -> bool {
+    plain_name(name).is_ok() && !name.split_once('/').is_some_and(|(_, branch)| branch.starts_with('-'))
+}
+
+/// The full name of a local branch. A short one is for people: git takes a tag of that name for it.
+pub(super) fn branch_ref(branch: &str) -> Result<String, String> {
+    Ok(format!("refs/heads/{}", plain_name(branch)?))
+}
+
+/// The full name of `origin/x`.
+pub(super) fn remote_branch_ref(branch: &str) -> Result<String, String> {
+    Ok(format!("refs/remotes/{}", plain_name(branch)?))
+}
+
+/// What a person calls the branch, remote branch or tag with this full name; anything else (a commit) stays as it is.
+pub fn short_ref(name: &str) -> &str {
+    ["refs/heads/", "refs/remotes/", "refs/tags/"].iter().find_map(|kind| name.strip_prefix(kind)).unwrap_or(name)
+}
+
 /// A remote's address as git takes it: a URL, `host:path`, a local path (`C:\…` too), spaces allowed; never one git
 /// would read as an option, and never one split over lines. Surrounding spaces are left out.
 pub(crate) fn remote_url(url: &str) -> Result<&str, String> {
@@ -37,7 +57,7 @@ pub fn parse_branches(out: &str) -> (Vec<String>, Vec<String>) {
             if plain_name(b).is_ok() {
                 local.push(b.to_string());
             }
-        } else if let Some(b) = line.strip_prefix("refs/remotes/").filter(|b| !b.ends_with("/HEAD")) {
+        } else if let Some(b) = line.strip_prefix("refs/remotes/").filter(|b| !b.ends_with("/HEAD") && plain_remote_branch(b)) {
             remote.push(b.to_string());
         }
     }
@@ -47,16 +67,19 @@ pub fn parse_branches(out: &str) -> (Vec<String>, Vec<String>) {
 /// Switch branch. For a remote branch ("origin/x") a tracking local branch is created; `create`: new branch.
 pub fn checkout(host: &dyn Host, root: &str, branch: &str, remote: bool, create: bool) -> Result<(), String> {
     plain_name(branch)?;
+    let tracked = remote_branch_ref(branch)?;
     let args: Vec<&str> = match (remote, create) {
         (_, true) => vec!["checkout", "-q", "-b", branch],
-        (true, false) => vec!["checkout", "-q", "--track", branch],
-        (false, false) => vec!["checkout", "-q", branch],
+        (true, false) => vec!["checkout", "-q", "--track", &tracked],
+        // The short name: the full one would detach HEAD, and this command looks for a branch first. `--`: a file of that name is
+        // not meant.
+        (false, false) => vec!["checkout", "-q", branch, "--"],
     };
     git_ok(host, root, &args).map(|_| ())
 }
 
 #[cfg(test)]
-/// Rebase the current branch onto `onto` (non-interactive). `Ok(true)` on conflict: rebase in progress
+/// Rebase the current branch onto the branch `onto` (non-interactive). `Ok(true)` on conflict: rebase in progress
 /// (resolve the conflicts, then `rebase_continue` or `rebase_abort`).
 pub fn rebase(host: &dyn Host, root: &str, onto: &str) -> Result<bool, String> {
     rebase_with_reused(host, root, onto).map(|(stopped, _)| stopped)
@@ -64,11 +87,11 @@ pub fn rebase(host: &dyn Host, root: &str, onto: &str) -> Result<bool, String> {
 
 /// `rebase`, with the conflicts rerere resolved by itself (see `merge_with_reused`).
 pub fn rebase_with_reused(host: &dyn Host, root: &str, onto: &str) -> Result<(bool, Vec<super::Reused>), String> {
-    plain_name(onto)?;
+    let onto = branch_ref(onto)?;
     if rebase_in_progress(host, root)? {
         return Err(crate::i18n::t("A rebase is already in progress: use Git: Continue Rebase or Git: Abort Rebase").into());
     }
-    let out = git(host, root, &["-c", "core.editor=true", "rebase", onto])?;
+    let out = git(host, root, &["-c", "core.editor=true", "rebase", &onto])?;
     if out.ok() {
         return Ok((false, Vec::new()));
     }
@@ -102,6 +125,7 @@ pub fn worktrees(host: &dyn Host, root: &str) -> Result<Vec<(String, Option<Stri
 
 /// New worktree: checks out `branch` if given; otherwise creates it from the current branch with `-b`.
 pub fn add_worktree(host: &dyn Host, root: &str, path: &str, branch: &str) -> Result<(), String> {
+    plain_name(branch)?;
     let exists = branches(host, root)?.0.iter().any(|b| b == branch);
     if exists {
         git_ok(host, root, &["worktree", "add", "--", path, branch]).map(|_| ())
@@ -120,8 +144,12 @@ pub fn merge(host: &dyn Host, root: &str, branch: &str) -> Result<bool, String> 
 /// `merge`, with the conflicts rerere resolved by itself. A merge whose every conflict rerere staged (`rerere.autoUpdate`) has
 /// nothing unmerged, yet still waits for its commit: it counts as stopped too.
 pub fn merge_with_reused(host: &dyn Host, root: &str, branch: &str) -> Result<(bool, Vec<super::Reused>), String> {
-    plain_name(branch)?;
-    let out = git(host, root, &["merge", "--no-edit", branch])?;
+    let full = branch_ref(branch)?;
+    // Git's own short name for exactly this branch, `heads/x` when a tag is called `x` too: the merge message and the conflict
+    // markers repeat it.
+    let short = git_ok(host, root, &["for-each-ref", "--format=%(refname:short)", &full])?;
+    let name = if short.trim().is_empty() { full.as_str() } else { short.trim() };
+    let out = git(host, root, &["merge", "--no-edit", name])?;
     if out.ok() {
         return Ok((false, Vec::new()));
     }
@@ -173,13 +201,13 @@ pub fn delete_branch(host: &dyn Host, root: &str, branch: &str, lost: usize) -> 
 
 /// Number of commits on `branch` that are not on the current branch (for the delete confirmation).
 pub fn unmerged_commits(host: &dyn Host, root: &str, branch: &str) -> Result<usize, String> {
-    let range = format!("HEAD..{branch}");
-    let out = git_ok(host, root, &["rev-list", "--count", &range])?;
+    let range = format!("HEAD..{}", branch_ref(branch)?);
+    let out = git_ok(host, root, &["rev-list", "--count", &range, "--"])?;
     out.trim().parse().map_err(|_| crate::i18n::tf("unexpected output: {}", &[&out.trim()]))
 }
 
 pub fn rename_branch(host: &dyn Host, root: &str, old: &str, new: &str) -> Result<(), String> {
-    git_ok(host, root, &["branch", "-m", "--", old, new]).map(|_| ())
+    git_ok(host, root, &["branch", "-m", "--", plain_name(old)?, plain_name(new)?]).map(|_| ())
 }
 
 /// Remotes: (name, URL).
