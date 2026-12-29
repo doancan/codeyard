@@ -324,8 +324,7 @@ impl TerminalView {
                                 t.source_ended(turn.number, code, cx);
                             }
                             if backlog.take_dropped() {
-                                t.feed(b"\x18\r\n\x1b[2m[output was dropped: the terminal could not keep up]\x1b[0m\r\n");
-                                t.note_output_gap();
+                                t.show_output_gap("output was dropped: the terminal could not keep up");
                             }
                         }
                         t.drain_events(cx);
@@ -459,17 +458,24 @@ impl TerminalView {
         }
     }
 
-    /// The next output starts at `from` in all the shell has written: what never arrived before it is lost. The sequence it
-    /// may have been cut in is ended first (`CAN`), so the rest of it is not shown as text.
+    /// The next output starts at `from` in all the shell has written: what never arrived before it is lost.
     fn note_gap(&mut self, from: u64) {
         let lost = from.saturating_sub(self.source.seen.fetch_max(from, Ordering::Relaxed));
         if lost > 0 {
             // With it, perhaps, the end of a command and the start of others.
             self.marks.doubt();
             let notice = crate::i18n::tf("{} bytes of output were lost while no window was attached", &[&lost]);
-            self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
-            self.note_output_gap();
+            self.show_output_gap(&notice);
         }
+    }
+
+    /// Output is missing before what comes next, and `notice` says so. The sequence it may have been cut in is ended first
+    /// (`CAN`), so the rest of it is not shown as text.
+    pub(super) fn show_output_gap(&mut self, notice: &str) {
+        // What an open update holds is from before the gap.
+        self.end_update();
+        self.feed(format!("\x18\r\n\x1b[2m[{notice}]\x1b[0m\r\n").as_bytes());
+        self.note_output_gap();
     }
 
     /// Output from before this connection. It changes what is shown and the modes, but nothing it asks is answered now: the

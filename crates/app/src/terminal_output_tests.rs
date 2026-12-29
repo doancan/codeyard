@@ -286,3 +286,18 @@ fn the_screen_is_not_drawn_in_the_middle_of_an_update_before_its_time_is_up(cx: 
         assert!(t.updates.can_show(begun) && !t.updates.is_due());
     });
 }
+
+/// Output is dropped in the middle of a picture that is part of an open update: the rest of its data is not text.
+#[gpui::test]
+fn a_gap_in_an_open_update_does_not_show_the_rest_of_a_picture(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    for begin in ["", "\x1b[?2026h"] {
+        let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+        view.update(cx, |t, _| {
+            t.feed(format!("{begin}before\x1b_Ga=T,f=24,s=99,v=99;AAAA").as_bytes());
+            t.show_output_gap("dropped");
+            t.feed(format!("{}\x1b\\after", "A".repeat(4000)).as_bytes());
+            assert_eq!(t.screen_text().trim_end(), "before\n[dropped]\nafter", "{begin:?}");
+        });
+    }
+}
