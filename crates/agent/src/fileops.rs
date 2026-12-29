@@ -10,12 +10,12 @@ use proto::Error;
 use super::map_err;
 
 static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
-const MAX_DEPTH: usize = 128;
-const MAX_ENTRIES: usize = 100_000;
+pub(super) const MAX_DEPTH: usize = 128;
+pub(super) const MAX_ENTRIES: usize = 100_000;
 
 /// Unlike `std::fs::rename` on Unix, this operation cannot replace an entry that
 /// appears after the caller checked the destination. Unsupported filesystems fail closed.
-pub(super) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         use std::ffi::CString;
@@ -96,7 +96,7 @@ pub(super) fn copy_cancellable(from: &Path, to: &Path, cancel: &AtomicBool) -> R
         if result.is_err() {
             // Only our exclusively reserved staging entry is removed. In particular,
             // never remove the requested destination after a conflicting publication.
-            if let Err(cleanup) = remove_stage(&stage) {
+            if let Err(cleanup) = remove_tree(&stage) {
                 return Err(Error::Other(format!(
                     "{}; could not remove {}: {cleanup}",
                     result.err().map_or(String::new(), |e| e.to_string()),
@@ -181,7 +181,16 @@ fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Acquire) { Err(io::Error::new(io::ErrorKind::Interrupted, "copy cancelled")) } else { Ok(()) }
 }
 
-fn remove_stage(path: &Path) -> io::Result<()> {
+/// Remove `path` and what is in it, read-only folders too, following no link. What is gone already, removed by someone else at
+/// the same time, is no error.
+pub(super) fn remove_tree(path: &Path) -> io::Result<()> {
+    match remove_entries(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+fn remove_entries(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if meta.is_dir() {
         #[cfg(unix)]
@@ -194,7 +203,7 @@ fn remove_stage(path: &Path) -> io::Result<()> {
         #[cfg(windows)]
         make_stage_writable(path, meta.permissions())?;
         for child in fs::read_dir(path)? {
-            remove_stage(&child?.path())?;
+            remove_tree(&child?.path())?;
         }
         fs::remove_dir(path)
     } else {

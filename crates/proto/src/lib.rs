@@ -33,7 +33,7 @@ pub const PTY_WINDOW: usize = 256 * 1024;
 pub const PTY_RECEIPT: usize = 64 * 1024;
 
 /// Compared in the handshake; on mismatch the agent is reinstalled.
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 /// Max size of one frame. Larger files are read in chunks.
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
@@ -246,6 +246,23 @@ pub enum Request {
         path: String,
         data: Vec<u8>,
     },
+    /// A value that changes with anything at the path: an entry added, removed, written, replaced or linked elsewhere
+    /// (`Fingerprint`). Contents are not read.
+    Fingerprint {
+        path: String,
+    },
+    /// Delete the path for good if its `Fingerprint` is still this one; `Conflict`, with nothing touched, if not.
+    DeleteUnchanged {
+        path: String,
+        fingerprint: u64,
+    },
+    /// Move the path to this machine's folder of deleted files, where it can be moved back from (`SetAside`), instead of
+    /// deleting it. Refused where `Delete` is; fails with nothing changed when the folder is on another disk.
+    SetAside {
+        path: String,
+    },
+    /// Remove what that folder has kept for too long, or too much of.
+    CleanSetAside,
 }
 
 /// The shell a Windows host runs when a request names none: a terminal (`PtySpawn`, found through `%COMSPEC%`, which names
@@ -409,6 +426,11 @@ pub enum Response {
     },
     PtyList(Vec<u32>),
     RealPaths(Vec<std::result::Result<String, Error>>),
+    Fingerprint(u64),
+    SetAside {
+        /// Where the entry is now.
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -7,6 +7,7 @@ pub mod bigfile;
 pub mod daemon;
 mod file_identity;
 mod fileops;
+mod fingerprint;
 pub mod guard;
 pub mod hashtree;
 mod new_file;
@@ -15,6 +16,7 @@ pub mod proc;
 pub mod pty;
 mod reattach;
 pub mod search;
+mod set_aside;
 mod shell_integration;
 pub mod watch;
 mod write_locks;
@@ -32,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
+pub use fileops::rename_exclusive;
 use proto::{DirEntry, Error, Frame, HostInfo, Kind, Meta, Request, Response, content_hash};
 
 /// `Mutex::lock` that ignores poisoning. The guarded state (tables of sessions, buffers) stays
@@ -63,6 +66,14 @@ pub fn handle(req: Request) -> Response {
         Request::Rename { from, to } => rename(&expand(&from), &expand(&to)).map(|_| Response::Done),
         Request::Copy { from, to } => fileops::copy(&expand(&from), &expand(&to)).map(|_| Response::Done),
         Request::Delete { path } => delete(&expand(&path)).map(|_| Response::Done),
+        Request::Fingerprint { path } => fingerprint::of(&expand(&path)).map(Response::Fingerprint),
+        Request::DeleteUnchanged { path, fingerprint } => fingerprint::delete_unchanged(&expand(&path), fingerprint, &home()).map(|_| Response::Done),
+        Request::SetAside { path } => {
+            let home = home();
+            set_aside::keep(&expand(&path), &home, &set_aside::folder(&home), set_aside::now())
+                .map(|to| Response::SetAside { path: to.to_string_lossy().into_owned() })
+        }
+        Request::CleanSetAside => set_aside::clean(&set_aside::folder(&home()), set_aside::now()).map(|_| Response::Done),
         // Streaming requests are handled inside `serve`; here only one-shot responses.
         Request::Search(_)
         | Request::HashTree { .. }
@@ -773,7 +784,8 @@ fn delete(path: &Path) -> Result<(), Error> {
     delete_guarded(path, &home())
 }
 
-fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
+/// Refuse what is never deleted: the root, the home directory and its parents (/home, /Users).
+fn protect(path: &Path, home: &Path) -> Result<fs::Metadata, Error> {
     let meta = fs::symlink_metadata(path).map_err(|e| map_err(path, e))?;
     if meta.file_type().is_symlink() {
         // Resolve only the parent: a dangling link has no canonical target, and
@@ -787,20 +799,24 @@ fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
         if is_home_entry || home_uses_link {
             return Err(Error::PermissionDenied(format!("{} (the home directory and its parents are never deleted)", path.display())));
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileTypeExt;
-            if meta.file_type().is_symlink_dir() {
-                return fs::remove_dir(path).map_err(|e| map_err(path, e));
-            }
-        }
-        return fs::remove_file(path).map_err(|e| map_err(path, e));
+        return Ok(meta);
     }
     let canon = fs::canonicalize(path).map_err(|e| map_err(path, e))?;
-    // The root, the home directory and its parents (/home, /Users) are never deleted.
     let home_dir = fs::canonicalize(home).unwrap_or_default();
     if canon.parent().is_none() || home_dir.starts_with(&canon) {
         return Err(Error::PermissionDenied(format!("{} (the root, the home directory and its parents are never deleted)", path.display())));
+    }
+    Ok(meta)
+}
+
+fn delete_guarded(path: &Path, home: &Path) -> Result<(), Error> {
+    let meta = protect(path, home)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if meta.file_type().is_symlink_dir() {
+            return fs::remove_dir(path).map_err(|e| map_err(path, e));
+        }
     }
     let result = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
     result.map_err(|e| map_err(path, e))

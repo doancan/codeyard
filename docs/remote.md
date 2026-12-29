@@ -48,12 +48,12 @@ passphrase-protected key stands in for a password because a non-root `sshd` cann
 ## Agent and protocol
 
 `crates/proto` defines the messages; frames are length-prefixed `postcard`, requests carry an id, so many calls and
-streams are multiplexed. Current protocol version: **19**.
+streams are multiplexed. Current protocol version: **20**.
 
 | Group | Requests | Notes |
 | --- | --- | --- |
 | handshake | `Hello`, `Ping`, `Bye` | versions, OS and architecture, session resume; `Bye` says "closing on purpose" so the daemon ends the session at once instead of waiting out the grace period |
-| files | `ReadDir`, `Stat`, `Lstat`, `Read`, `Write`, `WriteNew`, `CreateFile`, `CreateDir`, `Rename`, `Copy`, `Delete`, `ListFiles` | `Write` carries the expected hash and answers `Conflict` when the disk changed; writes are temp file + fsync + rename, keeping mode, owner and symlink target; reads are streamed, whole-file limit `proto::MAX_FILE` (32 MB). Version 13 adds filesystem-native recursive copies, with private staging and exclusive atomic publication; symlinks are preserved, not followed, and copying has no whole-file read limit. Moves also use exclusive native rename operations. Version 14 adds the file identity (device and inode on Unix) and creation time to `Stat`, so Source Control can tell a repository created again at the same path from the one it knew. Version 19 adds `Lstat`: metadata for the entry itself, including broken links and Windows directory junctions; Compare Folders uses it to check each relative path component before copying. It also adds `WriteNew`: exclusive atomic publication for new files, refusing existing entries (including dangling links) without changing them; Save As and Save Local Copy use it so a destination created concurrently is not overwritten. |
+| files | `ReadDir`, `Stat`, `Lstat`, `Read`, `Write`, `WriteNew`, `CreateFile`, `CreateDir`, `Rename`, `Copy`, `Delete`, `Fingerprint`, `DeleteUnchanged`, `SetAside`, `CleanSetAside`, `ListFiles` | `Write` carries the expected hash and answers `Conflict` when the disk changed; writes are temp file + fsync + rename, keeping mode, owner and symlink target; reads are streamed, whole-file limit `proto::MAX_FILE` (32 MB). Version 13 adds filesystem-native recursive copies, with private staging and exclusive atomic publication; symlinks are preserved, not followed, and copying has no whole-file read limit. Moves also use exclusive native rename operations. Version 14 adds the file identity (device and inode on Unix) and creation time to `Stat`, so Source Control can tell a repository created again at the same path from the one it knew. Version 19 adds `Lstat`: metadata for the entry itself, including broken links and Windows directory junctions; Compare Folders uses it to check each relative path component before copying. It also adds `WriteNew`: exclusive atomic publication for new files, refusing existing entries (including dangling links) without changing them; Save As and Save Local Copy use it so a destination created concurrently is not overwritten. Version 20 adds what undo in the Explorer needs ([decision 0007](decisions/0007-deleted-files-on-ssh-hosts.md)): `Fingerprint` and `DeleteUnchanged` remove a created or copied entry only if it is as it was left, `SetAside` moves a deleted entry to the server's folder of deleted files, and `CleanSetAside` keeps that folder within 7 days and 1 GB. |
 | preview | `ReadPreview` | Version 12 adds one bounded read beneath a root through directory handles. Symlinks, reparse points, hidden paths and special files are refused; the opened file supplies both metadata and content. No per-component SSH requests are needed. Older agents are replaced on reconnect. |
 | search | `Search`, `Cancel` | `ignore` + `regex`, results streamed in chunks, cancellable; `Cancel` also interrupts staged copies, which acknowledge cleanup with `Cancelled`, and a running `Exec`, which stops with its child processes and answers `Cancelled` ([decision 0002](decisions/0002-cancel-stops-an-exec.md)) |
 | watch | `Watch` | polls the given path set once a second; change events are pushed |
@@ -111,7 +111,11 @@ listening ports are found by `Exec`-ing `ss`, a read of `/proc/net/tcp*` or `lso
   long names are shortened so the temp name cannot exceed `NAME_MAX`.
 - `Read`, `LineIndex` and `ReadLines` accept regular files only (a FIFO or `/dev/zero` would block the one dispatch thread) and
   never read more than `MAX_FILE` bytes even if the file grows after the size check.
-- `Delete` refuses the root, the home folder **and its parents** (`/home`, `/Users`).
+- `Delete` and `SetAside` refuse the root, the home folder **and its parents** (`/home`, `/Users`).
+- **Deleted files.** With `files.enableTrash` on, a deleted entry is renamed to `~/.cache/codeyard/deleted/<id>/<name>` (0700; a link
+  or another user's folder in its place is refused), never copied: on another disk the app asks before deleting for good. On
+  connect and after deletes the agent removes entries older than 7 days by its own clock, then the oldest ones over 1 GB, except
+  those of the last 10 minutes. It follows no link and touches only entries it named itself.
 - `Exec` and `ProcSpawn` fail when the given working directory does not exist; they never fall back to the agent's own folder.
 - A response larger than one frame (`MAX_FRAME`, 64 MB) becomes an error for that request; the link stays up. Reconnect
   replays buffered pty output, exits and file changes only after they were written successfully.

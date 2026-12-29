@@ -240,7 +240,7 @@ fn a_failed_attach_keeps_the_backlog_for_the_next_one() {
     assert!(matches!(b.body, Response::PtyExit { pty: 1, code: Some(3) }), "the exit was not lost");
 }
 
-fn tmpdir(name: &str) -> PathBuf {
+pub(crate) fn tmpdir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("codeyard-agent-test-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
