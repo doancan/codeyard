@@ -2,15 +2,15 @@
 //! starts, how the command ended, and what the terminal does with that (gutter dots, jumping between commands, copying
 //! the last output, opening a split where the shell is).
 //!
-//! Marks are kept as absolute lines (history lines plus the screen line). While the history is not full, a line's
-//! absolute number never changes. Once it is full, old lines fall off the top and every line moves up; the shift is
-//! found again from the newest command's own text, so marks stay on their lines without hooking into the parser.
+//! Marks are kept as absolute lines (history lines plus the screen line, plus the lines that have left a full history). A
+//! line's absolute number changes only when the terminal gets another width (terminal_rows.rs).
 
 use std::collections::VecDeque;
 
 use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point as GridPoint};
+use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 
 use super::TerminalView;
@@ -18,8 +18,6 @@ use crate::terminal_osc::OscEvent;
 
 /// Most commands remembered per terminal.
 const MAX_MARKS: usize = 1000;
-/// How far (lines) the shift is looked for when the history is full.
-const SHIFT_SEARCH: i64 = 5000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct CmdMark {
@@ -55,8 +53,6 @@ pub(super) struct Marks {
     /// History size at the last output: it only shrinks when the history was erased (`CSI 3J`, a reset, Clear), which moves
     /// every recorded line.
     pub history_seen: i64,
-    /// The command whose text could not be found above the screen: not looked for again before the next command.
-    pub shift_missed: Option<i64>,
     /// The keyboard modes when the running command started.
     pub keyboard_before: Option<crate::terminal_keyboard::KeyboardModes>,
     /// Folder from OSC 7.
@@ -88,10 +84,39 @@ pub(super) struct Marks {
 }
 
 impl Marks {
-    /// The recorded lines of every command so far may be wrong from here on: the rows were wrapped again at another width, or
-    /// what moved them was not seen.
+    /// The recorded lines of every command so far may be wrong from here on: output was lost.
     pub(super) fn doubt(&mut self) {
         self.list.iter_mut().for_each(|m| m.unsure = true);
+    }
+
+    /// Every recorded line.
+    pub(super) fn each_line(&mut self, mut visit: impl FnMut(&mut i64)) {
+        for m in &mut self.list {
+            visit(&mut m.prompt);
+            m.output.iter_mut().for_each(|(line, _)| visit(line));
+            m.end.iter_mut().for_each(|(line, _)| visit(line));
+        }
+        self.failed.iter_mut().for_each(&mut visit);
+        self.fixes.iter_mut().for_each(|(line, _)| visit(line));
+    }
+
+    /// The rows were wrapped again: `place` says where a line is now. What is gone is forgotten.
+    pub(super) fn move_lines(&mut self, place: impl Fn(i64) -> Option<i64>) {
+        const GONE: i64 = i64::MIN;
+        self.each_line(|line| *line = place(*line).unwrap_or(GONE));
+        self.list.retain(|m| m.prompt != GONE && m.output.as_ref().is_none_or(|(line, _)| *line != GONE));
+        self.list.iter_mut().for_each(|m| m.end = m.end.filter(|(line, _)| *line != GONE));
+        self.failed = self.failed.filter(|line| *line != GONE);
+        self.fixes = self.fixes.take().filter(|(line, _)| *line != GONE);
+        // What was typed so far is not where it was.
+        self.typing.iter_mut().for_each(|typing| typing.broken = true);
+    }
+
+    /// Commands whose prompt has left the history are forgotten.
+    pub(super) fn drop_before_top(&mut self) {
+        while self.list.front().is_some_and(|m| m.prompt < self.shift) {
+            self.list.pop_front();
+        }
     }
 
     /// The rows from recorded line `line` on were erased: the output that reached them is not whole any more.
@@ -186,8 +211,6 @@ impl TerminalView {
     }
 
     pub(super) fn on_osc(&mut self, ev: OscEvent) {
-        // What this read has printed so far may have pushed lines out of a full history.
-        self.update_mark_shift();
         let at = self.cursor_abs() + self.marks.shift;
         match ev {
             OscEvent::CutStart => self.advance_marked(b"\x18"),
@@ -237,12 +260,9 @@ impl TerminalView {
                 }
                 let typed = self.line_text(self.cursor_abs() - 1).unwrap_or_default();
                 let command = self.take_typed();
-                let followed = self.shift_is_followed();
                 if let Some(m) = self.marks.list.back_mut().filter(|m| m.output.is_none()) {
                     m.output = Some((at, typed));
                     m.command = command.clone();
-                    m.unsure |= !followed;
-                    self.marks.shift_missed = None;
                     self.marks.recorded.extend(command.map(crate::terminal_history::Entry::Command));
                     self.marks.fixes = None;
                     self.marks.started = Some(std::time::Instant::now());
@@ -278,57 +298,10 @@ impl TerminalView {
         }
     }
 
-    /// Whether lines that leave the history are noticed: it is not full, or the newest command's own line is still found.
-    fn shift_is_followed(&self) -> bool {
-        let anchor = self.marks.list.iter().rev().find_map(|m| m.output.as_ref());
-        !self.history_is_full() || self.marks.shift_missed.is_none() && anchor.is_some_and(|(_, typed)| !typed.is_empty())
-    }
-
-    fn history_is_full(&self) -> bool {
-        self.scrollback > 0 && self.history() as usize >= self.scrollback
-    }
-
-    /// Re-finds the shift once the history is full: the newest command's line is looked for where it should be and
-    /// above it. Marks that scrolled out are dropped.
-    pub(super) fn update_mark_shift(&mut self) {
-        // The other screen has no history; the marks are of the one that comes back.
-        if self.term.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
-            return;
-        }
-        let history = self.history();
-        if history < std::mem::replace(&mut self.marks.history_seen, history) {
-            self.forget_marks();
-        }
-        if !self.history_is_full() || self.marks.list.is_empty() {
-            return;
-        }
-        let Some((out, typed)) = self.marks.list.iter().rev().find_map(|m| m.output.clone()) else { return };
-        if typed.is_empty() {
-            return;
-        }
-        let expected = out - 1 - self.marks.shift;
-        if self.line_text(expected).as_deref() != Some(typed.as_str()) && self.marks.shift_missed != Some(out) {
-            // A full-screen program can redraw the line away: the search then fails on every chunk of output, and each
-            // try reads up to SHIFT_SEARCH rows, so a miss is remembered until the next command.
-            match (1..=SHIFT_SEARCH).find(|k| self.line_text(expected - k).as_deref() == Some(typed.as_str())) {
-                Some(k) => self.marks.shift += k,
-                None => {
-                    self.marks.shift_missed = Some(out);
-                    self.marks.doubt();
-                }
-            }
-        }
-        let top = self.marks.shift;
-        while self.marks.list.front().is_some_and(|m| m.prompt < top) {
-            self.marks.list.pop_front();
-        }
-    }
-
     /// The recorded lines no longer exist (the history was erased): marks, shift and what hangs on them start again.
     pub(super) fn forget_marks(&mut self) {
         self.marks.list.clear();
         self.marks.shift = 0;
-        self.marks.shift_missed = None;
         self.marks.history_seen = self.history();
         self.marks.typing = None;
         self.marks.failed = None;
@@ -337,6 +310,10 @@ impl TerminalView {
 
     /// Prompts on screen: (screen row, state) for the gutter.
     pub(super) fn visible_marks(&self, rows: usize) -> Vec<(usize, MarkState)> {
+        // They are of the screen below a full-screen program.
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return Vec::new();
+        }
         let offset = self.term.grid().display_offset() as i64;
         let base = self.history() + self.marks.shift - offset;
         self.marks

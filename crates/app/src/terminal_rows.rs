@@ -1,0 +1,152 @@
+//! Keeps recorded lines (command marks, messages, where the reader left the end) on their rows when rows move: old rows
+//! leave a full history at the top, and a change of width wraps everything again.
+//!
+//! The parser says neither. So the history may grow a little past its limit while output is read and is cut back here, where
+//! the rows that leave are counted. For a new width the recorded rows carry a mark in their first cell while they are
+//! wrapped again.
+
+use super::*;
+
+/// Rows the history may have past its limit while output is read.
+const SPARE_ROWS: usize = 4096;
+/// The most output read at once near the limit. Far below `SPARE_ROWS`: a short sequence can move a whole screen, and rows
+/// within the parser's own reserve (1,000) are used again instead of allocated.
+const PIECE: usize = 512;
+/// The first of the private-use characters that number the rows during a change of width.
+const FIRST_LABEL: u32 = 0xF0000;
+
+pub(super) fn config(scrollback: usize) -> Config {
+    Config { scrolling_history: scrollback + SPARE_ROWS, ..Config::default() }
+}
+
+impl TerminalView {
+    fn on_main_screen(&self) -> bool {
+        !self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Output for the parser; the rows that leave a full history are counted on the way.
+    pub(super) fn advance_counted(&mut self, data: &[u8]) {
+        let room = (self.scrollback + SPARE_ROWS).saturating_sub(self.history() as usize);
+        let piece = if data.len() < room { data.len().max(1) } else { PIECE };
+        for piece in data.chunks(piece) {
+            self.parser.advance(&mut self.term, piece);
+            self.count_rows();
+        }
+    }
+
+    /// Notes how far the rows moved. Recorded lines are forgotten when the history was erased, or when more rows left than can
+    /// be told.
+    pub(super) fn count_rows(&mut self) {
+        // The other screen has no history; the marks are of the one that comes back.
+        if !self.on_main_screen() {
+            return;
+        }
+        let history = self.history();
+        if history < self.marks.history_seen || history as usize >= self.scrollback + SPARE_ROWS {
+            self.forget_marks();
+        }
+        self.cut_history();
+    }
+
+    /// Cuts the history of the main screen back to its limit.
+    fn cut_history(&mut self) {
+        let over = (self.history() as usize).saturating_sub(self.scrollback);
+        if over > 0 {
+            let grid = self.term.grid_mut();
+            grid.update_history(self.scrollback);
+            grid.update_history(self.scrollback + SPARE_ROWS);
+            self.marks.shift += over as i64;
+            self.marks.drop_before_top();
+        }
+        self.marks.history_seen = self.history();
+    }
+
+    /// `terminal.scrollback` changed.
+    pub(super) fn set_scrollback(&mut self, scrollback: usize) {
+        self.scrollback = scrollback;
+        self.term.set_options(config(scrollback));
+        self.count_rows();
+    }
+
+    /// Gives the terminal another size; the recorded lines stay with their rows.
+    pub(super) fn resize_rows(&mut self, size: TermSize) {
+        // The rows below a full-screen program change too, and the parser shows only one of the screens: the program's is
+        // taken out for as long.
+        let mut aside = None;
+        if !self.on_main_screen() {
+            let blank = alacritty_terminal::grid::Grid::new(self.term.screen_lines(), self.term.columns(), 0);
+            aside = Some(std::mem::replace(self.term.grid_mut(), blank));
+            self.term.swap_alt();
+        }
+        if size.cols == self.term.columns() {
+            self.term.resize(size);
+        } else {
+            self.rewrap(size);
+        }
+        self.cut_history();
+        if let Some(mut screen) = aside {
+            self.term.swap_alt();
+            screen.resize(false, size.rows, size.cols);
+            *self.term.grid_mut() = screen;
+        }
+    }
+
+    /// Wraps all rows again. Each recorded row is labelled in its first cell for as long.
+    fn rewrap(&mut self, size: TermSize) {
+        let mut lines: Vec<i64> = Vec::new();
+        self.marks.each_line(|line| lines.push(*line));
+        lines.sort_unstable();
+        lines.dedup();
+        // The line, and what its cell held besides the character.
+        let mut labelled = Vec::with_capacity(lines.len());
+        for line in lines {
+            let Some(place) = self.grid_line(line) else { continue };
+            let Some(label) = char::from_u32(FIRST_LABEL + labelled.len() as u32) else { break };
+            let cell = &mut self.term.grid_mut()[place][Column(0)];
+            labelled.push((line, cell.extra.clone()));
+            cell.push_zerowidth(label);
+        }
+        self.term.resize(size);
+        let places = self.labelled_places(labelled.len());
+        let base = self.history() + self.marks.shift;
+        let mut moved = std::collections::HashMap::new();
+        for ((line, extra), place) in labelled.into_iter().zip(places) {
+            let Some(place) = place else { continue };
+            self.term.grid_mut()[place.line][place.column].extra = extra;
+            moved.insert(line, base + i64::from(place.line.0));
+        }
+        self.marks.move_lines(|line| moved.get(&line).copied());
+    }
+
+    /// Where the `count` labels are; they are still in their order. `None`: the row left at the top.
+    fn labelled_places(&self, count: usize) -> Vec<Option<GridPoint>> {
+        let grid = self.term.grid();
+        let label = |line: i32, column: usize| {
+            let last = *grid[Line(line)][Column(column)].zerowidth()?.last()?;
+            (last as u32).checked_sub(FIRST_LABEL).map(|at| at as usize).filter(|at| *at < count)
+        };
+        let mut places = vec![None; count];
+        // Nearly all are still the first of their row.
+        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+            if let Some(at) = label(line, 0) {
+                places[at] = Some(GridPoint::new(Line(line), Column(0)));
+            }
+        }
+        // One whose row went on the one above it can now be in the middle of a row: between its neighbours.
+        let mut from = grid.topmost_line().0;
+        for at in 0..count {
+            if places[at].is_none() {
+                let to = places[at..].iter().flatten().next().map_or(grid.bottommost_line().0, |next| next.line.0);
+                let cells = (from..=to).flat_map(|line| (0..grid.columns()).map(move |column| (line, column)));
+                places[at] =
+                    cells.clone().find(|(line, column)| label(*line, *column) == Some(at)).map(|(line, column)| GridPoint::new(Line(line), Column(column)));
+            }
+            from = places[at].map_or(from, |place| place.line.0);
+        }
+        places
+    }
+}
+
+#[cfg(test)]
+#[path = "terminal_rows_tests.rs"]
+mod tests;

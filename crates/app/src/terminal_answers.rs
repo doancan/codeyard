@@ -32,6 +32,7 @@ impl TerminalView {
     pub(super) fn settle_output(&mut self) {
         if self.parser.sync_timeout().sync_timeout().is_some() {
             self.parser.stop_sync(&mut self.term);
+            self.count_rows();
         }
     }
 

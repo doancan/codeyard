@@ -75,6 +75,8 @@ pub(crate) use paint::LINE_HEIGHT;
 use paint::{PAD_X, PAD_Y, TerminalElement, metrics};
 #[path = "terminal_quick_fixes.rs"]
 mod quick_fixes;
+#[path = "terminal_rows.rs"]
+mod rows;
 #[path = "terminal_sticky.rs"]
 mod sticky;
 #[cfg(test)]
@@ -409,8 +411,7 @@ impl TerminalView {
         cx.observe_global::<crate::ui::ActiveTheme>(Self::theme_changed).detach();
         // Scrollback from settings (default 2,000; 10,000 × 200 columns can reach ~45 MB).
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
-        let config = Config { scrolling_history: scrollback, ..Config::default() };
-        let term = Term::new(config, &size, events.clone());
+        let term = Term::new(rows::config(scrollback), &size, events.clone());
         TerminalView {
             title: crate::terminal_naming::name(&crate::terminal_naming::Facts { folder: cwd.as_deref(), ..Default::default() }).into(),
             cwd,
@@ -497,7 +498,6 @@ impl TerminalView {
         if offset > history {
             self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(history as i32 - offset as i32));
         }
-        self.update_mark_shift();
         // New output can push lines into the history, so a remembered match would point at the wrong cells.
         self.forget_find_match();
     }
@@ -515,6 +515,7 @@ impl TerminalView {
         let left = deadline.checked_duration_since(now);
         if left.is_none() {
             self.parser.stop_sync(&mut self.term);
+            self.count_rows();
             self.forget_find_match();
         }
         left
@@ -645,11 +646,8 @@ impl TerminalView {
         if (cols, rows) == (self.size.cols, self.size.rows) {
             return;
         }
-        if cols != self.size.cols {
-            self.marks.doubt();
-        }
         self.size = TermSize { cols, rows };
-        self.term.resize(self.size);
+        self.resize_rows(self.size);
         self.forget_find_match();
         if let Some(id) = self.pty {
             self.host.pty_resize(id, cols as u16, rows as u16);
@@ -963,9 +961,7 @@ impl Render for TerminalView {
         // A changed `terminal.scrollback` applies to open terminals too.
         let scrollback = cx.global::<crate::settings::Settings>().terminal_scrollback.min(SCROLLBACK_MAX);
         if scrollback != self.scrollback {
-            self.scrollback = scrollback;
-            self.marks.doubt();
-            self.term.set_options(Config { scrolling_history: scrollback, ..Config::default() });
+            self.set_scrollback(scrollback);
             self.forget_find_match();
         }
         self.watch_focus(window, cx);

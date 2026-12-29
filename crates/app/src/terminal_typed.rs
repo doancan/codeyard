@@ -28,7 +28,7 @@ pub(super) struct Typing {
     prefix: String,
     columns: usize,
     /// The prompt ended again somewhere else (zsh's continuation prompt, a redraw): the text cannot be told apart.
-    broken: bool,
+    pub(super) broken: bool,
 }
 
 impl TerminalView {
@@ -74,15 +74,15 @@ impl TerminalView {
     /// keys can arrive in one read with the Enter.
     pub(super) fn advance_marked(&mut self, data: &[u8]) {
         if self.marks.typing.is_none() {
-            return self.parser.advance(&mut self.term, data);
+            return self.advance_counted(data);
         }
         let mut at = 0;
         for (i, _) in data.iter().enumerate().filter(|(_, b)| **b < 0x20) {
-            self.parser.advance(&mut self.term, &data[at..i]);
+            self.advance_counted(&data[at..i]);
             self.note_typing_cursor();
             at = i;
         }
-        self.parser.advance(&mut self.term, &data[at..]);
+        self.advance_counted(&data[at..]);
         self.note_typing_cursor();
     }
 
@@ -92,9 +92,6 @@ impl TerminalView {
             self.marks.typing = None;
             return;
         }
-        // Once the history is full, rows leave at the top without it growing: the shift is found again before each note,
-        // or a row that scrolled earlier in this read would be taken for the one below it.
-        self.update_mark_shift();
         let place = self.cursor_place();
         let Some(typing) = self.marks.typing.as_mut() else { return };
         // Far below the prompt: a program runs without its start being marked (PowerShell without PSReadLine). Typing ends
