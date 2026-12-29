@@ -1772,6 +1772,7 @@ Language & Region
 Language Mode	
 Language Server Progress	
 Language Services	
+Language Settings…	
 Language mode for this file	
 Language of Uppercase / Lowercase / Title Case: auto (Turkish rules when the text has ı İ ş ğ), tr (i ↔ İ, ı ↔ I) or en	
 Language of the menus, command palette, Welcome screen, status bar, Source Control, Explorer, Settings page chrome, file operations and Git prompts (the user guide lists exactly what is translated; the rest stays English): auto (the system language) or a language code, en or tr. Your own settings only; a folder cannot change it	
@@ -1782,6 +1783,7 @@ Language servers
 Language servers are off in “{}” until you trust it: they can run the project's build scripts. Run “Workspace: Trust This Folder”.	
 Language service setup failed: {}. Check the log and connection, then retry.	
 Language services are ready with Node.js {}.	
+Language to configure	
 Language: {0} ({1})	
 Languages: Manage Language Services	
 Last trap	
@@ -2505,6 +2507,7 @@ Ports: Stop Forwarding Port…
 Ports: Toggle Automatic Forwarding	
 Ports: {}	
 Preferences: Apply Rust Setup…	
+Preferences: Configure Language Settings…	
 Preferences: Configure User Snippets	
 Preferences: Import Settings and Shortcuts from Another Editor	
 Preferences: Keyboard Shortcuts	
@@ -3164,6 +3167,7 @@ Setting upstream of {}…
 Setting: {}	
 Settings	
 Settings Profile	
+Settings for {} files only	
 Settings profile “{}”. Click to switch profiles.	
 Settings reset. The old file is kept as {}	
 Settings…	
@@ -4200,6 +4204,7 @@ a string is not closed
 a theme must be a JSON object	
 about {0} MB · {1}	
 active	
+active file	
 added	
 animated PNG, first frame shown	
 animated, {} frame|animated, {} frames	
@@ -4590,6 +4595,7 @@ unexpected output: {}
 unfolded	
 unknown command “{}”	
 unknown error	
+unknown language {}	
 unknown role: {}	
 unknown setting {}	
 unknown variable {}	
@@ -4749,6 +4755,7 @@ your words
 {0}: {1} — done	
 {0}: {1}. Fix the file, then try again.	
 {0}: {1}. Start the selected container engine and check Output.	
+{0}: “{1}” cannot be set for one language	
 {0}: “{1}” is not a name .env files can hold (letters, digits and _)	
 {0}{1} found	
 {1} has no feature named {0}	

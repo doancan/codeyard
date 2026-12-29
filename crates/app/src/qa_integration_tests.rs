@@ -1554,7 +1554,7 @@ fn qa_multi_root_folder_settings_apply_per_file(cx: &mut TestAppContext) {
     wb.update_in(cx, |wb, window, cx| wb.add_workspace_folder_now(w.clone(), window, cx));
     wait_for(cx, "folder settings loaded", |cx| {
         cx.run_until_parked();
-        wb.read_with(cx, |wb, _| wb.folder_settings_for_test(&w)).is_some_and(|f| f.tab_size == Some(2))
+        wb.read_with(cx, |wb, _| wb.folder_settings_for_test(&w)).is_some_and(|f| f.plain.tab_size == Some(2))
     });
     let (a_path, w_path) = (crate::ui::local_path(&api.join("a.txt")), crate::ui::local_path(&web.join("w.txt")));
     wb.update_in(cx, |wb, window, cx| wb.open_file_in_root(a_path.clone(), window, cx));

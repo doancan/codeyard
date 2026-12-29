@@ -1935,6 +1935,8 @@ workbench.colorCustomizations: unknown color role {0} (see crates/theme/design/t
 {0}: each entry needs {1} and {2}	{0}: her girdide {1} ve {2} bulunmalıdır
 {0}: expected an array of {1}	{0}: {1} öğelerinden oluşan bir dizi bekleniyordu
 {}: expected a file pattern or a list of patterns	{}: bir dosya deseni ya da desen listesi bekleniyordu
+unknown language {}	bilinmeyen dil {}
+{0}: “{1}” cannot be set for one language	{0}: “{1}” tek bir dil için ayarlanamaz
 unknown setting {}	bilinmeyen ayar {}
 {}: expected text	{}: metin bekleniyordu
 {}: expected true or false	{}: true ya da false bekleniyordu
@@ -3549,6 +3551,10 @@ output: {}	çıktı: {}
 Apply	Uygula
 Apply the Rust setup to settings.jsonc?	Rust kurulumu settings.jsonc dosyasına uygulansın mı?
 Preferences: Apply Rust Setup…	Tercihler: Rust Kurulumunu Uygula…
+Preferences: Configure Language Settings…	Tercihler: Dil Ayarlarını Yapılandır…
+Language to configure	Ayarlanacak dil
+active file	etkin dosya
+Settings for {} files only	Yalnızca {} dosyaları için ayarlar
 Preferences: Reset Rust Setup…	Tercihler: Rust Kurulumunu Sıfırla…
 Reset the Rust setup in settings.jsonc?	settings.jsonc dosyasındaki Rust kurulumu sıfırlansın mı?
 settings.jsonc already has the Rust setup.	settings.jsonc dosyasında Rust kurulumu zaten var.
@@ -3634,6 +3640,7 @@ Preferences: Reset Settings to Defaults…	Tercihler: Ayarları Varsayılana Sı
 Reset all settings to the defaults?	Tüm ayarlar varsayılana sıfırlansın mı?
 Settings reset. The old file is kept as {}	Ayarlar sıfırlandı. Eski dosya {} olarak saklandı
 {} is replaced by the default settings of this version. The current file is kept next to it as a backup.	{} bu sürümün varsayılan ayarlarıyla değiştirilir. Mevcut dosya yanında yedek olarak saklanır.
+Language Settings…	Dil Ayarları…
 Reset All Settings…	Tüm Ayarları Sıfırla…
 Move Terminal Left	Terminali Sola Taşı
 Move Terminal Right	Terminali Sağa Taşı

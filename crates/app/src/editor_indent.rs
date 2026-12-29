@@ -2,23 +2,60 @@
 //! between tabs and spaces, the labels the status bar shows, and how many indent guides a line gets.
 
 use super::*;
+use crate::settings::Overrides;
+
+/// (indent is spaces?, width) as the settings say; `None`: guessed from the file.
+pub type IndentPrefs = (Option<bool>, Option<usize>);
 
 impl EditorView {
     /// Settings (including project settings) changed: re-resolve the indent unit.
     pub fn refresh_indent(&mut self, cx: &mut Context<Self>) {
-        self.indent = indent_with_rules(&self.buffer, &self.rules, cx.global::<Settings>().editorconfig, self.indent_prefs(cx));
+        let s = cx.global::<Settings>();
+        self.indent = indent_with_rules(&self.buffer, &self.rules, s.editorconfig, self.indent_prefs(s));
         self.display_key = None;
         cx.notify();
     }
 
-    /// (indent is spaces?, width): the folder's setting if there is one, otherwise the global setting.
-    pub(super) fn indent_prefs(&self, cx: &App) -> (Option<bool>, Option<usize>) {
-        let s = cx.global::<Settings>();
-        match self.folder.as_deref() {
-            // Fully resolved for its own folder: "not set" means guess from the file, not the first folder's value.
-            Some(f) if f.isolated => (f.insert_spaces, f.tab_size),
-            f => (f.and_then(|f| f.insert_spaces).or(s.insert_spaces), f.and_then(|f| f.tab_size).or(s.tab_size)),
+    /// Something the settings are looked up by changed (the settings themselves, the language, the path): re-resolve the
+    /// indent unit if they say something else than `before`. An indentation picked for this file stays otherwise.
+    pub fn refresh_indent_if_changed(&mut self, before: IndentPrefs, cx: &mut Context<Self>) {
+        if self.indent_prefs(cx.global::<Settings>()) != before {
+            self.refresh_indent(cx);
         }
+    }
+
+    /// What the settings `s` say about this file's indentation.
+    pub fn indent_prefs(&self, s: &Settings) -> IndentPrefs {
+        let (spaces, size) = (self.own_setting(s, |o| o.insert_spaces), self.own_setting(s, |o| o.tab_size));
+        // Fully resolved for its own folder: "not set" means guess from the file, not the first folder's value.
+        if self.is_isolated() { (spaces, size) } else { (spaces.or(s.insert_spaces), size.or(s.tab_size)) }
+    }
+
+    /// The language id settings name this file's language by.
+    pub fn language_id(&self) -> &'static str {
+        match self.lang_override {
+            Some(Some(ext)) => crate::language_ids::of_name(&format!("x.{ext}")),
+            Some(None) => crate::language_ids::PLAIN,
+            None => crate::language_ids::of_path(&self.path),
+        }
+    }
+
+    fn is_isolated(&self) -> bool {
+        self.folder.as_deref().is_some_and(|f| f.isolated)
+    }
+
+    /// What this file's language, or else its folder, sets. A language block beats every plain value, also a nearer one.
+    fn own_setting<T>(&self, s: &Settings, pick: impl Fn(&Overrides) -> Option<T>) -> Option<T> {
+        let language = self.language_id();
+        let folder = self.folder.as_deref();
+        // The global blocks carry the first folder's: an isolated folder has the user's and the workspace's among its own.
+        let global = s.languages.get(language).filter(|_| !self.is_isolated());
+        [folder.and_then(|f| f.languages.get(language)), global, folder.map(|f| &f.plain)].into_iter().flatten().find_map(pick)
+    }
+
+    /// The value of a setting for this file: what its language or folder sets, otherwise `global`.
+    pub(super) fn scoped<T>(&self, s: &Settings, pick: impl Fn(&Overrides) -> Option<T>, global: T) -> T {
+        self.own_setting(s, pick).unwrap_or(global)
     }
 
     /// Folder setting (files in additional folders): the indent is re-resolved when it changes.

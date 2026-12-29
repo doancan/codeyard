@@ -306,10 +306,8 @@ impl Workbench {
             warnings.extend(crate::apply_keymap(cx, kpath.as_deref()));
         }
         // If the indent setting changed (including project settings), open editors re-resolve it.
-        if (old.tab_size, old.insert_spaces) != (new.tab_size, new.insert_spaces) {
-            for ed in self.all_editors() {
-                ed.update(cx, |e, cx| e.refresh_indent(cx));
-            }
+        for ed in self.all_editors() {
+            ed.update(cx, |e, cx| e.refresh_indent_if_changed(e.indent_prefs(&old), cx));
         }
         let mut colours_changed = false;
         // Theme: if there is no settings file, the old saved value (state) applies.

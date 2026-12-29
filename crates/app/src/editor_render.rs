@@ -47,7 +47,7 @@ impl Render for EditorView {
         let ws_mode = settings.render_whitespace.clone();
         let rulers: Arc<Vec<usize>> = Arc::new(match self.rules.max_line_length.filter(|_| settings.editorconfig) {
             Some(n) => vec![n],
-            None => self.folder.as_ref().and_then(|f| f.rulers.clone()).unwrap_or_else(|| settings.rulers.clone()),
+            None => self.scoped(settings, |o| o.rulers.clone(), settings.rulers.clone()),
         });
         let cursor_shape = CursorShape::from_setting(&settings.cursor_style);
         let cursor_width = settings.cursor_width;

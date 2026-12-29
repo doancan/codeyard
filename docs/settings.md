@@ -320,6 +320,12 @@ status bar reports it.
 | `workbench.tree.guides` | `true` / `false` | `true` | Draw the folder hierarchy lines in the explorer |
 | `workbench.tree.indent` | number 8–32 | `16` | Indent of each folder level in the explorer (px) |
 
+## Settings for one language
+
+A block named after a language id sets values for the files of that language only: `"[rust]": { "editor.tabSize": 4 }`, or
+`"[javascript][typescript]": { … }` for several. A value in a block wins over every plain value, a project's too. A block can set:
+`editor.tabSize`, `editor.insertSpaces`, `editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`, `editor.formatOnPaste`, `editor.formatOnType`, `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`, `editor.rulers`.
+
 ## File-only settings
 
 | Setting | Values | Default | What it does |

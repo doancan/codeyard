@@ -122,18 +122,18 @@ fn additional_roots_resolve_their_own_precedence() {
     let workspace = r#"{ "editor.tabSize": 4, "files.trimTrailingWhitespace": true }"#;
     let folder = r#"{ "editor.tabSize": 2 }"#;
     let f = FolderSettings::resolve(user, Some(workspace), &[folder]);
-    assert_eq!(f.tab_size, Some(2), "folder over workspace");
-    assert_eq!(f.trim_trailing_whitespace, Some(true), "workspace over user/default");
-    assert_eq!(f.format_on_save, Some(true), "user over default");
-    assert_eq!(f.rulers, Some(vec![100]));
-    assert_eq!(f.insert_final_newline, Some(false), "default, not whatever the first folder says");
+    assert_eq!(f.plain.tab_size, Some(2), "folder over workspace");
+    assert_eq!(f.plain.trim_trailing_whitespace, Some(true), "workspace over user/default");
+    assert_eq!(f.plain.format_on_save, Some(true), "user over default");
+    assert_eq!(f.plain.rulers, Some(vec![100]));
+    assert_eq!(f.plain.insert_final_newline, Some(false), "default, not whatever the first folder says");
     assert!(f.isolated);
     let bare = FolderSettings::resolve("{}", None, &[]);
-    assert_eq!((bare.tab_size, bare.insert_spaces), (None, None), "unset indentation is guessed from the file");
-    assert_eq!(bare.format_on_save, Some(false));
+    assert_eq!((bare.plain.tab_size, bare.plain.insert_spaces), (None, None), "unset indentation is guessed from the file");
+    assert_eq!(bare.plain.format_on_save, Some(false));
     // A broken layer is skipped, the rest still applies.
     let broken = FolderSettings::resolve("{ broken", Some(workspace), &["[1]"]);
-    assert_eq!(broken.tab_size, Some(4));
+    assert_eq!(broken.plain.tab_size, Some(4));
 }
 
 // --- GPUI ---------------------------------------------------------------------------------------------------
@@ -604,7 +604,7 @@ fn a_broken_user_settings_file_keeps_extra_folders_settings(cx: &mut TestAppCont
     open(&wb, &file, cx);
     wait(cx, "open", |cx| labels(&wb, cx).len() == 2);
     let web = wb.read_with(cx, |wb, cx| wb.all_roots(cx))[1].clone();
-    let final_newline = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.folder_settings_for_test(&web).and_then(|f| f.insert_final_newline));
+    let final_newline = |cx: &mut VisualTestContext| wb.read_with(cx, |wb, _| wb.folder_settings_for_test(&web).and_then(|f| f.plain.insert_final_newline));
     wait(cx, "extra folder resolved over the user file", |cx| final_newline(cx) == Some(true));
     std::fs::write(config.join("settings.jsonc"), r#"{ "files.insertFinalNewline": tr"#).unwrap();
     wb.update_in(cx, |wb, window, cx| wb.reload_config_for_test(window, cx));

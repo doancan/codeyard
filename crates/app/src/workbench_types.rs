@@ -167,6 +167,8 @@ pub(super) enum OverlayKind {
         first: Option<compare_glue::Spot>,
         choices: Vec<compare_glue::CompareChoice>,
     },
+    /// "Configure Language Settings…": the languages listed.
+    LanguageSettings(Vec<String>),
     SettingChoice {
         key: &'static str,
         options: &'static [&'static str],

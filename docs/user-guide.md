@@ -977,6 +977,27 @@ in your own `settings.jsonc` turns the check off; a project file can never chang
 }
 ```
 
+**Settings for one language.** A block named after a language applies only to the files of that language:
+
+```jsonc
+{
+  "editor.tabSize": 4,
+  "[rust]": { "editor.formatOnSave": true },
+  "[javascript][typescript]": { "editor.tabSize": 2 }
+}
+```
+
+A block can hold `editor.tabSize`, `editor.insertSpaces`, `editor.formatOnSave`, `editor.formatOnSaveMode`,
+`editor.codeActionsOnSave`, `editor.formatOnPaste`, `editor.formatOnType`, `editor.rulers`, `files.trimTrailingWhitespace`,
+`files.insertFinalNewline` and `files.trimFinalNewlines`. It works in your own `settings.jsonc`, in a workspace file and in a
+project's settings. For a file, the most specific value wins: the project's block, your block, the project's plain setting, your
+plain setting. So your `"[rust]"` tab size also holds in a project that sets another `editor.tabSize`. An `.editorconfig` and an
+indentation chosen in the status bar still come first. A change applies at once to open files, also when a file's language changes.
+An unknown language or a setting that cannot be set per language is named in the settings warning; the rest of the block works.
+*Preferences: Configure Language Settings…* (palette, or **Language Settings…** on the Settings page) asks for a language and opens
+its block. In `settings.jsonc` and a project's settings file, the editor completes and explains the names of settings and languages.
+*Import VS Code Settings* brings the language blocks along.
+
 ```jsonc
 [
   { "key": "ctrl-ö", "command": "terminal.toggle" },
@@ -2022,7 +2043,7 @@ was picked in Source Control; see **Several repositories** under Git). Each extr
 (`.vscode/settings.json`, `.codeyard/settings.jsonc`) apply to its files: indentation (`editor.tabSize`,
 `editor.insertSpaces`), saving (`editor.formatOnSave`, `editor.formatOnSaveMode`, `editor.codeActionsOnSave`,
 `files.trimTrailingWhitespace`, `files.insertFinalNewline`, `files.trimFinalNewlines`), `editor.formatOnPaste` / `formatOnType`
-and `editor.rulers`; the first folder's settings already merge into the global ones. Editing the file
+and `editor.rulers`, also in a language block (`"[rust]": { … }`); the first folder's settings already merge into the global ones. Editing the file
 re-reads it.
 
 ### Workspace files
