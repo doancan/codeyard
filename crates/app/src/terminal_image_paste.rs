@@ -144,9 +144,12 @@ impl Said {
 
     fn output(self) -> ExecOutput {
         let text = String::from_utf8_lossy(&self.text);
-        let (path, rest): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.starts_with(SAVED_AS));
-        let path = path.first().map_or("", |line| &line[SAVED_AS.len()..]);
-        ExecOutput { code: self.ended.flatten(), stdout: path.into(), stderr: rest.join("\n").into() }
+        // Before the path the login shell may have printed something; without one the script has failed at once.
+        let (path, rest) = match text.split_once(SAVED_AS) {
+            Some((_, after)) => after.split_once('\n').unwrap_or((after, "")),
+            None => ("", &*text),
+        };
+        ExecOutput { code: self.ended.flatten(), stdout: path.into(), stderr: rest.into() }
     }
 }
 
@@ -325,6 +328,17 @@ mod tests {
         })
         .unwrap();
         assert_eq!(path, "/tmp/codeyard-paste-Abc123XY/image.png");
+    }
+
+    #[test]
+    fn what_the_login_shell_prints_is_not_why_a_save_failed() {
+        let said = |text: &str| {
+            let output = Said { text: text.into(), ended: Some(None) }.output();
+            (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap())
+        };
+        assert_eq!(said("Welcome back\ncodeyard-picture:/tmp/x\n"), ("/tmp/x".into(), "".into()));
+        assert_eq!(said("hi\ncodeyard-picture:/tmp/x\nhead: disk full\n"), ("/tmp/x".into(), "head: disk full\n".into()));
+        assert_eq!(said("mktemp: denied\n"), ("".into(), "mktemp: denied\n".into()));
     }
 
     #[test]
