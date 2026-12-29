@@ -160,7 +160,7 @@ its summary lists what was not run and why. No second, manual run is needed. `sc
 | --- | --- | --- |
 | full | a pull request that is ready for review; the nightly run; a push or a manual run of a tree without a result | everything |
 | quick | a draft pull request | Linux tests, clippy, Windows build check. The check is called `draft, not ready to merge`; `merge-ready` stays open. *Ready for review* starts the full plan |
-| docs | a pull request that changes only documentation no test reads | no tests. A page that the code names (`user-guide.md`, `settings.md`, `CHANGELOG.md`, `docs/extensions/reference/`) is tested like code |
+| docs | a pull request that changes only documentation no test reads | no tests. A page that the code names (`user-guide.md`, `settings.md`, `CHANGELOG.md`, `docs/extensions/reference/`) is tested like code. The push of the merge runs the full plan: `main` and a release need a full run of their exact tree |
 | reuse | a full run of this repository passed for exactly this git tree in the last seven days | no tests; the summary links that run |
 | wait | a pull request from `develop` into `main` | waits for the run of `develop`'s commit |
 
@@ -205,9 +205,12 @@ new title as the same event, and it counts the skipped jobs of a run that has no
 
 CI uses separate Rust dependency caches for macOS tests, macOS lint, Windows, Linux library tests, the Linux app and
 coverage. Workspace crates are rebuilt normally; Cargo invalidates changed dependencies, manifests,
-features, compiler versions and flags. Cache writes happen on `develop` and `main` only: no other branch can read what a branch saves, and GitHub keeps 10 GB in all. Pull request jobs
-restore the cache of their base branch (`develop`) without saving a separate copy, so a pull request that does not touch
-`Cargo.lock` starts from a warm build. Coverage artifacts use a separate key.
+features, compiler versions and flags. Cache writes happen on `develop` and `main` only: no other branch can read what a branch saves,
+and GitHub keeps 10 GB in all. Pull request jobs restore the newest cache of `develop` or `main` without saving a copy. A push whose
+tree its pull request already tested (plan *reuse*) builds nothing and so saves nothing: the macOS and Windows caches come from the
+full runs on `develop` (a merge after another one, or of documentation) and from the nightly run on `main`. After a change of
+`Cargo.lock` the next builds therefore start from the older cache and compile the changed dependencies until such a run has saved a new
+one. Only `linux-incremental` runs on every push to `develop`. Coverage artifacts use a separate key.
 
 `windows-check` keeps the `ci-windows` cache; the Windows native tests keep `ci-windows-tests` (their `release-test`
 dependencies), saved even when a test fails. The standalone job reuses
