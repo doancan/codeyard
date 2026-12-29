@@ -3568,6 +3568,7 @@ The connection to {} dropped while the data was being exchanged.
 The connection to {} dropped. Reconnecting…	
 The connection to {} was lost during the scan, so the result is partial. Scan again once it is back.	
 The connection was cut. Try again; if it keeps happening, check the network.	
+The connection was lost while the picture was sent	
 The connection was lost; the results are incomplete.	
 The copies are removed from this computer. Git history and the files themselves are not touched. This can't be undone.	
 The crash report is on the clipboard. Nothing was sent.	

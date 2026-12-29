@@ -115,3 +115,24 @@ fn the_notice_leaves_the_find_bar_free(cx: &mut TestAppContext) {
     let (find, button) = (cx.debug_bounds("term-find-bar").unwrap(), cx.debug_bounds("terminal-upload-cancel").unwrap());
     assert!(!find.intersects(&button), "{find:?} {button:?}");
 }
+
+/// A connection carries whole frames in order: a picture in one frame would hold up every key pressed after it.
+#[gpui::test]
+fn a_large_picture_goes_in_pieces_and_a_cancel_stops_the_rest(cx: &mut TestAppContext) {
+    let large = |bytes: usize| vec![Picture::Copied(gpui::Image::from_bytes(gpui::ImageFormat::Png, [&b"\x89PNG\r\n\x1a\n"[..], &vec![7; bytes]].concat()))];
+    let host = ImagePasteHost::new(false);
+    let (term, cx) = terminal(host.clone(), cx);
+    term.update(cx, |t, cx| t.paste_pictures(large(1_000_000), cx));
+    cx.run_until_parked();
+    assert_eq!(host.uploads.lock().unwrap()[0].len(), 1_000_008, "all of it arrives");
+    let frames = std::mem::take(&mut *host.frames.lock().unwrap());
+    assert!(frames.iter().all(|&bytes| bytes <= 128 * 1024), "{frames:?}");
+    assert_eq!(host.inputs.lock().unwrap().len(), 1);
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    *host.cancel_after.lock().unwrap() = Some((2, cancel.clone()));
+    let result = cx.executor().block(async { save_all(host.as_ref(), large(1_000_000), &cancel) });
+    assert_eq!(result, Err(Failed::Cancelled));
+    assert_eq!(host.frames.lock().unwrap().len(), 2, "nothing is sent after the cancel");
+    assert_eq!(*host.removed.lock().unwrap(), ["/tmp/codeyard-paste-Abc123XY"], "what was there is removed");
+}

@@ -6,10 +6,12 @@
 
 use std::io::{Cursor, Read as _};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use gpui::{Image, ImageFormat};
-use host::{ExecOutput, Host};
+use host::{ExecOutput, Host, ProcEvent};
 use image::ImageDecoder as _;
 
 // Leave room for protocol framing and bound memory and transfer time.
@@ -34,12 +36,17 @@ const STOP_TIME: Duration = Duration::from_secs(5);
 // folder of mode 0700, so nobody else can race for a name in it, and the file
 // gets mode 0600 from the umask. A file template cannot carry the extension:
 // BSD mktemp fills in only trailing X's, so every paste would get the same name.
-const SAVE_SCRIPT: &str = r#"umask 077
+// The path comes first, so that it can be removed when the rest never comes;
+// stdin stays open, so the size says where the picture ends.
+const SAVE_SCRIPT: &str = r#"exec 2>&1
+umask 077
 d=$(mktemp -d /tmp/codeyard-paste-XXXXXXXX) || exit 1
-trap 'rm -rf -- "$d"; exit 1' HUP INT TERM
 f="$d/image.$1"
-if ! cat > "$f"; then rm -rf -- "$d"; exit 1; fi
-printf '%s' "$f""#;
+printf 'codeyard-picture:%s\n' "$f"
+if head -c "$2" > "$f" && [ $(wc -c < "$f") -eq "$2" ]; then exit 0; fi
+rm -rf -- "$d"
+exit 1"#;
+const SAVED_AS: &str = "codeyard-picture:";
 
 /// Why a picture was not saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,12 +71,88 @@ pub fn save(host: &dyn Host, (extension, bytes): (&'static str, Vec<u8>), cancel
     if host.info().os == "windows" {
         return save_in(&std::env::temp_dir(), extension, &bytes).map_err(Failed::Because);
     }
-    save_with(extension, bytes, |extension, data| {
-        host.exec_cancellable("sh", &["-c", SAVE_SCRIPT, "codeyard", extension], None, Some(data), cancel).map_err(|e| match e {
-            host::HostError::Op(proto::Error::Cancelled) => Failed::Cancelled,
-            e => Failed::Because(e.to_string()),
-        })
-    })
+    save_with(extension, bytes, |extension, data| send(host, extension, &data, cancel))
+}
+
+/// Runs `SAVE_SCRIPT` and gives it `data` in pieces. Its answer is the path; what else it says is in `stderr`.
+fn send(host: &dyn Host, extension: &str, data: &[u8], cancel: &AtomicBool) -> Result<ExecOutput, Failed> {
+    let failed = |e: host::HostError| Failed::Because(e.to_string());
+    let args = ["-c", SAVE_SCRIPT, "codeyard", extension, &data.len().to_string()].map(str::to_string);
+    let program = host.proc_spawn("sh", args.into(), None).map_err(failed)?;
+    let mut said = Said::default();
+    let sent = (|| {
+        for piece in data.chunks(PIECE) {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Failed::Cancelled);
+            }
+            // It may have failed already (a full disk).
+            if said.wait(&program.events, Duration::ZERO) {
+                return Ok(());
+            }
+            host.done(proto::Request::ProcInput { proc: program.id, data: piece.to_vec() }).map_err(failed)?;
+        }
+        while !said.wait(&program.events, CANCEL_POLL) {
+            if cancel.load(Ordering::Acquire) {
+                return Err(Failed::Cancelled);
+            }
+        }
+        Ok(())
+    })();
+    let ended = said.ended.is_some();
+    if sent.is_err() && !ended {
+        host.proc_kill(program.id);
+        said.wait(&program.events, STOP_TIME);
+    }
+    let lost = said.ended == Some(None);
+    let output = said.output();
+    let result = match sent {
+        Ok(()) if lost => Err(Failed::Because(crate::i18n::t("The connection was lost while the picture was sent").into())),
+        sent => sent,
+    };
+    if result.is_err()
+        && let Ok(path) = std::str::from_utf8(&output.stdout)
+        && is_saved_path(path, extension)
+    {
+        discard(host, path);
+    }
+    result.map(|()| output)
+}
+
+/// What the running `SAVE_SCRIPT` has said, and its exit code once it has ended (`Some(None)`: with the connection).
+#[derive(Default)]
+struct Said {
+    text: Vec<u8>,
+    ended: Option<Option<i32>>,
+}
+
+impl Said {
+    /// Takes what there is, waiting at most `time` for the end; `true` once it has ended.
+    fn wait(&mut self, events: &mpsc::Receiver<ProcEvent>, time: Duration) -> bool {
+        let until = Instant::now() + time;
+        while self.ended.is_none() {
+            match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(ProcEvent::Output(text)) => self.text.extend(text),
+                Ok(ProcEvent::Exit(code)) => self.ended = Some(code),
+                Err(mpsc::RecvTimeoutError::Disconnected) => self.ended = Some(None),
+                Err(mpsc::RecvTimeoutError::Timeout) => return false,
+            }
+        }
+        true
+    }
+
+    fn output(self) -> ExecOutput {
+        let text = String::from_utf8_lossy(&self.text);
+        let (path, rest): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.starts_with(SAVED_AS));
+        let path = path.first().map_or("", |line| &line[SAVED_AS.len()..]);
+        ExecOutput { code: self.ended.flatten(), stdout: path.into(), stderr: rest.join("\n").into() }
+    }
+}
+
+/// Whether `path` is one that `SAVE_SCRIPT` makes. Do not feed arbitrary terminal control characters or shell syntax into a
+/// terminal (or to `rm`), even if the remote process returns an unexpected result.
+fn is_saved_path(path: &str, extension: &str) -> bool {
+    let folder = path.strip_prefix("/tmp/codeyard-paste-").and_then(|s| s.strip_suffix(&format!("/image.{extension}")));
+    folder.is_some_and(|name| name.len() == 8 && name.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// Saves in a new folder under `dir`, without a shell: Windows has none with `mktemp`, and its temporary folder is the user's own.
@@ -216,10 +299,7 @@ fn save_with(ext: &str, bytes: Vec<u8>, exec: impl FnOnce(&str, Vec<u8>) -> Resu
     }
     let invalid = || Failed::Because(crate::i18n::t("The host returned an unexpected path for the picture").into());
     let path = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
-    // Do not feed arbitrary terminal control characters or shell syntax into a
-    // terminal, even if the remote process returns an unexpected result.
-    let folder = path.strip_prefix("/tmp/codeyard-paste-").and_then(|s| s.strip_suffix(&format!("/image.{ext}")));
-    if !folder.is_some_and(|name| name.len() == 8 && name.bytes().all(|b| b.is_ascii_alphanumeric())) {
+    if !is_saved_path(path, ext) {
         return Err(invalid());
     }
     Ok(path.to_owned())

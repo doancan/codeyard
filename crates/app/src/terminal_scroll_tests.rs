@@ -16,6 +16,14 @@ pub(super) struct ImagePasteHost {
     pub(super) good: std::sync::atomic::AtomicUsize,
     /// What was removed again.
     pub(super) removed: std::sync::Mutex<Vec<String>>,
+    /// The bytes of each frame of an upload.
+    pub(super) frames: std::sync::Mutex<Vec<usize>>,
+    /// Set once this many frames have arrived.
+    pub(super) cancel_after: std::sync::Mutex<Option<(usize, Arc<std::sync::atomic::AtomicBool>)>>,
+    /// The connection is lost at the first frame of an upload.
+    pub(super) lost: std::sync::atomic::AtomicBool,
+    /// The upload that arrives in pieces: where its end is told, its size and what is there.
+    arriving: std::sync::Mutex<Option<(std::sync::mpsc::Sender<host::ProcEvent>, usize, Vec<u8>)>>,
     /// The program in front in its terminals.
     pub(super) foreground: std::sync::Mutex<Option<&'static str>>,
 }
@@ -42,8 +50,46 @@ impl ImagePasteHost {
             remote,
             good: Default::default(),
             removed: Default::default(),
+            frames: Default::default(),
+            cancel_after: Default::default(),
+            lost: Default::default(),
+            arriving: Default::default(),
             foreground: Default::default(),
         })
+    }
+
+    /// A frame of an upload is here.
+    fn arrived(&self, bytes: usize) {
+        let mut frames = self.frames.lock().unwrap();
+        frames.push(bytes);
+        if let Some((_, cancel)) = self.cancel_after.lock().unwrap().as_ref().filter(|(count, _)| frames.len() >= *count) {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether the picture that is here now was saved.
+    fn saved(&self, bytes: Vec<u8>) -> bool {
+        let mut uploads = self.uploads.lock().unwrap();
+        uploads.push(bytes);
+        !self.fail || uploads.len() <= self.good.load(Ordering::Relaxed)
+    }
+
+    fn piece(&self, data: Vec<u8>) {
+        self.arrived(data.len());
+        let mut arriving = self.arriving.lock().unwrap();
+        let Some((events, size, bytes)) = arriving.as_mut() else { return };
+        bytes.extend(data);
+        if self.lost.load(Ordering::Relaxed) {
+            events.send(host::ProcEvent::Exit(None)).unwrap();
+        } else if bytes.len() >= *size {
+            let ended = if self.saved(std::mem::take(bytes)) {
+                0
+            } else {
+                events.send(host::ProcEvent::Output(b"disk full\n".to_vec())).unwrap();
+                1
+            };
+            events.send(host::ProcEvent::Exit(Some(ended))).unwrap();
+        }
     }
 }
 
@@ -58,6 +104,10 @@ impl Host for ImagePasteHost {
         self.remote
     }
     fn call(&self, request: proto::Request) -> host::Result<proto::Response> {
+        if let proto::Request::ProcInput { data, .. } = request {
+            self.piece(data);
+            return Ok(proto::Response::Done);
+        }
         self.local.call(request)
     }
     fn search(&self, q: proto::SearchQuery) -> host::Result<host::SearchStream> {
@@ -91,21 +141,32 @@ impl Host for ImagePasteHost {
         self.local.status_events()
     }
     fn proc_spawn(&self, p: &str, a: Vec<String>, c: Option<String>) -> host::Result<host::Proc> {
-        self.local.proc_spawn(p, a, c)
+        if p != "sh" {
+            return self.local.proc_spawn(p, a, c);
+        }
+        let (events, received) = std::sync::mpsc::channel();
+        events.send(host::ProcEvent::Output(b"codeyard-picture:/tmp/codeyard-paste-Abc123XY/image.png\n".to_vec())).unwrap();
+        *self.arriving.lock().unwrap() = Some((events, a.last().unwrap().parse().unwrap(), Vec::new()));
+        Ok(host::Proc { id: 1, events: received })
     }
     fn proc_input(&self, _: u32, _: Vec<u8>) {}
-    fn proc_kill(&self, _: u32) {}
+    fn proc_kill(&self, _: u32) {
+        *self.arriving.lock().unwrap() = None;
+    }
     fn exec(&self, program: &str, args: &[&str], _: Option<&str>, stdin: Option<Vec<u8>>) -> host::Result<host::ExecOutput> {
         if program == "rm" {
             self.removed.lock().unwrap().extend(args.last().map(|path| path.to_string()));
             return Ok(host::ExecOutput { code: Some(0), stdout: vec![], stderr: vec![] });
         }
-        let mut uploads = self.uploads.lock().unwrap();
-        uploads.push(stdin.unwrap());
-        Ok(if self.fail && uploads.len() > self.good.load(Ordering::Relaxed) {
-            host::ExecOutput { code: Some(1), stdout: vec![], stderr: b"disk full".to_vec() }
-        } else {
+        let bytes = stdin.unwrap();
+        self.arrived(bytes.len());
+        if self.lost.load(Ordering::Relaxed) {
+            return Err(host::HostError::Disconnected("connection lost".into()));
+        }
+        Ok(if self.saved(bytes) {
             host::ExecOutput { code: Some(0), stdout: b"/tmp/codeyard-paste-Abc123XY/image.png".to_vec(), stderr: vec![] }
+        } else {
+            host::ExecOutput { code: Some(1), stdout: vec![], stderr: b"disk full".to_vec() }
         })
     }
 }

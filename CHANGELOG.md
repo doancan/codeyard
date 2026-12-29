@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: a flood of sequences that each fill the whole screen no longer holds up the window for seconds.
 - fish: a file or folder whose name contains `\'` could run commands when its path was pasted, dropped or put into a task or a
   *Go to Recent Directory* command and Enter was pressed; the same quoting is now used for hosts whose login shell is fish.
+- Terminal: keys reach a program on a server while a large picture is sent to it, and stopping the upload stops what is still to be sent.
 - Terminal: a pasted path that a program inside `ssh` or `docker` cannot open, and a Windows SSH host that cannot receive pictures, are now said instead of failing without an explanation.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.
 - SSH: the server always learns at quit how long the terminals are to be kept (`terminal.persistentSessionTimeout`); with 0 they end at once instead of minutes later.
