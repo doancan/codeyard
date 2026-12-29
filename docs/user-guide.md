@@ -2689,6 +2689,18 @@ the old frames into the history, and it cannot erase the history with `CSI 3 J` 
 **Font.** The terminal uses the editor's font (`editor.fontFamily`) unless `terminal.fontFamily` names another one, for
 example a patched font such as `MesloLGS NF` that draws the icons of a shell prompt. The change applies to open terminals at once.
 
+**Keys.** While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to the program in it, also when they
+are a shortcut elsewhere: F10 in htop, Ctrl+B in tmux, Ctrl+W, Ctrl+P and Alt+F in the shell. (On macOS the shortcuts with ⌘
+work everywhere.) These stay with Codeyard: Ctrl+\`, Ctrl+Tab, Ctrl+Page Up / Down, Shift+F10, zoom, and Ctrl+Shift+letter.
+To keep a shortcut in the terminal, list its command (the ids are those of `keybindings.jsonc`):
+
+```jsonc
+"terminal.commandsToSkipShell": ["workbench.quickOpen", "debug.start"]
+```
+
+An entry of your own in `keybindings.jsonc` without a `when` also works in the terminal, and one with
+`"command": null, "when": "Terminal"` gives a key to the program.
+
 Programs that ask for the kitty keyboard protocol, such as Claude Code, Codex, Neovim and fish, tell keys apart that are the
 same to other programs: Shift+Enter makes a new line in Claude Code and Codex, and Ctrl+I is not Tab. Codeyard reports key
 repeats and releases and the shifted character too, but not every key as an escape code. If a program that was killed

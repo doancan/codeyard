@@ -129,11 +129,19 @@ impl TerminalView {
     }
 
     pub(super) fn find_next(&mut self, _: &TermFindNext, _: &mut Window, cx: &mut Context<Self>) {
+        // F3 is the program's key while nothing is looked for.
+        if self.find.is_none() {
+            return cx.propagate();
+        }
         // Newer output is further down: "next" walks toward the bottom, like a terminal's history read top to bottom.
         self.find_step(Direction::Right, cx);
     }
 
     pub(super) fn find_previous(&mut self, _: &TermFindPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        // F3 is the program's key while nothing is looked for.
+        if self.find.is_none() {
+            return cx.propagate();
+        }
         self.find_step(Direction::Left, cx);
     }
 

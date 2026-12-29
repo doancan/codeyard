@@ -263,6 +263,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.quickFixes.enabled": true,
   // The command whose output you are reading stays pinned at the top while its prompt is above the view; a click scrolls to it.
   // "terminal.stickyScroll.enabled": true,
+  // While a terminal has the focus, function keys, Ctrl+letter and Alt+letter go to its program. Commands listed here keep
+  // their shortcut there too (command ids as in keybindings.jsonc).
+  // "terminal.commandsToSkipShell": ["workbench.quickOpen", "debug.start"],
   // "terminal.sanitizePaste": "auto",
   // "terminal.warnMultilinePaste": "unbracketed",
 

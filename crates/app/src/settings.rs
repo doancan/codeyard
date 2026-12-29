@@ -110,6 +110,8 @@ pub struct Settings {
     pub terminal_allow_clear_history: bool,
     /// The command whose output fills the view stays pinned at the top (`terminal.stickyScroll.enabled`).
     pub terminal_sticky_scroll: bool,
+    /// Commands that keep a shortcut a program in the terminal would otherwise get (`terminal.commandsToSkipShell`).
+    pub terminal_commands_to_skip_shell: Vec<String>,
     /// Lines of each terminal's history saved for the next start (`terminal.persistentScrollback`; 0: none).
     pub terminal_persistent_scrollback: usize,
     /// Minutes terminals keep running after Codeyard quits, crashes or is killed (`terminal.persistentSessionTimeout`; 0: not kept).
@@ -430,6 +432,7 @@ impl Default for Settings {
             terminal_scrollback: 50_000,
             terminal_allow_clear_history: false,
             terminal_sticky_scroll: true,
+            terminal_commands_to_skip_shell: Vec::new(),
             terminal_persistent_scrollback: 0,
             terminal_persistent_session_timeout: 5,
             terminal_disconnected_session_timeout: 180,

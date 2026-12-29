@@ -61,6 +61,8 @@ pub const USER_ONLY_KEYS: &[&str] = &[
     "terminal.allowClipboardWrite",
     "terminal.sanitizePaste",
     "terminal.warnMultilinePaste",
+    // Nor take keys from the programs in the user's terminals.
+    "terminal.commandsToSkipShell",
 ];
 
 /// Where an effective setting comes from. Precedence: user < workspace file < folder.
