@@ -2774,10 +2774,17 @@ terminal host. Keep `"args": []` so Codeyard skips the login-shell flag. Use the
 the terminal host cannot find it on PATH. Choose *Terminal: New Terminal with Profile…* to start a tool.
 For shell aliases, use *Terminal: Save Command…* instead.
 
-**AI response notifications.** To hear when a reply is ready while the CLI stays open, merge the
+**What an agent is doing.** A coding agent that reports its work to the terminal (OSC 7501; Claude Code does) shows it on
+its tab, on this computer and over SSH: a dot in the accent colour while it works, a bell while it waits for your permission
+or an answer, a green dot when it is done and a red one when it failed; the tab's tooltip says it in words. When the terminal
+is not in front, waiting, done and failed also cause a notice, at most one every few seconds, unless
+`terminal.notifications` is off. Nothing is guessed from the text on the screen, and a report changes only its own terminal.
+
+**AI response notifications.** Agents that do not report their work can still say when a reply is ready. To hear when a reply is ready while the CLI stays open, merge the
 [optional Codex and Claude profiles](../examples/ai-turn-notifications.json) into your Codeyard user settings
 and start the corresponding **(notify)** profile. For Gemini CLI, merge the [AfterAgent hook](../examples/gemini-turn-notifications.json)
-into Gemini's settings. These examples require a POSIX shell and a controlling terminal at `/dev/tty`.
+into Gemini's settings. These examples require a POSIX shell. Those for Codex and Gemini write to the terminal at `/dev/tty`; hooks of
+Claude Code have none, so its hook hands the signal to Claude Code (`terminalSequence`), which writes it.
 They apply to sessions launched with those settings. The Codex profile overrides its external notifier
 for that session and limits built-in TUI notifications to approval requests. Codex passes conversation data as a
 process argument to its notifier. The example ignores that argument. Review existing hooks before merging.

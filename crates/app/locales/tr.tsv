@@ -2551,6 +2551,11 @@ Closing the window ends their work.	Pencereyi kapatmak işlerini sonlandırır.
 Quitting ends their work.	Çıkmak işlerini sonlandırır.
 Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	Codeyard kapandıktan sonra terminaller {} dk daha çalışır. Devam etmek için bu süre içinde yeniden açın; sonra sonlanırlar.
 Quit	Çık
+Waiting for your permission	İzninizi bekliyor
+Has a question for you	Size bir sorusu var
+Waiting for you to sign in	Oturum açmanızı bekliyor
+Waiting for you	Sizi bekliyor
+Working	Çalışıyor
 Change Color…	Rengi Değiştir…
 Close the terminal?	Terminal kapatılsın mı?
 Closing a terminal ends the programs running in it.	Terminali kapatmak içinde çalışan programları sonlandırır.

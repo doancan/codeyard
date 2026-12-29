@@ -190,7 +190,7 @@ As Terminal: System Notifications says
 Ask before .http requests and schema downloads leave this computer: never, remote (the first request to each new host per session) or always. Your own settings only; a folder cannot change it	
 Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it	
 Ask before a delete that can be undone (files.enableTrash)	
-Ask before closing a terminal	
+Ask before closing a terminal, and before closing the window or quitting while a coding agent runs	
 Ask before moving a file or folder by dragging it in the explorer	
 Ask before pasting several lines into the terminal	
 Ask before running tasks, tests or the debugger of an untrusted folder	
@@ -463,6 +463,7 @@ Close window
 Close without saving	
 Close {}?	
 Closing a terminal ends the programs running in it.	
+Closing the window ends their work.	
 Closing the window loses everything since the last save.	
 Code	
 Codeyard Runtime is missing from this build.	
@@ -1574,6 +1575,7 @@ HTTPS port
 HTTPS trust added	
 HTTPS trust removed	
 Hard reset to {}?	
+Has a question for you	
 Has unsaved changes the language server has not seen: save or revert it first.	
 Has unsaved changes: save or revert it first.	
 Header	
@@ -2673,9 +2675,11 @@ Quick fix
 Quick fixes	
 Quick fixes are available for the last command: Terminal: Show Quick Fixes	
 Quiet gray outlines with a colored glyph for each kind of file	
+Quit	
 Quit Anyway	
 Quit Codeyard	
 Quit without saving	
+Quitting ends their work.	
 Quitting loses everything since the last save.	
 Quitting now can leave the installation unfinished. It takes a few seconds.	
 README	
@@ -3494,6 +3498,7 @@ Terminal: Show Quick Fixes
 Terminal: Split	
 Terminal: Toggle	
 Terminals	
+Terminals keep running for {} min after Codeyard quits. Open it again before then to continue; after that they end.	
 Test Connection	
 Test Results	
 Test a connection	
@@ -4111,6 +4116,9 @@ Wait for the file operation to finish, or cancel it from the status bar.
 Waiting for enough samples to draw history…	
 Waiting for the connection to this terminal's shell.	
 Waiting for usage	
+Waiting for you	
+Waiting for you to sign in	
+Waiting for your permission	
 Warning	
 Watch	
 Web Preview	
@@ -4158,6 +4166,7 @@ Without one, F5 finds a configuration from the project (Cargo, Go, or the open P
 Word Wrap	
 Work	
 Workbench	
+Working	
 Working directory	
 Working…	
 Workspace	
@@ -4791,6 +4800,8 @@ your words
 {} changed no files (merge or empty commit).	
 {} changes	
 {} change|{} changes	
+{} coding agent is running in this terminal. Close it anyway?|{} coding agents are running in these terminals. Close them anyway?	
+{} coding agent is still running|{} coding agents are still running	
 {} command or agent still runs in this project; closing it ends it.|{} commands or agents still run in this project; closing it ends them.	
 {} command or agent still runs in this project; disconnecting ends it.|{} commands or agents still run in this project; disconnecting ends them.	
 {} command|{} commands	

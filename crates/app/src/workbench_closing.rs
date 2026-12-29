@@ -19,7 +19,9 @@ impl Workbench {
     /// Whether a coding agent works in `term`.
     pub(super) fn agent_at_work(&self, term: &Entity<TerminalView>, cx: &App) -> bool {
         let view = term.read(cx);
-        !view.has_exited() && (view.runs_agent_program() || self.agent_terminal().as_ref() == Some(term))
+        // An agent that reports its work is asked about only while it has some.
+        let works = || view.agent_state().map_or(view.runs_agent_program() || self.agent_terminal().as_ref() == Some(term), |state| state.is_busy());
+        !view.has_exited() && works()
     }
 
     /// Close terminals, asking first as `terminal.confirmOnClose` says: when a coding agent works in one, when any program other
@@ -30,7 +32,8 @@ impl Workbench {
         let agents = terms.iter().filter(|term| agents_only && self.agent_at_work(term, cx)).count();
         // Without shell integration only the terminal's host knows the program.
         let asks_host = mode != "never" && agents == 0;
-        let handles: Vec<_> = terms.iter().filter(|t| asks_host && !t.read(cx).has_exited()).filter_map(|t| t.read(cx).pty_handle()).collect();
+        let unknown = |t: &TerminalView| !t.has_exited() && !(agents_only && t.agent_state().is_some());
+        let handles: Vec<_> = terms.iter().filter(|t| asks_host && unknown(t.read(cx))).filter_map(|t| t.read(cx).pty_handle()).collect();
         let check = cx.background_executor().spawn(async move {
             let running = handles.into_iter().map(|(host, id)| host.pty_status(id)).filter(|status| status.busy == Some(true));
             running

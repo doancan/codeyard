@@ -70,6 +70,7 @@ impl TerminalView {
             self.keys_down.push(k.key.clone());
         }
         self.write(bytes);
+        self.agent_answered(cx);
         cx.notify();
     }
 

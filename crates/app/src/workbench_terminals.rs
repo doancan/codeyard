@@ -3,6 +3,7 @@
 use super::*;
 use crate::terminal::Launch;
 use crate::terminal_profiles::{COLORS, Profile};
+use crate::terminal_status::AgentState;
 
 #[cfg(test)]
 #[path = "workbench_terminal_context_tests.rs"]
@@ -223,6 +224,8 @@ struct TermRow {
     activity: crate::terminal::Activity,
     /// A long command finished while the terminal was out of sight.
     unseen: Option<crate::terminal::Finished>,
+    /// What its program says about its own work.
+    agent: Option<AgentState>,
     cwd: Option<String>,
 }
 
@@ -237,6 +240,7 @@ impl TermRow {
             exited,
             activity: if exited { crate::terminal::Activity::Idle } else { t.activity() },
             unseen: if visible { None } else { t.unseen_finish() },
+            agent: if exited { None } else { t.agent_state() },
             cwd: t.live_cwd().or_else(|| t.start_dir()),
         }
     }
@@ -244,7 +248,11 @@ impl TermRow {
     /// Beside the glyph: a dot while a command runs, for a finish not yet seen, a failed last command or a program asking
     /// for the user, the most urgent one (`urgency`).
     fn indicator(&self, p: &Palette) -> Option<AnyElement> {
-        self.urgency().map(|u| div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p))).into_any_element())
+        self.urgency().map(|u| match u {
+            // A shape of its own: this one needs the person, and colour alone would not say so.
+            Urgency::Waiting => icon("bell", 12., u.color(p)).into_any_element(),
+            _ => div().size(px(7.)).flex_none().rounded_full().bg(c(u.color(p))).into_any_element(),
+        })
     }
 
     /// What its dot says, from what the terminal reports rather than from the dot shown: an agent asking for the user is
@@ -256,10 +264,16 @@ impl TermRow {
             Finished::Failed => Urgency::Failed,
             Finished::Attention => Urgency::Waiting,
         });
-        let activity = match self.activity {
-            Activity::Running(_) => Some(Urgency::Running),
-            Activity::Failed(_) => Some(Urgency::Failed),
-            Activity::Idle => None,
+        // An agent that says it is idle is a running command all the same, and must not pass for a working one.
+        let activity = match (self.agent, &self.activity) {
+            (Some(AgentState::Waiting(_)), _) => Some(Urgency::Waiting),
+            (Some(AgentState::Working), _) => Some(Urgency::Running),
+            (Some(AgentState::Done), _) => Some(Urgency::Done),
+            (Some(AgentState::Failed), _) => Some(Urgency::Failed),
+            (Some(AgentState::Idle), _) => None,
+            (None, Activity::Running(_)) => Some(Urgency::Running),
+            (None, Activity::Failed(_)) => Some(Urgency::Failed),
+            (None, Activity::Idle) => None,
         };
         unseen.max(activity)
     }
@@ -283,6 +297,7 @@ impl TermRow {
         if let Some(cwd) = &self.cwd {
             lines.push(cwd.clone());
         }
+        lines.extend(self.agent.map(|state| crate::terminal::state_text(state).to_string()));
         match &self.activity {
             Activity::Running(cmd) if !cmd.is_empty() => lines.push(crate::i18n::tf("Running: {}", &[cmd])),
             Activity::Running(_) => lines.push(crate::i18n::t("A command is running").into()),

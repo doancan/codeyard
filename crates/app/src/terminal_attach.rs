@@ -459,6 +459,7 @@ impl TerminalView {
         self.feed(LEAVE_PROGRAM);
         self.keyboard = Default::default();
         self.follow_theme(false);
+        self.status.clear(None);
     }
 
     /// Say that another shell follows.

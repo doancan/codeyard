@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use crate::terminal::{Activity, Finished, QUIET_GAP};
+use crate::terminal_status::AgentState;
 
 /// What a project needs from the person, most urgent first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -48,6 +49,8 @@ pub struct TermSnapshot {
     /// A finish or a call for the person not looked at yet.
     pub unseen: Option<Finished>,
     pub activity: Activity,
+    /// What its program says about its own work: surer than how long it was quiet.
+    pub agent: Option<AgentState>,
     /// How long since the program last printed something; `None` before it ever did.
     pub quiet_for: Option<Duration>,
     /// The launcher's session: how long since its conversation or one of its subagents' was last written; `None` when not
@@ -83,6 +86,9 @@ impl TermSnapshot {
     /// still); for a shell, only while a command runs (OSC 133), so a command that is merely alive (`sleep`, a REPL waiting
     /// for input, `tail -f` with nothing new) does not count.
     fn working(&self) -> bool {
+        if let Some(agent) = self.agent {
+            return agent == AgentState::Working;
+        }
         let recent = |quiet: Option<Duration>| quiet.is_some_and(|quiet| quiet < QUIET_GAP);
         match self.launcher {
             true => recent(self.quiet_for) || recent(self.transcript_quiet_for),
@@ -111,7 +117,16 @@ mod tests {
     use super::*;
 
     fn shell() -> TermSnapshot {
-        TermSnapshot { exited: false, exit_code: None, launcher: false, unseen: None, activity: Activity::Idle, quiet_for: None, transcript_quiet_for: None }
+        TermSnapshot {
+            exited: false,
+            exit_code: None,
+            launcher: false,
+            unseen: None,
+            activity: Activity::Idle,
+            agent: None,
+            quiet_for: None,
+            transcript_quiet_for: None,
+        }
     }
 
     /// A command at work: it printed a moment ago.
@@ -132,6 +147,15 @@ mod tests {
         assert_eq!(project_status(&[running(), unseen(Finished::Attention)], None, false), (Status::Attention, Some(1)));
         assert_eq!(project_status(&[shell(), running()], None, false), (Status::Running, None), "only what needs you is walked to");
         assert_eq!(project_status(&[], None, false), (Status::Idle, None));
+    }
+
+    #[test]
+    fn an_agent_that_reports_its_work_is_believed() {
+        let recent = Some(Duration::from_secs(1));
+        let says = |agent| TermSnapshot { agent: Some(agent), quiet_for: recent, activity: Activity::Running("claude".into()), ..shell() };
+        assert_eq!(project_status(&[says(AgentState::Working)], None, false), (Status::Running, None));
+        assert_eq!(project_status(&[TermSnapshot { quiet_for: None, ..says(AgentState::Working) }], None, false), (Status::Running, None), "also when quiet");
+        assert_eq!(project_status(&[says(AgentState::Idle)], None, false), (Status::Idle, None), "a redraw is not work");
     }
 
     #[test]

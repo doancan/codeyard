@@ -69,7 +69,7 @@ fn revealing_a_tab_scrolls_it_clear_of_the_edges_and_the_fade() {
 #[test]
 fn the_more_button_takes_the_most_urgent_dot_of_the_hidden_tabs() {
     use crate::terminal::{Activity, Finished};
-    let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: None };
+    let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, agent: None, cwd: None };
     let running = row(Activity::Running("make".into()), None);
     let done = row(Activity::Idle, Some(Finished::Succeeded));
     let failed = row(Activity::Failed(1), None);
@@ -90,7 +90,7 @@ fn the_more_button_takes_the_most_urgent_dot_of_the_hidden_tabs() {
 fn the_overflow_menu_says_what_each_terminal_is_doing() {
     use crate::terminal::{Activity, Finished};
     let _en = crate::i18n::LangGuard::set("en");
-    let row = |activity, unseen| TermRow { label: "claude".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: None };
+    let row = |activity, unseen| TermRow { label: "claude".into(), mark: None, icon: None, exited: false, activity, unseen, agent: None, cwd: None };
     assert_eq!(row(Activity::Idle, None).menu_label(), "claude");
     assert_eq!(row(Activity::Running("claude".into()), Some(Finished::Attention)).menu_label(), "claude (asks for you)");
     assert_eq!(row(Activity::Failed(2), None).menu_label(), "claude (failed)");
@@ -110,7 +110,8 @@ fn a_long_profile_name_is_cut_for_the_menu() {
 #[test]
 fn a_row_shows_what_its_terminal_is_doing() {
     use crate::terminal::{Activity, Finished};
-    let row = |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, cwd: Some("/srv/app".into()) };
+    let row =
+        |activity, unseen| TermRow { label: "zsh".into(), mark: None, icon: None, exited: false, activity, unseen, agent: None, cwd: Some("/srv/app".into()) };
     let p = theme::DARK;
     assert!(row(Activity::Idle, None).indicator(&p).is_none(), "nothing to say");
     assert!(row(Activity::Running("$ make".into()), None).indicator(&p).is_some());

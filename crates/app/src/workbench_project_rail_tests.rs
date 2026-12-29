@@ -470,6 +470,7 @@ fn a_waiting_terminal_outranks_a_running_one() {
         launcher: false,
         unseen,
         activity,
+        agent: None,
         quiet_for: Some(Duration::from_secs(1)),
         transcript_quiet_for: None,
     };

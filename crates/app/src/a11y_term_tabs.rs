@@ -49,6 +49,8 @@ pub(crate) struct TermTabSnap {
     pub(crate) title: String,
     pub(crate) active: bool,
     pub(crate) exited: bool,
+    /// What its program says about its own work.
+    pub(crate) agent: Option<crate::terminal_status::AgentState>,
 }
 
 /// Append the terminal tabs after the `before` tabs of a list of `total`.
@@ -57,6 +59,9 @@ pub(super) fn append_tabs(tabs: &[TermTabSnap], before: usize, total: usize, ids
         let id = NodeId(TERM_TAB + i as u64);
         let mut tab = Node::new(Role::Tab);
         tab.set_label(if s.exited { tf("{} (terminal, exited)", &[&s.title]) } else { tf("{} (terminal)", &[&s.title]) });
+        if let Some(state) = s.agent {
+            tab.set_description(crate::terminal::state_text(state).to_string());
+        }
         tab.set_selected(s.active);
         tab.set_position_in_set(before + i + 1);
         tab.set_size_of_set(total);
@@ -79,6 +84,7 @@ impl Workbench {
                 title: t.read(cx).title.to_string(),
                 active: front.as_ref() == Some(t),
                 exited: t.read(cx).has_exited(),
+                agent: t.read(cx).agent_state(),
             })
             .collect()
     }

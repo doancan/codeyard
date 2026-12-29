@@ -196,7 +196,10 @@ impl TerminalView {
             OscEvent::Reset => {
                 self.keyboard = Default::default();
                 self.follow_theme(false);
+                self.status.clear(None);
+                self.marks.activity_changed = true;
             }
+            OscEvent::Status(report) => self.on_status(report),
             OscEvent::Ask(query) => self.on_query(query),
             OscEvent::FollowTheme(follow) => self.follow_theme(follow),
             OscEvent::Cwd(path) => self.note_cwd(path),
@@ -215,6 +218,7 @@ impl TerminalView {
             }
             OscEvent::PromptStart => {
                 self.judge_bells();
+                self.agent_ended();
                 self.marks.prompt = PromptState::AtPrompt;
                 self.marks.typing = None;
                 self.marks.list.push_back(CmdMark { prompt: at, ..CmdMark::default() });
@@ -430,7 +434,11 @@ impl TerminalView {
 
     /// A program asked for the user: its terminal tab flags it until it is looked at. A later finish does not hide it.
     pub(super) fn ask_attention(&mut self, message: Option<String>) {
-        self.marks.unseen = Some(Finished::Attention);
+        let known = self.marks.unseen.replace(Finished::Attention) == Some(Finished::Attention);
+        // The program already said that it waits, and that was told.
+        if known && matches!(self.agent_state(), Some(crate::terminal_status::AgentState::Waiting(_))) {
+            return;
+        }
         // A bell after a notification keeps the notification's message.
         match &mut self.marks.attention {
             Some(Some(_)) if message.is_none() => {}

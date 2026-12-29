@@ -18,6 +18,7 @@ impl TerminalView {
         self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1049l\x1b[?1l\x1b>\x1b[?25h\x1b[0m");
         self.keyboard = Default::default();
         self.follow_theme(false);
+        self.status.clear(None);
         self.wheel = Default::default();
         self.selecting = false;
         self.term.scroll_display(Scroll::Bottom);

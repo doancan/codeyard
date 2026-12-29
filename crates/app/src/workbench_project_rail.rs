@@ -353,6 +353,7 @@ fn snapshot(term: &TerminalView, launcher: bool, written: Option<std::time::Syst
         launcher,
         unseen: term.unseen_finish(),
         activity: term.activity(),
+        agent: term.agent_state(),
         quiet_for: term.last_output_at().map(|at| at.elapsed()),
         // A time ahead of the clock (it was set back) says nothing.
         transcript_quiet_for: written.and_then(|at| at.elapsed().ok()),

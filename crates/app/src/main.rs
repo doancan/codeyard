@@ -301,6 +301,7 @@ mod terminal_paste;
 mod terminal_profiles;
 mod terminal_session;
 mod terminal_shortcuts;
+mod terminal_status;
 #[cfg(all(test, unix))]
 mod test_files;
 #[cfg(test)]

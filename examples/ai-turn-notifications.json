@@ -13,7 +13,7 @@
       "path": "claude",
       "args": [
         "--settings",
-        "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"printf '\\\\033]777;notify;Codeyard;agent-turn-complete\\\\007' >/dev/tty; echo '{}'\"}]}]}}"
+        "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"printf '%s' '{\\\"terminalSequence\\\":\\\"\\\\u001b]777;notify;Codeyard;agent-turn-complete\\\\u0007\\\"}'\"}]}]}}"
       ]
     }
   }

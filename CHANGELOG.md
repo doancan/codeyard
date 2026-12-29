@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Terminal: the kitty keyboard protocol. Shift+Enter makes a new line in Claude Code and Codex, and programs that ask for it (Neovim, fish) can tell Ctrl+I from Tab and Escape from the start of a sequence.
 - Terminal: programs that ask are told when the terminal gets or loses the focus, Codeyard's name and version, the size of the text area and of a cell in pixels, and whether the theme is light or dark, also when that changes.
+- Terminal tabs show what a coding agent says about its own work: working, waiting for you, done or failed, also over SSH. Claude Code does so by itself; a notice says it when you look elsewhere (`terminal.notifications`).
 - `terminal.commandsToSkipShell`: commands that keep their shortcut while a terminal has the focus (see *Changed*).
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Terminal: Ctrl+6 (Ctrl+^), Ctrl+3 to Ctrl+8, Ctrl+?, Ctrl+Alt+letter, Alt+Escape, Alt+Enter, F13 to F20 and F1 to F4 with Shift, Ctrl or Alt reach the program.
 - Windows: characters typed with AltGr (`@`, `{`, `[`, `\`, `€` on a Turkish Q keyboard) reach the terminal instead of the letter on the key.
 - Terminal: a title or another sequence that never ends no longer takes memory without limit.
+- The Claude Code hook in the user guide's example works with current versions, whose hooks have no terminal of their own.
 - Text pasted into a terminal can no longer run commands through a hidden Ctrl+C or another control character. They are now removed for shells with bracketed paste too, where zsh ran the lines behind a Ctrl+C at once (`terminal.sanitizePaste`: `off` keeps them).
 - Closing a terminal hangs it up, as closing a terminal window does, instead of killing its shell: the shell saves its history and ends its background jobs. What is still there after two seconds is ended by force, without anyone waiting for it. This holds on SSH hosts and for closing a window too; on Windows the console is closed first.
 - SSH: *Reload Window* and *Remote: Reconnect* bring every terminal back as it was, with its screen, history, colors, full-screen program and command marks, in the panel, in editor groups and in windows of their own.

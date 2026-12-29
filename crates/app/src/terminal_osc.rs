@@ -33,6 +33,8 @@ pub enum OscEvent {
     Notify { title: Option<String>, body: String },
     /// `CSI … u` with a marker: the keyboard protocol.
     Keyboard(KeyboardRequest),
+    /// OSC 7501: what a program says about its own work.
+    Status(crate::terminal_status::StatusReport),
     /// `ESC c`: a full reset.
     Reset,
     /// A question the parser has no answer for.
@@ -228,6 +230,7 @@ impl Scanner {
                 _ => None,
             },
             "9" => parse_osc9(rest),
+            "7501" => crate::terminal_status::StatusReport::parse(rest).map(OscEvent::Status),
             "777" => {
                 let mut parts = rest.splitn(3, ';');
                 if parts.next() != Some("notify") {

@@ -44,6 +44,9 @@ actions!(
     ]
 );
 
+#[path = "terminal_agent.rs"]
+mod agent;
+pub use agent::state_text;
 #[path = "terminal_answers.rs"]
 mod answers;
 #[path = "terminal_attach.rs"]
@@ -320,6 +323,9 @@ pub struct TerminalView {
     /// Keys whose press the program got and that are still down.
     keys_down: Vec<String>,
     told: answers::Told,
+    /// What the program says about its own work, and when that last caused a notice.
+    status: crate::terminal_status::AgentStatus,
+    status_told: Option<std::time::Instant>,
     /// Output from before this connection is being shown: what it asked was answered then, or by nobody (`feed_replayed`).
     replaying: bool,
     focus_handle: FocusHandle,
@@ -449,6 +455,8 @@ impl TerminalView {
             keyboard: Default::default(),
             keys_down: Vec::new(),
             told: answers::Told::new(cx),
+            status: Default::default(),
+            status_told: None,
             replaying: false,
             focus_handle: cx.focus_handle(),
             size_lead: None,
@@ -592,6 +600,9 @@ impl TerminalView {
             }
             self.selecting = false;
             self.exit = Some(code);
+            if code.is_some() {
+                self.status.clear(None);
+            }
             if code.is_some() || self.source.ended_unseen {
                 self.pty = None;
             }
