@@ -1,6 +1,6 @@
 //! Kitty graphics commands in terminal output (`ESC _ G … ESC \`), taken out before the clear-screen search and the parser.
-//! The parser would swallow them, and a picture inside a synchronized update would fill its buffer. What a program sends is
-//! not trusted: a command may be cut at any byte, never end or hold anything, and only a bounded part of it is kept.
+//! The parser would swallow them. What a program sends is not trusted: a command may be cut at any byte, never end or hold
+//! anything, and only a bounded part of it is kept.
 
 use std::borrow::Cow;
 

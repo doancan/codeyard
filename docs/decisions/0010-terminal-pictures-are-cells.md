@@ -16,8 +16,8 @@ emulator (`alacritty_terminal`) drops the commands and has no hook to say where 
 - **A picture placed at the cursor becomes such cells too.** Codeyard writes them itself, with another private character
   (U+10EEED) and the number of the placement as colour, and moves the cursor behind them as Kitty does. So there is one way to
   scroll, clear, select and draw a picture.
-- **The commands are taken out before the parser** (`terminal_graphics.rs`). Inside a synchronized update the parser would
-  buffer the picture and end the update early.
+- **The commands are taken out before the parser** (`terminal_graphics.rs`), which would swallow them. Synchronized updates are held
+  back before that (`terminal_output.rs`), so text, commands and answers keep their order.
 - **No files.** The protocol lets a program name a file to draw. The program may run on another machine than the view thinks
   (`ssh` typed in a local terminal, `docker exec`), so a server could name a file here. Data comes in the output only, and
   every file gets the same answer.

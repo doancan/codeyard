@@ -44,13 +44,9 @@ fn partial_erase_at_end(data: &[u8]) -> usize {
     }
 }
 
-/// Erase the screen in place, with the cursor where it is: home, erase below, back (inside a synchronized update, where the
-/// parser applies it in order).
-const CLEAR_IN_PLACE: &[u8] = b"\x1b7\x1b[H\x1b[J\x1b8";
-
 impl TerminalView {
     /// Bytes from the program: graphics commands are taken out (terminal_graphics.rs), the text between them goes on.
-    pub(super) fn feed(&mut self, data: &[u8]) {
+    pub(super) fn feed_slice(&mut self, data: &[u8]) {
         if self.graphics.is_plain(data) {
             return self.feed_text(data);
         }
@@ -93,14 +89,7 @@ impl TerminalView {
         let mut rest = data;
         while let Some(at) = find_clear(rest) {
             self.feed_chunk(&rest[..at]);
-            // Inside a synchronized update the parser holds what came before back: erasing now would run ahead of it, so
-            // the parser gets an erase that leaves the history alone, in order with the rest.
-            if self.parser.sync_timeout().sync_timeout().is_some() {
-                self.marks.doubt_output_from(self.history() + self.marks.shift);
-                self.feed_chunk(CLEAR_IN_PLACE);
-            } else {
-                self.erase_screen();
-            }
+            self.erase_screen();
             rest = &rest[at + CLEAR_SCREEN.len()..];
         }
         self.feed_chunk(rest);

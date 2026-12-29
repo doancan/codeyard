@@ -1,0 +1,141 @@
+use super::*;
+
+/// A sequence of three bytes can write the whole screen, so a turn is limited in time too.
+#[gpui::test]
+fn output_that_takes_long_is_left_for_the_next_turn(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let mut view = || cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+    let (whole, sliced) = (view(), view());
+    let output = "\x1b#8\x1b[31mred ğ\x1b]0;title\x07\r\n\x1b[1;1H".repeat(500);
+    whole.update(cx, |t, _| t.feed(output.as_bytes()));
+    sliced.update(cx, |t, _| {
+        let mut rest = output.as_bytes();
+        let mut turns = 0;
+        while !rest.is_empty() {
+            let done = t.feed_for(rest, std::time::Duration::ZERO);
+            assert!((1..=FIRST_SLICE + MOST_SEQUENCE).contains(&done), "{done}");
+            rest = &rest[done..];
+            turns += 1;
+        }
+        assert_eq!(turns, output.len().div_ceil(FIRST_SLICE));
+        assert_eq!(t.feed_for(output.as_bytes(), std::time::Duration::MAX), output.len(), "all of it while there is time");
+    });
+    whole.update(cx, |t, _| t.feed(output.as_bytes()));
+    assert_eq!(whole.read_with(cx, |t, _| t.state_for_test()), sliced.read_with(cx, |t, _| t.state_for_test()));
+}
+
+/// A program can hold back megabytes with a synchronized update; what it held is work for more than one turn too.
+#[gpui::test]
+fn an_update_that_takes_long_is_left_for_the_next_turns(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+    let output = format!("\x1b[?2026h{}\x1b[H\x1b[2Kend\x1b[?2026l", "\x1b#8".repeat(20_000));
+    view.update(cx, |t, _| {
+        let mut rest = output.as_bytes();
+        while !rest.is_empty() {
+            let done = t.feed_for(rest, std::time::Duration::ZERO);
+            rest = &rest[done..];
+        }
+        assert!(!t.screen_text().contains("end"), "all of it in one go");
+        t.feed(b"");
+        assert!(t.screen_text().starts_with("end\nEEE"), "{}", t.screen_text());
+    });
+}
+
+/// `CSI 65535 b` repeats a character 65,535 times: no more than the screen holds is of use.
+#[gpui::test]
+fn a_repeated_character_fills_the_screen_at_most(cx: &mut gpui::TestAppContext) {
+    use alacritty_terminal::grid::Dimensions as _;
+    crate::qa_workbench_tests::globals(cx);
+    for repeat in ["x\x1b[65535b", "x\x1b[65\x07535b", "x\x1b[65535;1b"] {
+        let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+        view.update(cx, |t, _| {
+            t.feed(repeat.as_bytes());
+            assert!(t.term.grid().history_size() <= 1, "{repeat:?}: {}", t.term.grid().history_size());
+            assert!(t.screen_text().starts_with(&"x".repeat(t.term.columns())));
+        });
+    }
+}
+
+#[test]
+fn slices_grow_to_a_limit() {
+    let slices: Vec<usize> = std::iter::successors(Some(FIRST_SLICE), |&slice| Some(slice_after(slice))).take(6).collect();
+    assert_eq!(slices, [1024, 2048, 4096, 8192, 8192, 8192]);
+}
+
+#[test]
+fn a_slice_writes_a_bounded_number_of_cells() {
+    const SCREEN: usize = 200 * 50;
+    for (flood, cells) in [("\x1b#8", SCREEN), ("\x1b[65535b", SCREEN * TEXT_COST), ("\x1b[J", SCREEN), ("\x1b[9L", SCREEN), ("\x1bc", SCREEN)] {
+        let output = flood.repeat(10_000);
+        let (taken, _) = cut(output.as_bytes(), MOST_SLICE, 200, 50);
+        assert_eq!(taken, flood.len() * MOST_CELLS.div_ceil(cells), "{flood:?}");
+    }
+    let text = "\x1b[1;32mok\x1b[0m text\r\n".repeat(1000);
+    let (taken, same) = cut(text.as_bytes(), MOST_SLICE, 200, 50);
+    assert!((MOST_SLICE..MOST_SLICE + 8).contains(&taken) && *same == text.as_bytes()[..taken], "{taken}");
+}
+
+#[test]
+fn repeat_counts_are_limited_to_what_is_of_use() {
+    let limited = |sequence: &str| {
+        let output = format!("a{sequence}z");
+        let (taken, bytes) = cut(output.as_bytes(), MOST_SLICE, 80, 24);
+        assert_eq!(taken, output.len());
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    for (sequence, wanted) in [
+        ("\x1b[65535b", "\x1b[1920b"),
+        ("\x1b[99999999999999999999999b", "\x1b[1920b"),
+        ("\x1b[65535;7b", "\x1b[1920;7b"),
+        ("\x1b[65535:7b", "\x1b[1920:7b"),
+        ("\x1b[655\r35b", "\r\x1b[1920b"),
+        ("\x1b[655\x7f35b", "\x1b[1920b"),
+        ("\x1b[65535I", "\x1b[80I"),
+        ("\x1b[65535Z", "\x1b[80Z"),
+    ] {
+        assert_eq!(limited(sequence), format!("a{wanted}z"));
+    }
+    for sequence in ["\x1b[1920b", "\x1b[b", "\x1b[;65535b", "\x1b[65535C", "\x1b[?65535b", "\x1b[65535 b", "\x1b[655\x1b[35m", "\x1b[655"] {
+        assert_eq!(limited(sequence), format!("a{sequence}z"), "as it came");
+    }
+}
+
+/// However the output is split, what a program sends as one update appears at once, and the rest as it comes.
+#[gpui::test]
+fn an_update_is_held_back_until_its_end_wherever_reads_split_it(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let output = b"one \x1b[?2026l\x1b[?2026htwo \x1b[?2026h\x1b[31mthree\x1b[?2026l four";
+    for split in 1..output.len() {
+        let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+        view.update(cx, |t, _| {
+            let mut shown = Vec::new();
+            for part in [&output[..split], &output[split..]] {
+                t.feed(part);
+                shown.push(t.screen_text().trim().to_string());
+            }
+            let whole = ["one two three four", "one two three", "one two three f", "one two three fo", "one two three fou"];
+            assert!("one".starts_with(&shown[0]) || whole.contains(&shown[0].as_str()), "{split}: {shown:?}");
+            assert_eq!(shown[1], "one two three four", "{split}");
+            assert!(t.updates.until.is_none() && t.updates.held.is_empty());
+        });
+    }
+}
+
+#[gpui::test]
+fn the_screen_is_not_drawn_in_the_middle_of_an_update_before_its_time_is_up(cx: &mut gpui::TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let view = cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
+    view.update(cx, |t, _| {
+        let begun = Instant::now();
+        let output = format!("\x1b[?2026h{}\x1b[?2026l", "\x1b#8".repeat(1000));
+        t.feed_for(output.as_bytes(), Duration::ZERO);
+        while !t.updates.is_due() {
+            t.feed_for(&output.as_bytes()[8..], Duration::ZERO);
+        }
+        assert!(!t.updates.can_show(begun));
+        assert!(t.updates.can_show(Instant::now() + UPDATE_TIME));
+        t.feed(b"");
+        assert!(t.updates.can_show(begun) && !t.updates.is_due());
+    });
+}

@@ -10,10 +10,6 @@ use super::*;
 
 /// The most output one turn of the pump parses before the window gets to draw.
 const TURN_BYTES: usize = 256 * 1024;
-/// The first slice of a turn. Each one after it is twice as long, up to `MOST_SLICE`, while there is time.
-const FIRST_SLICE: usize = 1024;
-/// A slice cannot be interrupted, and output that was cheap so far says nothing about what follows.
-const MOST_SLICE: usize = 8 * 1024;
 /// The least time the window has between two turns.
 const LEAST_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
 /// The least time between two turns while output keeps coming (a little under a 60 Hz frame).
@@ -37,10 +33,6 @@ fn output_turn(first: PtyEvent, next: impl FnMut() -> Option<PtyEvent>) -> (Vec<
         }
     }
     (output, None)
-}
-
-fn slice_after(slice: usize) -> usize {
-    (slice * 2).min(MOST_SLICE)
 }
 
 /// Where a terminal's output comes from. Normally one shell on one connection for its whole life; when its window connects
@@ -260,22 +252,6 @@ impl TerminalView {
         .detach();
     }
 
-    /// Feeds `output` until it is used up or `time` is over, and says how much it was.
-    fn feed_for(&mut self, output: &[u8], time: std::time::Duration) -> usize {
-        let started = std::time::Instant::now();
-        let (mut done, mut slice) = (0, FIRST_SLICE);
-        while done < output.len() {
-            let end = output.len().min(done + slice);
-            self.feed(&output[done..end]);
-            done = end;
-            if started.elapsed() >= time {
-                break;
-            }
-            slice = slice_after(slice);
-        }
-        done
-    }
-
     /// Feed the terminal's events into the view until the shell exits or the view is gone.
     async fn pump(this: gpui::WeakEntity<Self>, pty: host::Pty, mut turn: Turn, cx: &mut gpui::AsyncApp) {
         if let Some(before) = turn.before.take() {
@@ -301,24 +277,15 @@ impl TerminalView {
             }
             PtyEvent::Exit(_) => true,
         });
-        // How long until a synchronized update that has not ended is applied anyway (`Terminal::release_expired_sync`).
-        let mut sync_left: Option<std::time::Duration> = None;
+        // How long until a synchronized update that has not ended is applied anyway (terminal_output.rs).
+        let mut update_left: Option<std::time::Duration> = None;
         loop {
-            let first = match sync_left {
+            let first = match update_left {
                 None => events.next().await,
                 Some(left) => match futures::future::select(events.next(), cx.background_executor().timer(left)).await {
                     futures::future::Either::Left((ev, _)) => ev,
-                    futures::future::Either::Right(_) => {
-                        let Ok(rest) = this.update(cx, |t, cx| {
-                            let rest = t.release_expired_sync();
-                            cx.notify();
-                            rest
-                        }) else {
-                            return;
-                        };
-                        sync_left = rest;
-                        continue;
-                    }
+                    // A turn without output: it applies the update.
+                    futures::future::Either::Right(_) => Some(PtyEvent::Output(Vec::new())),
                 },
             };
             let Some(first) = first else { break };
@@ -327,15 +294,22 @@ impl TerminalView {
             let started = std::time::Instant::now();
             let mut rest = &output[..];
             loop {
+                let mut more = false;
                 let alive = this
                     .update(cx, |t, cx| {
+                        t.end_late_update(std::time::Instant::now());
                         if !rest.is_empty() {
                             t.note_output();
-                            let done = t.feed_for(rest, TURN_TIME);
-                            backlog.consumed(done);
-                            rest = &rest[done..];
                         }
-                        if rest.is_empty() {
+                        let done = t.feed_for(rest, TURN_TIME);
+                        backlog.consumed(done);
+                        rest = &rest[done..];
+                        if rest.is_empty() && exit.is_some() {
+                            // Nothing comes that could end it.
+                            t.end_update();
+                        }
+                        more = !rest.is_empty() || t.updates.is_due();
+                        if !more {
                             if let Some(code) = exit {
                                 t.source_ended(turn.number, code, cx);
                             }
@@ -345,24 +319,41 @@ impl TerminalView {
                             }
                         }
                         t.drain_events(cx);
-                        cx.notify();
-                        t.release_expired_sync()
+                        let now = std::time::Instant::now();
+                        if t.updates.can_show(now) {
+                            cx.notify();
+                        }
+                        update_left = t.updates.left(now);
                     })
-                    .map(|left| sync_left = left)
                     .is_ok();
-                if !alive || (rest.is_empty() && exit.is_some()) {
+                if !alive || (!more && exit.is_some()) {
                     return;
                 }
                 // Drawing follows every turn. Output arriving faster than the display shows is gathered for the next turn, so a
                 // busy program costs one frame per interval rather than one per chunk.
                 // (Tests run on a clock that only moves when told to: a wait here would never end.)
                 if !cfg!(test) {
-                    let pause = if rest.is_empty() { FRAME_INTERVAL.saturating_sub(started.elapsed()) } else { LEAST_PAUSE };
+                    let pause = if !more { FRAME_INTERVAL.saturating_sub(started.elapsed()) } else { LEAST_PAUSE };
                     cx.background_executor().timer(pause.max(LEAST_PAUSE)).await;
                 }
-                if rest.is_empty() {
+                if !more {
                     break;
                 }
+            }
+        }
+        // The events ended without an exit, perhaps inside an update.
+        loop {
+            let more = this.update(cx, |t, cx| {
+                t.end_update();
+                t.feed_for(&[], TURN_TIME);
+                cx.notify();
+                t.updates.is_due()
+            });
+            if !matches!(more, Ok(true)) {
+                break;
+            }
+            if !cfg!(test) {
+                cx.background_executor().timer(LEAST_PAUSE).await;
             }
         }
         this.update(cx, |t, cx| t.source_ended(turn.number, None, cx)).ok();
@@ -600,36 +591,6 @@ impl TerminalView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A sequence of three bytes can write the whole screen, so a turn is limited in time too.
-    #[gpui::test]
-    fn output_that_takes_long_is_left_for_the_next_turn(cx: &mut gpui::TestAppContext) {
-        crate::qa_workbench_tests::globals(cx);
-        let mut view = || cx.new(|cx| TerminalView::output_only(Arc::new(host::local()), "t".into(), cx));
-        let (whole, sliced) = (view(), view());
-        let output = "\x1b#8\x1b[31mred ğ\x1b]0;title\x07\r\n\x1b[1;1H".repeat(500);
-        whole.update(cx, |t, _| t.feed(output.as_bytes()));
-        sliced.update(cx, |t, _| {
-            let mut rest = output.as_bytes();
-            let mut turns = 0;
-            while !rest.is_empty() {
-                let done = t.feed_for(rest, std::time::Duration::ZERO);
-                assert!((1..=FIRST_SLICE).contains(&done), "{done}");
-                rest = &rest[done..];
-                turns += 1;
-            }
-            assert_eq!(turns, output.len().div_ceil(FIRST_SLICE));
-            assert_eq!(t.feed_for(output.as_bytes(), std::time::Duration::MAX), output.len(), "all of it while there is time");
-        });
-        whole.update(cx, |t, _| t.feed(output.as_bytes()));
-        assert_eq!(whole.read_with(cx, |t, _| t.state_for_test()), sliced.read_with(cx, |t, _| t.state_for_test()));
-    }
-
-    #[test]
-    fn slices_grow_to_a_limit() {
-        let slices: Vec<usize> = std::iter::successors(Some(FIRST_SLICE), |&slice| Some(slice_after(slice))).take(6).collect();
-        assert_eq!(slices, [1024, 2048, 4096, 8192, 8192, 8192]);
-    }
 
     #[test]
     fn output_turn_reuses_the_first_chunk_and_keeps_the_exit_in_order() {

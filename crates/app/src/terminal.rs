@@ -11,7 +11,7 @@ use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{CursorShape, Processor, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{CursorShape, Processor};
 use gpui::{
     App, Bounds, ClipboardItem, Context, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId,
     KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollWheelEvent, SharedString, Style, TextRun, Window, actions, div,
@@ -66,6 +66,8 @@ mod links;
 mod marks;
 #[path = "terminal_modes.rs"]
 mod modes;
+#[path = "terminal_output.rs"]
+mod output;
 #[path = "terminal_overlays.rs"]
 mod overlays;
 #[path = "terminal_paint.rs"]
@@ -290,7 +292,9 @@ pub struct TerminalView {
     /// Where its output comes from now (terminal_attach.rs).
     source: attach::Source,
     term: Term<Listener>,
-    parser: Processor<StdSyncHandler>,
+    parser: Processor<output::HoldsNothing>,
+    /// Synchronized updates, which the parser would apply in one go.
+    updates: output::Updates,
     events: Listener,
     pub title: SharedString,
     exit: Option<Option<i32>>,
@@ -436,6 +440,7 @@ impl TerminalView {
             source: Default::default(),
             term,
             parser: Processor::new(),
+            updates: Default::default(),
             events,
             exit: None,
             error: None,
@@ -496,25 +501,6 @@ impl TerminalView {
         if offset > history {
             self.term.scroll_display(alacritty_terminal::grid::Scroll::Delta(history as i32 - offset as i32));
         }
-    }
-
-    /// A program that began a synchronized update (`CSI ? 2026 h`) and never ended it must not freeze the screen: the parser
-    /// holds the bytes back until the end comes, and only the caller can say that the time is up. Applies what was held once
-    /// it is; otherwise returns how long until then (`None`: no update pending).
-    pub(super) fn release_expired_sync(&mut self) -> Option<std::time::Duration> {
-        self.release_expired_sync_at(std::time::Instant::now())
-    }
-
-    /// [`Self::release_expired_sync`] at the time `now` (tests move the clock instead of waiting).
-    fn release_expired_sync_at(&mut self, now: std::time::Instant) -> Option<std::time::Duration> {
-        let deadline = self.parser.sync_timeout().sync_timeout()?;
-        let left = deadline.checked_duration_since(now);
-        if left.is_none() {
-            self.parser.stop_sync(&mut self.term);
-            self.keep_view_in_history();
-            self.forget_find_match();
-        }
-        left
     }
 
     /// A title from the program: nothing happens when it is the same, and the window is told at most every `TITLE_EVERY`

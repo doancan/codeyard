@@ -72,7 +72,6 @@ impl TerminalView {
     /// A picture placed at the cursor becomes cells like those a program prints for one. The cursor ends up behind its last
     /// row, as in Kitty; with `C=1` it stays, and what does not fit under it is not drawn.
     fn write_picture_cells(&mut self, draw: pictures::Draw) {
-        self.release_sync();
         if self.term.grid().cursor.input_needs_wrap && !draw.cursor_stays {
             self.term.carriage_return();
             self.term.linefeed();
@@ -136,21 +135,12 @@ impl TerminalView {
         left.is_some()
     }
 
-    /// What a synchronized update holds back comes first: where the cursor is depends on it.
-    fn release_sync(&mut self) {
-        if self.parser.sync_timeout().sync_timeout().is_some() {
-            self.parser.stop_sync(&mut self.term);
-            self.keep_view_in_history();
-        }
-    }
-
     /// Delete the pictures placed at the cursor that the screen shows. The command is a few bytes and looks at every cell, so
     /// only the first ones of a turn are carried out at once; the rest become one at its end.
     fn delete_on_screen(&mut self, free: bool) {
         if !self.pictures.has_at_cursor() {
             return;
         }
-        self.release_sync();
         let Some(left) = self.pictures.looks_left.checked_sub(self.term.screen_lines() * self.term.columns()) else {
             return self.pictures.delete_late(free, self.term.mode().contains(TermMode::ALT_SCREEN));
         };
@@ -182,7 +172,6 @@ impl TerminalView {
     }
 
     fn delete_under_cursor(&mut self, free: bool) {
-        self.release_sync();
         let grid = self.term.grid();
         if let Some(under) = picture_cells::serial(&grid[grid.cursor.point]) {
             self.pictures.remove_at_cursor(|serial| serial == under, free);
@@ -207,8 +196,6 @@ impl TerminalView {
 
     fn answer_program(&mut self, answer: Option<String>) {
         if let Some(answer) = answer {
-            // What a synchronized update holds back was asked earlier.
-            self.release_sync();
             self.events.0.borrow_mut().push(TermEvent::PtyWrite(answer));
         }
     }
