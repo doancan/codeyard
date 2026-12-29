@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::search::lines::on_one_row;
+
 /// Results kept in memory per Search Editor. Beyond these the run is marked truncated.
 pub const MAX_FILES: usize = 5_000;
 pub const MAX_MATCHES: usize = 20_000;
@@ -177,6 +179,17 @@ impl SearchDoc {
         self.state == RunState::Complete && self.stale.is_none() && !self.capped && !self.partial
     }
 
+    /// A run across lines that ended truncated below its limit of `max_results`: the agent gave up on a file that took too long. Not known
+    /// of a restored tab, which keeps only a part of its results.
+    pub fn gave_up(&self, max_results: u32) -> bool {
+        let across_lines = self.spec.query("", false, &[], 1).is_some_and(|q| agent::search::spans_lines(&q));
+        across_lines
+            && self.state == RunState::Truncated
+            && !self.capped
+            && self.stale != Some(Stale::Restored)
+            && self.matches < max_results.min(MAX_MATCHES as u32) as usize
+    }
+
     /// Start a new run: results are cleared and the generation moves on.
     pub fn begin(&mut self) -> u64 {
         self.files.clear();
@@ -279,10 +292,10 @@ impl SearchDoc {
                     }
                 }
                 rows.push(Row::Match(fi, mi));
-                shown = shown.max(m.line);
+                shown = shown.max(m.last_line());
                 let next = f.matches.get(mi + 1).map_or(u32::MAX, |n| n.line);
                 for k in 0..m.after.len() {
-                    let line = m.line + 1 + k as u32;
+                    let line = m.last_line() + 1 + k as u32;
                     if line > shown && line < next {
                         rows.push(Row::Context(fi, mi, line));
                         shown = line;
@@ -300,7 +313,7 @@ impl SearchDoc {
             let first = dm.line.saturating_sub(dm.before.len() as u32);
             dm.before.get((line.saturating_sub(first)) as usize).map_or("", String::as_str)
         } else {
-            dm.after.get((line - dm.line).saturating_sub(1) as usize).map_or("", String::as_str)
+            dm.after.get(line.saturating_sub(dm.last_line() + 1) as usize).map_or("", String::as_str)
         }
     }
 
@@ -330,11 +343,11 @@ impl SearchDoc {
             (false, true) => crate::i18n::t("Match Case"),
             (false, false) => crate::i18n::t("Ignore Case"),
         };
-        let mut out = format!("# {}\n# {options}\n", crate::i18n::tf("Query: {}", &[&self.spec.pattern]));
+        let mut out = format!("# {}\n# {options}\n", crate::i18n::tf("Query: {}", &[&on_one_row(&self.spec.pattern)]));
         for f in &self.files {
             out.push_str(&format!("\n{}:\n", self.display_path(&f.path)));
             for m in &f.matches {
-                out.push_str(&format!("  {}: {}\n", m.line, m.preview.trim_end()));
+                out.push_str(&format!("  {}: {}\n", m.line, on_one_row(m.preview.trim_end())));
             }
         }
         out
@@ -434,6 +447,12 @@ impl SearchDoc {
 }
 
 impl DocMatch {
+    /// The last line shown in the preview: later than `line` for a match that spans lines. A line break at the very end belongs
+    /// to the line it ends.
+    pub fn last_line(&self) -> u32 {
+        self.line + self.preview.strip_suffix('\n').unwrap_or(&self.preview).matches('\n').count() as u32
+    }
+
     fn from_line(m: proto::LineMatch) -> Self {
         let preview = clip(&m.preview);
         let ranges = m

@@ -497,6 +497,15 @@ entries.
 this file" on a result) does not write anything: it opens a Search Editor with a replacement
 preview, described below.
 
+**Several lines.** ⇧↵ in the search field adds a line break (↵ searches), and pasted text keeps its lines; a query with a
+line break finds text that spans lines. In a regular expression `\n` does the same: `\{\n\s*\}` finds a block with nothing in
+it. A line break in the query matches both LF and CRLF line endings, so it cannot tell them apart, and `$` and `^` still mean the
+end and the start of a line. Only such queries look across lines: without a line break or `\n`, `\s+` or `[^x]` never leaves its
+line. A result is listed at its first line with "↵" for each line break, and opening it selects the whole match. A file in which
+such a pattern takes longer than five seconds is given up, and the status says that the results are incomplete. Files over 4 MB
+are left out, as in every folder search. The field shows six lines and follows the caret; ↑ and ↓ move between the lines first, Home and End stay on the line, and a
+click puts the caret where it lands.
+
 **Scopes.** Under the file filter, *Search in:* chooses what Find in files looks in: **Workspace** (the default),
 **Open Editors** (the files that are open now), **Changed Files** (what Git reports as changed: staged, unstaged and
 untracked) or **Current Folder** (the folder of the file in front, and below it). A line under the chips says what the
@@ -542,6 +551,10 @@ at once; the Search panel stays free for other queries.
   The plan is made from the current text of each file: an open editor's unsaved text wins over
   the disk. Nothing is written before "Apply 3 changes in 2 files" (the button counts the selected
   changes and files).
+- **Joined lines.** A change that replaces a line break joins lines, so its row shows all of them, with "↵" for each break. In a
+  file that mixes line endings a CRLF reads "␍↵" where a row has both kinds, so you see which one is written.
+- **Stop.** While a preview is being made, its button reads Stop. A file in which a pattern across lines takes longer than
+  five seconds is listed and not changed.
 - **Apply.** Apply is refused while the results are incomplete or out of date ("Search results
   are incomplete; rerun before replacing."). Open files change in their editors, one undo step
   each, and are not saved. Closed files are written one at a time, each atomically and only if it
@@ -553,7 +566,8 @@ at once; the Search panel stays free for other queries.
   not a multi-file transaction: the report lists what changed, what did not and why, and any file
   whose outcome is unknown (for example when the connection drops), with no automatic retry.
 - **Replacement text.** In regex mode `$1`, `${name}`, `$&` and `\n` work as in the find bar;
-  line breaks become the file's line ending. Matching is per line, as in the search, and empty
+  line breaks become the file's line ending. A typed line break (⇧↵ in the field) does the same.
+  Matching is the search's: per line, or across lines when the query has a line break. Empty
   matches (`^`, `\b`, `x*` where there is no `x`) are never replaced. "Preserve case" follows
   each match's letter case.
 - **Undo.** "Undo Replace" in the tab, or "Search: Undo Last Replace", takes the whole batch back
@@ -619,7 +633,7 @@ unchanged, so nothing you typed is lost.
 **Large files:** files over 32 MB open read-only, a few hundred lines at a time (the line
 index lives in the agent), so a 500 MB log opens in about the memory of a small one.
 ⌃G works there too, and ⌘F searches the file on the machine where it is (it is never copied
-over SSH); ↵ / ⇧↵ step through the matches. Cancelling a search also stops while a very long line is being read or skipped.
+over SSH), line by line: a match never spans lines there; ↵ / ⇧↵ step through the matches. Cancelling a search also stops while a very long line is being read or skipped.
 
 **Suggestions without a language server:** after two letters, words from the file are
 suggested (nearby words first); `"editor.wordBasedSuggestions": false` turns this off.

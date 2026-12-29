@@ -244,6 +244,25 @@ impl Workbench {
         }
     }
 
+    /// The connection's state and the last step it took: `conn_for_test`, the step of an attempt under way, and once connected
+    /// whether the server's ports were listed (`ports_ready`). Empty for a local window.
+    pub fn connection_report_for_test(&self) -> String {
+        let detail = match &self.remote.conn {
+            Conn::Local => return String::new(),
+            Conn::Connecting { step, .. } => match step.load(Ordering::Relaxed) {
+                s if s == Step::Probing as u8 => "probing the server".into(),
+                s if s == Step::Downloading as u8 => "the server downloads the agent".into(),
+                s if s == Step::Uploading as u8 => "uploading the agent".into(),
+                _ => "starting the agent".into(),
+            },
+            Conn::Connected { .. } if self.ports_ready() => "ports listed".into(),
+            Conn::Connected { .. } => format!("ports not listed: {}", self.ports_note().unwrap_or_else(|| "no scan has ended".into())),
+            Conn::Reconnecting { attempt, .. } => format!("attempt {attempt}"),
+            Conn::Failed { .. } => return format!("connection {}", self.conn_for_test()),
+        };
+        format!("connection {} ({detail})", self.conn_for_test())
+    }
+
     /// Whether the activity bar showed its "more above" and "more below" hints in the last frame.
     pub fn activity_hints_for_test(&self) -> (bool, bool) {
         self.chrome.activity_hints.get()

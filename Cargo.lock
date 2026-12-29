@@ -102,6 +102,7 @@ dependencies = [
  "portable-pty",
  "proto",
  "regex",
+ "regex-syntax",
  "test-home",
  "windows-sys 0.61.2",
 ]

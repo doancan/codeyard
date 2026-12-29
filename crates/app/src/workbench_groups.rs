@@ -44,8 +44,8 @@ pub(super) struct Group {
     pub(super) searches: Vec<Entity<crate::search_editor::SearchEditor>>,
     /// Terminals moved into this group (the panel no longer lists them); the one in front is also `page`.
     pub(super) terminals: Vec<Entity<crate::terminal::TerminalView>>,
-    /// Match to show in the file opened from a search result: (path, line, column, length).
-    pub(super) pending_reveal: Option<(String, u32, u32, u32)>,
+    /// Match to show in the file opened from a search result: (path, line, column, what to select).
+    pub(super) pending_reveal: Option<(String, u32, u32, crate::search::lines::Extent)>,
     /// Tab bar scroll (so the active tab stays visible).
     pub(super) tab_scroll: gpui::ScrollHandle,
 }

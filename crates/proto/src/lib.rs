@@ -311,11 +311,12 @@ pub struct FileMatches {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LineMatch {
-    /// 1-based.
+    /// 1-based; the first line of a match that spans several.
     pub line: u32,
-    /// Preview of the line (long lines are truncated).
+    /// Preview of the line (long lines are truncated). For a query that spans lines, the lines its matches cover, with `\n`
+    /// between them whatever the file uses.
     pub preview: String,
-    /// Matches within the preview (bytes).
+    /// Matches within the preview (bytes). A match that spans lines and is longer than the preview is cut at its end.
     pub ranges: Vec<(u32, u32)>,
     /// Column of the first match in the line (characters, 0-based), to scroll to it.
     pub column: u32,
