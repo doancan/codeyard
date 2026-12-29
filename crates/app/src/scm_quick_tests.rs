@@ -163,3 +163,39 @@ fn undo_and_amend_stop_when_the_commit_cannot_be_checked(cx: &mut TestAppContext
         assert_eq!(git_in(&dir, &["rev-parse", "HEAD"]), head, "{question}");
     }
 }
+
+/// Staging marks a conflict as resolved, so a file whose markers cannot be looked for stays as it is.
+#[cfg(unix)]
+#[gpui::test]
+fn a_conflicted_file_that_cannot_be_read_is_not_staged(cx: &mut TestAppContext) {
+    let (dir, _, _) = repo_with_remote("quick-unreadable");
+    let (_, scm, cx) = open(cx, &dir);
+    git_in(&dir, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(dir.join("README.md"), "theirs\n").unwrap();
+    git_in(&dir, &["commit", "-q", "-am", "theirs"]);
+    git_in(&dir, &["checkout", "-q", "-"]);
+    std::fs::write(dir.join("README.md"), "ours\n").unwrap();
+    git_in(&dir, &["commit", "-q", "-am", "ours"]);
+    let root = dir.to_string_lossy().into_owned();
+    assert_eq!(crate::git::merge(&host::local(), &root, "other"), Ok(true));
+    let st = std::sync::Arc::new(crate::git::status_for(&host::local(), &root, true).unwrap().unwrap());
+    let stage = |cx: &mut VisualTestContext, host: std::sync::Arc<dyn host::Host>| {
+        scm.update(cx, |s, cx| {
+            s.host = host;
+            s.status = Some(st.clone());
+            s.result = None;
+            s.stage(vec!["README.md".into()], cx);
+        });
+    };
+    let unmerged = || git_in(&dir, &["ls-files", "-u"]);
+    let before = unmerged();
+    stage(cx, std::sync::Arc::new(crate::git::unknown_tests::Dropping::new().before(&["Read"])));
+    wait_ticking(cx, "the answer", |cx| scm.read_with(cx, |s, _| s.result.is_some()) || unmerged() != before);
+    let result = scm.read_with(cx, |s, _| s.result.clone());
+    assert_eq!(unmerged(), before, "{result:?}");
+    assert!(result.is_some_and(|(why, failed)| failed && why.contains("README.md")));
+    // Deleting the file is a way to resolve the conflict.
+    std::fs::remove_file(dir.join("README.md")).unwrap();
+    stage(cx, std::sync::Arc::new(host::local()));
+    wait_ticking(cx, "the file is staged", |_| unmerged().is_empty());
+}

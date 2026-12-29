@@ -4692,6 +4692,7 @@ your words
 {0} says why: “{1}”	
 {0} stays stopped: the registry revoked the installed version ({1}) and has no other version to install	
 {0} was not installed from a registry, so it has no package for {1}; install the package built for {1}	
+{0} was not staged: it could not be checked for merge conflict markers. {1}	
 {0} was stopped: it needs {1}, which was stopped	
 {0} was stopped: the registry revoked this version ({1})	
 {0} was updated to version {1}.	

@@ -196,8 +196,19 @@ impl ScmPanel {
             move |h, root| {
                 for rel in &conflicted {
                     let abs = format!("{}/{rel}", root.trim_end_matches('/'));
-                    let still = h.read(&abs).is_ok_and(|(d, _)| !crate::conflict::find(&buffer::Rope::from_str(&String::from_utf8_lossy(&d))).is_empty());
-                    if still {
+                    let text = match h.read(&abs) {
+                        Ok((text, _)) => text,
+                        // Deleting the file is a way to resolve the conflict.
+                        Err(host::HostError::Op(proto::Error::NotFound(_))) => continue,
+                        Err(e) => {
+                            let why = e.to_string();
+                            return Err(crate::i18n::tf(
+                                "{0} was not staged: it could not be checked for merge conflict markers. {1}",
+                                &[&ui::file_name(rel), &why],
+                            ));
+                        }
+                    };
+                    if !crate::conflict::find(&buffer::Rope::from_str(&String::from_utf8_lossy(&text))).is_empty() {
                         return Err(crate::i18n::tf(
                             "{} still has merge conflict markers. Resolve them (Accept Current / Incoming / Both) and save first.",
                             &[&ui::file_name(rel)],
