@@ -145,7 +145,7 @@ fn bulk_delete_on_the_ssh_host_is_permanent_and_says_so(cx: &mut TestAppContext)
     event(&wb, TreeEvent::DeleteMany(paths.clone()), cx);
     let (title, detail) = cx.pending_prompt().expect("one confirmation");
     assert_eq!(title, format!("Permanently delete 3 items on {ALIAS}?"));
-    assert!(detail.starts_with(&format!("{ALIAS} has no Trash: the items are deleted at once and can't be restored.")), "{detail}");
+    assert!(detail.starts_with(&format!("The items are deleted from {ALIAS} at once and can't be restored.")), "{detail}");
     assert!(paths.iter().all(|p| detail.contains(p.as_str())), "the entries are listed: {detail}");
     cx.simulate_prompt_answer("Cancel");
     idle(&wb, cx);
@@ -170,7 +170,7 @@ fn bulk_delete_on_the_ssh_host_is_permanent_and_says_so(cx: &mut TestAppContext)
     event(&wb, TreeEvent::Delete(s(&locked), true), cx);
     let (title, detail) = cx.pending_prompt().expect("the confirmation");
     assert_eq!(title, format!("Permanently delete “locked” on {ALIAS}?"));
-    assert!(detail.contains(&format!("{ALIAS} has no Trash: it is deleted at once and can't be restored.")), "{detail}");
+    assert!(detail.contains(&format!("It is deleted from {ALIAS} at once and can't be restored.")), "{detail}");
     cx.simulate_prompt_answer("Delete Permanently");
     wait(cx, "the folder deleted over SSH", |_| !locked.exists());
 }

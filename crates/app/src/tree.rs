@@ -60,6 +60,7 @@ actions!(
         CopyEntry,
         CutEntry,
         PasteEntry,
+        UndoFileOperation,
         ExtendPrev,
         ExtendNext,
         ExtendFirst,

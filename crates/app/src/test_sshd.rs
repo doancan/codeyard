@@ -102,7 +102,8 @@ fn try_start(name: &str) -> Result<Sshd, String> {
         dir.join("sshd_config"),
         format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\nAuthorizedKeysFile {d}/authorized_keys\n\
-             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n"
+             PasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\n\
+             SetEnv CODEYARD_DELETED_DIR={d}/deleted\n"
         ),
     )
     .map_err(io("write sshd_config"))?;
@@ -147,6 +148,11 @@ impl Sshd {
         // connect again at once.
         host::ssh::close_master(ALIAS);
         let _ = Command::new("pkill").arg("-f").arg(format!("{}/remote/agent.*--attach", self.dir.display())).status();
+    }
+
+    /// Where the server keeps deleted files (its own default is in the real home folder).
+    pub fn deleted_dir(&self) -> PathBuf {
+        self.dir.join("deleted")
     }
 
     /// Start the server again on the same port, after `stop_server`: a window that is reconnecting gets its connection back.

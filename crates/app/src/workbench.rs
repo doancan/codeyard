@@ -115,6 +115,8 @@ mod extras_glue;
 pub use extras_glue::CompareSelectionWithClipboard;
 #[path = "workbench_file_batch.rs"]
 mod file_batch_glue;
+#[path = "workbench_file_undo.rs"]
+mod file_undo_glue;
 #[path = "workbench_folder.rs"]
 mod folder_glue;
 #[path = "workbench_fsops.rs"]
@@ -904,7 +906,7 @@ pub(crate) fn copy_name(name: &str, n: usize) -> String {
     if n == 0 { format!("{stem} copy{ext}") } else { format!("{stem} copy {}{ext}", n + 1) }
 }
 
-fn parent_of(path: &str) -> String {
+pub(crate) fn parent_of(path: &str) -> String {
     match path.trim_end_matches('/').rsplit_once('/') {
         Some(("", _)) | None => "/".to_string(),
         Some((parent, _)) => parent.to_string(),
@@ -1497,6 +1499,7 @@ impl Workbench {
                 pending_extra_roots: Vec::new(),
                 file_clip: None,
                 file_operation: None,
+                file_undo: Default::default(),
                 compare_a: None,
                 // --- compare ---
                 compare_folder_a: None,

@@ -381,12 +381,16 @@ pub(crate) fn delete_entry(title: &str, detail: &str, verb: &str, trash: bool) -
     confirm(if trash { PromptLevel::Warning } else { PromptLevel::Critical }, title.into(), detail.into(), verb)
 }
 
-/// The Trash refused an entry: delete it for good instead?
-pub(crate) fn delete_permanently(name: &str, why: &str) -> Question {
+/// The Trash (or an SSH host's folder of deleted files) refused an entry: delete it for good instead?
+pub(crate) fn delete_permanently(name: &str, why: &str, remote: bool) -> Question {
     confirm(
         PromptLevel::Warning,
         tf("Delete “{}” permanently?", &[&name]),
-        tf("It can't be moved to the Trash ({}). Deleting it permanently can't be undone.", &[&why]),
+        if remote {
+            tf("It can't be kept for undo ({}). Deleting it permanently can't be undone.", &[&why])
+        } else {
+            tf("It can't be moved to the Trash ({}). Deleting it permanently can't be undone.", &[&why])
+        },
         t("Delete Permanently"),
     )
 }

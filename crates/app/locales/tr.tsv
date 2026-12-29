@@ -1256,7 +1256,6 @@ Delay for afterDelay (ms)	afterDelay için gecikme (ms)
 Remove trailing spaces when saving	Kaydederken satır sonundaki boşlukları sil
 End files with a newline when saving	Kaydederken dosyaları satır sonuyla bitir
 Keep unsaved changes across restarts	Kaydedilmemiş değişiklikleri yeniden başlatmalarda koru
-Move deleted local files to the Trash	Silinen yerel dosyaları Çöp Kutusu'na taşı
 Encoding for files that are not UTF-8	UTF-8 olmayan dosyalar için kodlama
 Select the active file in the explorer	Etkin dosyayı Gezgin'de seç
 Show folders that only hold one folder as one row	Yalnızca tek klasör içeren klasörleri tek satır olarak göster
@@ -1286,7 +1285,6 @@ Suggestions pop up while typing (off: only Ctrl+Space)	Yazarken öneriler açıl
 Show the status bar	Durum çubuğunu göster
 Show the activity bar	Etkinlik çubuğunu göster
 Indent of each folder level in the explorer (px)	Gezgin'de her klasör düzeyinin girintisi (px)
-Ask before moving a file to the Trash	Bir dosyayı Çöp Kutusu'na taşımadan önce sor
 Ignore case unless the query has capital letters	Sorguda büyük harf yoksa büyük/küçük harfi yok say
 Show line numbers in search results	Arama sonuçlarında satır numaralarını göster
 Start runtime at sign-in	Oturum açıldığında konteyner motorunu başlat
@@ -2847,9 +2845,7 @@ Wait for the file operation to finish, or cancel it from the status bar.	Dosya i
 Apply a file operation to {} entry?|Apply a file operation to {} entries?	{} öğeye dosya işlemi uygulansın mı?
 Destination: {0} on {1}. Existing files are never overwritten.	Hedef: {1} üzerindeki {0}. Mevcut dosyaların üzerine yazılmaz.
 Permanently delete {0} item on {1}?|Permanently delete {0} items on {1}?	{1} üzerindeki {0} öğe kalıcı olarak silinsin mi?
-{} has no Trash: the items are deleted at once and can't be restored.	{} üzerinde Çöp Kutusu yok: öğeler hemen silinir ve geri yüklenemez.
 Permanently delete “{0}” on {1}?	{1} üzerindeki “{0}” kalıcı olarak silinsin mi?
-{} has no Trash: it is deleted at once and can't be restored.	{} üzerinde Çöp Kutusu yok: hemen silinir ve geri yüklenemez.
 The complete file list is available in Output.	Dosyaların tam listesi Çıktı bölümünde bulunur.
 File operation: {0} completed, {1} failed, {2} not processed.	Dosya işlemi: {0} tamamlandı, {1} başarısız, {2} işlenmedi.
 Files: {0}/{1}	Dosyalar: {0}/{1}
@@ -5227,3 +5223,30 @@ Review Changes	Değişiklikleri İncele
 This file is outside the Web Preview root. Check webPreview.root in Settings.	Bu dosya Web Önizleme klasörünün dışında. Ayarlar’da webPreview.root değerini kontrol edin.
 Pin the command whose output you are reading while its prompt is above the view	Çıktısını okuduğunuz komutu, istemi görünümün üstünde kaldığı sürece sabitle
 Scroll to command: {}	Komuta kaydır: {}
+Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days	Silinen dosyaları geri getirilebilsin diye sakla: Çöp Kutusu'nda ya da SSH sunucusunda en fazla 7 gün
+Ask before a delete that can be undone (files.enableTrash)	Geri alınabilen bir silmeden önce sor (files.enableTrash)
+The items are deleted from {} at once and can't be restored.	Öğeler {} üzerinden hemen silinir ve geri yüklenemez.
+It is deleted from {} at once and can't be restored.	{} üzerinden hemen silinir ve geri yüklenemez.
+Delete “{0}” on {1}?	{1} üzerindeki “{0}” silinsin mi?
+Delete {0} item on {1}?|Delete {0} items on {1}?	{1} üzerindeki {0} öğe silinsin mi?
+Undo in the Explorer brings it back while this window is open. {} keeps deleted files for up to 7 days.	Bu pencere açıkken Gezgin'de Geri Al ile geri gelir. {} silinen dosyaları en fazla 7 gün saklar.
+It can't be kept for undo ({}). Deleting it permanently can't be undone.	Geri almak için saklanamıyor ({}). Kalıcı silme geri alınamaz.
+File: Undo File Operation	Dosya: Dosya İşlemini Geri Al
+There is no file operation to undo.	Geri alınacak bir dosya işlemi yok.
+The last delete was permanent and can't be undone.	Son silme kalıcıydı ve geri alınamaz.
+Undo can't bring items back from the Recycle Bin. Restore them there.	Geri Al, öğeleri Geri Dönüşüm Kutusu'ndan geri getiremez. Oradan geri yükleyin.
+The last upload or copy from outside can't be undone.	Son yükleme ya da dışarıdan kopyalama geri alınamaz.
+The last file operation can't be undone: its result could not be recorded.	Son dosya işlemi geri alınamaz: sonucu kaydedilemedi.
+The system did not let it be taken out of the Trash: {}	Sistem, Çöp Kutusu'ndan çıkarılmasına izin vermedi: {}
+“{}” has unsaved changes in a tab.	“{}” bir sekmede kaydedilmemiş değişiklikler içeriyor.
+“{}” has changed since, so it stays.	“{}” o zamandan beri değişti, bu yüzden yerinde kalıyor.
+“{}” is another file now, so it stays.	“{}” artık başka bir dosya, bu yüzden yerinde kalıyor.
+“{}” is no longer there.	“{}” artık orada değil.
+“{}” is taken by something else now, which is never overwritten.	“{}” artık başka bir öğeye ait; üzerine asla yazılmaz.
+Renamed “{0}” back to “{1}”.	“{0}” adı yeniden “{1}” yapıldı.
+Moved “{0}” back to {1}.	“{0}” yeniden {1} konumuna taşındı.
+Restored “{}”.	“{}” geri yüklendi.
+Removed “{}” again.	“{}” yeniden kaldırıldı.
+Undid the last file operation for {} item.|Undid the last file operation for {} items.	Son dosya işlemi {} öğe için geri alındı.
+{} more item was not undone; see Output.|{} more items were not undone; see Output.	{} öğe daha geri alınmadı; Çıktı'ya bakın.
+The rest was not reached; undo again to go on.	Gerisine gelinmedi; sürdürmek için yeniden geri alın.

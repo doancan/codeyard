@@ -179,7 +179,8 @@ pub struct Settings {
     pub word_wrap_limit: Option<(usize, bool)>,
     /// The active file is selected and visible in the tree.
     pub auto_reveal: bool,
-    /// Files deleted locally go to the Trash (`files.enableTrash`, off: deletes are permanent and ask first).
+    /// Deleted files go to the Trash, or on an SSH host to its folder of deleted files (`files.enableTrash`, off: deletes are
+    /// permanent and ask first).
     pub enable_trash: bool,
     /// In files without a language server, suggest words from the document.
     pub word_based_suggestions: bool,

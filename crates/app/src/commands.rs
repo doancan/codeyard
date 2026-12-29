@@ -777,6 +777,7 @@ registry! {
     "tree.cut" => tree::CutEntry,
     "tree.paste" => tree::PasteEntry,
     "tree.selectAll" => tree::SelectAllEntries,
+    "tree.undo" => tree::UndoFileOperation,
     "tree.cancelOperation" => wb::CancelFileOperation,
     "list.up" => picker::PickPrev,
     "list.down" => picker::PickNext,

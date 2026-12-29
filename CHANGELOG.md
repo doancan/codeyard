@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `terminal.disconnectedSessionTimeout`: how many minutes an SSH project's terminals keep running on the server when the connection drops (180 by default, at most 1440, 0: they end with it).
 - Terminal: the command whose output you are reading stays pinned at the top while its prompt is above the view; click it to scroll there (`terminal.stickyScroll.enabled`, on by default, needs shell integration).
+- Explorer: ⌘Z (Ctrl+Z) or *File: Undo File Operation* takes back the last delete, move, rename, new file, copy or paste, up to 50 steps per window. Nothing is ever overwritten, and a file that was changed or replaced since is left alone. A delete can be undone when `files.enableTrash` is on.
+- SSH: with `files.enableTrash` on, deleted files are kept on the server in `~/.cache/codeyard/deleted` for up to 7 days (at most 1 GB), so a delete there can be undone. Off, the default, they are deleted for good as before.
 
 ### Changed
 

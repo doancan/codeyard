@@ -89,6 +89,7 @@ Guides**, **Inlay Hints** and **File: Toggle Auto Save**, which change the runni
 | Terminal find / clear / select all | ⌘F / ⌘K / ⌘A | Ctrl+Shift+F / Ctrl+Shift+K / Ctrl+Shift+A |
 | Toggle bottom panel (opens a terminal if none) | ⌘J | Ctrl+J |
 | Rename / delete (file tree) | F2 / ⌘⌫ | F2 / Ctrl+Backspace |
+| Undo the last file operation (file tree focused) | ⌘Z | Ctrl+Z |
 | Filter the file tree / clear the filter (file tree focused) | ⌘F / Esc | Ctrl+F / Esc |
 | Zoom in / out, fit, 100% (image tab) | + / - , 0 / 1 | + / - , 0 / 1 |
 | Move the picture / pause an animation (image tab) | ← → ↑ ↓ / Space | ← → ↑ ↓ / Space |
@@ -164,9 +165,20 @@ Right-click in the file tree for new file/folder, cut/copy/paste, rename, delete
 favorites. Paste also takes an image from the clipboard (a screenshot, *Copy Image* in a browser) and saves it as *Pasted image.png* (then *Pasted image 2.png*…; nothing is overwritten; up to 32 MiB; PNG, JPEG, WebP or GIF). It also takes files copied in the system's file manager (Finder, Windows Explorer, a Linux file manager):
 copied into the folder, or uploaded when it is on an SSH host. On Linux this needs `wl-paste` (Wayland) or `xclip` (X11).
 Drag files and folders onto a folder to move them (an existing file is never
-overwritten). Deleting a file or folder deletes it permanently after asking; with
-`"files.enableTrash": true` local files go to the Trash instead. SSH hosts have no Trash: there the question says
-"Permanently delete … on <host>?" and the button is *Delete Permanently*. Right-click a tab for close others /
+overwritten). Deleting a file or folder deletes it permanently after asking; on an SSH host the question says
+"Permanently delete … on <host>?" and the button is *Delete Permanently*. With `"files.enableTrash": true` a delete can be undone:
+local files go to the Trash, and an SSH host keeps them in `~/.cache/codeyard/deleted` for up to 7 days (1 GB in all, the oldest go
+first). What cannot be moved there, such as a file on another disk, is deleted only after a second question.
+
+⌘Z (Ctrl+Z) in the file tree, or *File: Undo File Operation*, takes back the last delete, move, rename, new file or folder, copy or
+paste; several files at once are one step. Each window remembers the last 50 for its open folder, until it closes or opens
+another one. Nothing is ever overwritten: a file goes back only if it is still the same file and its old name is free, and a new file
+or a copy is removed only if nothing in it has changed since. What cannot be undone is named, and what may work later (a name
+that is taken, a read-only folder, a lost connection) can be undone again. A permanent delete, an upload and files copied in from
+outside cannot be undone: the first undo after one says so, the next goes on with the step before. On Windows, restore local files
+from the Recycle Bin yourself.
+
+Right-click a tab for close others /
 to the left / to the right / saved, pin, copy path; drag tabs to reorder them or onto the other group.
 With `workbench.editor.limit.enabled` on, a group keeps at most `workbench.editor.limit.value` tabs (1 to 100, default 10): opening
 a file that would pass the limit closes the least recently used tab (a preview tab first). A tab with unsaved changes, a pinned
@@ -241,8 +253,8 @@ a folder and its children processes the folder once. Batches show one confirmati
 count, destination and source paths; the complete list and failures are in Output. Existing
 targets are never overwritten: copies choose a numbered name, moves report the conflict and
 leave the failed cut entries on the clipboard for retry. Successful moves update open tabs;
-deleting files keeps their unsaved buffers open. A failed Trash operation never escalates to
-permanent batch deletion. The status bar shows progress; cancellation interrupts an active copy and stops before the next move or deletion;
+deleting files keeps their unsaved buffers open. A failed Trash operation never turns into
+a permanent batch deletion by itself: on an SSH host a second question asks about the entries that could not be kept. The status bar shows progress; cancellation interrupts an active copy and stops before the next move or deletion;
 the palette also has *File: Cancel File Operation*. Closing/changing the workspace invalidates
 pending confirmations and stops the remaining entries. Copies stream on the file's host,
 preserve symlinks and executable permissions, and publish each completed entry atomically.

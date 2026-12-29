@@ -41,7 +41,7 @@ fn file_and_extension_questions() {
         Some(0),
     );
     assert_eq!(delete_entry("Delete?", "x", "Delete", false).level, PromptLevel::Critical);
-    let q = delete_permanently("a.txt", "the volume has no Trash");
+    let q = delete_permanently("a.txt", "the volume has no Trash", false);
     check(&q, PromptLevel::Warning, "Delete “a.txt” permanently?", &["Delete Permanently", "Cancel"], 1, Some(0));
     assert!(q.detail.unwrap().contains("the volume has no Trash"));
     check(&forget_recent("proj", "host:/p", "gone"), PromptLevel::Warning, "“proj” can't be opened", &["Remove from Recent", "Keep"], 1, Some(0));

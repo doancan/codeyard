@@ -91,7 +91,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `explorer.autoReveal` | `true` / `false` | `true` | Select the active file in the explorer |
 | `explorer.compactFolders` | `true` / `false` | `true` | Show folders that only hold one folder as one row |
-| `explorer.confirmDelete` | `true` / `false` | `true` | Ask before moving a file to the Trash |
+| `explorer.confirmDelete` | `true` / `false` | `true` | Ask before a delete that can be undone (files.enableTrash) |
 | `explorer.confirmDragAndDrop` | `true` / `false` | `true` | Ask before moving a file or folder by dragging it in the explorer |
 | `explorer.fileNesting.enabled` | `true` / `false` | `false` | Show related files under the file they belong to (Cargo.lock under Cargo.toml) |
 | `explorer.openEditors` | `true` / `false` | `true` | Show the Open Editors list in the explorer |
@@ -110,7 +110,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `files.autoSave` | `off`, `afterDelay`, `onFocusChange` | `off` | Save files automatically |
 | `files.autoSaveDelay` | number 100–600000 | `1000` | Delay for afterDelay (ms) |
-| `files.enableTrash` | `true` / `false` | `false` | Move deleted local files to the Trash |
+| `files.enableTrash` | `true` / `false` | `false` | Keep deleted files so they can be brought back: in the Trash, or on an SSH host for up to 7 days |
 | `files.fallbackEncoding` | `windows1254`, `iso88599`, `iso88591`, `utf8` | `windows1254` | Encoding for files that are not UTF-8 |
 | `files.hotExit` | `true` / `false` | `true` | Keep unsaved changes across restarts |
 | `files.insertFinalNewline` | `true` / `false` | `false` | End files with a newline when saving |
