@@ -40,7 +40,8 @@ connection may drop, or the window may reload, while Git waits for a commit mess
 - `sudo` and a further `ssh` do not pass the variables on, so there the command is missing or says why. In `tmux` it works
   as long as the terminal that started the server is open.
 - Folders, `--diff` and standard input are refused with a message.
-- A reload or a folder change takes tabs away without the user closing them: files that are waited for open again.
+- A reload or a folder change takes tabs away without the user closing them: files that are waited for open again, with
+  their unsaved changes.
 
 ## Alternatives
 

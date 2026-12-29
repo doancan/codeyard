@@ -143,7 +143,8 @@ the window ([decision 0007](decisions/0007-opening-files-from-ssh-terminals.md))
   the request is over; it says so too when the command goes away (Ctrl+C) before that. Without `--wait`, `Opened` ends the request, and the
   command gives up after 30 s.
 - **Drops and reloads:** a request stays in the daemon with the session. After each `AcceptOpens` the window gets all that are not
-  over and answers again, or opens the file again when a reload took its tab. When the session ends the command fails.
+  over and answers again, or opens the file again, with its unsaved changes, when a reload or another folder took its tab. The tab limit does not
+  close a file that is waited for. When the session ends the command fails.
 - **The window** opens the file as a tab whatever folder is open, one after the other, and not while a dialog, picker or menu is up. It
   comes to the front only when Codeyard is in use already.
 

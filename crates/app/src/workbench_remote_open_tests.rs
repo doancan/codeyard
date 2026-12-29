@@ -190,7 +190,7 @@ fn git_commit_in_an_ssh_terminal_waits_for_the_tab(cx: &mut gpui::TestAppContext
     opened(&wb, cx, &f.path("a.txt"));
     until(&wb, cx, "the command waits", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 1));
     term.update(cx, |t, _| t.send("\u{3}"));
-    until(&wb, cx, "the request taken back", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 0));
+    until(&wb, cx, "the request taken back", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().is_empty()));
     assert!(editor(&wb, cx, &f.path("a.txt")).is_some());
     assert_eq!(f.last_message(), "ilk değişiklik");
 }
@@ -273,7 +273,7 @@ fn a_wait_goes_on_through_a_reload_and_a_dropped_connection(cx: &mut gpui::TestA
     f.sshd.restart_server();
     opened(&wb, cx, &late);
     printed(&wb, &term, cx, "in-0");
-    until(&wb, cx, "nothing left", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().len() == 0));
+    until(&wb, cx, "nothing left", |cx| wb.read_with(cx, |wb, _| wb.remote.opens.asked_for_test().is_empty()));
 }
 
 /// The terminals are kept for the next start, so Git is still there; its editor must fail, or it would commit what it finds.
