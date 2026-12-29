@@ -172,6 +172,9 @@ fn a_drop_on_the_selection_or_outside_an_editor_changes_nothing(cx: &mut TestApp
         drag(from, to, Modifiers::none(), cx);
         assert_eq!((text(ed, cx).as_str(), selections(ed, cx)), (LINES, vec![4..15]), "{to:?}");
     }
+    let middle = at(ed, 12, cx);
+    drag(from, middle, copy_key(), cx);
+    assert_eq!(text(ed, cx), LINES, "a copy does not go into the text it is made of");
     assert!(!ed.read_with(cx, |e, _| e.is_dirty()));
 }
 

@@ -172,7 +172,10 @@ impl EditorView {
     /// Where the dragged text would go from `pointer`; `None`: a drop there changes nothing.
     fn drop_index(&self, drag: &TextDrag, own: bool, pointer: Point<Pixels>, copy: bool) -> Option<usize> {
         let at = self.index_for_position(pointer)?;
-        (copy || !own || !(drag.range.start..=drag.range.end).contains(&at)).then_some(at)
+        let inside = drag.range.start < at && at < drag.range.end;
+        let at_edge = at == drag.range.start || at == drag.range.end;
+        // A copy may go right before or after the text; in the middle of it, both would only garble it.
+        (!own || !(inside || at_edge && !copy)).then_some(at)
     }
 
     /// Rows to scroll while the pointer rests there: one up or down in the first and the last row of the view.
