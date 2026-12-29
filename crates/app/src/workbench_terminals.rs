@@ -316,12 +316,14 @@ impl TermRow {
 
     /// What happened out of sight, where neither the agent nor the last command says it.
     fn unseen_text(&self) -> Option<&'static str> {
-        use crate::terminal::Finished;
+        use crate::terminal::{Activity, Finished};
         match (self.unseen?, self.agent) {
             (Finished::Attention, Some(AgentState::Waiting(_))) | (Finished::Succeeded | Finished::AgentTurn, Some(AgentState::Done)) => None,
             (Finished::Attention, _) => Some(crate::i18n::t("Waiting for you")),
             (Finished::Succeeded | Finished::AgentTurn, _) => Some(crate::i18n::t("Done")),
-            (Finished::Failed, _) => None,
+            (Finished::Failed, Some(AgentState::Failed)) => None,
+            (Finished::Failed, _) if matches!(self.activity, Activity::Failed(_)) => None,
+            (Finished::Failed, _) => Some(crate::i18n::t("Failed")),
         }
     }
 

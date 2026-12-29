@@ -1616,6 +1616,7 @@ Highlight the line with the cursor
 Highlight the matching bracket	
 History is collected while monitoring is active. CPU can exceed 100% across cores. Rates need two samples; counter resets show no rate.	
 History of {}	
+Hold Shift or Alt to select text	
 Hold Shift or ⌥ to select text	
 Homepage: {}	
 Host and client id of your {} server, such as git.example.com 3f2a9c	

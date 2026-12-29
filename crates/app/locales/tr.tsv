@@ -2629,6 +2629,7 @@ Failed with code {}: {}	{0} koduyla başarısız oldu: {1}
 Finished: {}	Bitti: {}
 Copy text selected with the mouse: while Claude Code or Codex runs, always, or never	Fareyle seçilen metni kopyala: Claude Code veya Codex çalışırken, her zaman ya da hiçbir zaman
 Hold Shift or ⌥ to select text	Metin seçmek için Shift veya ⌥ tuşuna basılı tutun
+Hold Shift or Alt to select text	Metin seçmek için Shift veya Alt tuşuna basılı tutun
 There is no picture on the clipboard.	Panoda görsel yok.
 The connection was lost while the picture was sent	Görsel gönderilirken bağlantı koptu
 Not pasted: {0}. The shell in this terminal can't open that path.	Yapıştırılmadı: {0}. Bu terminaldeki kabuk o yolu açamaz.

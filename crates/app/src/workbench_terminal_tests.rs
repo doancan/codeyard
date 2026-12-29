@@ -130,6 +130,9 @@ fn a_row_shows_what_its_terminal_is_doing() {
     let need = crate::terminal_status::Need::Permission;
     assert_eq!(asks(Some(AgentState::Waiting(need))), "zsh\n/srv/app\nWaiting for your permission\nRunning: claude");
     assert_eq!(row(Activity::Idle, Some(Finished::Succeeded)).accessible_description(), "zsh\n/srv/app\nDone");
+    let failed = |activity| row(activity, Some(Finished::Failed)).accessible_description();
+    assert_eq!(failed(Activity::Idle), "zsh\n/srv/app\nFailed", "the red dot stays after a later success");
+    assert_eq!(failed(Activity::Failed(2)), "zsh\n/srv/app\nThe last command exited with code 2", "said once");
     let gone = TermRow { exited: true, ..row(Activity::Idle, None) };
     assert_eq!(gone.accessible_description(), "zsh\n/srv/app\nThe shell has exited", "a closed shell says so, not only by its colour");
 }
@@ -204,7 +207,8 @@ fn a_terminal_tab_of_the_editor_area_shows_what_its_agent_does(cx: &mut gpui::Te
         cx.run_until_parked();
         assert_eq!(place(cx), quiet);
     }
-    for (state, tip) in [(STATES[0], "tooltip:api\nWorking"), (STATES[1], "tooltip:api\nHas a question for you")] {
+    // The failure among them was not seen: the dot stays red while the agent works again, and the words say why.
+    for (state, tip) in [(STATES[0], "tooltip:api\nFailed\nWorking"), (STATES[1], "tooltip:api\nHas a question for you")] {
         term.update(cx, |t, cx| t.feed_and_report_for_test(state, cx));
         cx.run_until_parked();
         assert!(hovered_says(cx, tabs[0], tip), "{tip}");

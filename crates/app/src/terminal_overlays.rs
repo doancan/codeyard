@@ -10,6 +10,8 @@ use super::*;
 pub(super) const STEP_SIZE: f32 = 26.;
 /// Narrower terminals show the number of new lines without a word.
 const WORDS_COLUMNS: usize = 45;
+/// Text area with room for all three step buttons and a long count; a narrower one keeps only the way to the bottom.
+const STEPS_MIN_W: f32 = 150.;
 
 /// Room for the find bar with its margin.
 const FIND_BAR_H: f32 = 48.;
@@ -63,7 +65,9 @@ impl TerminalView {
         if let Some(row) = self.quick_fix_row() {
             out.push(self.quick_fix_bulb(row, p, cx));
         }
-        let hint = || chip(p, crate::i18n::t("Hold Shift or ⌥ to select text")).debug_selector(|| "terminal-shift-hint".into()).into_any_element();
+        let hint =
+            if cfg!(target_os = "macos") { crate::i18n::t("Hold Shift or ⌥ to select text") } else { crate::i18n::t("Hold Shift or Alt to select text") };
+        let hint = || chip(p, hint).debug_selector(|| "terminal-shift-hint".into()).into_any_element();
         let notice = self.upload_bar(p, cx).or_else(|| self.shift_hint.then(hint));
         out.extend(notice.map(|notice| self.top_corner(notice, cx)));
         out
@@ -145,6 +149,7 @@ impl TerminalView {
             crate::a11y_controls::press_on(button, control, cx, move |this, _, cx| this.step(previous, cx))
         };
         let new = self.new_lines();
+        let wide = self.size.cols as f32 * (self.grid.1 / px(1.)) >= STEPS_MIN_W;
         let end = |cx: &mut Context<Self>| {
             let label = if new == 0 {
                 crate::i18n::t("Scroll to Bottom").to_string()
@@ -179,8 +184,8 @@ impl TerminalView {
             .font_family(crate::ui::UI_FONT)
             .text_size(px(crate::ui::text::XS.0))
             .text_color(c(p.text))
-            .when(controls != StepControls::ProgramEnd, |d| d.child(step(true, cx)))
-            .when(controls == StepControls::Scrolled, |d| d.child(step(false, cx)))
+            .when(controls == StepControls::AtEnd || (controls == StepControls::Scrolled && wide), |d| d.child(step(true, cx)))
+            .when(controls == StepControls::Scrolled && wide, |d| d.child(step(false, cx)))
             .when(controls != StepControls::AtEnd, |d| d.child(end(cx)))
             .into_any_element()
     }

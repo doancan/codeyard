@@ -241,3 +241,15 @@ fn the_tooltip_of_a_step_leaves_the_buttons_free(cx: &mut TestAppContext) {
         assert!(tip.bottom() <= group.top() && tip.right() <= px(640.), "{tip:?} {group:?}");
     }
 }
+
+#[gpui::test]
+fn a_very_narrow_terminal_keeps_the_way_to_the_bottom(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    cx.simulate_resize(size(px(110.), px(300.)));
+    feed(&term, cx, &("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07".to_string() + &"file\r\n".repeat(40)));
+    step(&term, cx, true);
+    feed(&term, cx, &"new\r\n".repeat(1234));
+    let end = cx.debug_bounds("terminal-to-end").unwrap();
+    assert!(end.left() >= px(0.) && end.right() <= px(110.), "{end:?}");
+    assert!(cx.debug_bounds("terminal-step-up").is_none());
+}
