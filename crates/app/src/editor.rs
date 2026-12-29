@@ -239,6 +239,8 @@ mod io_glue;
 mod lsp_glue;
 #[path = "editor_markdown.rs"]
 mod markdown_glue;
+#[cfg(test)]
+pub(crate) use markdown_glue::SCANNED_LINES;
 #[path = "editor_marks.rs"]
 mod marks_glue;
 #[path = "editor_mouse.rs"]

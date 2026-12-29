@@ -10,6 +10,7 @@ use super::*;
 pub(super) struct Daemon {
     dir: std::path::PathBuf,
     pub(super) sock: std::path::PathBuf,
+    sessions: Arc<agent::daemon::Registry>,
 }
 
 impl Daemon {
@@ -17,14 +18,15 @@ impl Daemon {
         let dir = std::env::temp_dir().join(format!("cy-reconnect-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("d.sock");
-        let at = sock.clone();
-        std::thread::spawn(move || agent::daemon::run(&at));
+        let sessions = Arc::new(agent::daemon::Registry::default());
+        let (at, registry) = (sock.clone(), sessions.clone());
+        std::thread::spawn(move || agent::daemon::run_with(&at, registry));
         let deadline = Instant::now() + Duration::from_secs(10);
         while UnixStream::connect(&sock).is_err() {
             assert!(Instant::now() < deadline, "the daemon listens");
             std::thread::sleep(Duration::from_millis(20));
         }
-        Daemon { dir, sock }
+        Daemon { dir, sock, sessions }
     }
 
     /// Connects to the daemon as an ssh bridge does; counts the attempts in `made`.
@@ -322,7 +324,8 @@ fn leaving_waits_until_the_daemon_knows_and_never_long() {
         host.leave(secs);
         host.keep_session();
         network.cut();
-        std::thread::sleep(AWAY);
+        // That one that is not kept goes at once, not with the reaper's next round, is tested in the agent.
+        wait_for("the daemon sees the connection end", || if secs == 0 { daemon.sessions.is_empty() } else { !daemon.sessions.any_attached() });
         let again = RemoteHost::connect(network.connector(&daemon.sock), "w".into(), "ssh://fixture").unwrap();
         let resumed = again.info().resumed;
         again.end_session();

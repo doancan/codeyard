@@ -1709,7 +1709,7 @@ impl Workbench {
             .flex_col()
             .bg(c(p.bg))
             .border_color(c(p.border))
-            .map(|d| match (self.animated_panel_size(), max, beside) {
+            .map(|d| match (self.animated_panel_size(cx.background_executor().now()), max, beside) {
                 (Some(size), _, true) => d.w(px(size)).flex_none().h_full(),
                 (Some(size), _, false) => d.h(px(size)).flex_none().border_t_1(),
                 (None, true, _) => d.flex_1().min_h_0().min_w_0(),

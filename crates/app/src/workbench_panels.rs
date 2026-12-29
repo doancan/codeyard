@@ -312,7 +312,7 @@ impl Workbench {
         let animate = self.chrome.panel_open && self.chrome.panel_area.is_some() && !crate::system_prefs::reduce_motion(cx);
         self.chrome.panel_max = !self.chrome.panel_max;
         self.chrome.panel_open = true;
-        self.chrome.panel_anim = animate.then(|| (std::time::Instant::now(), self.chrome.panel_max));
+        self.chrome.panel_anim = animate.then(|| (cx.background_executor().now(), self.chrome.panel_max));
         // A maximized panel hides the editor area. Keyboard focus left in it is on nothing that is drawn, and an action sent
         // from there (Settings, a command from the palette) reaches no handler: the keyboard goes to the panel's terminal.
         if self.chrome.panel_max {
@@ -362,11 +362,11 @@ impl Workbench {
     }
 
     /// Ends a finished (or overtaken) maximize/restore animation, or asks for its next frame.
-    pub(super) fn step_panel_anim(&mut self, window: &mut Window) {
+    pub(super) fn step_panel_anim(&mut self, window: &mut Window, now: std::time::Instant) {
         let Some((start, maximizing)) = self.chrome.panel_anim else {
             return;
         };
-        if maximizing != self.chrome.panel_max || !self.chrome.panel_open || start.elapsed() >= PANEL_ANIM {
+        if maximizing != self.chrome.panel_max || !self.chrome.panel_open || now.saturating_duration_since(start) >= PANEL_ANIM {
             self.chrome.panel_anim = None;
         } else {
             window.request_animation_frame();
@@ -374,12 +374,12 @@ impl Workbench {
     }
 
     /// The panel's size along its docking axis while it animates: from its own size to the whole area, eased.
-    pub(super) fn animated_panel_size(&self) -> Option<f32> {
+    pub(super) fn animated_panel_size(&self, now: std::time::Instant) -> Option<f32> {
         let (start, maximizing) = self.chrome.panel_anim?;
         let area = self.chrome.panel_area?;
         let full = if self.chrome.panel_dock.beside() { area.size.width } else { area.size.height } / px(1.);
         let own = if self.chrome.panel_dock.beside() { self.chrome.panel_w } else { self.chrome.panel_h }.min(full);
-        let t = gpui::ease_in_out((start.elapsed().as_secs_f32() / PANEL_ANIM.as_secs_f32()).min(1.));
+        let t = gpui::ease_in_out((now.saturating_duration_since(start).as_secs_f32() / PANEL_ANIM.as_secs_f32()).min(1.));
         let open = if maximizing { t } else { 1. - t };
         Some(own + (full - own) * open)
     }
