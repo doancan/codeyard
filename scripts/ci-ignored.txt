@@ -16,6 +16,7 @@ docker_tests::docker_process_fixture_sleep
 docker_tests::docker_process_fixture_stdio
 exec_cancel_tests::an_older_agent_runs_a_cancelled_exec_to_its_end_and_keeps_the_connection
 ext_dev_tests::reload_time
+git::gate_tests::stage_of_a_large_untrusted_repository
 graph::preview::dump_graph_svg
 language_services_real_tests::managed_services_real_local_and_ssh_acceptance
 proc::tests::windows_fixture_background
