@@ -6,6 +6,22 @@ use std::rc::Rc;
 
 use gpui::{KeyBinding, KeyBindingContextPredicate, Keystroke};
 
+/// Shortcuts bound so far that a program in the terminal needs work everywhere else.
+pub(crate) fn leave_keys_to_terminal(cx: &mut gpui::App) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let mut kept = Vec::new();
+    for id in cx.try_global::<crate::settings::Settings>().map(|s| s.terminal_commands_to_skip_shell.clone()).unwrap_or_default() {
+        match crate::commands::action_by_id(&id) {
+            Some(action) => kept.push(action),
+            None => warnings.push(format!("terminal.commandsToSkipShell: {}", crate::i18n::tf("unknown command “{}”", &[&id]))),
+        }
+    }
+    let bindings = cx.key_bindings().borrow().bindings().cloned().collect();
+    cx.clear_key_bindings();
+    cx.bind_keys(leave_to_program(bindings, &kept));
+    warnings
+}
+
 /// `bindings` with the ones that belong to the program limited to everywhere but the terminal. `kept`: actions that keep
 /// their shortcuts there.
 pub fn leave_to_program(bindings: Vec<KeyBinding>, kept: &[Box<dyn gpui::Action>]) -> Vec<KeyBinding> {
