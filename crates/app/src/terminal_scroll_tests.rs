@@ -35,8 +35,10 @@ impl ImagePasteHost {
         Self::with(fail, true)
     }
 
+    /// A server runs Linux, whatever this computer runs: a Windows one takes no pictures.
     pub(super) fn with(fail: bool, remote: bool) -> Arc<Self> {
-        Self::on(host::local().info().os.as_str(), fail, remote)
+        let os = if remote { "linux" } else { std::env::consts::OS };
+        Self::on(os, fail, remote)
     }
 
     /// One that runs `os`.

@@ -154,6 +154,32 @@ fn a_windows_host_is_said_to_take_no_pictures_before_anything_is_sent(cx: &mut T
     assert!(host.uploads.lock().unwrap().is_empty() && pasted(&host).is_empty());
 }
 
+/// A screenshot pasted in a terminal of a Windows computer is saved there, and the shell gets the path as it reads it.
+#[gpui::test]
+fn a_picture_pasted_on_windows_is_saved_there(cx: &mut TestAppContext) {
+    let host = ImagePasteHost::on("windows", false, false);
+    let (term, told, cx) = terminal(host.clone(), cx);
+    let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, PNG.to_vec());
+    cx.write_to_clipboard(ClipboardItem::new_image(&picture));
+    // Only a path with a drive has a name in WSL.
+    let shells: &[&str] = if cfg!(windows) { &["powershell.exe", "wsl.exe"] } else { &["powershell.exe"] };
+    for shell in shells {
+        term.update(cx, |t, _| t.launched = (Some(shell.to_string()), None));
+        paste(&term, cx);
+        assert!(told.borrow().is_empty(), "{shell}: {:?}", told.borrow());
+        let sent = pasted(&host).concat();
+        let path = sent.trim_matches('\'');
+        let saved = match path.strip_prefix("/mnt/") {
+            Some(in_wsl) if *shell == "wsl.exe" => PathBuf::from(in_wsl.replacen('/', ":/", 1)),
+            _ => PathBuf::from(path),
+        };
+        assert_eq!(path.starts_with("/mnt/"), *shell == "wsl.exe", "{path}");
+        assert_eq!(std::fs::read(&saved).unwrap(), PNG, "{shell}: {path}");
+        std::fs::remove_dir_all(saved.parent().unwrap()).unwrap();
+    }
+    assert!(host.uploads.lock().unwrap().is_empty());
+}
+
 #[gpui::test]
 fn ctrl_v_in_a_remote_terminal_sends_a_copied_picture_file_and_leaves_other_files_to_the_program(cx: &mut TestAppContext) {
     let host = ImagePasteHost::new(false);

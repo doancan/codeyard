@@ -436,11 +436,15 @@ fn the_placeholder_character_is_copied_where_no_picture_was(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_profile_that_starts_tmux_is_not_told_of_pictures(cx: &mut TestAppContext) {
-    let (term, cx) = setup(cx);
-    for (shell, told) in [("/bin/zsh", true), ("/opt/homebrew/bin/tmux", false), ("screen", false)] {
+fn a_shell_is_told_of_pictures_except_in_tmux_and_on_windows(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    for (os, shell, told) in
+        [("linux", "/bin/zsh", true), ("linux", "/opt/homebrew/bin/tmux", false), ("linux", "screen", false), ("windows", "pwsh.exe", false)]
+    {
+        let host = super::super::scroll_tests::ImagePasteHost::on(os, false, true);
+        let term = cx.new(|cx| TerminalView::output_only(host, "pictures".into(), cx));
         term.update(cx, |t, _| t.launched = (Some(shell.into()), None));
-        assert_eq!(term.read_with(cx, |t, cx| t.with_picture_support(Vec::new(), cx)).len(), usize::from(told), "{shell}");
+        assert_eq!(term.read_with(cx, |t, cx| t.with_picture_support(Vec::new(), cx)).len(), usize::from(told), "{os} {shell}");
     }
 }
 
