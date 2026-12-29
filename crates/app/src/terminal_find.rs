@@ -8,6 +8,7 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use gpui::{Context, Entity, Focusable as _, SharedString, Subscription, Window, div, prelude::*, px};
 
+use super::overlays::tip;
 use super::{TermFind, TermFindNext, TermFindPrevious, TerminalView};
 use crate::input::{FieldEvent, TextField};
 use crate::ui::{self, Palette, c, icon, text};
@@ -370,7 +371,7 @@ impl TerminalView {
         let counted = has_query && !find.counting;
         let label: SharedString = if counted { count_label(find.total).into() } else { SharedString::default() };
         let none = counted && find.total == 0;
-        let button = |id: &'static str, glyph: &'static str, tip: &'static str| {
+        let button = |id: &'static str, glyph: &'static str, tip: SharedString| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -382,8 +383,9 @@ impl TerminalView {
                 .rounded(px(theme::radius::SM))
                 .cursor_pointer()
                 .hover(|d| d.bg(c(p.surface_hover)))
+                .active(|d| d.bg(c(p.surface_active)))
                 .child(icon(glyph, 14., p.text_muted))
-                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.into())).into())
+                .tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into())
         };
         Some(
             div().absolute().top(px(theme::SPACE[2])).left(px(theme::SPACE[2])).right(px(theme::SPACE[2])).flex().justify_end().child(
@@ -434,19 +436,19 @@ impl TerminalView {
                             .child(label),
                     )
                     .child(crate::a11y_controls::press_on(
-                        button("term-find-prev", "arrow-up", crate::i18n::t("Previous Match")),
+                        button("term-find-prev", "arrow-up", tip(crate::i18n::t("Previous Match"), &TermFindPrevious, cx)),
                         crate::a11y_controls::Control::button(crate::i18n::t("Find in Terminal"), "prev", crate::i18n::t("Previous Match"), |_, _| {}),
                         cx,
                         |this, _, cx| this.find_step(Direction::Left, cx),
                     ))
                     .child(crate::a11y_controls::press_on(
-                        button("term-find-next", "arrow-down", crate::i18n::t("Next Match")),
+                        button("term-find-next", "arrow-down", tip(crate::i18n::t("Next Match"), &TermFindNext, cx)),
                         crate::a11y_controls::Control::button(crate::i18n::t("Find in Terminal"), "next", crate::i18n::t("Next Match"), |_, _| {}),
                         cx,
                         |this, _, cx| this.find_step(Direction::Right, cx),
                     ))
                     .child(crate::a11y_controls::press_on(
-                        button("term-find-close", "x", crate::i18n::t("Close")),
+                        button("term-find-close", "x", format!("{} (Esc)", crate::i18n::t("Close")).into()),
                         crate::a11y_controls::Control::button(crate::i18n::t("Find in Terminal"), "close", crate::i18n::t("Close"), |_, _| {}),
                         cx,
                         |this, window, cx| this.close_find(window, cx),

@@ -248,3 +248,57 @@ fn a_full_screen_program_gets_the_end_key_only_if_it_has_one(cx: &mut TestAppCon
     cx.dispatch_action(TermScrollToBottom);
     assert_eq!(sent(cx), "");
 }
+
+#[gpui::test]
+fn a_long_link_gives_way_to_the_controls(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    cx.simulate_resize(size(px(300.), px(300.)));
+    let link = format!("\x1b]8;;https://example.com/{}\x07here\x1b]8;;\x07\r\n", "long/".repeat(40));
+    feed(&term, cx, &("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07".to_string() + &link.repeat(60)));
+    step(&term, cx, true);
+    cx.simulate_mouse_move(point(px(PAD_X + 4.), px(PAD_Y + 60.)), None, Modifiers::none());
+    cx.run_until_parked();
+    let (link, steps) = (cx.debug_bounds("terminal-link").unwrap(), cx.debug_bounds("terminal-steps").unwrap());
+    assert!(link.size.width > px(100.) && link.right() < steps.left(), "{link:?} {steps:?}");
+    assert!(steps.right() < px(300.), "{steps:?}");
+}
+
+#[gpui::test]
+fn a_tooltip_names_the_shortcut_of_its_command(cx: &mut TestAppContext) {
+    let (_, cx) = setup(cx);
+    let tip = |cx: &mut VisualTestContext| cx.update(|_, cx| overlays::tip("Up", &TermPrevCommand, cx).to_string());
+    cx.update(|_, cx| cx.clear_key_bindings());
+    assert_eq!(tip(cx), "Up", "no key, no brackets");
+    cx.update(|_, cx| cx.bind_keys([gpui::KeyBinding::new("alt-up", TermPrevCommand, Some("Terminal"))]));
+    let keys = crate::commands::format_keystroke(&gpui::Keystroke::parse("alt-up").unwrap());
+    assert_eq!(tip(cx), format!("Up ({keys})"));
+}
+
+#[gpui::test]
+fn the_tooltip_of_a_step_leaves_the_buttons_free(cx: &mut TestAppContext) {
+    let _en = crate::i18n::LangGuard::set("en");
+    let (term, cx) = setup(cx);
+    cx.update(|_, cx| cx.clear_key_bindings());
+    feed(&term, cx, &("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07".to_string() + &"file\r\n".repeat(40)));
+    step(&term, cx, true);
+    for (button, tip) in [("terminal-step-up", "tooltip:Go to Previous Command or Message"), ("terminal-to-end", "tooltip:Scroll to Bottom")] {
+        let at = cx.debug_bounds(button).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let (tip, group) = (cx.debug_bounds(tip).expect(tip), cx.debug_bounds("terminal-steps").unwrap());
+        assert!(tip.bottom() <= group.top() && tip.right() <= px(640.), "{tip:?} {group:?}");
+    }
+}
+
+#[gpui::test]
+fn a_very_narrow_terminal_keeps_the_way_to_the_bottom(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    cx.simulate_resize(size(px(110.), px(300.)));
+    feed(&term, cx, &("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07".to_string() + &"file\r\n".repeat(40)));
+    step(&term, cx, true);
+    feed(&term, cx, &"new\r\n".repeat(1234));
+    let end = cx.debug_bounds("terminal-to-end").unwrap();
+    assert!(end.left() >= px(0.) && end.right() <= px(110.), "{end:?}");
+    assert!(cx.debug_bounds("terminal-step-up").is_none());
+}

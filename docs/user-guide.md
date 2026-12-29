@@ -2868,8 +2868,8 @@ program, and Shift or ⌥ then opens the menu.
 - A split opens in the folder the shell is in.
 
 **Moving through commands and messages.** ⌥⌘↑ / ⌥⌘↓ (Ctrl+Shift+↑ / ↓), or *Terminal: Go to Previous / Next Command or
-Message*, step through the commands of a shell and through the messages you sent to a coding agent in it. While you are
-scrolled up, buttons at the lower right do the same and go back to the end; they say how many new lines have come below. At the
+Message* (also in the Terminal menu and the right-click menu), step through the commands of a shell and through the messages
+you sent to a coding agent in it. While you are scrolled up, buttons at the lower right do the same and scroll to the bottom; they say how many new lines have come below. At the
 end, one button for the way up shows while the pointer is over the terminal, if nothing is written there. Messages are known from
 what Claude Code says about its own work, not guessed from the screen: one that you send while it still works is no stop, and an
 agent that says nothing has none. That needs Claude Code's classic view, where its text goes into the terminal's history:
@@ -2926,7 +2926,7 @@ For shell aliases, use *Terminal: Save Command…* instead.
 
 **What an agent is doing.** A coding agent that reports its work to the terminal (OSC 7501; Claude Code does) shows it on
 its tab, on this computer and over SSH: a dot in the accent colour while it works, a bell while it waits for your permission
-or an answer, a green dot when it is done and a red one when it failed; the tab's tooltip says it in words. When the terminal
+or an answer, a green dot when it is done and a red one when it failed; the tab's tooltip says it in words, and the +N button at the end of the tabs has the same signs for those out of view. When the terminal
 is not in front, waiting, done and failed also cause a notice, at most one every few seconds (a later one waits and says what holds then), unless
 `terminal.notifications` is off. Nothing is guessed from the text on the screen, and a report changes only its own terminal.
 
