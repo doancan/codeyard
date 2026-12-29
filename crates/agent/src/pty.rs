@@ -82,7 +82,7 @@ pub fn shells() -> Vec<String> {
 #[cfg(unix)]
 pub struct Pty {
     master: File,
-    child: Child,
+    child: end::Shell,
     /// Keyboard input is written on a separate thread: a full terminal (e.g. a big paste into a stopped shell) must not block the dispatch
     /// thread and the `ptys` lock.
     input: Input,
@@ -95,6 +95,12 @@ pub struct Pty {
     input: Input,
     child: std::sync::Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
 }
+
+#[cfg(unix)]
+#[path = "pty_end.rs"]
+mod end;
+#[cfg(unix)]
+pub use end::wait_for_endings;
 
 #[cfg(windows)]
 #[path = "pty_job.rs"]
@@ -178,6 +184,31 @@ mod windows {
             drop(master);
         });
         Ok((Pty { master, input, child }, reader))
+    }
+
+    /// How long the programs in a closed terminal get to end by themselves. Windows ends them itself after five seconds.
+    const GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// Closing the pseudo console is the hang-up of Windows: every program in it gets the close event (a shell saves its
+    /// history then) and ends. The shell is ended by force when it is still there after `GRACE`. On a thread of its own:
+    /// closing can wait for the console host.
+    pub fn end(pty: &Pty) {
+        let Some(master) = pty.master.locked().take() else { return };
+        // The console host may still wait for this answer (see the monitor in `spawn_with`).
+        let _ = pty.input.write(CURSOR_REPORT.to_vec());
+        let child = pty.child.clone();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + GRACE;
+            // Its own thread too: a console host that does not let go must not hold up the end by force.
+            std::thread::spawn(move || drop(master));
+            while matches!(child.locked().try_wait(), Ok(None)) {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.locked().kill();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {
@@ -294,7 +325,7 @@ mod imp {
                 return Err(e);
             }
         };
-        Ok((Pty { master, child, input: Input::start(move |chunk| writer.write_all(chunk)) }, reader))
+        Ok((Pty { master, child: end::Shell::new(child), input: Input::start(move |chunk| writer.write_all(chunk)) }, reader))
     }
 
     pub fn resize(pty: &Pty, cols: u16, rows: u16) -> io::Result<()> {
@@ -385,7 +416,7 @@ impl Pty {
     /// The foreground program and the shell's folder.
     #[cfg(unix)]
     pub fn status(&self) -> Status {
-        let shell = self.child.id() as libc::pid_t;
+        let shell = self.child.id();
         let fd = std::os::fd::AsRawFd::as_raw_fd(&self.master);
         // SAFETY: `fd` is the open master of this terminal; tcgetpgrp only reads its foreground process group.
         let fg = unsafe { libc::tcgetpgrp(fd) };
@@ -399,21 +430,21 @@ impl Pty {
         Status::default()
     }
 
+    /// End what runs in the terminal, as closing its window does everywhere: a hang-up, which lets the shell save its history
+    /// and pass it on to its jobs, and the end by force for what is still there after a short while. Never waits; asking
+    /// again changes nothing.
     pub fn kill(&mut self) {
         #[cfg(unix)]
-        let _ = self.child.kill();
+        self.child.end(&self.master);
         #[cfg(windows)]
-        let _ = self.child.locked().kill();
+        windows::end(self);
     }
 
     /// The exit code once the shell has ended, without waiting for it: a shell can close its terminal and go on running.
     pub fn try_wait(&mut self) -> io::Result<Option<i32>> {
         #[cfg(unix)]
         {
-            let Some(status) = self.child.try_wait()? else { return Ok(None) };
-            // Reaped: the group id is free from here on, so the guard must not keep it.
-            crate::guard::forget(self.child.id());
-            Ok(Some(crate::proc::exit_code(status).unwrap_or(1)))
+            self.child.try_wait()
         }
         #[cfg(windows)]
         {
@@ -426,9 +457,12 @@ impl Pty {
     pub fn wait(&mut self) -> Option<i32> {
         #[cfg(unix)]
         {
-            // The shell leaves the process guard before it is reaped (its group id may be reused after that).
-            crate::guard::forget(self.child.id());
-            self.child.wait().ok().and_then(crate::proc::exit_code)
+            loop {
+                match self.child.try_wait() {
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    ended => return ended.ok().flatten(),
+                }
+            }
         }
         #[cfg(windows)]
         {
@@ -439,14 +473,8 @@ impl Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        // Without waiting, every closed session would leave a zombie shell.
+        // A closed session leaves no shell behind, not even as a zombie: a thread of its own sees to its end.
         self.kill();
-        #[cfg(unix)]
-        crate::guard::forget(self.child.id());
-        #[cfg(unix)]
-        let _ = self.child.wait();
-        #[cfg(windows)]
-        let _ = self.child.locked().wait();
     }
 }
 
@@ -584,10 +612,9 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_killed_by_a_signal_reports_128_plus_the_signal() {
-        let spec = Spawn { cols: 80, rows: 24, shell: Some("/bin/sh".into()), args: Some(Vec::new()), ..Spawn::default() };
-        let (mut p, _reader) = spawn_with(spec).unwrap();
-        p.kill();
+    fn a_shell_ended_by_a_signal_reports_128_plus_the_signal() {
+        let args = Some(vec!["-c".into(), "kill -KILL $$".into()]);
+        let (mut p, _reader) = spawn_with(Spawn { cols: 80, rows: 24, shell: Some("/bin/sh".into()), args, ..Spawn::default() }).unwrap();
         assert_eq!(p.wait(), Some(128 + libc::SIGKILL), "same code as a killed process in proc.rs");
     }
 

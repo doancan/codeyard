@@ -111,14 +111,20 @@ mod imp {
         groups
     }
 
-    fn alive(pgid: i32) -> bool {
+    pub(crate) fn alive(pgid: i32) -> bool {
         // SAFETY: signal 0 only checks that the group exists and may be signalled.
         unsafe { libc::kill(-pgid, 0) == 0 }
     }
 
-    fn signal(pgid: i32, sig: libc::c_int) {
+    pub(crate) fn signal(pgid: i32, sig: libc::c_int) {
         // SAFETY: kill has no memory-safety preconditions; a negative pid names the group.
         unsafe { libc::kill(-pgid, sig) };
+    }
+
+    /// The terminal of the group is gone; SIGCONT, so a stopped job hears of it too.
+    pub(crate) fn hang_up(pgid: i32) {
+        signal(pgid, libc::SIGHUP);
+        signal(pgid, libc::SIGCONT);
     }
 
     /// Tasks: SIGKILL now. Terminals: SIGHUP (and SIGCONT, so a stopped job sees it), then SIGKILL after `grace` for
@@ -129,8 +135,7 @@ mod imp {
             match kind {
                 Kind::Task => signal(pgid, libc::SIGKILL),
                 Kind::Pty => {
-                    signal(pgid, libc::SIGHUP);
-                    signal(pgid, libc::SIGCONT);
+                    hang_up(pgid);
                     ptys.push(pgid);
                 }
             }

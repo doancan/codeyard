@@ -302,6 +302,12 @@ with a debug build, it uses a 4.7 MB physical footprint and 11.7 MB resident, mo
 mode of the much smaller agent binary uses 1.5 MB, so a dedicated helper is the way to shrink it if that matters. The agent binary has the same `--process-guard` mode (4 KB of the static Linux agent: 1620 → 1624 KB, budget
 1664 KB). The protocol is unchanged: the guard lives on the owner's side of the connection.
 
+**Closing a terminal (`agent::pty_end`).** The same order while the app runs: SIGHUP and SIGCONT to the shell and to the
+program in front, then SIGKILL after 2 s for what is left. A thread waits, never the request or the session's end; a process
+that is about to exit (`--stdio`, an idle daemon) waits for those threads. Jobs started with `nohup` or let go with `disown`
+live on, as in every terminal. On Windows the pseudo console is closed (its programs get the close event) and the shell is
+terminated after 2 s.
+
 What the guard does not cover:
 
 - A descendant that moves to a process group or session of its own (`setsid`, a daemonizing tool), on any platform.

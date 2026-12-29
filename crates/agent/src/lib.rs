@@ -113,6 +113,8 @@ use link::{Out, send};
 
 /// How often a shell that closed its terminal and still runs is looked at.
 const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+/// How long the last output of a closed terminal may take to be read once its shell has ended.
+const LAST_OUTPUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A session: running searches, open terminals, watching. Locally (stdio) it
 /// ends together with the connection; in daemon mode it lives on after the connection drops.
@@ -199,7 +201,7 @@ impl Session {
         for flag in self.cancels.locked().values() {
             flag.store(true, Ordering::Relaxed);
         }
-        self.ptys.locked().clear(); // Drop: kills the shells
+        self.ptys.locked().clear(); // Drop: ends the shells
         self.procs.locked().clear();
     }
 
@@ -250,6 +252,9 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static) -> io::Resul
         Some(first) => session.run(&mut input, Box::new(output), None, Some(first)),
     };
     session.shutdown();
+    // The process may end with this call, and nobody would then end a shell that ignores the hang-up.
+    #[cfg(unix)]
+    pty::wait_for_endings();
     result
 }
 
@@ -272,6 +277,8 @@ impl Session {
                     loop {
                         match reader.read(&mut buf) {
                             Ok(0) | Err(_) => break, // shell exited (EIO) or closed
+                            // Closed (`end_pty`): a job that outlived the shell (`nohup … &`) prints for no one.
+                            Ok(_) if !ptys.locked().contains_key(&pid) => return,
                             Ok(n) => {
                                 out.wait_for_receipts(pid);
                                 let _ = send(&out, 0, Response::PtyOutput { pty: pid, data: buf[..n].to_vec() });
@@ -282,7 +289,7 @@ impl Session {
                     // the table is free in between for the other terminals.
                     let code = loop {
                         let mut table = ptys.locked();
-                        let Some(shell) = table.get_mut(&pid) else { break None };
+                        let Some(shell) = table.get_mut(&pid) else { return };
                         match shell.try_wait() {
                             Ok(None) => {
                                 drop(table);
@@ -299,6 +306,29 @@ impl Session {
                 Ok(())
             }
         }
+    }
+
+    /// Closes terminal `pid`. Its reader tells how the shell ended, once it has read the last output. A job that goes on
+    /// without the shell can hold the terminal open for as long as it runs: then the end is told without waiting for it.
+    fn end_pty(&self, pid: u32) {
+        let Some(()) = self.ptys.locked().get_mut(&pid).map(pty::Pty::kill) else { return };
+        let (out, ptys) = (self.out.clone(), self.ptys.clone());
+        std::thread::spawn(move || {
+            let mut read_by = None;
+            loop {
+                std::thread::sleep(EXIT_POLL);
+                let mut table = ptys.locked();
+                let Some(shell) = table.get_mut(&pid) else { return };
+                let Some(code) = shell.try_wait().transpose() else { continue };
+                if std::time::Instant::now() < *read_by.get_or_insert_with(|| std::time::Instant::now() + LAST_OUTPUT) {
+                    continue;
+                }
+                table.remove(&pid);
+                drop(table);
+                let _ = send(&out, 0, Response::PtyExit { pty: pid, code: code.ok() });
+                return;
+            }
+        });
     }
 
     fn dispatch(&self, id: u32, body: Request) -> io::Result<()> {
@@ -400,9 +430,7 @@ impl Session {
                 reply(Response::Done)
             }
             Request::PtyKill { pty: pid } => {
-                if let Some(p) = self.ptys.locked().get_mut(&pid) {
-                    p.kill();
-                }
+                self.end_pty(pid);
                 reply(Response::Done)
             }
             Request::Exec { program, args, cwd, stdin } => {
