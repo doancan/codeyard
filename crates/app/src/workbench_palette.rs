@@ -1424,7 +1424,7 @@ impl Workbench {
                         return self.compare_active_with(path, window, cx);
                     }
                     if let Some((line, col)) = goto {
-                        self.tabs.pending_reveal = Some((path.clone(), line as u32, col.unwrap_or(1).saturating_sub(1) as u32, 0));
+                        self.tabs.pending_reveal = Some((path.clone(), line as u32, col.unwrap_or(1).saturating_sub(1) as u32, 0.into()));
                     }
                     self.open_file(path, window, cx);
                 }

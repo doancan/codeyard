@@ -9,6 +9,7 @@ mod file_identity;
 mod fileops;
 pub mod guard;
 pub mod hashtree;
+mod line_breaks;
 mod new_file;
 mod preview;
 pub mod proc;

@@ -335,7 +335,13 @@ fn search(host: &dyn Host, scope: &Scope, q: &v::SearchQuery, sink: &dyn Sink, c
                     }
                     let width = m.ranges.first().map_or(0, |(a, b)| b.saturating_sub(*a));
                     let line = m.line.saturating_sub(1);
-                    let range = v::Range { start: v::Position { line, character: m.column }, end: v::Position { line, character: m.column + width } };
+                    let matched = m.ranges.first().and_then(|(a, b)| m.preview.get(*a as usize..*b as usize)).unwrap_or_default();
+                    // A match that spans lines ends on a later one, counted from that line's start.
+                    let end = match matched.rsplit_once('\n') {
+                        Some((before, last)) => v::Position { line: line + 1 + before.matches('\n').count() as u32, character: last.chars().count() as u32 },
+                        None => v::Position { line, character: m.column + width },
+                    };
+                    let range = v::Range { start: v::Position { line, character: m.column }, end };
                     let uri = uri(&path);
                     sink.event(StreamEvent::SearchMatch(v::SearchMatch { uri, range, line: m.preview }));
                     sent += 1;

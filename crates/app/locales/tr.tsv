@@ -1173,7 +1173,7 @@ Replace all (⌥⌘↵)	Tümünü değiştir (⌥⌘↵)
 
 # ---- Large file and log views ----
 “{}” is not in the dictionary. Quick Fix shows suggestions.	“{}” sözlükte yok. Hızlı Düzeltme önerileri gösterir.
-Find in file (searched on the host)	Dosyada bul (sunucuda aranır)
+Find in file, line by line (searched on the host)	Dosyada satır satır bul (sunucuda aranır)
 {0} lines · {1}	{0} satır · {1}
 Indexing lines…	Satırlar dizinleniyor…
 {0} lines · {1} MB · read-only	{0} satır · {1} MB · salt okunur
@@ -3174,6 +3174,9 @@ Could not reserve a temporary Git reference.	Geçici Git referansı ayrılamadı
 Apply {0} {1}	Uygula: {1} {0}
 in {} file|in {} files	{} dosyada
 Binary file: not changed.	İkili dosya: değiştirilmedi.
+Searching this file takes too long with this pattern: not changed.	Bu kalıpla bu dosyada arama çok uzun sürüyor: değiştirilmedi.
+{0} (incomplete: this pattern takes too long in some files)	{0} (eksik: bu kalıp bazı dosyalarda çok uzun sürüyor)
+{0}. This pattern takes too long in some files, so the results are incomplete.	{0}. Bu kalıp bazı dosyalarda çok uzun sürüyor, bu yüzden sonuçlar eksik.
 Changed {0} in {1}	{1} içinde {0} yapıldı
 Close Preview	Önizlemeyi Kapat
 Context: {} line|Context: {} lines	Bağlam: {} satır
@@ -3193,6 +3196,7 @@ Nothing to replace: the files no longer contain matches.	Değiştirilecek bir ş
 Open in a Search Editor tab	Arama Düzenleyicisi sekmesinde aç
 Open this search's folder on its host to run it again.	Yeniden çalıştırmak için bu aramanın klasörünü kendi makinesinde açın.
 Preview Replace	Değiştirmeyi Önizle
+Preview stopped.	Önizleme durduruldu.
 Replacement preview	Değiştirme önizlemesi
 Rerun	Yeniden Çalıştır
 Restored from the last session, only the first {} results were kept: they may be out of date. Rerun to refresh.	Son oturumdan geri yüklendi, yalnızca ilk {} sonuç saklandı: güncel olmayabilir. Yenilemek için yeniden çalıştırın.
