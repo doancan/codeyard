@@ -84,6 +84,7 @@ impl Workbench {
         self.tabs.opening = Some(path.clone());
         let editor_host = host.clone();
         let group_key = self.tabs.current_key();
+        let comes_back = self.remote.opens.comes_back(&path);
         let workspace_host = self.remote.host.clone();
         let p = path.clone();
         let fallback = cx.global::<Settings>().fallback_encoding;
@@ -114,7 +115,11 @@ impl Workbench {
                         this.tabs.editors.push(shared);
                         this.tabs.editors.len() - 1
                     });
-                    this.activate(index, window, cx);
+                    if comes_back {
+                        this.show_behind(index, cx);
+                    } else {
+                        this.activate(index, window, cx);
+                    }
                     this.enforce_editor_limit(window, cx);
                     if previous_group != group_key && this.tabs.contains_key(previous_group) {
                         this.focus_group_key(previous_group, window, cx);
@@ -164,7 +169,11 @@ impl Workbench {
                             }
                             None => this.tabs.editors.len() - 1,
                         };
-                        this.activate(ix, window, cx);
+                        if comes_back {
+                            this.show_behind(ix, cx);
+                        } else {
+                            this.activate(ix, window, cx);
+                        }
                         this.enforce_editor_limit(window, cx);
                     }
                     // Too big to read in one go: read-only view loaded in pieces.
@@ -196,6 +205,15 @@ impl Workbench {
     }
 
     /// `workbench.editor.limit.enabled`: a file was just opened in front; close the tabs that no longer fit in this group.
+    /// A tab that is there again after a reload: the user may be typing by now, so it takes neither the front nor the keyboard.
+    fn show_behind(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.tabs.active.get_or_insert(ix);
+        self.sync_slots(cx);
+        self.refresh_active_flags(cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
     fn enforce_editor_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         if !settings.editor_limit_enabled {

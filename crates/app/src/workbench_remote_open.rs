@@ -64,6 +64,11 @@ impl Opens {
         self.asked.iter().any(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path)
     }
 
+    /// The tab of `path` is being opened again after a reload.
+    pub(super) fn comes_back(&self, path: &str) -> bool {
+        self.asked.iter().any(|a| a.was_open && matches!(a.stage, Stage::Opening(_)) && a.file.path == path)
+    }
+
     pub(super) fn waits_for(&self, path: &str) -> bool {
         self.asked.iter().any(|a| a.file.wait && !matches!(a.stage, Stage::Over(_)) && a.file.path == path)
     }
@@ -151,8 +156,17 @@ impl Workbench {
                 self.step_opens(window, cx);
                 self.watch_opens(window, cx);
             }
-            OpenEvent::Ended { open } => self.remote.opens.asked.retain(|a| a.open != open),
-            OpenEvent::AllEnded => self.remote.opens.asked.clear(),
+            OpenEvent::Ended { open } => self.forget_asked(|a| a.open == open, cx),
+            OpenEvent::AllEnded => self.forget_asked(|_| true, cx),
+        }
+    }
+
+    /// The commands ended. A file that is still being read for one must not come up any more; a tab of the user's comes back.
+    fn forget_asked(&mut self, ended: impl Fn(&Asked) -> bool, cx: &mut Context<Self>) {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.remote.opens.asked).into_iter().partition(ended);
+        self.remote.opens.asked = kept;
+        for asked in gone.iter().filter(|a| matches!(a.stage, Stage::Opening(_)) && !a.was_open) {
+            self.stop_reading(&asked.file.path, cx);
         }
     }
 
@@ -194,6 +208,11 @@ impl Workbench {
             return;
         }
         self.bring_back_changes(cx);
+        // One view for images: the next file a command asks for takes its place, and nobody closed the one before.
+        let asked = &self.remote.opens.asked;
+        let took_the_view = asked
+            .iter()
+            .any(|a| matches!(a.stage, Stage::Opening(_)) && self.tab_groups().filter_map(|g| g.large.as_ref()).any(|v| v.read(cx).path == a.file.path));
         for i in 0..self.remote.opens.asked.len() {
             let asked = &self.remote.opens.asked[i];
             let shown = self.shows_file_of_host(&asked.file.path, cx);
@@ -205,25 +224,26 @@ impl Workbench {
                 Stage::Opening(_) if shown => Stage::Over(OpenState::Opened),
                 Stage::Opening(since) => match self.opening_of(&asked.file.path) {
                     _ if since.elapsed() > WAIT_FOR_TAB => {
-                        self.stop_reading(&asked.file.path.clone());
+                        self.stop_reading(&asked.file.path.clone(), cx);
                         Stage::Over(OpenState::NotOpened)
                     }
                     Progress::Reading => continue,
                     Progress::Failed => Stage::Over(OpenState::NotOpened),
                     // The user opened another file meanwhile, which takes the place of one still being read.
-                    Progress::Displaced => Stage::Waiting,
+                    Progress::Displaced => {
+                        self.remote.opens.gate.user_left(asked.pty);
+                        Stage::Waiting
+                    }
                 },
             };
             let asked = &self.remote.opens.asked[i];
             let (open, pty) = (asked.open, asked.pty);
-            // One view for images: the next file a command asks for takes its place, and nobody closed anything.
-            let replaced = self.tab_groups().filter_map(|g| g.large.as_ref()).any(|v| self.remote.opens.asked.iter().any(|a| a.file.path == v.read(cx).path));
             let came_up = shown && matches!(asked.stage, Stage::Opening(_)) && !asked.was_open;
             self.remote.opens.asked[i].stage = next;
             if came_up {
                 self.come_forward(window, cx);
             }
-            if matches!(next, Stage::Over(OpenState::Closed)) && !replaced {
+            if matches!(next, Stage::Over(OpenState::Closed)) && !took_the_view {
                 self.remote.opens.gate.user_is_at(pty, std::time::Instant::now());
             }
             match next {
@@ -297,14 +317,19 @@ impl Workbench {
     /// again instead of taking the keyboard there.
     pub(super) fn user_left_opening(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(i) = self.remote.opens.asked.iter().position(|a| matches!(a.stage, Stage::Opening(_)) && a.file.path == path) else { return false };
-        let asked = &self.remote.opens.asked[i];
-        // The tab comes back with the others, and they move the keyboard, not the user.
+        let question = self.asks_something();
+        let asked = &mut self.remote.opens.asked[i];
+        // It comes back behind the tab in front, wherever the user is.
         if asked.was_open {
-            return false;
+            if question {
+                asked.stage = Stage::Waiting;
+            }
+            return question;
         }
+        let asked = &self.remote.opens.asked[i];
         let stayed = asked.user_at.as_ref() == Some(&user_place(window, cx));
         let back = self.terminal_of_host(asked.pty, cx).is_some_and(|term| self.user_is_in(&term, window, cx));
-        if (stayed || back) && !self.asks_something() {
+        if (stayed || back) && !question {
             return false;
         }
         let asked = &mut self.remote.opens.asked[i];
@@ -313,12 +338,13 @@ impl Workbench {
         true
     }
 
-    /// The command was told that its file is not shown.
-    fn stop_reading(&mut self, path: &str) {
+    /// The command ended, or was told that its file is not shown.
+    fn stop_reading(&mut self, path: &str, cx: &mut Context<Self>) {
         std::iter::once(&mut self.tabs.current)
             .chain(self.tabs.groups.values_mut())
             .filter(|g| g.opening.as_deref() == Some(path))
             .for_each(|g| g.opening = None);
+        cx.notify();
     }
 
     /// The first file whose turn it is; the ones over the limit are refused on the way.

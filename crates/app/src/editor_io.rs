@@ -399,6 +399,7 @@ impl EditorView {
         if self.saving {
             return; // our own save
         }
+        self.deleted_on_disk = false;
         let known = self.disk_hash;
         let host = self.host.clone();
         let path = self.path.clone();
@@ -411,7 +412,7 @@ impl EditorView {
                 if this.new_file && loaded.hash == proto::content_hash(b"") {
                     return;
                 }
-                (this.deleted_on_disk, this.new_file) = (false, false);
+                this.new_file = false;
                 if loaded.hash == this.disk_hash || this.saving {
                     return; // same content (our own save, or only the timestamp changed)
                 }
