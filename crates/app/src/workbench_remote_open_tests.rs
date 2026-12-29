@@ -383,13 +383,27 @@ fn a_file_waits_until_the_user_goes_to_its_terminal(cx: &mut gpui::TestAppContex
     assert!(cx.update(|window, cx| theirs.focus_handle(cx).contains_focused(window, cx)));
     printed(&wb, &term, cx, "theirs-0");
 
+    // The user leaves for another window right after asking: the file opens in its own window, behind that one.
+    std::fs::write(f.dir.join("behind.txt"), "").unwrap();
+    type_line(&term, cx, "codeyard behind.txt");
+    let other = {
+        let other = cx.add_window(|_, _| gpui::Empty);
+        cx.update(|_, cx| other.update(cx, |_, window, _| window.activate_window())).unwrap();
+        cx.run_until_parked();
+        gpui::AnyWindowHandle::from(other)
+    };
+    opened(&wb, cx, &f.path("behind.txt"));
+    assert!(cx.update(|_, cx| cx.active_window()) == Some(other), "it stays in front");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+
     type_line(&term, cx, "n=0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do codeyard loop$i.txt 2>/dev/null || n=$((n+1)); done; echo refused-$n");
     until(&wb, cx, "the loop's end", |cx| {
         go_to(&term, cx);
-        shown(&term, cx).contains("refused-5")
+        shown(&term, cx).contains("refused-6")
     });
     let loop_tabs = wb.read_with(cx, |wb, cx| wb.all_editors().iter().filter(|e| e.read(cx).path.contains("loop")).count());
-    assert_eq!((loop_tabs, notices(cx, "asks for many files")), (9, 1), "with theirs.txt ten in a minute");
+    assert_eq!((loop_tabs, notices(cx, "asks for many files")), (8, 1), "with theirs.txt and behind.txt ten in a minute");
     drop((term, mine, theirs));
     quit_over_ssh(wb, cx);
 }
