@@ -264,13 +264,13 @@ fn path_after_startup(name: &str, shell: &str, files: &[(&str, &str)]) {
 
 /// Where the shell `name` is; if it is not here, a SKIPPED line (a failure when `CODEYARD_REQUIRE_TOOLS` names it).
 fn installed(name: &str) -> Option<String> {
-    let found = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].iter().map(|dir| format!("{dir}/{name}")).find(|shell| Path::new(shell).exists());
+    let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|dir| dir.join(name)).find(|shell| shell.is_file());
     if found.is_none() {
         let required = std::env::var("CODEYARD_REQUIRE_TOOLS").is_ok_and(|r| r == "1" || r.split(',').any(|tool| tool == name));
         assert!(!required, "{name} is not installed");
         eprintln!("SKIPPED {name} is not installed (set CODEYARD_REQUIRE_TOOLS=1 to make this an error)");
     }
-    found
+    found.map(|shell| shell.to_string_lossy().into_owned())
 }
 
 const RESET: &str = "export PATH=/from/the/user:/usr/bin:/bin\n";

@@ -197,7 +197,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config git openssh-server \
+            build-essential pkg-config git openssh-server zsh fish \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libfontconfig-dev libfreetype-dev libwayland-dev libvulkan-dev
       # The app's test binary is built incrementally from the state the last push to develop saved (`linux-incremental`), so a
@@ -213,7 +213,7 @@ jobs:
           CARGO_INCREMENTAL: ${{ matrix.part == 'rest' && '0' || '1' }}
           CODEYARD_REQUIRE_SSHD: "1"
           CODEYARD_TEST_TIMEOUT_SCALE: "3"
-          CODEYARD_REQUIRE_TOOLS: codeyard-exthost
+          CODEYARD_REQUIRE_TOOLS: codeyard-exthost,zsh,fish
       # #182 end to end: `cyx new view` (Rust and TypeScript) built by cyx, installed and drawn by the window with the
       # real exthost (ext_template_views_tests.rs). After the other tests, so only this test sees the wasm32-wasip2
       # target; with CODEYARD_REQUIRE_WASM a missing target, cyx, exthost or Node.js fails it instead of skipping it.
