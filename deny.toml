@@ -11,7 +11,7 @@ targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-window
 # accepted advisory goes into `ignore` with its reason.
 unmaintained = "workspace"
 ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "fixed in the locked zbus 5.19.1; the advisory lists only 6.9.0 (see .cargo/audit.toml)" },
+    { id = "RUSTSEC-2026-0724", reason = "fixed since zbus 5.19.1; the advisory lists only 6.9.0 (see .cargo/audit.toml)" },
 ]
 yanked = "deny"
 

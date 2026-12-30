@@ -53,21 +53,23 @@ fields, set at triage:
 | Effort | `XS` ≤ 2 hours · `S` < 1 day · `M` 1–3 days · `L` ≤ 1 week · `XL` more, split it before starting |
 | Start date, Target date | Shown on the Roadmap view |
 
-Every move is automatic: `.github/workflows/project.yml` runs `scripts/project-sync.py` on issue, pull request, review
-and CI events, and once an hour to catch what sends no event (relationships edited in the sidebar). Nothing is moved by
-hand; a status set by hand stays until an event gives a reason to move it.
+Every move is automatic: `.github/workflows/project.yml` runs `scripts/project-sync.py` on issue, review and CI events,
+and once an hour to catch what sends no event (relationships edited in the sidebar). A pull request moves its issue when
+its CI run starts and ends; one that is closed unmerged leaves it where it is, and one from a fork moves it only when it
+is merged. Nothing is moved by hand; a status set by hand stays until an event gives a reason to move it.
 
 | Stage | Entered when |
 | --- | --- |
 | Backlog | The issue is opened or reopened, unassigned, or its last blocker closes while nobody is assigned |
 | In Progress | Someone is assigned (`scripts/issue-start.sh N` assigns you and checks out the linked branch), a draft pull request that says `Closes #N` is opened, or a review asks for changes. Start date is set the first time |
-| In Review | The pull request is ready for review, or CI fails on it while it is in Test |
+| In Review | CI starts on a pull request that is ready for review, or fails on it while it is in Test |
 | Test | The review approves, or CI passes on the ready pull request: what is left is the issue's manual checks |
 | Done | The issue is closed (merging a pull request that says `Closes #N` closes it) |
 | Blocked | A *blocked by* issue is open; it leaves Blocked by itself when the last one closes |
 
-Opening a pull request for an unassigned issue assigns it to the pull request's author. An epic follows its sub-issues:
-In Progress once one has started, Test when all are closed (its own verification list is left), Done when it is closed.
+A push to an approved pull request puts its issue back In Review until CI passes. The first CI run of a pull request for
+an unassigned issue assigns it to the pull request's author. An epic follows its sub-issues: In Progress once one has
+started, Test when all are closed (its own verification list is left), Done when it is closed.
 
 ## Before you open a pull request
 

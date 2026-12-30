@@ -24,7 +24,7 @@ ACTIVE = ("In Progress", "In Review", "Test")
 
 def next_status(current, *, closed, blocked, assigned, signal=None):
     """The Status an issue should have. `current` is None when it is not on the board yet; `signal` is what a pull
-    request that closes it just did (`draft`, `ready`, `approved`, `changes`, `ci_passed`, `ci_failed`, `pr_closed`).
+    request that closes it just did (`draft`, `ready`, `approved`, `changes`, `ci_passed`, `ci_failed`).
     Without a reason to move, the current status stays, so a status set by hand is kept."""
     if closed:
         return "Done"
@@ -43,8 +43,6 @@ def next_status(current, *, closed, blocked, assigned, signal=None):
     if signal == "ci_failed":
         # Back to review, not to In Progress: the next green run must be able to move it on (#26).
         return "In Review" if current == "Test" else current
-    if signal == "pr_closed":
-        return ("In Progress" if assigned else "Backlog") if current in ACTIVE else current
     if current == "Backlog" and assigned:
         return "In Progress"
     if current == "In Progress" and not assigned:
@@ -66,21 +64,16 @@ def epic_status(*, closed, children):
 
 def signal_for(event_name, payload):
     """(signal, pull request number) for a pull request event; None when the event does not move anything."""
-    if event_name == "pull_request_target":
-        pr = payload["pull_request"]
-        action = payload["action"]
-        if action == "closed":
-            return (None if pr.get("merged") else "pr_closed"), pr["number"]
-        if action in ("opened", "reopened", "edited", "ready_for_review", "converted_to_draft"):
-            return ("draft" if pr.get("draft") else "ready"), pr["number"]
-        return None
     if event_name == "pull_request_review" and payload.get("action") == "submitted":
         state = (payload["review"].get("state") or "").lower()
         signal = {"approved": "approved", "changes_requested": "changes"}.get(state)
         return (signal, payload["pull_request"]["number"]) if signal else None
     if event_name == "workflow_run":
         run = payload["workflow_run"]
-        signal = {"success": "ci_passed", "failure": "ci_failed"}.get(run.get("conclusion"))
+        if payload.get("action") == "requested":
+            signal = "ci_started"
+        else:
+            signal = {"success": "ci_passed", "failure": "ci_failed"}.get(run.get("conclusion"))
         prs = run.get("pull_requests") or []
         return (signal, prs[0]["number"]) if signal and prs else None
     return None
@@ -192,14 +185,25 @@ class Board:
         return bool(children)
 
 
+def pull_request_signal(signal, *, draft, open):
+    """The event of a `ci` run does not say what the pull request is: a run that starts means `draft` or `ready`, unless the
+    pull request was closed meanwhile."""
+    if signal != "ci_started":
+        return signal
+    if not open:
+        return None
+    return "draft" if draft else "ready"
+
+
 def on_pull_request(board, gh, signal, number):
     pr = gh.gql(
         """query($owner: String!, $repo: String!, $n: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $n) {
-        author { login } closingIssuesReferences(first: 20) { nodes { number assignees(first: 1) { totalCount } } } } } }""",
+        isDraft state author { login } closingIssuesReferences(first: 20) { nodes { number assignees(first: 1) { totalCount } } } } } }""",
         owner=OWNER,
         repo=REPO,
         n=number,
     )["repository"]["pullRequest"]
+    signal = pull_request_signal(signal, draft=pr["isDraft"], open=pr["state"] == "OPEN")
     for issue in pr["closingIssuesReferences"]["nodes"]:
         # Opening a pull request for an issue is starting it: its author takes the issue if nobody has.
         if signal in ("draft", "ready") and issue["assignees"]["totalCount"] == 0 and pr["author"]:

@@ -5,15 +5,13 @@ name: project
 on:
   issues:
     types: [opened, reopened, closed, assigned, unassigned]
-  # `_target` runs this file from the default branch with the secret, also for pull requests from forks; it never
-  # checks out or runs the pull request's code.
-  pull_request_target:
-    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
   pull_request_review:
     types: [submitted]
+  # Pull requests are followed through their `ci` runs, which start when one is opened, pushed to, made ready or turned
+  # into a draft. Not through `pull_request_target`, which hands the secret to a job that any fork's pull request starts.
   workflow_run:
     workflows: [ci]
-    types: [completed]
+    types: [requested, completed]
   # Relationship changes made in the sidebar send no event; this catches them, and anything a failed run missed.
   schedule:
     - cron: "17 * * * *"
