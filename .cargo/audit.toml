@@ -18,7 +18,7 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant: Linux-only (zbus -> ashpd/oo7), not compiled on macOS/Windows
     "RUSTSEC-2026-0371", # zbus_names: same
     "RUSTSEC-2026-0372", # zvariant_derive: same
-    # fixed in the zbus 5.19.1 we lock (its changelog names this ID), but the advisory only lists 6.9.0 as patched. Linux only
+    # fixed since zbus 5.19.1, older than the one we lock (its changelog names this ID), but the advisory only lists 6.9.0 as patched. Linux only
     # (ashpd/oo7 through GPUI, which need zbus 5), in no released binary. Triaged 2026-12-28; remove once the advisory lists 5.19.1.
     "RUSTSEC-2026-0724", # zbus: unknown header field
     # unmaintained, via our own dependency
