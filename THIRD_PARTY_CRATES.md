@@ -922,8 +922,8 @@ Crates marked vendored live in `vendor/`.
 | yeslogic-fontconfig-sys | 6.0.1 | MIT |  |
 | yoke | 0.8.4 | Unicode-3.0 |  |
 | yoke-derive | 0.8.4 | Unicode-3.0 |  |
-| zbus | 5.19.1 | MIT |  |
-| zbus_macros | 5.19.1 | MIT |  |
+| zbus | 5.19.2 | MIT |  |
+| zbus_macros | 5.19.2 | MIT |  |
 | zbus_names | 4.3.5 | MIT |  |
 | zcheapstr | 1.1.0 | MIT |  |
 | zed-async-tar | 0.5.0-zed | MIT/Apache-2.0 |  |
@@ -946,6 +946,6 @@ Crates marked vendored live in `vendor/`.
 | zune-core | 0.5.3 | MIT OR Apache-2.0 OR Zlib |  |
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib |  |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib |  |
-| zvariant | 5.15.1 | MIT |  |
+| zvariant | 5.15.2 | MIT |  |
 | zvariant_derive | 5.15.1 | MIT |  |
-| zvariant_utils | 4.2.0 | MIT |  |
+| zvariant_utils | 4.2.1 | MIT |  |
