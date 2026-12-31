@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Terminal: a big picture in the shell is a small preview (at most 32 columns and 8 rows); click it to see it in full over the window, and click again or press Esc to close it.
+
 ## [0.26.0] - 2026-12-30
 
 ### Added

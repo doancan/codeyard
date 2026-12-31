@@ -3,6 +3,7 @@
 use gpui::{ContentMask, Corners, RenderImage};
 
 use super::picture_cells::{Blocks, Reader};
+use super::picture_open::Openable;
 use super::pictures::Shown;
 use super::*;
 
@@ -67,6 +68,11 @@ fn fit(frame: Bounds<Pixels>, (width, height): (u32, u32), source: [u32; 4], str
 }
 
 impl Drawing {
+    /// The cells on screen that open a picture when they are clicked.
+    pub fn openable(&self) -> Vec<Openable> {
+        self.parts.iter().filter_map(|p| Some(Openable { picture: p.shown.opens?, rows: p.rows, cols: p.cols })).collect()
+    }
+
     /// Draw them on the grid whose first cell is at `origin`.
     pub fn paint(&self, origin: Point<Pixels>, cell_w: Pixels, line_h: Pixels, p: &Palette, window: &mut Window) {
         let area = |rows: (f32, f32), cols: (f32, f32)| {

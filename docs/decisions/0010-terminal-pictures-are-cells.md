@@ -41,6 +41,9 @@ emulator (`alacritty_terminal`) drops the commands and has no hook to say where 
   it again, and the limits decide.
 - A picture is answered for before it is decoded, so that the answers keep their order. Data that turns out to be broken is an
   empty frame, and the program is not told.
+- In the shell a big picture at the cursor gets fewer cells than it asked for (a preview, opened with a click), so that it does not
+  push the text away. The cursor goes behind the cells that are drawn. A program that counts on its own size there is wrong by the
+  difference; full-screen programs and those that keep the cursor (`C=1`) do count, so they get what they ask for.
 
 ## Alternatives
 

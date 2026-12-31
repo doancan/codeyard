@@ -89,6 +89,8 @@ use paint::{PAD_X, PAD_Y, TerminalElement, metrics};
 mod picture_cells;
 #[path = "terminal_picture_decode.rs"]
 mod picture_decode;
+#[path = "terminal_picture_open.rs"]
+mod picture_open;
 #[path = "terminal_picture_paint.rs"]
 mod picture_paint;
 #[path = "terminal_picture_view.rs"]
@@ -333,6 +335,8 @@ pub struct TerminalView {
     graphics: graphics::Scanner,
     /// The pictures they brought (terminal_pictures.rs).
     pictures: pictures::Pictures,
+    /// The picture a click opens or opened (terminal_picture_open.rs).
+    opening: picture_open::Opening,
     /// "Hold Shift to select": shown for a moment when a drag went to a program that reads the mouse; when it last showed.
     shift_hint: bool,
     shift_hint_last: Option<std::time::Instant>,
@@ -493,6 +497,7 @@ impl TerminalView {
             allow_clear_history: cx.global::<crate::settings::Settings>().terminal_allow_clear_history,
             read_carry: Vec::new(),
             graphics: Default::default(),
+            opening: Default::default(),
             pictures: pictures::Pictures::new(cx.global::<crate::settings::Settings>().terminal_images),
             shift_hint: false,
             shift_hint_last: None,
@@ -845,6 +850,7 @@ impl TerminalView {
         if !selects_text(&ev.modifiers) && self.report_press(ev.position, &ev.modifiers, ev.click_count) {
             return;
         }
+        self.press_picture(ev);
         let (at, side) = self.grid_point(ev.position);
         match (&mut self.term.selection, ev.modifiers.shift) {
             (Some(sel), true) => sel.update(at, side),
@@ -876,6 +882,7 @@ impl TerminalView {
         if !std::mem::replace(&mut self.marks.steps.pointer, true) {
             cx.notify();
         }
+        self.hover_picture(ev.position, cx);
         // Drags and moves the program follows (Claude Code selects text this way).
         if !self.selecting && self.report_motion(ev) {
             return;
@@ -902,6 +909,7 @@ impl TerminalView {
         // Single click without dragging: don't leave an empty selection.
         if self.term.selection.as_ref().is_some_and(|s| s.is_empty()) {
             self.term.selection = None;
+            self.click_picture(ev.position, cx);
         } else if was_selecting {
             self.copy_on_select(cx);
         }
@@ -1090,7 +1098,7 @@ impl Render for TerminalView {
                 }),
             )
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .when(self.hover_link.is_some(), |d| d.cursor(gpui::CursorStyle::PointingHand))
+            .when(self.hover_link.is_some() || self.over_picture(), |d| d.cursor(gpui::CursorStyle::PointingHand))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 let pointed = std::mem::replace(&mut this.marks.steps.pointer, *hovered) != *hovered;
                 let left_link = !*hovered && this.hover_uri.take().is_some();
@@ -1115,6 +1123,7 @@ impl Render for TerminalView {
             .children(self.sticky_row(&p, cx))
             .children(find_bar)
             .children(self.floating(&p, cx))
+            .children(self.open_picture(window, cx))
             .when_some(self.error.clone().or(exit_line.map(Into::into)), |d, msg| {
                 d.child(
                     div()

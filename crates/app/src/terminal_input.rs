@@ -11,6 +11,11 @@ impl TerminalView {
             return;
         }
         let k = &ev.keystroke;
+        // Any other key closes an open picture too, and still goes to the program.
+        if self.close_picture(cx) && k.key == "escape" {
+            cx.stop_propagation();
+            return;
+        }
         if self.cancels_composing(k) {
             cx.stop_propagation();
             cx.notify();

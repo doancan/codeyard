@@ -469,3 +469,83 @@ fn a_picture_is_said_once_whatever_is_before_its_rows(cx: &mut TestAppContext) {
         assert_eq!(text.matches("Pic").count(), 1, "{text}");
     }
 }
+
+/// Raw pixels placed at the cursor as picture `id`.
+fn raw(id: u8, width: usize, height: usize, keys: &str) -> String {
+    picture(id, width, height).replace("U=1,", "").replace(",c=3,r=2", keys)
+}
+
+#[gpui::test]
+fn a_big_picture_is_a_preview_in_the_shell_only(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    cx.run_until_parked();
+    feed(&term, cx, &raw(1, 6, 4, ",c=40,r=10"));
+    assert_eq!(drawn(&term, cx), [((0, 8), (0, 32), true)], "in the shape that was asked for");
+    assert_eq!(cursor(&term, cx), (7, 32), "text goes on behind what is drawn");
+    feed(&term, cx, &format!("\x1b[2J\x1b[H{}", raw(2, 6, 4, ",c=5,r=20")));
+    assert_eq!(drawn(&term, cx), [((0, 8), (0, 2), true)]);
+    feed(&term, cx, &format!("\x1b[2J\x1b[H{}", raw(3, 6, 4, ",c=32,r=8")));
+    assert_eq!(drawn(&term, cx), [((0, 8), (0, 32), true)], "one that fits stays");
+    feed(&term, cx, &format!("\x1b[2J\x1b[H{}", raw(4, 6, 4, ",c=40,r=10,C=1")));
+    assert_eq!(drawn(&term, cx), [((0, 10), (0, 40), true)], "the program moves the cursor by the size it asked for");
+    feed(&term, cx, &format!("\x1b[?1049h\x1b[H{}", raw(5, 6, 4, ",c=40,r=10")));
+    assert_eq!(drawn(&term, cx), [((0, 10), (0, 40), true)], "a full-screen program gets what it asks for");
+}
+
+#[gpui::test]
+fn a_click_opens_a_picture_drawn_smaller_and_a_click_or_escape_closes_it(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let (term, cx) = setup(cx);
+    term.update_in(cx, |t, window, _| {
+        // What is typed is kept until a shell has started.
+        t.starting = true;
+        window.focus(&t.focus_handle);
+    });
+    cx.run_until_parked();
+    feed(&term, cx, &format!("{}\r\n{}", raw(1, 600, 600, ""), raw(2, 4, 4, "")));
+    let at = |cx: &mut VisualTestContext, row, col| term.read_with(cx, |t, _| t.cell_center(row, col));
+    let open = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.open_picture_size());
+    let (inside, further, text) = (at(cx, 1, 1), at(cx, 1, 5), at(cx, 10, 20));
+    assert_eq!(term.read_with(cx, |t, _| t.openable_pictures()), 1, "one shown in full has nothing to open");
+
+    cx.simulate_click(text, Modifiers::none());
+    assert_eq!(open(cx), None);
+    cx.simulate_mouse_down(inside, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(further, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(further, MouseButton::Left, Modifiers::none());
+    assert_eq!(open(cx), None, "a drag selects");
+
+    cx.simulate_click(inside, Modifiers::none());
+    assert_eq!(open(cx), Some((600, 600)));
+    let backdrop = cx.debug_bounds("terminal-picture").expect("drawn");
+    assert_eq!(backdrop.size, cx.update(|window, _| window.viewport_size()), "over the whole window");
+    cx.simulate_click(text, Modifiers::none());
+    assert_eq!(open(cx), None, "a click closes it");
+
+    let typed = |cx: &mut VisualTestContext| term.update(cx, |t, _| std::mem::take(&mut t.pending_input));
+    typed(cx);
+    cx.simulate_click(inside, Modifiers::none());
+    cx.simulate_keystrokes("escape");
+    assert_eq!((open(cx), typed(cx)), (None, vec![]), "Escape only closes it");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(typed(cx), b"\x1b", "and is the program's again");
+    cx.simulate_click(inside, Modifiers::none());
+    cx.simulate_keystrokes("enter");
+    assert_eq!((open(cx), typed(cx)), (None, b"\r".to_vec()), "another key closes it and is not lost");
+
+    cx.simulate_click(inside, Modifiers::none());
+    assert!(open(cx).is_some());
+    feed(&term, cx, "\x1b_Ga=d,d=I,i=1\x1b\\");
+    assert_eq!(open(cx), None, "deleted by the program");
+}
+
+#[gpui::test]
+fn placeholders_open_in_the_shell_and_not_in_a_full_screen_program(cx: &mut TestAppContext) {
+    let (term, cx) = setup(cx);
+    cx.run_until_parked();
+    feed(&term, cx, &format!("{}{}", picture(7, 300, 200), placeholders(7, 3, 2)));
+    assert_eq!(term.read_with(cx, |t, _| t.openable_pictures()), 1);
+    feed(&term, cx, &format!("\x1b[?1049h\x1b[H{}", placeholders(7, 3, 2)));
+    assert_eq!(drawn(&term, cx).len(), 1);
+    assert_eq!(term.read_with(cx, |t, _| t.openable_pictures()), 0);
+}

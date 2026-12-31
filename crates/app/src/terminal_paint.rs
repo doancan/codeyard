@@ -221,6 +221,7 @@ impl Element for TerminalElement {
         if cur.shape != CursorShape::Hidden && cur_row >= 0 && (cur_row as usize) < rows && view.exit.is_none() {
             frame.cursor = Some((cur_row as usize, cur.point.column.0, cur.shape));
         }
+        self.view.update(cx, |v, _| v.set_openable(&frame.pictures));
         Some(frame)
     }
 
