@@ -42,6 +42,7 @@ impl TerminalView {
             graphics::Piece::Text(text) => self.feed_text(&text),
             graphics::Piece::Command(command) => {
                 let deleted = (command.header.action == b'd' && !command.header.invalid).then_some(command.header.delete);
+                self.pictures.previews = !self.term.mode().contains(TermMode::ALT_SCREEN);
                 let answer = self.pictures.apply(command);
                 if let Some(draw) = self.pictures.take_draw() {
                     self.write_picture_cells(draw);

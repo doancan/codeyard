@@ -2831,6 +2831,10 @@ out of copied and saved text.
   `CLAUDE_CODE_IMAGE_THUMBNAILS=1` yourself; Codeyard leaves that choice of Claude Code's to you.
 - A picture is drawn where the program put Kitty's placeholder characters or, without them, at the cursor. Text written over a
   picture at the cursor replaces that part of it.
+- In the shell a big picture at the cursor is a preview of at most 32 columns and 8 rows, also when the program asked for more
+  (not when it keeps the cursor in place, `C=1`). Click a picture that is drawn smaller than it is to see it in full over the
+  window; a click or Esc closes it. Full-screen programs get the size they ask for, and a program that reads the mouse gets the
+  click.
 - Pictures from files, animations and other picture formats (iTerm2, Sixel) are not supported; a program is told so, and the
   file it names is never opened.
 - One picture can have 20 MB of data and 16 million pixels, a terminal 256 pictures and 128 MB of them in memory, all terminals

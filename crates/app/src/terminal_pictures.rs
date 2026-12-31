@@ -109,6 +109,9 @@ struct AtCursor {
     placement: Placement,
 }
 
+/// The most cells of a preview, across and down.
+const PREVIEW: (f32, f32) = (32., 8.);
+
 /// Cells to write at the cursor for a new placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Draw {
@@ -154,6 +157,8 @@ pub(super) struct Shown {
     pub stretched: bool,
     /// The part to draw, in the pixels of `size`: x, y, width, height.
     pub source: [u32; 4],
+    /// The picture's serial, when it is drawn smaller than it is: a click shows it in full.
+    pub opens: Option<u64>,
 }
 
 /// Pictures on the screen that are deleted at the end of the turn: too many deletions came to look at the screen for each.
@@ -186,6 +191,8 @@ pub(super) struct Pictures {
     pub next_search: std::time::Instant,
     /// A cell in device pixels, from the last paint.
     pub cell: (f32, f32),
+    /// Big pictures at the cursor become previews: in the shell, not in a full-screen program, which lays its screen out itself.
+    pub previews: bool,
     pictures: HashMap<u32, Picture>,
     at_cursor: HashMap<u32, AtCursor>,
     last_at_cursor: u32,
@@ -210,6 +217,7 @@ impl Pictures {
             looked_at: 0,
             next_search: std::time::Instant::now(),
             cell: (8., 16.),
+            previews: false,
             pictures: HashMap::new(),
             at_cursor: HashMap::new(),
             last_at_cursor: 0,
@@ -385,6 +393,8 @@ impl Pictures {
         let picture = self.pictures.get(&id).ok_or(NOT_FOUND)?;
         let source = source_in(h.source, picture.size);
         let (cols, rows) = box_of(h.cols.min(MAX_CELLS), h.rows.min(MAX_CELLS), (source[2], source[3]), self.cell);
+        // With `C=1` the program moves the cursor itself, by the size it asked for.
+        let (cols, rows) = if self.previews && !h.cursor_stays { preview_of(cols, rows) } else { (cols, rows) };
         // A placement with a number of its own is moved.
         self.at_cursor.retain(|_, p| h.placement == 0 || (p.image, p.placement.id) != (id, h.placement));
         while self.at_cursor.len() >= MAX_PLACEMENTS {
@@ -556,6 +566,13 @@ impl Pictures {
         let place = picture.placements.iter().find(|p| block.placement == 0 || p.id == block.placement)?;
         Some(picture.shown(place, self.cell))
     }
+
+    /// The picture a click opened, with its size in pixels, for as long as it is there.
+    pub fn opened(&self, serial: u64) -> Option<(Arc<RenderImage>, (u32, u32))> {
+        let picture = self.pictures.values().find(|p| p.serial == serial)?;
+        picture.shown.set(now());
+        Some((picture.image()?.clone(), picture.size))
+    }
 }
 
 impl Picture {
@@ -563,7 +580,10 @@ impl Picture {
         self.shown.set(now());
         let source = source_in(place.source, self.size);
         let (cols, rows) = box_of(place.cols, place.rows, (source[2], source[3]), cell);
-        Shown { image: self.image().cloned(), size: self.size, cols, rows, stretched: place.stretched, source }
+        // A box of whole cells may be a hair smaller than the picture it was made for (`box_of`).
+        let scale = (cols as f32 * cell.0 / source[2].max(1) as f32).min(rows as f32 * cell.1 / source[3].max(1) as f32);
+        let opens = (scale < 0.98 && self.image().is_some()).then_some(self.serial);
+        Shown { image: self.image().cloned(), size: self.size, cols, rows, stretched: place.stretched, source, opens }
     }
 }
 
@@ -631,6 +651,13 @@ fn box_of(cols: u32, rows: u32, (width, height): (u32, u32), (cell_w, cell_h): (
         (0, rows) => (cells(rows as f32 * cell_h * width / height, cell_w), rows),
         both => both,
     }
+}
+
+/// A box shrunk to a preview in its own shape; one that is small enough stays.
+fn preview_of(cols: u32, rows: u32) -> (u32, u32) {
+    let scale = (PREVIEW.0 / cols as f32).min(PREVIEW.1 / rows as f32).min(1.);
+    let shrunk = |cells: u32| ((cells as f32 * scale).round() as u32).max(1);
+    (shrunk(cols), shrunk(rows))
 }
 
 #[cfg(test)]
