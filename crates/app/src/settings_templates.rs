@@ -252,6 +252,9 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // A right click opens the terminal's menu, also in programs that read the mouse (Claude Code, vim, tmux, htop); "program"
   // gives it to such a program instead (Shift or ⌥ still opens the menu). A middle click goes to such a program anyway.
   // "terminal.rightClick": "menu",
+  // true: programs that read the mouse are also told where the pointer moves without a click (menus in Claude Code then
+  // select the line under the pointer).
+  // "terminal.mouseHover": false,
   // Pasting: "auto" and "always" remove control characters (a pasted Ctrl+C would run the line behind it), "off" keeps
   // them; bracketed-paste markers inside pasted text are always removed. A paste of several lines asks first
   // ("unbracketed": when the shell would run each line at once, then also for one line with its line break; "always" or "never").
@@ -276,6 +279,8 @@ pub const TEMPLATE: &str = r##"// codeyard settings. Saved changes apply immedia
   // "terminal.sanitizePaste": "auto",
   // "terminal.warnMultilinePaste": "unbracketed",
 
+  // true: a message with the address when a port of an SSH host is forwarded. The Ports tab lists the addresses either way.
+  // "ports.notifyForwards": false,
   // Ports forwarded from SSH hosts listen on this computer only ("loopback") or on every network interface ("all",
   // reachable from other computers).
   // "ports.localBind": "loopback",

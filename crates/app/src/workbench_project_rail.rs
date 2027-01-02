@@ -74,8 +74,6 @@ impl ProjectsOpen {
 }
 
 const OPEN_KEY: &str = "projects_open";
-/// The folded host groups of earlier versions, read once into `FOLDERS_KEY`.
-const FOLDED_KEY: &str = "projects_folded";
 const FOLDERS_KEY: &str = "projects_folders";
 const WIDTH_KEY: &str = "projects_width";
 /// Saved folders that could not be read, kept aside before the first change writes new ones over them.
@@ -955,8 +953,7 @@ impl Workbench {
         cx.refresh_windows();
     }
 
-    /// Read whether the list was open, and the folders, from the last run (once per run). A store that holds no folders yet
-    /// takes the folded groups of an earlier version; a damaged or oversized one is not read (`Folders::parse`).
+    /// Read whether the list was open, and the folders, from the last run (once per run). A damaged or oversized one is not read (`Folders::parse`).
     pub(super) fn load_projects_state(&self, cx: &mut App) {
         if cx.has_global::<ProjectsOpen>() {
             return;
@@ -968,7 +965,7 @@ impl Workbench {
                 Some(folders) => (folders, None),
                 None => (Folders::default(), Some(saved)),
             },
-            None => (state.and_then(|s| s.get(FOLDED_KEY)).map(|old| Folders::migrate_folded(&old)).unwrap_or_default(), None),
+            None => (Folders::default(), None),
         };
         let width = state.and_then(|s| s.get(WIDTH_KEY)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.);
         let mut folders = folders;
@@ -995,10 +992,6 @@ impl Workbench {
         }
         cx.refresh_windows();
         out
-    }
-
-    fn toggle_group(&mut self, host: Option<String>, cx: &mut Context<Self>) {
-        self.edit_folders(cx, |f| f.toggle_host(host));
     }
 
     /// "Projects: Go to Project…" (*Cmd+Alt+P*): every project by name, the last one you were in first, so Enter goes back and a
@@ -1252,12 +1245,24 @@ impl Workbench {
         if self.prepare_quit(cx) {
             self.remove_closed_project(true, window, cx);
         } else {
-            self.confirm_close(window, cx);
+            self.confirm_close(|this, window, cx| this.remove_closed_project(true, window, cx), window, cx);
         }
     }
 
-    /// This project's window goes; on screen (`shown`), the next project of the list takes its place first.
+    /// This project's window goes; on screen (`shown`), the next project of the list takes its place first. The last project
+    /// open leaves the welcome screen in its place, since closing the last window would end the app.
     fn remove_closed_project(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let me = window.window_handle();
+        let last = !cx.windows().into_iter().any(|w| w != me && w.downcast::<Workbench>().is_some());
+        if last && self.holds_workspace(cx) {
+            self.remember_closed(window, cx);
+            // Once this window's update is over: the new window takes its exact place, which cannot be read while it is updating.
+            cx.defer(move |cx| {
+                crate::open_project_window(cx, crate::NewWindow::Beside(me));
+                me.update(cx, |_, window, _| window.remove_window()).ok();
+            });
+            return;
+        }
         if shown {
             self.rail_hand_over(window, cx);
         } else {

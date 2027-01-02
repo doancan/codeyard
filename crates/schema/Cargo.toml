@@ -15,4 +15,4 @@ yaml-rust2 = "0.13.0"
 sha2 = "0.11.1"
 
 [dev-dependencies]
-test-home = { version = "0.26.0", path = "../test-home" }
+test-home = { version = "0.27.0", path = "../test-home" }

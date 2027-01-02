@@ -122,7 +122,7 @@ status bar reports it.
 
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `git.autoPull` | `off`, `open`, `always` | `off` | Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it |
+| `git.autoPull` | `off`, `open`, `always` | `off` | Pull automatically what others pushed when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it |
 | `git.autofetch` | `true` / `false` | `true` | Fetch from the remote in the background while the window is in front |
 | `git.autofetchPeriod` | number 30–86400 | `180` | Seconds between background fetches |
 | `git.confirmSync` | `true` / `false` | `false` | Ask before Sync pulls or pushes. Your own settings only; a folder cannot change it |
@@ -193,6 +193,7 @@ status bar reports it.
 | --- | --- | --- | --- |
 | `ports.autoForward` | `true` / `false` | `true` | Forward ports opened on SSH hosts |
 | `ports.localBind` | `loopback`, `all` | `loopback` | Where forwarded ports listen: this computer only, or every network interface |
+| `ports.notifyForwards` | `true` / `false` | `false` | Show a message with the address when a port is forwarded |
 
 ## `rust`
 
@@ -254,6 +255,7 @@ status bar reports it.
 | `terminal.history.persist` | `true` / `false` | `true` | Keep each workspace's recent terminal commands and folders for the next start (commands starting with a space are never kept). Turning it off does not delete lists already saved; Clear Saved Terminal History clears the open workspace's lists only |
 | `terminal.images` | `true` / `false` | `true` | Show the pictures programs in the terminal draw. New terminals also tell Claude Code that they can |
 | `terminal.lineHeight` | number 1–2 | `1.2` | Terminal row height, as a multiple of the font size |
+| `terminal.mouseHover` | `true` / `false` | `false` | Tell programs that read the mouse where the pointer moves without a click. Menus in Claude Code then select the line under the pointer |
 | `terminal.notificationSound` | `true` / `false` | `false` | Play a sound when a project starts waiting for you (macOS and Linux) |
 | `terminal.notifications` | `true` / `false` | `true` | Say in a notice and on the taskbar when a terminal's program rings the bell or asks for you; the terminal and its project are flagged either way |
 | `terminal.persistentScrollback` | number 0–10000 | `0` | Lines of each terminal's history kept for the next start, as plain text on this computer (0: none) |

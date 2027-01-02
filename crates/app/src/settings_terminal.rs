@@ -32,6 +32,7 @@ pub(super) const KEYS: &[&str] = &[
     "terminal.profiles.windows",
     "terminal.allowClipboardWrite",
     "terminal.rightClick",
+    "terminal.mouseHover",
     "terminal.allowClearHistory",
     "terminal.images",
     "terminal.stickyScroll.enabled",
@@ -97,6 +98,9 @@ pub(super) fn parse(s: &mut Settings, r: &mut Reader<'_>, obj: &Map<String, Valu
     }
     if let Some(v) = r.choice("terminal.rightClick", &["menu", "program"]) {
         s.terminal_right_click = v;
+    }
+    if let Some(v) = r.bool("terminal.mouseHover") {
+        s.terminal_mouse_hover = v;
     }
     if let Some(v) = r.bool("terminal.shellIntegration") {
         s.terminal_shell_integration = v;

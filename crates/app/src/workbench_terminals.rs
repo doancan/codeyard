@@ -941,7 +941,20 @@ impl Workbench {
             .cursor_pointer()
             .text_size(px(text::SM.0))
             .text_color(c(fg))
-            .when(!active, |d| d.hover(|d| d.bg(c(p.surface_hover))))
+            // Only the tab in front is a folder tab. Under the pointer another one lights up as a pill, like the panel's own tabs,
+            // clear of the strip's bottom edge: filled to that edge it looked like half a folder tab and cut the edge in two.
+            .when(!active, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(theme::SPACE[1]))
+                        .rounded(px(theme::radius::MD))
+                        .group_hover(group.clone(), |s| s.bg(c(p.surface_hover))),
+                )
+            })
             .when(active, |d| d.bg(c(p.bg)).font_weight(gpui::FontWeight::MEDIUM))
             .when(divider, |d| d.child(div().absolute().right(px(edge)).top(px((TAB_H - DIVIDER_H) / 2. - 1.)).h(px(DIVIDER_H)).w(px(1.)).bg(c(p.border))))
             .child(icon(if paired { "tb-split" } else { row.icon.as_deref().unwrap_or("terminal") }, layout::ICON, glyph_color))
@@ -974,7 +987,7 @@ impl Workbench {
                     .opacity(0.)
                     .when(active, |d| d.opacity(1.))
                     .group_hover(group, |s| s.opacity(1.))
-                    .hover(|d| d.bg(c(p.surface_hover)))
+                    .hover(|d| d.bg(c(p.surface_active)))
                     .child(icon("tb-close", 14., p.text_muted))
                     .on_click(cx.listener({
                         let term = term.clone();

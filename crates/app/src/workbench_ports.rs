@@ -403,7 +403,7 @@ impl Workbench {
                     .iter()
                     .filter(|p| !base.contains(&p.port) && !self.ports.ignored.contains(&p.port) && ports::worth_forwarding(p.port))
                     .filter(|p| self.ports.set.by_remote(&alias, p.port).is_none() && !ours.contains(&p.port))
-                    .filter(|p| rule_for(&rules, p.port).on_forward != OnForward::Ignore)
+                    .filter(|p| rule_for(&rules, p.port).on_forward != Some(OnForward::Ignore))
                     .collect();
                 // Seen by two scans in a row: a server that lives for a moment is never forwarded.
                 let (confirmed, fresh): (Vec<_>, Vec<_>) = wanted.into_iter().partition(|p| self.ports.listening.iter().any(|seen| seen.port == p.port));
@@ -424,14 +424,16 @@ impl Workbench {
                     self.ports.auto_note = (confirmed.len() > room)
                         .then(|| crate::i18n::tf("Automatic forwarding stops at {} forwards: forward other ports by hand.", &[&MAX_AUTO_FORWARDS]).into());
                 }
+                let silent = self.forwards_silently(cx);
                 let (mut loud, mut quiet) = (Vec::new(), Vec::new());
                 for p in confirmed.into_iter().take(if paused { 0 } else { room }) {
                     let attrs = rule_for(&rules, p.port);
+                    let on_forward = attrs.on_forward(!silent);
                     let mut r = ForwardRequest::user(&alias, p.port, ports::forward_target(&p.binds), self.port_bind(cx));
                     (r.origin, r.label, r.protocol) = (Origin::Auto, attrs.label, attrs.protocol);
                     let effects = self.ports.set.request(r).1;
                     let again = !self.ports.auto_seen.insert(p.port);
-                    match attrs.on_forward {
+                    match on_forward {
                         OnForward::Silent => quiet.extend(effects),
                         _ if again => quiet.extend(effects),
                         OnForward::OpenBrowser => {
@@ -454,6 +456,12 @@ impl Workbench {
             self.open_saved_forwards(cx);
         }
         confirm
+    }
+
+    /// Whether a forward that opened says nothing (`ports.notifyForwards` off): the Ports tab lists it and the status bar counts
+    /// it. One that failed always says so.
+    fn forwards_silently(&self, cx: &App) -> bool {
+        !cx.global::<crate::settings::Settings>().ports_notify_forwards
     }
 
     /// Local addresses new forwards listen on (`ports.localBind`).
@@ -485,7 +493,7 @@ impl Workbench {
         let mut r = ForwardRequest::user(&alias, remote, target, self.port_bind(cx));
         (r.label, r.protocol, r.wanted_local, r.strict) = (attrs.label, attrs.protocol, local, local.is_some());
         let (_, effects) = self.ports.set.request(r);
-        self.run_port_effects(effects, false, cx);
+        self.run_port_effects(effects, self.forwards_silently(cx), cx);
         cx.notify();
     }
 
@@ -509,7 +517,7 @@ impl Workbench {
         let alias = self.ssh_alias().unwrap_or_default();
         let Some(id) = self.ports.set.by_remote(&alias, remote).map(|f| f.id) else { return };
         let effects = self.ports.set.retry(id);
-        self.run_port_effects(effects, false, cx);
+        self.run_port_effects(effects, self.forwards_silently(cx), cx);
         cx.notify();
     }
 
@@ -796,7 +804,7 @@ impl Workbench {
             PortMenuCmd::Visibility(bind) => {
                 let effects = self.ports.set.set_bind(id, bind);
                 self.save_forward(remote);
-                self.run_port_effects(effects, false, cx);
+                self.run_port_effects(effects, self.forwards_silently(cx), cx);
             }
             PortMenuCmd::Retry => self.retry_forward(remote, cx),
             PortMenuCmd::Stop => self.stop_forward(remote, cx),
@@ -818,7 +826,7 @@ impl Workbench {
         match text.trim().parse::<u16>() {
             Ok(local) if local > 0 && !self.ports.set.iter().any(|f| f.id != id && f.local == Some(local)) => {
                 let effects = self.ports.set.change_local(id, local);
-                self.run_port_effects(effects, false, cx);
+                self.run_port_effects(effects, self.forwards_silently(cx), cx);
             }
             _ => self.notify(NoticeSource::Remote, Notice::Error(crate::i18n::tf("“{}” is not a free local port", &[&text.trim()]).into())),
         }

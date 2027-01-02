@@ -123,7 +123,10 @@ impl Workbench {
                     .child(a11y::part_frame(a11y::Part::Status(a11y::StatusPart::Remote), cx))
                     .flex_shrink()
                     .cursor_pointer()
-                    .when_some(remote_bg, |d, bg| d.bg(c(bg)))
+                    // A filled entry reaches the window's edge, whose rounded corner cuts it: no strip of the bar shows beside it.
+                    .when_some(remote_bg, |d, bg| {
+                        d.bg(c(bg)).when(self.roots.file_operation.is_none(), |d| d.ml(px(-theme::SPACE[2])).pl(px(SB_PAD + theme::SPACE[2])))
+                    })
                     .text_color(c(remote_fg))
                     .child(if remote_icon == "loader" {
                         ui::spinner("remote-status", SB_ICON, remote_fg).into_any_element()

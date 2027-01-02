@@ -22,7 +22,6 @@ pub(in crate::workbench) enum FolderPick {
     Mute(Mute),
     /// Fold or unfold a folder, or a host's group.
     FoldFolder(u64),
-    FoldHost(Option<String>),
     /// A host's group one place up or down.
     HostUp(Option<String>),
     HostDown(Option<String>),
@@ -85,7 +84,7 @@ impl Workbench {
     }
 
     /// A picker of the folders, each row doing `make(id)`; a notice when there is none.
-    fn pick_folder(&mut self, make: fn(u64) -> FolderPick, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_folder(&mut self, make: fn(u64) -> FolderPick, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) {
         let folders = self.rail_folders(cx);
         if folders.is_empty() {
             self.notify(NoticeSource::App, Notice::Info(t("There is no group yet; Projects: New Group… makes one.").into()));
@@ -279,7 +278,6 @@ impl Workbench {
                 }
             }
             FolderPick::FoldFolder(id) => self.edit_folders(cx, |f| f.toggle_folder(id)),
-            FolderPick::FoldHost(host) => self.edit_folders(cx, |f| f.toggle_host(host)),
             FolderPick::HostUp(host) => self.move_host_by(&host, -1, window, cx),
             FolderPick::HostDown(host) => self.move_host_by(&host, 1, window, cx),
             FolderPick::Mode(mode) => self.write_setting("terminal.systemNotifications", serde_json::Value::from(mode.as_str()), window, cx),
