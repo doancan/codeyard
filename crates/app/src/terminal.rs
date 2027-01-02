@@ -877,7 +877,7 @@ impl TerminalView {
             cx.notify();
         }
         // Drags and moves the program follows (Claude Code selects text this way).
-        if !self.selecting && self.report_motion(ev) {
+        if !self.selecting && self.report_motion(ev, cx.global::<crate::settings::Settings>().terminal_mouse_hover) {
             return;
         }
         if !self.selecting || ev.pressed_button != Some(MouseButton::Left) {
@@ -902,6 +902,9 @@ impl TerminalView {
         // Single click without dragging: don't leave an empty selection.
         if self.term.selection.as_ref().is_some_and(|s| s.is_empty()) {
             self.term.selection = None;
+            if was_selecting && ev.click_count == 1 && !ev.modifiers.modified() {
+                self.move_cursor_to(self.grid_point(ev.position).0);
+            }
         } else if was_selecting {
             self.copy_on_select(cx);
         }

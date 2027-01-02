@@ -1717,7 +1717,7 @@ changes, while the branch has commits the upstream does not, during a merge, reb
 upstream. The first time it waits for changes or commits of yours, a notice says so too (once, not after every fetch). It never merges and never rebases; a notice says how many commits came in.
 While `git.autoPull` is `off` and the branch has commits to pull and none of its own, a notice asks once per session, as a card with three buttons, whether to pull
 automatically when others push: **Pull Automatically** sets `git.autoPull` to `always` in your settings and pulls right away, **Not Now** asks again
-after the next start (closing the card with × is the same), **Don't Ask Again** never asks. The card stays until you answer, and later fetches do not
+after the next start (closing the card with × is the same), **Don't Ask Again** never asks; both say where to turn it on later. The card stays until you answer, and later fetches do not
 ask again. **Pull Automatically** in the Source Control "…" menu (checked while it is on) and *Git: Toggle Auto Pull* turn it
 on and off; otherwise you keep pulling yourself. `git.confirmSync`, `git.postCommitCommand` and `git.autoPull` are read from your
 own settings only: a repository cannot turn the question on or off, make your commits push by themselves or move your branch.
@@ -2857,7 +2857,11 @@ fullscreen view, tmux and vim then select the text themselves and copy it when y
 arrives as OSC 52 (see `terminal.allowClipboardWrite`). Hold Shift or ⌥ to make the terminal's own selection instead; a
 program that only reads clicks gets a reminder the first time. Such a program also gets the middle button (Shift or ⌥
 pastes instead). A right click opens the terminal's menu there too; `terminal.rightClick: "program"` gives it to the
-program, and Shift or ⌥ then opens the menu.
+program, and Shift or ⌥ then opens the menu. Moving the pointer without pressing a button tells the program nothing, so the
+line you type on changes with a click, not with where the pointer rests; `"terminal.mouseHover": true` tells programs that ask for it.
+
+**Placing the cursor.** At a shell prompt a click in the command you are typing moves the cursor there, also in a command that
+wraps over several rows. It needs shell integration, and does nothing in a command with line breaks of its own.
 
 **Shell integration.** zsh, bash, fish and PowerShell mark each prompt and command, with no setup:
 
@@ -3058,8 +3062,8 @@ settings (up to 20).
 
 Every open project is listed at the right of the window: the title bar's right toggle (*Toggle Secondary Side Bar*, when no view
 was moved there), *Cmd+Alt+B* or *Window ▸ Toggle Projects* opens and closes the list, in every window at once, and it stays as you
-left it at the next start. Projects on this computer come first, then one group per SSH host; a group's header shows how many
-projects it has (or a bell and how many wait for you) and folds the group with a click. Choose a project and the window shows it:
+left it at the next start. Projects on this computer come first, then one group per SSH host; their projects
+are always shown. Choose a project and the window shows it:
 its files, Git, editors and its own terminals, as you left them, in the same place, with the same side bar view and sizes; whether
 its panel is open or full size stays with each project. Nothing stops when you switch; the terminals of every project keep
 running. The previous project's window steps back when the selected window takes the keyboard. During the switch, Codeyard
@@ -3118,7 +3122,7 @@ a folder, closes again and the project you came from is back.
 - Groups of your own come above the host groups: *Projects: New Group…* makes one, *Projects: Move to Group…* puts the
   project in front in a group (or a new one, or back in its host's group with *Remove from Group*), *Projects: Rename
   Group…*, *Delete Group…* and *Move Group Up… / Down…* do the rest; *Projects: Move Project Up / Down* move the project in
-  front among the ones next to it. A click on a group's header folds it, a double click renames it in place (Return keeps the
+  front among the ones next to it. A click on the header of a group of yours folds it (host groups never fold), a double click renames it in place (Return keeps the
   name, Escape the old one) and leaves it folded or not as it was. A group may hold projects of several hosts; two of the same name there show their host. Deleting a
   group loses nothing: its projects go back to their host's group, and the notice's *Undo* (or *Projects: Undo Delete Group*)
   brings the group back. Saved groups that cannot be read (a hand edit gone wrong) are kept aside under
@@ -3173,10 +3177,11 @@ a folder, closes again and the project you came from is back.
 - The list's header has *New Group…* (list icon), *+* (*Open Folder on <host>…* while the project in front is on a connected
   SSH host, then *Open Folder…*, *Recent Projects ▸*, *Connect to SSH Host…*, *Clone Git Repository…*) and
   *…* (*Notifications ▸ Off / While Codeyard Is in the Background / Whenever a Project Is out of Sight*, which sets
-  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All*). The `×` of a row (or *File ▸ Close Project*, *Shift+Cmd+W*)
+  `terminal.systemNotifications`, *Reopen Last Projects*, *Fold All*, *Unfold All* for your own groups, and first *Go to Project…*, *Next Project* and
+  *Previous Project* with their keys). The `×` of a row (or *File ▸ Close Project*, *Shift+Cmd+W*)
   closes that project where it is (unsaved changes are backed up, or it comes forward to ask). While a command or an agent still
   runs in it, the project comes forward and asks first, since closing it ends them. Closing the project in front shows the next
-  one in its place.
+  one in its place, and closing the last one shows the welcome screen; closing the window itself still ends the app.
 - **Another folder on the same server.** Click *+* beside the server name in Projects, or right-click the server name and
   choose *Open Folder on mess-d…* for a server named `mess-d`. Both options appear while a project in that group is connected,
   even when another server's project is in front. From a project on `mess-d`, you can also use the list's *+ ▸ Open Folder on
@@ -3236,9 +3241,10 @@ While connected over SSH, the **Ports** tab in the bottom panel (*View: Ports*) 
 the columns Port, Label, Forwarded Address, Running Process and Origin.
 
 - **Automatic forwards.** Ports that start listening after you connect (a dev server on :5173, say) are forwarded on their
-  own and announced in the status bar. Ports that were already open (databases, ssh) are only listed, with a Forward
+  own; the status bar shows how many are, and the Ports tab where each one goes (`"ports.notifyForwards": true` also announces each
+  with its address, off by default). Ports that were already open (databases, ssh) are only listed, with a Forward
   button. When the server stops listening, its automatic forward goes too; if it starts again (a dev server restarting),
-  it is forwarded again without another announcement. Forwards you made yourself stay until you stop them.
+  it is forwarded again. Forwards you made yourself stay until you stop them.
   `"ports.autoForward": false` turns the automatic part off. A new port is forwarded once a second scan still finds it, so
   servers that live for a moment (test runners, language servers) cost nothing; at most 32 automatic forwards are held. If an
   automatic forward fails because of the connection (it refuses, it is gone), automatic forwarding rests for a minute and

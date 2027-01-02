@@ -69,6 +69,21 @@ fn a_notice_of_any_severity_shows_all_its_buttons_and_a_press_answers_it(cx: &mu
     assert!(!wb.read_with(cx, |wb, _| wb.toast_is_card()));
 }
 
+/// Both noes to automatic pull say where to turn it on later.
+#[gpui::test]
+fn saying_no_to_automatic_pull_tells_where_it_is(cx: &mut TestAppContext) {
+    use crate::git::AutoPullChoice;
+    let (wb, cx) = setup(cx);
+    for choice in [AutoPullChoice::NotNow, AutoPullChoice::Never] {
+        wb.update(cx, |wb, _| wb.notify_with(Notification::new(Severity::Info, NoticeSource::Git, "pull?").sticky().action(NoticeAction::AutoPull(choice))));
+        let serial = newest_serial(&wb, cx);
+        wb.update_in(cx, |wb, window, cx| wb.run_notification_button(serial, 0, window, cx));
+        let said = wb.read_with(cx, |wb, _| wb.notice_text()).unwrap_or_default();
+        assert!(said.contains("Source Control") && said.contains("git.autoPull"), "{choice:?}: {said}");
+        wb.update(cx, |wb, _| wb.close_notice_card());
+    }
+}
+
 /// A question stays until it is answered: another toast that takes its place and goes brings it back, and its × answers it.
 #[gpui::test]
 fn a_question_comes_back_until_answered_and_its_close_button_answers_it(cx: &mut TestAppContext) {

@@ -127,7 +127,9 @@ impl TerminalView {
 
     /// A move the program asked for: a drag while its button is held (`?1002h` or `?1003h`), any move with `?1003h`.
     /// `false` when the program does not follow it (it only reads clicks, or nothing).
-    pub(super) fn report_motion(&mut self, ev: &MouseMoveEvent) -> bool {
+    /// `hover`: moves with no button held are told too (`terminal.mouseHover`). Claude Code's menus select the line the pointer
+    /// is over, so a pointer that merely rests on the terminal changes where the next key goes.
+    pub(super) fn report_motion(&mut self, ev: &MouseMoveEvent, hover: bool) -> bool {
         let mode = *self.term.mode();
         let other = self.program_mouse.other.filter(|code| ev.pressed_button.and_then(other_button_code) == Some(*code));
         let held = other.is_some() || (self.program_mouse.press.is_some() && ev.pressed_button == Some(MouseButton::Left));
@@ -138,7 +140,7 @@ impl TerminalView {
         let wanted = if held {
             mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
         } else {
-            ev.pressed_button.is_none() && mode.contains(TermMode::MOUSE_MOTION)
+            hover && ev.pressed_button.is_none() && mode.contains(TermMode::MOUSE_MOTION)
         };
         if !wanted {
             return false;

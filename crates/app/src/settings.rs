@@ -128,6 +128,8 @@ pub struct Settings {
     /// Where a right click goes while a program reads the mouse: "menu" (the terminal's menu) or "program"
     /// (`terminal.rightClick`; Shift or ⌥ still opens the menu).
     pub terminal_right_click: String,
+    /// A program that reads the mouse is also told where the pointer moves while no button is held (`terminal.mouseHover`).
+    pub terminal_mouse_hover: bool,
     /// zsh, bash, fish and PowerShell mark prompts, commands and their folder (`terminal.shellIntegration`).
     pub terminal_shell_integration: bool,
     /// The bell and program notifications (OSC 9/777) show a notice and flag the taskbar (`terminal.notifications`).
@@ -242,6 +244,8 @@ pub struct Settings {
     pub markdown_paste_url_as_link: bool,
     /// Whether ports opened later over SSH are forwarded automatically.
     pub ports_auto_forward: bool,
+    /// Say where each forward goes when it opens (`ports.notifyForwards`).
+    pub ports_notify_forwards: bool,
     /// Local addresses forwarded ports listen on (`ports.localBind`: this computer only, or every interface).
     pub ports_local_bind: host::forward::LocalBind,
     /// Per-port label, protocol and detection behaviour (`ports.rules`).
@@ -446,6 +450,7 @@ impl Default for Settings {
             terminal_scroll_sensitivity: 2.,
             terminal_allow_clipboard_write: "copy".into(),
             terminal_right_click: "menu".into(),
+            terminal_mouse_hover: false,
             terminal_shell_integration: true,
             terminal_notifications: true,
             terminal_history_persist: true,
@@ -506,6 +511,7 @@ impl Default for Settings {
             word_based_suggestions: true,
             enable_trash: false,
             ports_auto_forward: true,
+            ports_notify_forwards: false,
             ports_local_bind: host::forward::LocalBind::Loopback,
             ports_rules: Vec::new(),
             // Unit tests never launch an installed language server; LSP integration tests turn it on explicitly.
@@ -1130,6 +1136,9 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
     if let Some(v) = r.bool("ports.autoForward") {
         s.ports_auto_forward = v;
     }
+    if let Some(v) = r.bool("ports.notifyForwards") {
+        s.ports_notify_forwards = v;
+    }
     if let Some(v) = r.choice("ports.localBind", &["loopback", "all"]) {
         s.ports_local_bind = if v == "all" { host::forward::LocalBind::All } else { host::forward::LocalBind::Loopback };
     }
@@ -1341,6 +1350,7 @@ fn parse_object(obj: &Map<String, Value>, quiet: &[String]) -> (Settings, Vec<St
         "webPreview.root",
         "lsp.servers",
         "ports.autoForward",
+        "ports.notifyForwards",
         "ports.localBind",
         "ports.rules",
         "editor.autoClosingBrackets",

@@ -161,10 +161,9 @@ const CLOSED_AFTER: u8 = 2;
 pub const MAX_LABEL: usize = 64;
 
 /// What happens when a port is detected on the server (`ports.rules` → `onForward`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnForward {
     /// Forward it and say so.
-    #[default]
     Notify,
     /// Forward it quietly.
     Silent,
@@ -200,18 +199,22 @@ pub struct PortRule {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PortAttrs {
     pub label: Option<String>,
-    pub on_forward: OnForward,
+    /// `None`: no rule says; `ports.notifyForwards` decides whether the forward is announced.
+    pub on_forward: Option<OnForward>,
     pub protocol: Protocol,
+}
+
+impl PortAttrs {
+    /// What to do when the port is found: what its rule says, else announce it only when `announce` (`ports.notifyForwards`).
+    pub fn on_forward(&self, announce: bool) -> OnForward {
+        self.on_forward.unwrap_or(if announce { OnForward::Notify } else { OnForward::Silent })
+    }
 }
 
 /// Values for `port`: the narrowest matching rule wins (a single port beats a range), the first one on a tie.
 pub fn rule_for(rules: &[PortRule], port: u16) -> PortAttrs {
     let best = rules.iter().filter(|r| (r.from..=r.to).contains(&port)).min_by_key(|r| r.to - r.from);
-    best.map_or_else(PortAttrs::default, |r| PortAttrs {
-        label: r.label.clone(),
-        on_forward: r.on_forward.unwrap_or_default(),
-        protocol: r.protocol.unwrap_or_default(),
-    })
+    best.map_or_else(PortAttrs::default, |r| PortAttrs { label: r.label.clone(), on_forward: r.on_forward, protocol: r.protocol.unwrap_or_default() })
 }
 
 /// `ports.rules` from the settings file: `{ "3000": { "label": "web", "onForward": "openBrowser", "protocol": "http" },
@@ -879,6 +882,14 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_says_whether_a_forward_is_announced_before_the_setting_does() {
+        let ruled = PortAttrs { on_forward: Some(OnForward::Notify), ..PortAttrs::default() };
+        assert_eq!(ruled.on_forward(false), OnForward::Notify);
+        assert_eq!(PortAttrs::default().on_forward(false), OnForward::Silent);
+        assert_eq!(PortAttrs::default().on_forward(true), OnForward::Notify);
+    }
+
+    #[test]
     fn port_rules_parse_with_warnings_and_the_narrowest_wins() {
         let json: serde_json::Value = serde_json::from_str(
             r#"{ "3000": { "label": "web", "onForward": "openBrowser" }, "3000-3999": { "protocol": "https", "label": "range" },
@@ -891,9 +902,13 @@ mod tests {
         assert_eq!(rules.len(), 4, "{rules:?}");
         assert_eq!(warn.len(), 9, "every bad key or value is reported: {warn:?}");
         let web = rule_for(&rules, 3000);
-        assert_eq!((web.label.as_deref(), web.on_forward, web.protocol), (Some("web"), OnForward::OpenBrowser, Protocol::Http), "a single port beats a range");
+        assert_eq!(
+            (web.label.as_deref(), web.on_forward, web.protocol),
+            (Some("web"), Some(OnForward::OpenBrowser), Protocol::Http),
+            "a single port beats a range"
+        );
         assert_eq!(rule_for(&rules, 3500).protocol, Protocol::Https);
-        assert_eq!(rule_for(&rules, 9050).on_forward, OnForward::Ignore);
+        assert_eq!(rule_for(&rules, 9050).on_forward, Some(OnForward::Ignore));
         assert_eq!(rule_for(&rules, 80), PortAttrs::default());
     }
 

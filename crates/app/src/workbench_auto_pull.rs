@@ -5,7 +5,7 @@
 use gpui::{Context, Window};
 
 use super::super::notifications_glue::model::{NoticeAction, NoticeSource, Notification, Severity};
-use super::super::{GitToggleAutoPull, Workbench};
+use super::super::{GitToggleAutoPull, Notice, Workbench};
 use crate::git::{AutoPullChoice, Status};
 use crate::settings::Settings;
 
@@ -64,18 +64,25 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A button of the question. The notice is gone already (pressing a button answers it); "Not Now" needs nothing more: it
-    /// is asked once per session, so the next start asks again. Closing the notice is the same answer.
+    /// A button of the question. The notice is gone already (pressing a button answers it). "Not Now" is asked again at the next
+    /// start, as after closing the notice. Both noes say where to turn it on later.
     pub(in crate::workbench) fn auto_pull_chosen(&mut self, choice: AutoPullChoice, window: &mut Window, cx: &mut Context<Self>) {
         match choice {
             AutoPullChoice::Enable => self.set_auto_pull(true, window, cx),
-            AutoPullChoice::NotNow => {}
+            AutoPullChoice::NotNow => self.say_where_auto_pull_is(cx),
             AutoPullChoice::Never => {
+                self.say_where_auto_pull_is(cx);
                 if let Some(Err(e)) = self.persist.state.as_ref().map(|s| s.set(OFFER_KEY, NEVER)) {
                     eprintln!("could not remember {OFFER_KEY}: {e}");
                 }
             }
         }
+    }
+
+    fn say_where_auto_pull_is(&mut self, cx: &mut Context<Self>) {
+        let text = crate::i18n::t("You can turn it on later: Pull Automatically in the … menu of Source Control, or git.autoPull in Settings.");
+        self.notify(NoticeSource::Git, Notice::Info(text.into()));
+        cx.notify();
     }
 
     /// Forget that it was asked, as a new session does, and look again.
