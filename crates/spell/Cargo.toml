@@ -12,4 +12,4 @@ publish = false
 spellbook = "0.4.2"
 
 [dev-dependencies]
-test-home = { version = "0.26.0", path = "../test-home" }
+test-home = { version = "0.27.0", path = "../test-home" }

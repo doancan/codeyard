@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2027-01-02
+
+### Added
+
+- Terminal: a click in the command you are typing at a shell prompt moves the cursor there (needs shell integration).
+- `terminal.mouseHover` and `ports.notifyForwards`, both off by default (see *Changed*).
+- Projects: the list's *…* menu starts with *Go to Project…*, *Next Project* and *Previous Project* and shows their keys (⌃⌘↓ / ⌃⌘↑ on macOS, Ctrl+Alt+Page Down / Page Up elsewhere).
+
+### Changed
+
+- Projects: the groups of this computer and of each SSH host always show their projects; only groups of your own fold. Headers no longer count projects.
+- Closing the last project shows the welcome screen instead of ending Codeyard. Closing the window still ends it.
+- Terminal: programs that read the mouse are no longer told where the pointer moves without a click, so the menus of Claude Code keep their line until you click another. `"terminal.mouseHover": true` brings it back.
+- SSH: a forwarded port is no longer announced with its address. The status bar counts the forwards and the Ports tab lists them; `"ports.notifyForwards": true`, or `"onForward": "notify"` in a port's rule, announces them. A forward that fails still says so.
+
+### Fixed
+
+- Git: after *Not Now* or *Don't Ask Again* to automatic pull, a notice says where to turn it on later, and the settings page finds `git.autoPull` by "automatic" and "pull" in Turkish too.
+- Terminal tabs: the tab under the pointer lights up as a rounded tab and no longer cuts the strip's bottom edge, and its close button shows when it is pointed at.
+- Status bar: the filled SSH entry reaches the window's rounded corner, without a gap beside it.
+
 ## [0.26.0] - 2026-12-30
 
 ### Added
@@ -2924,6 +2945,7 @@ No extensions, no telemetry, no account.
 - **Screen readers.** Support is groundwork only.
 - No extensions, by design.
 
+[0.27.0]: https://github.com/doancan/codeyard/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/doancan/codeyard/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/doancan/codeyard/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/doancan/codeyard/compare/v0.24.0...v0.24.1

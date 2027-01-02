@@ -8,6 +8,8 @@ use gpui::{TestAppContext, VisualTestContext};
 
 #[path = "workbench_project_rail_agent_tests.rs"]
 mod agent;
+#[path = "workbench_project_rail_closing_tests.rs"]
+mod closing;
 #[path = "workbench_project_rail_input_tests.rs"]
 mod input;
 
@@ -27,6 +29,23 @@ fn open_alone(cx: &mut TestAppContext) -> gpui::WindowHandle<Workbench> {
         app.open_window(gpui::WindowOptions::default(), |window, cx| cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx)))
             .expect("a window")
     })
+}
+
+/// A project window with a folder and a running command (OSC 133 C).
+fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
+    let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
+    let shell = rail_shell(name);
+    let w = open_window(cx);
+    w.update(cx, |wb, window, cx| {
+        wb.open_path(&dir, window, cx);
+        wb.set_shell(&shell.to_string_lossy());
+        wb.new_terminal(&NewTerminal, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.print_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    w
 }
 
 /// Two projects: the rail lists both in every window, a terminal that asks for the person marks its project and is the one
@@ -482,9 +501,9 @@ fn a_waiting_terminal_outranks_a_running_one() {
     assert!(Status::Attention < Status::Running);
 }
 
-/// A click on a group's header only folds the group; a click on another project's row shows that project.
+/// A click on a host's header does nothing: its projects always show; a click on another project's row shows that project.
 #[gpui::test]
-fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
+fn a_host_header_never_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
     let (first, second) = (open_window(cx), open_window(cx));
     first.update(cx, |_, window, _| window.activate_window()).unwrap();
@@ -495,9 +514,6 @@ fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppCont
     visual.simulate_click(header, gpui::Modifiers::none());
     visual.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
-    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "it folds its group");
-    visual.simulate_click(header, gpui::Modifiers::none());
-    visual.run_until_parked();
     let row = visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).expect("the other project's row is drawn").center();
     visual.simulate_click(row, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -684,8 +700,7 @@ fn a_folded_group_hides_its_projects_but_the_current_one() {
     );
     folders.toggle_folder(empty);
     folders.toggle_folder(work);
-    folders.toggle_host(None);
-    assert_eq!(shown_lines(&list, &folders, me), [Drawn::Folder(empty), Drawn::Folder(work), Drawn::Row(1), Drawn::Host(None, 2)]);
+    assert_eq!(shown_lines(&list, &folders, me), [Drawn::Folder(empty), Drawn::Folder(work), Drawn::Row(1), Drawn::Host(None, 2), Drawn::Row(2)]);
 }
 
 /// A folder whose members are all closed shows a hint row where they would be; a closed member is never drawn, an open one
@@ -812,20 +827,22 @@ fn folders_are_made_from_the_palette_and_kept(cx: &mut TestAppContext) {
     assert_eq!(folders(cx), saved);
 }
 
-/// The value of an earlier version (the folded host groups) becomes the folded groups of `Folders` at the first start.
+/// A host group folded in an earlier version shows its projects.
 #[gpui::test]
-fn the_folded_groups_of_an_earlier_version_are_kept(cx: &mut TestAppContext) {
+fn a_host_group_folded_in_an_earlier_version_shows_its_projects(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
-    let w = open_window(cx);
-    w.update(cx, |wb, _, cx| {
-        wb.persist.state.as_ref().expect("state").set(FOLDED_KEY, r#"[null,"mess-d"]"#).expect("saved");
-        // As at a start: nothing read yet.
-        cx.remove_global::<ProjectsOpen>();
-        wb.load_projects_state(cx);
-    })
-    .unwrap();
-    let f = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
-    assert_eq!(f.folded_hosts, [None, Some("mess-d".to_string())]);
+    let (first, second) = (open_window(cx), open_window(cx));
+    first
+        .update(cx, |wb, window, cx| {
+            let saved = r#"{"version":1,"folders":[],"order":[],"folded_hosts":[null],"mute":[]}"#;
+            wb.persist.state.as_ref().expect("state").set(FOLDERS_KEY, saved).expect("saved");
+            cx.remove_global::<ProjectsOpen>();
+            wb.toggle_project_rail(&ToggleProjectRail, window, cx);
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).is_some());
 }
 
 /// Move Project Up and Down reorder this project among those shown next to it.
@@ -1367,8 +1384,7 @@ fn a_lost_project_reconnects_to_its_folder_from_the_list(cx: &mut TestAppContext
     let p = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
     let labels: Vec<String> = project_menu(&p, &Folders::default()).into_iter().map(|(i, _)| i.label.to_string()).collect();
     assert!(labels.contains(&t("Reconnect").to_string()), "{labels:?}");
-    let header: Vec<String> =
-        host_menu(&Some("mess-d".into()), &Folders::default(), std::slice::from_ref(&p)).into_iter().map(|(i, _)| i.label.to_string()).collect();
+    let header: Vec<String> = host_menu(&Some("mess-d".into()), std::slice::from_ref(&p)).into_iter().map(|(i, _)| i.label.to_string()).collect();
     assert_eq!(header[0], tf("Reconnect All on {}", &[&"mess-d"]));
     assert!(!header.contains(&tf("Open Folder on {}…", &[&"mess-d"])));
     w.update(cx, |wb, window, cx| {
@@ -1876,83 +1892,6 @@ fn rail_shell(name: &str) -> std::path::PathBuf {
     }
 }
 
-/// A project window with a folder and a running command (OSC 133 C).
-fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
-    let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
-    let shell = rail_shell(name);
-    let w = open_window(cx);
-    w.update(cx, |wb, window, cx| {
-        wb.open_path(&dir, window, cx);
-        wb.set_shell(&shell.to_string_lossy());
-        wb.new_terminal(&NewTerminal, window, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
-    term.update(cx, |t, _| t.print_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
-    w
-}
-
-fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
-    cx.update(|cx| cx.windows().iter().any(|h| h.window_id() == w.window_id()))
-}
-
-/// Close Project (the row's ×, the menu, ⇧⌘W) asks first while a command or an agent runs in the project, since closing it
-/// ends them; Cancel keeps it, Close Project closes it. A project with nothing running closes without a word.
-#[gpui::test]
-fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let busy = running_project(cx, "rail-close-busy");
-    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(cx.has_pending_prompt(), "asks before ending the command");
-    cx.simulate_prompt_answer(t("Cancel"));
-    cx.run_until_parked();
-    assert!(is_open(busy, cx), "Cancel keeps the project");
-    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    cx.simulate_prompt_answer(t("Close Project"));
-    cx.run_until_parked();
-    assert!(!is_open(busy, cx), "closed once the person said so");
-
-    let idle = open_window(cx);
-    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-close-idle"));
-    idle.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
-    cx.run_until_parked();
-    idle.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(!cx.has_pending_prompt(), "nothing runs: nothing to ask");
-    assert!(!is_open(idle, cx));
-}
-
-/// A command that is alive but quiet (`sleep`, a REPL waiting for input) is not shown as running, yet closing still ends it,
-/// so the question is still asked.
-#[gpui::test]
-fn closing_asks_while_a_quiet_command_is_alive(cx: &mut TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let quiet = running_project(cx, "rail-close-quiet");
-    let term = quiet.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
-    term.update(cx, |t, _| t.set_quiet_for_test(std::time::Duration::from_secs(60)));
-    let status = quiet.update(cx, |wb, window, cx| {
-        let me = window.window_handle().window_id();
-        wb.rail_projects(window, cx).into_iter().find(|p| p.id == me).unwrap().status
-    });
-    assert_eq!(status.unwrap(), Status::Idle, "quiet for a minute: nothing happens");
-    quiet.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(cx.has_pending_prompt(), "it still runs, and closing ends it");
-    cx.simulate_prompt_answer(t("Cancel"));
-}
-
-/// The question names the project and how many commands or agents end with it.
-#[test]
-fn the_close_question_says_what_ends() {
-    let q = crate::questions::close_project("erp", 2);
-    assert_eq!(q.title, tf("Close {}?", &[&"erp"]));
-    assert!(q.detail.as_deref().is_some_and(|d| d.contains('2')), "{:?}", q.detail);
-    assert_eq!(q.buttons.first().map(String::as_str), Some(t("Close Project")));
-}
-
 /// Windows reuse the places of closed ones: the list still lists them in the order they were opened.
 #[gpui::test]
 fn a_window_opened_later_is_listed_later_even_in_a_reused_place(cx: &mut TestAppContext) {
@@ -1993,13 +1932,13 @@ fn unreadable_saved_groups_are_kept_aside_before_a_change(cx: &mut TestAppContex
         wb.persist.state.as_ref().expect("state").set(FOLDERS_KEY, "{oops").expect("saved");
         cx.remove_global::<ProjectsOpen>();
         wb.load_projects_state(cx);
-        wb.edit_folders(cx, |f| f.toggle_host(None));
+        wb.edit_folders(cx, |f| f.create("Work"));
     })
     .unwrap();
     assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"), "the damaged value is kept");
     assert!(saved(cx, FOLDERS_KEY).is_some_and(|v| Folders::parse(&v).is_some()), "and the change is saved");
     // A later change does not replace what was kept aside with a readable value.
-    w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.toggle_host(None))).unwrap();
+    w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Later"))).unwrap();
     assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"));
 }
 
@@ -2180,7 +2119,7 @@ fn entries_that_would_do_nothing_are_off() {
     assert_eq!(enabled(&menu, RailCmd::Switch), Some(false));
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(false));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(true));
-    let menu = with_place(host_menu(&None, &Folders::default(), &[]), false, Ends { first: false, last: true });
+    let menu = with_place(host_menu(&None, &[]), false, Ends { first: false, last: true });
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(true));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(false));
 }
@@ -2188,7 +2127,7 @@ fn entries_that_would_do_nothing_are_off() {
 /// A header's tooltip says its whole name (a long one is cut short in the list).
 #[test]
 fn a_headers_tooltip_says_its_whole_name() {
-    let tip = super::rail_view::header_tip("a-very-long-host-name.example.com", false, false);
+    let tip = super::rail_view::header_tip("a-very-long-host-name.example.com", false);
     assert!(tip.starts_with("a-very-long-host-name.example.com\n"), "{tip}");
 }
 
@@ -2475,7 +2414,7 @@ fn host_appearance_keeps_the_alias_and_reports_live_connections() {
     assert_eq!(details.stripe, p.info, "the configured host colour also marks the whole group");
     assert!(details.description.contains("build"));
     assert!(details.description.ends_with(" · 23 ms"));
-    assert!(super::rail_view::header_tip(&details.description, false, false).contains("23 ms"));
+    assert!(details.description.contains("23 ms"));
     assert_eq!(details.status, p.success);
     assert!(!summary(&[&lost]).description.contains(" ms"));
     assert_eq!(summary(&[&lost]).status, p.danger);

@@ -691,14 +691,48 @@ fn a_program_that_follows_drags_gets_every_cell_of_the_drag(cx: &mut TestAppCont
     assert!(term.read_with(cx, |t, _| !t.shift_hint && t.selected_text().is_none()), "the program selects, not the terminal");
 }
 
-/// With `?1003h` the program also hears the mouse move with no button held (Claude Code highlights what it hovers).
+/// A pointer that only moves over the terminal tells the program nothing, whatever it asked for (`?1003h`): Claude Code's menus
+/// would select the line under it. `terminal.mouseHover` tells it.
 #[gpui::test]
-fn any_motion_mode_reports_hover_moves(cx: &mut TestAppContext) {
+fn hover_moves_reach_the_program_only_when_asked_for(cx: &mut TestAppContext) {
     let (host, term, cx) = recording_terminal(cx, b"\x1b[?1003h\x1b[?1006hhello");
     let at = term.read_with(cx, |t, _| t.cell_center(0, 2));
     cx.simulate_mouse_move(at, None, Modifiers::none());
+    assert!(host.inputs.lock().unwrap().is_empty(), "off by default");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[<0;3;1M".to_vec(), b"\x1b[<0;3;1m".to_vec()], "a click still goes there");
+    host.inputs.lock().unwrap().clear();
+    cx.update(|_, cx| cx.update_global::<crate::settings::Settings, _>(|s, _| s.terminal_mouse_hover = true));
     cx.simulate_mouse_move(point(at.x + px(1.), at.y), None, Modifiers::none());
+    cx.simulate_mouse_move(at, None, Modifiers::none());
     assert_eq!(*host.inputs.lock().unwrap(), vec![b"\x1b[<35;3;1M".to_vec()]);
+}
+
+/// A click in the command being typed moves the shell's cursor to that character; outside it, or over a suggestion, nothing is sent.
+#[gpui::test]
+fn a_click_in_the_typed_command_moves_the_cursor(cx: &mut TestAppContext) {
+    let (host, term, cx) = recording_terminal(cx, "\x1b]133;A\x07$ \x1b]133;B\x07echo 你 abc".as_bytes());
+    let click = |cx: &mut VisualTestContext, row: usize, col: usize| {
+        let at = term.read_with(cx, |t, _| t.cell_center(row, col));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        std::mem::take(&mut *host.inputs.lock().unwrap()).concat()
+    };
+    assert_eq!(click(cx, 0, 11), b"\x1b[D\x1b[D", "before the b");
+    assert_eq!(click(cx, 0, 2), b"\x1b[D".repeat(10), "a wide character is one step");
+    assert_eq!(click(cx, 0, 0), b"\x1b[D".repeat(10), "the prompt itself: the start of the command");
+    assert!(click(cx, 0, 13).is_empty(), "it is there already");
+    assert!(click(cx, 3, 4).is_empty(), "not in the command");
+    // The shell moved its cursor to the b: a click further right goes on from there, and one past the end to the end.
+    term.update(cx, |t, _| t.feed(b"\x1b[2D"));
+    assert_eq!(click(cx, 0, 12), b"\x1b[C");
+    assert_eq!(click(cx, 0, 30), b"\x1b[C\x1b[C", "the end of the command");
+    term.update(cx, |t, _| t.feed(b"\x1b[2C"));
+    term.update(cx, |t, _| t.feed(b"\x1b[90mdef\x1b[0m\x1b[3D"));
+    assert!(click(cx, 0, 15).is_empty(), "a suggestion is not accepted by a click");
+    term.update(cx, |t, _| t.feed(b"\r\n\x1b]133;C\x07out"));
+    assert!(click(cx, 0, 4).is_empty(), "a command runs");
 }
 
 /// The middle button goes to a program that reads the mouse (press, drag and release), not to a paste; Shift keeps it ours.

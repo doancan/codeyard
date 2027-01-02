@@ -263,7 +263,6 @@ Breakpoints are deactivated: the program runs past them.
 Breaks when the value is written; for this debug session only.	
 Brightness	
 Bring a folder's tabs back when you open it (unsaved changes come back either way: files.hotExit)	
-Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	
 Build and Open	
 Build failed: {}	
 Build for target	
@@ -2362,6 +2361,7 @@ Open Project
 Open Recent	
 Open SBOM	
 Open SSH Config File	
+Open Settings	
 Open Settings (JSON)	
 Open Setup Instructions	
 Open System Settings	
@@ -2676,6 +2676,7 @@ Pull Automatically
 Pull Requests: Show…	
 Pull again	
 Pull also fetches all tags	
+Pull automatically what others pushed when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	
 Pull automatically when others push? Only a branch with no commits or changes of its own is moved.	
 Pull failed: {}	
 Pull from…	
@@ -3251,6 +3252,7 @@ Show Quick Fixes
 Show Stash…	
 Show Warnings	
 Show a color swatch next to #rrggbb values	
+Show a message with the address when a port is forwarded	
 Show a tooltip when the mouse rests on a word	
 Show changed files	
 Show code lenses (reference counts, run/debug) above symbols	
@@ -3502,6 +3504,7 @@ Tasks: Run Build Task
 Tasks: Run Task…	
 Tasks: Run Test Task	
 Tasks: Terminate Task	
+Tell programs that read the mouse where the pointer moves without a click. Menus in Claude Code then select the line under the pointer	
 Temporary transfer data is removed. Changes already made at the destination may remain.	
 Terminal	
 Terminal colour	
@@ -4262,6 +4265,7 @@ Write to the clipboard
 YAML schema for {}	
 You are connected to “{}”. Disconnect first.	
 You can restore it from the Trash.	
+You can turn it on later: Pull Automatically in the … menu of Source Control, or git.autoPull in Settings.	
 You do not have permission to do that.	
 You have unsaved changes	
 You have {}	
@@ -4412,7 +4416,6 @@ files not found in the toolchain
 files.associations.{}: expected a language name or extension	
 files.autoSave: unknown value {} (off, afterDelay, onFocusChange)	
 flatten depth must not be negative	
-folded	
 folder	
 forwarding…	
 from ~/.ssh/config (a backup is kept)	
@@ -4682,7 +4685,6 @@ unexpected GitHub response: {}
 unexpected gh output	
 unexpected gh output: {}	
 unexpected output: {}	
-unfolded	
 unknown command “{}”	
 unknown error	
 unknown language {}	

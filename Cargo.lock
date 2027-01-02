@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -209,7 +209,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "buffer"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "ropey",
  "test-home",
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "codeyard-extension"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "ext-ui",
  "serde",
@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "codeyard-extension-test"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "codeyard-extension",
  "ext-manifest",
@@ -1820,7 +1820,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "cyx"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "ext-api",
@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "ext-api"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "codeyard-extension",
  "ext-manifest",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "ext-core"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "ext-manifest",
@@ -2268,7 +2268,7 @@ dependencies = [
 
 [[package]]
 name = "ext-host"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2288,7 +2288,7 @@ dependencies = [
 
 [[package]]
 name = "ext-manifest"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2298,7 +2298,7 @@ dependencies = [
 
 [[package]]
 name = "ext-net"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "ext-manifest",
  "http-body",
@@ -2314,7 +2314,7 @@ dependencies = [
 
 [[package]]
 name = "ext-pkg"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "ext-api",
  "ext-manifest",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "ext-proto"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "ext-api",
  "ext-manifest",
@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "ext-ui"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "ext-manifest",
@@ -3500,7 +3500,7 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "agent",
  "dirs 7.0.0",
@@ -5475,7 +5475,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "postcard",
  "serde",
@@ -6360,7 +6360,7 @@ dependencies = [
 
 [[package]]
 name = "schema"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "jsonschema",
  "serde_json",
@@ -6818,7 +6818,7 @@ dependencies = [
 
 [[package]]
 name = "spell"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "spellbook",
  "test-home",
@@ -6904,7 +6904,7 @@ dependencies = [
 
 [[package]]
 name = "state"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "rusqlite",
  "test-home",
@@ -7168,7 +7168,7 @@ dependencies = [
 
 [[package]]
 name = "syntax"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "cc",
  "libc",
@@ -7284,7 +7284,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "task-engine"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "fancy-regex",
  "serde_json",
@@ -7327,14 +7327,14 @@ dependencies = [
 
 [[package]]
 name = "test-home"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "theme"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde_json",
  "test-home",
@@ -9726,7 +9726,7 @@ dependencies = [
 
 [[package]]
 name = "yard"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "ext-api",
  "ext-core",
@@ -9785,9 +9785,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.2"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
+checksum = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -9820,9 +9820,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.2"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
+checksum = "3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

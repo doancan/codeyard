@@ -2490,6 +2490,8 @@ fn ssh_ports_are_forwarded_automatically(cx: &mut TestAppContext) {
     // The status bar shows the plug icon and the count of active forwards, no words.
     cx.run_until_parked();
     assert!(cx.debug_bounds("ports-indicator").is_some(), "the status bar shows the forwarded ports");
+    let said = wb.read_with(cx, |wb, _| wb.history_for_test().iter().map(|n| n.message.to_string()).collect::<Vec<_>>());
+    assert!(!said.iter().any(|m| m.contains("is forwarded")), "no message about it by default (ports.notifyForwards): {said:?}");
     // The server is this machine, so our own local port shows up as a "new port"; it must not be forwarded again.
     for _ in 0..3 {
         tick(cx);

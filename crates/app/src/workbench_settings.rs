@@ -209,7 +209,7 @@ pub const CATALOG: &[Entry] = &[
     e(
         "git.autoPull",
         crate::i18n::tr(
-            "Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it",
+            "Pull automatically what others pushed when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it",
         ),
         Kind::Choice(&["off", "open", "always"]),
     ),
@@ -246,6 +246,13 @@ pub const CATALOG: &[Entry] = &[
         "terminal.rightClick",
         crate::i18n::tr("Where a right click goes while a program in the terminal reads the mouse: the terminal's menu or the program (Shift opens the menu)"),
         Kind::Choice(&["menu", "program"]),
+    ),
+    e(
+        "terminal.mouseHover",
+        crate::i18n::tr(
+            "Tell programs that read the mouse where the pointer moves without a click. Menus in Claude Code then select the line under the pointer",
+        ),
+        Kind::Bool,
     ),
     e("terminal.fontSize", crate::i18n::tr("Font size of the terminal"), Kind::Number { min: 6., max: 48. }),
     e("terminal.fontFamily", crate::i18n::tr("Terminal font (empty: the editor's font)"), Kind::Text),
@@ -339,6 +346,7 @@ pub const CATALOG: &[Entry] = &[
         Kind::Bool,
     ),
     e("ports.autoForward", crate::i18n::tr("Forward ports opened on SSH hosts"), Kind::Bool),
+    e("ports.notifyForwards", crate::i18n::tr("Show a message with the address when a port is forwarded"), Kind::Bool),
     e("ports.localBind", crate::i18n::tr("Where forwarded ports listen: this computer only, or every network interface"), Kind::Choice(&["loopback", "all"])),
     e("lsp.enabled", crate::i18n::tr("Start language servers"), Kind::Bool),
     // --- Rust and Cargo (how Run, Debug and Test build; the lists `rust.features` and `rust.semanticModifiers` are in the file) ---
@@ -615,6 +623,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "search.structural.maxFiles" => json!(s.search_structural_max_files),
         "terminal.allowClipboardWrite" => json!(s.terminal_allow_clipboard_write),
         "terminal.rightClick" => json!(s.terminal_right_click),
+        "terminal.mouseHover" => json!(s.terminal_mouse_hover),
         "terminal.allowClearHistory" => json!(s.terminal_allow_clear_history),
         "terminal.images" => json!(s.terminal_images),
         "terminal.stickyScroll.enabled" => json!(s.terminal_sticky_scroll),
@@ -645,6 +654,7 @@ pub fn current(s: &Settings, key: &str) -> Value {
         "window.restoreSession" => json!(s.restore_session),
         "window.startup" => json!(s.startup.id()),
         "ports.autoForward" => json!(s.ports_auto_forward),
+        "ports.notifyForwards" => json!(s.ports_notify_forwards),
         "ports.localBind" => json!(if s.ports_local_bind == host::forward::LocalBind::All { "all" } else { "loopback" }),
         "lsp.enabled" => json!(s.lsp_enabled),
         "rust.profile" => json!(s.rust_build.profile.clone().unwrap_or_default()),

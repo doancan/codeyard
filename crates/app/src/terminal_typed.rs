@@ -31,6 +31,12 @@ pub(super) struct Typing {
     pub(super) broken: bool,
 }
 
+/// Shells draw the suggested rest of a command dim or in the gray of the palette.
+fn is_suggestion(cell: &alacritty_terminal::term::cell::Cell) -> bool {
+    use alacritty_terminal::vte::ansi::{Color, NamedColor};
+    cell.flags.contains(Flags::DIM) || matches!(cell.fg, Color::Named(NamedColor::BrightBlack) | Color::Indexed(8))
+}
+
 impl TerminalView {
     /// Where the cursor is, as a recorded line and column; a cursor waiting to wrap stands past the last column.
     fn cursor_place(&self) -> (i64, usize) {
@@ -142,6 +148,53 @@ impl TerminalView {
         let blank = |c: usize| matches!(row[Column(c)].c, ' ' | '\0');
         let Some(end) = (from..=last).rev().find(|&c| !blank(c)) else { return false };
         end + RIGHT_PROMPT_MARGIN >= width && (from..end).any(|c| blank(c) && !row[Column(c)].flags.contains(Flags::WIDE_CHAR_SPACER))
+    }
+
+    /// A click in the command being typed moves the shell's cursor there, by the arrow keys it takes. Elsewhere, or when the cells
+    /// cannot be trusted to hold what was typed, a click moves nothing.
+    pub(super) fn move_cursor_to(&mut self, at: GridPoint) {
+        if let Some(steps) = self.steps_to(at) {
+            let arrow = match (steps < 0, self.term.mode().contains(TermMode::APP_CURSOR)) {
+                (true, false) => b"\x1b[D",
+                (true, true) => b"\x1bOD",
+                (false, false) => b"\x1b[C",
+                (false, true) => b"\x1bOC",
+            };
+            self.write(arrow.repeat(steps.unsigned_abs()));
+        }
+    }
+
+    /// How many characters `at` is after the cursor (negative: before it), held inside the typed command.
+    fn steps_to(&self, at: GridPoint) -> Option<isize> {
+        let typing = self.marks.typing.as_ref().filter(|_| self.at_prompt())?;
+        let width = self.term.columns();
+        if typing.broken || typing.columns != width || self.row_prefix(typing.start.0, typing.start.1)? != typing.prefix {
+            return None;
+        }
+        let row = self.history() + at.line.0 as i64 + self.marks.shift;
+        if !(typing.start.0..=typing.end.0).contains(&row) {
+            return None;
+        }
+        let cursor = self.cursor_place();
+        let target = (row, at.column.0).clamp(typing.start, typing.end.max(cursor));
+        let (from, to) = (cursor.min(target), cursor.max(target));
+        let mut steps = 0;
+        for line in from.0..=to.0 {
+            let cells = &self.term.grid()[self.grid_line(line)?];
+            // A row that ends before its edge is a line of its own: how the shell's keys cross it is not known.
+            if line < to.0 && !cells[Column(width - 1)].flags.contains(Flags::WRAPLINE) {
+                return None;
+            }
+            let (first, end) = (if line == from.0 { from.1 } else { 0 }, if line == to.0 { to.1 } else { width });
+            for cell in (first..end.min(width)).map(|c| &cells[Column(c)]) {
+                // A suggestion drawn after the cursor (fish, zsh-autosuggestions) is not typed: → would accept it.
+                if target > cursor && is_suggestion(cell) {
+                    return Some(steps).filter(|steps| *steps != 0);
+                }
+                steps += isize::from(!cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER));
+            }
+        }
+        Some(if target < cursor { -steps } else { steps }).filter(|steps| *steps != 0)
     }
 
     /// OSC 7: a folder the shell changed to is kept for the recent folders.

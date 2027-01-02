@@ -33,6 +33,7 @@ Hide Others	Diğerlerini Gizle
 Show All	Tümünü Göster
 Quit Codeyard	Codeyard'dan Çık
 Settings…	Ayarlar…
+Open Settings	Ayarları Aç
 Open Settings (JSON)	Ayarları Aç (JSON)
 Keyboard Shortcuts	Klavye Kısayolları
 Color Theme…	Renk Teması…
@@ -4511,13 +4512,16 @@ Remove Worktree…	Worktree'yi Kaldır…
 Showing the latest {} commits.	Son {} commit gösteriliyor.
 No commit among the latest {} matches.	Yüklenen son {} commit içinde eşleşen yok.
 Uncommitted changes	Kaydedilmemiş değişiklikler
-Bring in what others pushed by itself when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	Dalın kendine ait bir şeyi yoksa başkalarının gönderdiklerini kendiliğinden getir: asla, klasör açılınca ya da her fetch'ten sonra. Yalnızca kendi ayarlarınız; bir klasör bunu değiştiremez
+Pull automatically what others pushed when the branch has nothing of its own: never, when a folder opens, or after every fetch. Your own settings only; a folder cannot change it	Otomatik pull: dalın kendine ait bir şeyi yoksa başkalarının gönderdiklerini çek: asla, klasör açılınca ya da her fetch'ten sonra. Yalnızca kendi ayarlarınız; bir klasör bunu değiştiremez
 Not pushed yet. Sync sends it.	Henüz gönderilmedi. Sync bunu gönderir.
 Pulled {} new commit.|Pulled {} new commits.	{} yeni commit çekildi.
 Automatic pull is waiting: {}	Otomatik pull bekliyor: {}
 tracked files have changes	izlenen dosyalarda değişiklik var
 this branch has commits the upstream does not	bu dalda upstream'de olmayan commit'ler var
 a merge, rebase, cherry-pick or another git command is running	bir merge, rebase, cherry-pick ya da başka bir git komutu sürüyor
+You can turn it on later: Pull Automatically in the … menu of Source Control, or git.autoPull in Settings.	Daha sonra açabilirsiniz: Kaynak Denetimi'nin … menüsündeki Otomatik Pull Yap ya da Ayarlar'daki git.autoPull.
+Tell programs that read the mouse where the pointer moves without a click. Menus in Claude Code then select the line under the pointer	Fareyi okuyan programlara, tıklama olmadan imlecin nerede gezdiğini de bildir. Claude Code menüleri o zaman imlecin altındaki satırı seçer
+Show a message with the address when a port is forwarded	Bir bağlantı noktası yönlendirildiğinde adresini bir iletiyle göster
 Automatic pull failed: {}	Otomatik pull başarısız oldu: {}
 The checked-out commit changed while you were asked. Nothing was pushed: try again.	Sorulurken çıkış yapılan commit değişti. Hiçbir şey gönderilmedi: yeniden deneyin.
 not pushed yet	henüz gönderilmedi
@@ -4949,8 +4953,6 @@ Reveal in File Manager	Dosya Yöneticisinde Göster
 Switch to Project	Projeye Geç
 Whenever a Project Is out of Sight	Bir Proje Görünmediği Her An
 While Codeyard Is in the Background	Codeyard Arka Plandayken
-folded	katlı
-unfolded	açık
 Projects: Reveal Project in File Manager	Projeler: Projeyi Dosya Yöneticisinde Göster
 entry {0}: {1} must be a whole number such as 1	girdi {0}: {1} 1 gibi bir tam sayı olmalı
 Disconnect from {}?	{} ile bağlantı kesilsin mi?

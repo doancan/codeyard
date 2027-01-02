@@ -8,13 +8,13 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-agent = { version = "0.26.0", path = "../agent" }
-proto = { version = "0.26.0", path = "../proto" }
+agent = { version = "0.27.0", path = "../agent" }
+proto = { version = "0.27.0", path = "../proto" }
 dirs = "7.0.0"
 sha2 = "0.11.1"
 
 [dev-dependencies]
-test-home = { version = "0.26.0", path = "../test-home" }
+test-home = { version = "0.27.0", path = "../test-home" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

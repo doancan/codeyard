@@ -200,7 +200,7 @@ fn closing_or_quitting_with_unsaved_changes_asks_and_cancel_keeps_everything(cx:
     let (wb, cx) = setup(cx);
     open(&wb, &dir.join("a.txt"), cx);
     cx.simulate_input("new ");
-    wb.update_in(cx, |wb, window, cx| wb.confirm_close(window, cx));
+    wb.update_in(cx, |wb, window, cx| wb.confirm_close(|_, window, _| window.remove_window(), window, cx));
     cx.run_until_parked();
     shows(cx, &crate::questions::close_window_unsaved());
     crate::question::cancel_keeps_focus(&wb, cx, "Cancel");
