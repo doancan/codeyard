@@ -57,7 +57,10 @@ pub(crate) fn kill_the_bridge_and_wait_for_the_reconnect(
 fn an_unknown_host_name_fails_with_a_reason_and_local_work_continues(cx: &mut TestAppContext) {
     let Some(_sshd) = crate::test_sshd::start("err-badhost") else { return };
     let (wb, cx) = setup(cx);
-    wb.update_in(cx, |w, window, cx| w.connect("no-such-host.invalid".into(), window, cx));
+    // A label over DNS's 63 characters fails without a query. A plain made-up name does not on every network: some routers
+    // answer any name, even under `.invalid`, with their own address.
+    let unknown = format!("{}.invalid", "x".repeat(64));
+    wb.update_in(cx, |w, window, cx| w.connect(unknown, window, cx));
     wait_secs(cx, 40, "the connection to fail", |cx| {
         tick(cx);
         conn(&wb, cx).starts_with("failed")
