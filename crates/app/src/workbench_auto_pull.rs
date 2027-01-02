@@ -4,8 +4,8 @@
 
 use gpui::{Context, Window};
 
-use super::super::notifications_glue::model::{NoticeAction, NoticeSource, Notification, Severity};
-use super::super::{GitToggleAutoPull, Notice, Workbench};
+use super::super::notifications_glue::model::{Action, NoticeAction, NoticeSource, Notification, Severity};
+use super::super::{GitToggleAutoPull, Workbench};
 use crate::git::{AutoPullChoice, Status};
 use crate::settings::Settings;
 
@@ -81,7 +81,11 @@ impl Workbench {
 
     fn say_where_auto_pull_is(&mut self, cx: &mut Context<Self>) {
         let text = crate::i18n::t("You can turn it on later: Pull Automatically in the … menu of Source Control, or git.autoPull in Settings.");
-        self.notify(NoticeSource::Git, Notice::Info(text.into()));
+        // With its button it is a card: the status bar would cut the sentence.
+        self.notify_with(
+            Notification::new(Severity::Info, NoticeSource::Git, text)
+                .action(Action { label: crate::i18n::tr("Open Settings"), command: "Preferences: Open Settings" }),
+        );
         cx.notify();
     }
 

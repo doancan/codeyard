@@ -357,9 +357,10 @@ pub(in crate::workbench) fn plus_menu(host: Option<&str>, recents: bool) -> Vec<
         .collect()
 }
 
-/// The header's "…". Going from project to project comes first, with its keys (`show_rail_menu`).
-pub(in crate::workbench) fn more_menu(layout: rail_layout::Layout) -> Vec<(MenuItem, RailCmd)> {
-    vec![
+/// The header's "…". Going from project to project comes first, with its keys (`show_rail_menu`). `foldable`: there are groups
+/// that fold (`Folders::folders`).
+pub(in crate::workbench) fn more_menu(layout: rail_layout::Layout, foldable: bool) -> Vec<(MenuItem, RailCmd)> {
+    let mut menu = vec![
         (MenuItem::new(t("Go to Project…")), RailCmd::GoTo),
         (MenuItem::new(t("Next Project")), RailCmd::Next),
         (MenuItem::new(t("Previous Project")), RailCmd::Previous),
@@ -369,9 +370,12 @@ pub(in crate::workbench) fn more_menu(layout: rail_layout::Layout) -> Vec<(MenuI
         (submenu(t("Notifications")).separator(), RailCmd::Notifications),
         (MenuItem::new(t("Reopen Closed Project")).separator(), RailCmd::ReopenClosed),
         (MenuItem::new(t("Reopen Last Projects")), RailCmd::ReopenLast),
-        (MenuItem::new(t("Fold All")).separator(), RailCmd::FoldAll),
-        (MenuItem::new(t("Unfold All")), RailCmd::UnfoldAll),
-    ]
+    ];
+    if foldable {
+        menu.push((MenuItem::new(t("Fold All")).separator(), RailCmd::FoldAll));
+        menu.push((MenuItem::new(t("Unfold All")), RailCmd::UnfoldAll));
+    }
+    menu
 }
 
 /// *Notifications ▸*: `terminal.systemNotifications`.

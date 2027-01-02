@@ -517,7 +517,8 @@ impl Workbench {
             let recents = !self.recent_lines(window, cx).is_empty();
             plus_menu(self.host_alias().as_deref(), recents)
         } else {
-            more_menu(cx.global::<ProjectsOpen>().layout)
+            let open = cx.global::<ProjectsOpen>();
+            more_menu(open.layout, !open.folders.folders.is_empty())
         };
         self.show_rail_menu(menu, RailItem::Header, at, window, cx);
     }

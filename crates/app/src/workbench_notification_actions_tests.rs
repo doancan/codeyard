@@ -80,6 +80,7 @@ fn saying_no_to_automatic_pull_tells_where_it_is(cx: &mut TestAppContext) {
         wb.update_in(cx, |wb, window, cx| wb.run_notification_button(serial, 0, window, cx));
         let said = wb.read_with(cx, |wb, _| wb.notice_text()).unwrap_or_default();
         assert!(said.contains("Source Control") && said.contains("git.autoPull"), "{choice:?}: {said}");
+        assert!(wb.read_with(cx, |wb, _| wb.toast_is_card()), "the whole sentence shows");
         wb.update(cx, |wb, _| wb.close_notice_card());
     }
 }

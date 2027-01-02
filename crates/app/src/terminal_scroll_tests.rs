@@ -724,6 +724,11 @@ fn a_click_in_the_typed_command_moves_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(click(cx, 0, 0), b"\x1b[D".repeat(10), "the prompt itself: the start of the command");
     assert!(click(cx, 0, 13).is_empty(), "it is there already");
     assert!(click(cx, 3, 4).is_empty(), "not in the command");
+    // The shell moved its cursor to the b: a click further right goes on from there, and one past the end to the end.
+    term.update(cx, |t, _| t.feed(b"\x1b[2D"));
+    assert_eq!(click(cx, 0, 12), b"\x1b[C");
+    assert_eq!(click(cx, 0, 30), b"\x1b[C\x1b[C", "the end of the command");
+    term.update(cx, |t, _| t.feed(b"\x1b[2C"));
     term.update(cx, |t, _| t.feed(b"\x1b[90mdef\x1b[0m\x1b[3D"));
     assert!(click(cx, 0, 15).is_empty(), "a suggestion is not accepted by a click");
     term.update(cx, |t, _| t.feed(b"\r\n\x1b]133;C\x07out"));

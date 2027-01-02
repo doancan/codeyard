@@ -164,7 +164,7 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Header, plus_menu(Some("box"), false)),
         (RailItem::Header, recent_submenu_for_test()),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), ..p.clone() }, &folders)),
-        (RailItem::Header, more_menu(Default::default())),
+        (RailItem::Header, more_menu(Default::default(), true)),
         (RailItem::Header, mode_choices(crate::workbench::rail_notify::NotifyMode::Always)),
     ];
     let commands = w.read_with(cx, |wb, _| wb.commands()).unwrap();
@@ -206,9 +206,12 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     let more = visual.debug_bounds("project-rail-more").expect("drawn").center();
     visual.simulate_click(more, gpui::Modifiers::none());
     visual.run_until_parked();
-    assert_eq!(menu_labels(w[0], cx), more_menu(Default::default()).into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
+    assert!(!menu_labels(w[0], cx).contains(&t("Fold All").to_string()), "nothing folds yet");
+    assert_eq!(menu_labels(w[0], cx), more_menu(Default::default(), false).into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
+    visual.simulate_keystrokes("escape");
     // Its entries run the palette's commands.
     let group = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Work"))).unwrap();
+    visual.run_until_parked();
     let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(group).unwrap().folded);
     for (label, want) in [(t("Fold All"), true), (t("Unfold All"), false)] {
         if w[0].read_with(cx, |wb, _| wb.menu.is_none()).unwrap() {

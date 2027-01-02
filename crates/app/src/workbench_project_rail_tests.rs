@@ -8,6 +8,8 @@ use gpui::{TestAppContext, VisualTestContext};
 
 #[path = "workbench_project_rail_agent_tests.rs"]
 mod agent;
+#[path = "workbench_project_rail_closing_tests.rs"]
+mod closing;
 #[path = "workbench_project_rail_input_tests.rs"]
 mod input;
 
@@ -27,6 +29,23 @@ fn open_alone(cx: &mut TestAppContext) -> gpui::WindowHandle<Workbench> {
         app.open_window(gpui::WindowOptions::default(), |window, cx| cx.new(|cx| Workbench::with_state(state::State::in_memory().ok(), None, window, cx)))
             .expect("a window")
     })
+}
+
+/// A project window with a folder and a running command (OSC 133 C).
+fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
+    let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
+    let shell = rail_shell(name);
+    let w = open_window(cx);
+    w.update(cx, |wb, window, cx| {
+        wb.open_path(&dir, window, cx);
+        wb.set_shell(&shell.to_string_lossy());
+        wb.new_terminal(&NewTerminal, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
+    term.update(cx, |t, _| t.print_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
+    w
 }
 
 /// Two projects: the rail lists both in every window, a terminal that asks for the person marks its project and is the one
@@ -824,26 +843,6 @@ fn a_host_group_folded_in_an_earlier_version_shows_its_projects(cx: &mut TestApp
     let mut visual = VisualTestContext::from_window(first.into(), cx);
     visual.run_until_parked();
     assert!(visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).is_some());
-}
-
-/// The last project closed leaves the welcome screen, not an ended app; the welcome screen's own window just closes.
-#[gpui::test]
-fn closing_the_last_project_leaves_the_welcome_screen(cx: &mut TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let w = projects_on(cx, &["last-a", "last-b"]);
-    let windows = |cx: &mut TestAppContext| cx.update(|cx| cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect::<Vec<_>>());
-    w[0].update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert_eq!(windows(cx), [w[1]], "another project is open: no welcome screen");
-    w[1].update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    let left = windows(cx);
-    assert_eq!(left.len(), 1, "one window stays");
-    assert_ne!(left[0], w[1], "a new one");
-    assert!(left[0].read_with(cx, |wb, cx| !wb.holds_workspace(cx)).unwrap(), "and it is empty");
-    left[0].update(cx, |wb, window, cx| wb.reopen_closed_project(&ReopenClosedProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(left[0].read_with(cx, |wb, cx| wb.holds_workspace(cx)).unwrap(), "Reopen Closed Project brings it back");
 }
 
 /// Move Project Up and Down reorder this project among those shown next to it.
@@ -1891,83 +1890,6 @@ fn rail_shell(name: &str) -> std::path::PathBuf {
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         shell
     }
-}
-
-/// A project window with a folder and a running command (OSC 133 C).
-fn running_project(cx: &mut TestAppContext, name: &str) -> gpui::WindowHandle<Workbench> {
-    let dir = ui::local_path(&crate::qa_workbench_tests::project(name));
-    let shell = rail_shell(name);
-    let w = open_window(cx);
-    w.update(cx, |wb, window, cx| {
-        wb.open_path(&dir, window, cx);
-        wb.set_shell(&shell.to_string_lossy());
-        wb.new_terminal(&NewTerminal, window, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let term = w.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
-    term.update(cx, |t, _| t.print_for_test(b"\x1b]133;A\x07$ make\r\n\x1b]133;C\x07"));
-    w
-}
-
-fn is_open(w: gpui::WindowHandle<Workbench>, cx: &mut TestAppContext) -> bool {
-    cx.update(|cx| cx.windows().iter().any(|h| h.window_id() == w.window_id()))
-}
-
-/// Close Project (the row's ×, the menu, ⇧⌘W) asks first while a command or an agent runs in the project, since closing it
-/// ends them; Cancel keeps it, Close Project closes it. A project with nothing running closes without a word.
-#[gpui::test]
-fn closing_a_project_asks_first_while_a_command_runs(cx: &mut TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let busy = running_project(cx, "rail-close-busy");
-    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(cx.has_pending_prompt(), "asks before ending the command");
-    cx.simulate_prompt_answer(t("Cancel"));
-    cx.run_until_parked();
-    assert!(is_open(busy, cx), "Cancel keeps the project");
-    busy.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    cx.simulate_prompt_answer(t("Close Project"));
-    cx.run_until_parked();
-    assert!(!is_open(busy, cx), "closed once the person said so");
-
-    let idle = open_window(cx);
-    let dir = ui::local_path(&crate::qa_workbench_tests::project("rail-close-idle"));
-    idle.update(cx, |wb, window, cx| wb.open_path(&dir, window, cx)).unwrap();
-    cx.run_until_parked();
-    idle.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(!cx.has_pending_prompt(), "nothing runs: nothing to ask");
-    assert!(!is_open(idle, cx));
-}
-
-/// A command that is alive but quiet (`sleep`, a REPL waiting for input) is not shown as running, yet closing still ends it,
-/// so the question is still asked.
-#[gpui::test]
-fn closing_asks_while_a_quiet_command_is_alive(cx: &mut TestAppContext) {
-    crate::qa_workbench_tests::globals(cx);
-    let quiet = running_project(cx, "rail-close-quiet");
-    let term = quiet.read_with(cx, |wb, _| wb.terminals_for_test()).unwrap().remove(0);
-    term.update(cx, |t, _| t.set_quiet_for_test(std::time::Duration::from_secs(60)));
-    let status = quiet.update(cx, |wb, window, cx| {
-        let me = window.window_handle().window_id();
-        wb.rail_projects(window, cx).into_iter().find(|p| p.id == me).unwrap().status
-    });
-    assert_eq!(status.unwrap(), Status::Idle, "quiet for a minute: nothing happens");
-    quiet.update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
-    cx.run_until_parked();
-    assert!(cx.has_pending_prompt(), "it still runs, and closing ends it");
-    cx.simulate_prompt_answer(t("Cancel"));
-}
-
-/// The question names the project and how many commands or agents end with it.
-#[test]
-fn the_close_question_says_what_ends() {
-    let q = crate::questions::close_project("erp", 2);
-    assert_eq!(q.title, tf("Close {}?", &[&"erp"]));
-    assert!(q.detail.as_deref().is_some_and(|d| d.contains('2')), "{:?}", q.detail);
-    assert_eq!(q.buttons.first().map(String::as_str), Some(t("Close Project")));
 }
 
 /// Windows reuse the places of closed ones: the list still lists them in the order they were opened.
