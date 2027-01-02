@@ -161,10 +161,10 @@ fn row_detail_shown(project: &Project, all: &[Project]) -> Option<String> {
     if project.twin.is_some() { host_detail(project, all) } else { row_detail(project, all) }
 }
 
-/// Host tooltip and accessible folder description, including the full name and available actions.
-pub(super) fn header_tip(name: &str, folded: bool, renames: bool) -> String {
+/// A folder header's accessible description: its full name and what a click and a double click do.
+pub(super) fn header_tip(name: &str, folded: bool) -> String {
     let fold = if folded { t("Show the projects of this group") } else { t("Fold this group") };
-    if renames { format!("{name}\n{fold} · {}", t("double-click to rename")) } else { format!("{name}\n{fold}") }
+    format!("{name}\n{fold} · {}", t("double-click to rename"))
 }
 
 /// The focus ring's colour: the theme's own where it reads at 3:1 against the list and its hovered and current
@@ -275,8 +275,8 @@ pub(super) enum Drawn {
     Row(usize),
 }
 
-/// What the list draws of `arrange`'s lines: a folded group hides its projects but the current one (`me`), which stays
-/// visible alone; an unfolded folder with no open project shows its hint.
+/// What the list draws of `arrange`'s lines: a folded folder hides its projects but the current one (`me`), which stays
+/// visible alone, and a host's group always shows its projects; an unfolded folder with no open project shows its hint.
 pub(super) fn shown_lines(projects: &[Project], folders: &Folders, me: gpui::WindowId) -> Vec<Drawn> {
     drawn_lines(&arrange(projects, folders), projects, folders, me)
 }
@@ -295,7 +295,7 @@ fn drawn_lines(lines: &[Line], projects: &[Project], folders: &Folders, me: gpui
                 }
             }
             Line::Host(host) => {
-                folded = folders.host_folded(host);
+                folded = false;
                 let ix = lines[at..].iter().find_map(|l| if let Line::Project(ix) = l { Some(*ix) } else { None }).unwrap_or(0);
                 out.push(Drawn::Host(host.clone(), ix));
             }
@@ -306,29 +306,15 @@ fn drawn_lines(lines: &[Line], projects: &[Project], folders: &Folders, me: gpui
     out
 }
 
-/// What a group's header (a folder of the person's, or a host's) shares: its place and size, the chevron, and folded, a pill
-/// in the colour of its most urgent project, so a folded group still says one of its projects needs you.
-fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, is_folded: bool, members: &[&Project], p: &Palette) -> gpui::Stateful<gpui::Div> {
-    let urgent = members.iter().filter(|q| q.status != Status::Idle || q.link.is_some()).min_by_key(|q| q.status);
+/// What a group's header (a folder of the person's, or a host's) shares: its place, size and type.
+fn header_frame(d: gpui::Stateful<gpui::Div>, first: bool, p: &Palette) -> gpui::Stateful<gpui::Div> {
     d.relative()
         .mt(px(if first { 0. } else { theme::SPACE[4] }))
         .h(px(GROUP_H))
         .rounded(px(theme::radius::SM))
-        .cursor_pointer()
-        .hover(|d| d.bg(c(p.surface_hover)))
         .text_size(px(text::XXS.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(c(p.text_muted))
-        .when_some(urgent.filter(|_| is_folded).and_then(|q| status_pill(q.status, q.link.as_ref(), p)), |d, color| d.child(pill(GROUP_H, color)))
-        .child(ui::icon(if is_folded { "chevron-right" } else { "chevron-down" }, 11., p.text_muted))
-}
-
-/// A header's count: how many of its projects wait for you, else how many it shows.
-fn header_count(members: &[&Project], p: &Palette) -> impl IntoElement {
-    let waiting = members.iter().filter(|q| q.status.needs_you()).count();
-    ui::tabular(div().flex_none().flex().items_center().gap(px(3.))).map(|d| {
-        if waiting > 0 { d.text_color(c(p.text)).child(ui::icon("bell", 10., p.text)).child(waiting.to_string()) } else { d.child(members.len().to_string()) }
-    })
 }
 
 impl Workbench {
@@ -375,7 +361,7 @@ impl Workbench {
                     if self.chrome.rail.renaming.as_ref().is_none_or(|r| r.id != id) {
                         header = drag_source(header, RailDrag::new(Row::Folder(id), RailItem::Folder(id), folder.name.clone()));
                     }
-                    let details = header_tip(&folder.name, folder.folded, true);
+                    let details = header_tip(&folder.name, folder.folded);
                     (header, RailItem::Folder(id), folder.name.clone(), Some(!folder.folded), Some(details))
                 }
                 Drawn::Hint(id) => {
@@ -384,14 +370,13 @@ impl Workbench {
                 }
                 Drawn::Host(host, _) => {
                     let members: Vec<&Project> = projects.iter().filter(|q| q.folder.is_none() && q.host == host).collect();
-                    let folded = folders.host_folded(&host);
                     let summary = host.as_deref().map(|h| super::rail_appearance::host_summary(h, &members, &folders, p));
                     stripe = summary.as_ref().map(|s| s.stripe);
                     let label = summary.as_ref().map(|s| s.description.clone()).unwrap_or_else(|| t("This computer").to_string());
-                    let group = Self::rail_group(&host, &members, summary, folded, at == 0, self.menu.is_none(), p, cx)
+                    let group = Self::rail_group(&host, &members, summary, at == 0, self.menu.is_none(), p, cx)
                         .when_some(stripe, |d, color| d.child(host_stripe(color, 0.).debug_selector(|| "rail-host-stripe".into())));
                     let header = Self::drop_target(group, Row::Host(host.clone()), false, &drops, p, cx);
-                    (header, RailItem::Host(host), label, Some(!folded), None)
+                    (header, RailItem::Host(host), label, None, None)
                 }
                 Drawn::Row(ix) => {
                     let q = &projects[ix];
@@ -556,14 +541,16 @@ impl Workbench {
         let weak = cx.entity().downgrade();
         let (press, menu, right) = (item.clone(), item.clone(), item);
         let details = details.unwrap_or_else(|| label.clone());
-        let mut row = Control::new(t(SURFACE), key.clone(), if expanded.is_some() { accesskit::Role::Button } else { accesskit::Role::ListItem }, label)
-            .selected(current)
-            .on_entity(weak.clone(), move |this, window, cx| match &press {
+        let role = if expanded.is_some() { accesskit::Role::Button } else { accesskit::Role::ListItem };
+        let mut row = Control::new(t(SURFACE), key.clone(), role, label).selected(current);
+        // A host's header only names its projects: nothing to press.
+        if !matches!(press, RailItem::Host(_) | RailItem::Header) {
+            row = row.on_entity(weak.clone(), move |this, window, cx| match &press {
                 RailItem::Project(id) => this.switch_to_project(*id, window, cx),
                 RailItem::Folder(id) => this.edit_folders(cx, |f| f.toggle_folder(*id)),
-                RailItem::Host(host) => this.edit_folders(cx, |f| f.toggle_host(host.clone())),
-                RailItem::Header => {}
+                RailItem::Host(_) | RailItem::Header => {}
             });
+        }
         if let Some(open) = expanded {
             row = row.expanded(open);
         }
@@ -588,22 +575,19 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// The header of the group of `host` (this computer or an SSH host), folded or not, with how many of its projects
-    /// (`members`) wait for you (shown folded too), else how many it has.
+    /// The header of the group of `host` (this computer or an SSH host), whose projects (`members`) are always shown.
     #[allow(clippy::too_many_arguments)]
     fn rail_group(
         host: &Option<String>,
         members: &[&Project],
         summary: Option<super::rail_appearance::HostSummary>,
-        is_folded: bool,
         first: bool,
         tips: bool,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let label = summary.as_ref().map_or_else(|| t("This computer").to_string(), |s| s.label.clone());
-        let tip: SharedString = header_tip(summary.as_ref().map_or(&label, |s| &s.description), is_folded, false).into();
-        let key = host.clone();
+        let tip: SharedString = summary.as_ref().map_or(&label, |s| &s.description).clone().into();
         let icons = cx.global::<ProjectsOpen>().layout.icons;
         let tint = summary.as_ref().map_or(p.text_muted, |s| s.tint);
         // By its host, so it keeps its place in the element tree (and its hover) when the groups are reordered.
@@ -648,24 +632,16 @@ impl Workbench {
             .mx(px(GUTTER))
             .when(!icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[2])))
             .when(icons, |d| d.justify_center().gap(px(2.)))
-            .map(|d| header_frame(d, first, is_folded, members, p))
+            .map(|d| header_frame(d, first, p))
             .when_some(summary, |d, s| {
                 d.child(div().flex_none().size(px(7.)).rounded(px(4.)).bg(c(s.status)).when(icons, |dot| dot.absolute().right_0().top(px(1.))))
             })
             .child(ui::icon(if host.is_some() { "server" } else { "monitor" }, if icons { 14. } else { 11. }, tint))
-            .when(!icons, |d| {
-                d.child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(c(tint)).child(label))
-                    .child(header_count(members, p))
-            })
+            .when(!icons, |d| d.child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(c(tint)).child(label)))
             .children(terminal)
             .children(add)
             // None over an open menu (it opens from here).
             .when(tips, |d| d.tooltip(move |_, cx| cx.new(|_| crate::workbench::Tooltip(tip.clone())).into()))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.chrome.rail.cursor = Some(RailItem::Host(key.clone()));
-                window.focus(&this.rail_focus(cx));
-                this.toggle_group(key.clone(), cx);
-            }))
     }
 
     /// The header of a folder of the person's with its open projects (`members`): a click folds it (and never switches), a double
@@ -673,6 +649,8 @@ impl Workbench {
     fn rail_folder(&self, folder: &Folder, members: &[&Project], first: bool, p: &Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let icons = cx.global::<ProjectsOpen>().layout.icons;
         let id = folder.id;
+        // Folded, a pill in the colour of its most urgent project, so it still says that one of them needs you.
+        let urgent = members.iter().filter(|q| folder.folded && (q.status != Status::Idle || q.link.is_some())).min_by_key(|q| q.status);
         let renaming = self.chrome.rail.renaming.as_ref().filter(|r| r.id == id).map(|r| r.field.clone());
         let name = div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap();
         div()
@@ -685,14 +663,18 @@ impl Workbench {
             .mx(px(GUTTER))
             .when(!icons, |d| d.pl(px(theme::SPACE[5])).pr(px(theme::SPACE[2])))
             .when(icons, |d| d.justify_center().gap(px(2.)))
-            .map(|d| header_frame(d, first, folder.folded, members, p))
+            .map(|d| header_frame(d, first, p))
+            .cursor_pointer()
+            .hover(|d| d.bg(c(p.surface_hover)))
+            .when_some(urgent.and_then(|q| status_pill(q.status, q.link.as_ref(), p)), |d, color| d.child(pill(GROUP_H, color)))
+            .child(ui::icon(if folder.folded { "chevron-right" } else { "chevron-down" }, 11., p.text_muted))
             .child(ui::icon("list", if icons { 14. } else { 11. }, p.text_muted))
             .when(!icons, |d| {
                 d.child(match renaming {
                     Some(field) => name.text_size(px(text::XS.0)).font_weight(gpui::FontWeight::NORMAL).text_color(c(p.text)).child(field),
                     None => name.child(folder.name.clone()),
                 })
-                .child(header_count(members, p))
+                .when(folder.folded && members.iter().any(|q| q.status.needs_you()), |d| d.child(ui::icon("bell", 10., p.text)))
             })
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 // A click in its name being edited is the field's.

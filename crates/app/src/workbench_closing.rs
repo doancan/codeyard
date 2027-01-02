@@ -121,7 +121,7 @@ impl Workbench {
         }
         // Hot exit: back up and close. If it's off and the buffer is dirty, ask.
         if !self.prepare_quit(cx) {
-            self.confirm_close(window, cx);
+            self.confirm_close(Self::leave_window, window, cx);
             return false;
         }
         // The next project in the rail takes this window's place (else the screen would empty).
@@ -129,13 +129,18 @@ impl Workbench {
         true
     }
 
+    /// The next project in the rail takes this window's place, and this window goes.
+    fn leave_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rail_hand_over(window, cx);
+        window.remove_window();
+    }
+
     /// Closes the window, or asks about its unsaved changes first.
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.prepare_quit(cx) {
-            self.rail_hand_over(window, cx);
-            window.remove_window();
+            self.leave_window(window, cx);
         } else {
-            self.confirm_close(window, cx);
+            self.confirm_close(Self::leave_window, window, cx);
         }
     }
 }

@@ -482,9 +482,9 @@ fn a_waiting_terminal_outranks_a_running_one() {
     assert!(Status::Attention < Status::Running);
 }
 
-/// A click on a group's header only folds the group; a click on another project's row shows that project.
+/// A click on a host's header does nothing: its projects always show; a click on another project's row shows that project.
 #[gpui::test]
-fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
+fn a_host_header_never_folds_and_a_row_click_switches(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
     let (first, second) = (open_window(cx), open_window(cx));
     first.update(cx, |_, window, _| window.activate_window()).unwrap();
@@ -495,9 +495,6 @@ fn a_group_header_click_only_folds_and_a_row_click_switches(cx: &mut TestAppCont
     visual.simulate_click(header, gpui::Modifiers::none());
     visual.run_until_parked();
     assert_eq!(cx.update(|cx| cx.active_window().map(|w| w.window_id())), Some(first.window_id()), "the header does not switch");
-    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "it folds its group");
-    visual.simulate_click(header, gpui::Modifiers::none());
-    visual.run_until_parked();
     let row = visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).expect("the other project's row is drawn").center();
     visual.simulate_click(row, gpui::Modifiers::none());
     visual.run_until_parked();
@@ -684,8 +681,7 @@ fn a_folded_group_hides_its_projects_but_the_current_one() {
     );
     folders.toggle_folder(empty);
     folders.toggle_folder(work);
-    folders.toggle_host(None);
-    assert_eq!(shown_lines(&list, &folders, me), [Drawn::Folder(empty), Drawn::Folder(work), Drawn::Row(1), Drawn::Host(None, 2)]);
+    assert_eq!(shown_lines(&list, &folders, me), [Drawn::Folder(empty), Drawn::Folder(work), Drawn::Row(1), Drawn::Host(None, 2), Drawn::Row(2)]);
 }
 
 /// A folder whose members are all closed shows a hint row where they would be; a closed member is never drawn, an open one
@@ -812,20 +808,42 @@ fn folders_are_made_from_the_palette_and_kept(cx: &mut TestAppContext) {
     assert_eq!(folders(cx), saved);
 }
 
-/// The value of an earlier version (the folded host groups) becomes the folded groups of `Folders` at the first start.
+/// A host group folded in an earlier version shows its projects.
 #[gpui::test]
-fn the_folded_groups_of_an_earlier_version_are_kept(cx: &mut TestAppContext) {
+fn a_host_group_folded_in_an_earlier_version_shows_its_projects(cx: &mut TestAppContext) {
     crate::qa_workbench_tests::globals(cx);
-    let w = open_window(cx);
-    w.update(cx, |wb, _, cx| {
-        wb.persist.state.as_ref().expect("state").set(FOLDED_KEY, r#"[null,"mess-d"]"#).expect("saved");
-        // As at a start: nothing read yet.
-        cx.remove_global::<ProjectsOpen>();
-        wb.load_projects_state(cx);
-    })
-    .unwrap();
-    let f = cx.update(|cx| cx.global::<ProjectsOpen>().folders.clone());
-    assert_eq!(f.folded_hosts, [None, Some("mess-d".to_string())]);
+    let (first, second) = (open_window(cx), open_window(cx));
+    first
+        .update(cx, |wb, window, cx| {
+            let saved = r#"{"version":1,"folders":[],"order":[],"folded_hosts":[null],"mute":[]}"#;
+            wb.persist.state.as_ref().expect("state").set(FOLDERS_KEY, saved).expect("saved");
+            cx.remove_global::<ProjectsOpen>();
+            wb.toggle_project_rail(&ToggleProjectRail, window, cx);
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(first.into(), cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(format!("rail-row-{}", second.window_id().as_u64()).leak()).is_some());
+}
+
+/// The last project closed leaves the welcome screen, not an ended app; the welcome screen's own window just closes.
+#[gpui::test]
+fn closing_the_last_project_leaves_the_welcome_screen(cx: &mut TestAppContext) {
+    crate::qa_workbench_tests::globals(cx);
+    let w = projects_on(cx, &["last-a", "last-b"]);
+    let windows = |cx: &mut TestAppContext| cx.update(|cx| cx.windows().into_iter().filter_map(|w| w.downcast::<Workbench>()).collect::<Vec<_>>());
+    w[0].update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(windows(cx), [w[1]], "another project is open: no welcome screen");
+    w[1].update(cx, |wb, window, cx| wb.close_project(&CloseProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    let left = windows(cx);
+    assert_eq!(left.len(), 1, "one window stays");
+    assert_ne!(left[0], w[1], "a new one");
+    assert!(left[0].read_with(cx, |wb, cx| !wb.holds_workspace(cx)).unwrap(), "and it is empty");
+    left[0].update(cx, |wb, window, cx| wb.reopen_closed_project(&ReopenClosedProject, window, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(left[0].read_with(cx, |wb, cx| wb.holds_workspace(cx)).unwrap(), "Reopen Closed Project brings it back");
 }
 
 /// Move Project Up and Down reorder this project among those shown next to it.
@@ -1367,8 +1385,7 @@ fn a_lost_project_reconnects_to_its_folder_from_the_list(cx: &mut TestAppContext
     let p = w.update(cx, |wb, window, cx| wb.rail_projects(window, cx).remove(0)).unwrap();
     let labels: Vec<String> = project_menu(&p, &Folders::default()).into_iter().map(|(i, _)| i.label.to_string()).collect();
     assert!(labels.contains(&t("Reconnect").to_string()), "{labels:?}");
-    let header: Vec<String> =
-        host_menu(&Some("mess-d".into()), &Folders::default(), std::slice::from_ref(&p)).into_iter().map(|(i, _)| i.label.to_string()).collect();
+    let header: Vec<String> = host_menu(&Some("mess-d".into()), std::slice::from_ref(&p)).into_iter().map(|(i, _)| i.label.to_string()).collect();
     assert_eq!(header[0], tf("Reconnect All on {}", &[&"mess-d"]));
     assert!(!header.contains(&tf("Open Folder on {}…", &[&"mess-d"])));
     w.update(cx, |wb, window, cx| {
@@ -1993,13 +2010,13 @@ fn unreadable_saved_groups_are_kept_aside_before_a_change(cx: &mut TestAppContex
         wb.persist.state.as_ref().expect("state").set(FOLDERS_KEY, "{oops").expect("saved");
         cx.remove_global::<ProjectsOpen>();
         wb.load_projects_state(cx);
-        wb.edit_folders(cx, |f| f.toggle_host(None));
+        wb.edit_folders(cx, |f| f.create("Work"));
     })
     .unwrap();
     assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"), "the damaged value is kept");
     assert!(saved(cx, FOLDERS_KEY).is_some_and(|v| Folders::parse(&v).is_some()), "and the change is saved");
     // A later change does not replace what was kept aside with a readable value.
-    w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.toggle_host(None))).unwrap();
+    w.update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Later"))).unwrap();
     assert_eq!(saved(cx, UNREADABLE_FOLDERS_KEY).as_deref(), Some("{oops"));
 }
 
@@ -2180,7 +2197,7 @@ fn entries_that_would_do_nothing_are_off() {
     assert_eq!(enabled(&menu, RailCmd::Switch), Some(false));
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(false));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(true));
-    let menu = with_place(host_menu(&None, &Folders::default(), &[]), false, Ends { first: false, last: true });
+    let menu = with_place(host_menu(&None, &[]), false, Ends { first: false, last: true });
     assert_eq!(enabled(&menu, RailCmd::MoveUp), Some(true));
     assert_eq!(enabled(&menu, RailCmd::MoveDown), Some(false));
 }
@@ -2188,7 +2205,7 @@ fn entries_that_would_do_nothing_are_off() {
 /// A header's tooltip says its whole name (a long one is cut short in the list).
 #[test]
 fn a_headers_tooltip_says_its_whole_name() {
-    let tip = super::rail_view::header_tip("a-very-long-host-name.example.com", false, false);
+    let tip = super::rail_view::header_tip("a-very-long-host-name.example.com", false);
     assert!(tip.starts_with("a-very-long-host-name.example.com\n"), "{tip}");
 }
 
@@ -2475,7 +2492,7 @@ fn host_appearance_keeps_the_alias_and_reports_live_connections() {
     assert_eq!(details.stripe, p.info, "the configured host colour also marks the whole group");
     assert!(details.description.contains("build"));
     assert!(details.description.ends_with(" · 23 ms"));
-    assert!(super::rail_view::header_tip(&details.description, false, false).contains("23 ms"));
+    assert!(details.description.contains("23 ms"));
     assert_eq!(details.status, p.success);
     assert!(!summary(&[&lost]).description.contains(" ms"));
     assert_eq!(summary(&[&lost]).status, p.danger);

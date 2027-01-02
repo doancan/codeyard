@@ -25,7 +25,7 @@ const MAX_KEYS: usize = 256;
 /// The longest path and alias of a key (bytes); a key past them is not kept.
 const MAX_PATH: usize = 1024;
 const MAX_ALIAS: usize = 255;
-/// The most folded SSH groups.
+/// The most host groups whose order is kept.
 const MAX_HOSTS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,8 +78,6 @@ pub struct Folders {
     /// The order of the projects that are in no folder, within their host group (projects not in it come after, in the
     /// order they were opened).
     pub order: Vec<ProjectKey>,
-    /// The host groups folded (`None`: this computer).
-    pub folded_hosts: Vec<Option<String>>,
     /// The projects whose *Notify When Waiting* is not Default.
     pub mute: Vec<(ProjectKey, Mute)>,
     /// The order of the host groups once one was moved (`None`: this computer); a group not in it comes after, in the order
@@ -116,16 +114,7 @@ pub enum Spot {
 
 impl Default for Folders {
     fn default() -> Self {
-        Self {
-            version: VERSION,
-            decorations: Vec::new(),
-            pinned: Vec::new(),
-            folders: Vec::new(),
-            order: Vec::new(),
-            folded_hosts: Vec::new(),
-            mute: Vec::new(),
-            hosts: Vec::new(),
-        }
+        Self { version: VERSION, decorations: Vec::new(), pinned: Vec::new(), folders: Vec::new(), order: Vec::new(), mute: Vec::new(), hosts: Vec::new() }
     }
 }
 
@@ -257,17 +246,6 @@ impl Folders {
     pub fn toggle_folder(&mut self, id: u64) {
         if let Some(folder) = self.folder_mut(id) {
             folder.folded = !folder.folded;
-        }
-    }
-
-    pub fn host_folded(&self, host: &Option<String>) -> bool {
-        self.folded_hosts.contains(host)
-    }
-
-    pub fn toggle_host(&mut self, host: Option<String>) {
-        match self.folded_hosts.iter().position(|h| *h == host) {
-            Some(at) => drop(self.folded_hosts.remove(at)),
-            None => self.folded_hosts.push(host),
         }
     }
 
@@ -462,20 +440,10 @@ impl Folders {
         true
     }
 
-    /// Fold (or unfold) every folder and every host group shown for `open`.
-    pub fn fold_all(&mut self, fold: bool, open: &[ProjectKey]) {
+    /// Fold (or unfold) every folder.
+    pub fn fold_all(&mut self, fold: bool) {
         for folder in &mut self.folders {
             folder.folded = fold;
-        }
-        if !fold {
-            self.folded_hosts.clear();
-            return;
-        }
-        // The groups not shown now keep their fold.
-        for host in self.shown_hosts(open) {
-            if !self.folded_hosts.contains(&host) && self.folded_hosts.len() < MAX_HOSTS {
-                self.folded_hosts.push(host);
-            }
         }
     }
 
@@ -517,13 +485,6 @@ impl Folders {
         Some(folders)
     }
 
-    /// The value of `projects_folded` (the folded host groups) before folders came.
-    pub fn migrate_folded(old: &str) -> Self {
-        let mut folders = Self { folded_hosts: serde_json::from_str(old).unwrap_or_default(), ..Self::default() };
-        folders.sanitize();
-        folders
-    }
-
     fn sanitize(&mut self) {
         self.version = VERSION;
         for (target, style) in std::mem::take(&mut self.decorations).into_iter().take(MAX_KEYS) {
@@ -562,7 +523,6 @@ impl Folders {
             }
         }
         self.mute = mute;
-        self.folded_hosts = sane_hosts(std::mem::take(&mut self.folded_hosts));
         self.hosts = sane_hosts(std::mem::take(&mut self.hosts));
     }
 }
@@ -658,9 +618,9 @@ mod tests {
     }
 
     /// Host groups move up and down among the groups shown; nothing saved keeps today's order (this computer first, then the
-    /// hosts as they were opened), a host opened later comes last, and Fold All folds every folder and every group shown.
+    /// hosts as they were opened), and a host opened later comes last. Fold All folds the person's folders.
     #[test]
-    fn host_groups_move_and_fold_all_folds_every_group() {
+    fn host_groups_move_and_fold_all_folds_every_folder() {
         let mut f = Folders::default();
         let open = [key(Some("box"), "/srv/api"), key(None, "/a"), key(Some("pi"), "/home")];
         let hosts = |f: &Folders, open: &[ProjectKey]| {
@@ -678,21 +638,10 @@ mod tests {
         let back = Folders::parse(&f.to_json().unwrap()).unwrap();
         assert_eq!(hosts(&back, &open), [pi.clone(), local.clone(), bx.clone()], "kept");
         let id = f.create("Work");
-        f.toggle_host(Some("closed".into()));
-        f.fold_all(true, &open);
-        assert!(f.host_folded(&Some("closed".into())), "a folded group that is not shown stays folded");
-        assert!(f.folder(id).unwrap().folded && [&local, &bx, &pi].iter().all(|h| f.host_folded(h)));
-        f.fold_all(false, &open);
-        assert!(!f.folder(id).unwrap().folded && [&local, &bx, &pi].iter().all(|h| !f.host_folded(h)));
-    }
-
-    #[test]
-    fn the_old_folded_value_migrates() {
-        let f = Folders::migrate_folded(r#"[null,"mess-d","mess-d"]"#);
-        assert_eq!(f.folded_hosts, vec![None, Some("mess-d".to_string())]);
-        assert!(f.folders.is_empty() && f.order.is_empty());
-        assert!(f.host_folded(&None) && !f.host_folded(&Some("other".into())));
-        assert_eq!(Folders::migrate_folded("not json"), Folders::default(), "a damaged old value folds nothing");
+        f.fold_all(true);
+        assert!(f.folder(id).unwrap().folded);
+        f.fold_all(false);
+        assert!(!f.folder(id).unwrap().folded);
     }
 
     #[test]
@@ -713,7 +662,6 @@ mod tests {
         assert_eq!(f.folders[0].members, [key(None, "/a")]);
         assert_eq!(f.folders[1].members, [key(Some("box"), "/b")], "a key is in one folder at most");
         assert_eq!(f.order, [key(None, "/c")]);
-        assert_eq!(f.folded_hosts, [None]);
         assert_eq!(f.mute, [(key(None, "/c"), Mute::Off)]);
     }
 
@@ -735,15 +683,14 @@ mod tests {
         }
         for n in 0..MAX_HOSTS + 3 {
             let host = Some(format!("{n:03}{}", "\"".repeat(MAX_ALIAS - 3)));
-            f.hosts.push(host.clone());
-            f.folded_hosts.push(host);
+            f.hosts.push(host);
         }
         let text = f.to_json().unwrap();
         assert!(text.len() <= MAX_BYTES, "{} bytes", text.len());
         let back = Folders::parse(&text).expect("read back");
         assert_eq!(back.folders.len(), MAX_FOLDERS);
         assert_eq!((back.order.len(), back.mute.len()), (MAX_KEYS, MAX_KEYS));
-        assert_eq!((back.hosts.len(), back.folded_hosts.len()), (MAX_HOSTS, MAX_HOSTS));
+        assert_eq!(back.hosts.len(), MAX_HOSTS);
         assert_eq!(Folders::parse(&back.to_json().unwrap()), Some(back));
     }
 
@@ -755,7 +702,7 @@ mod tests {
         let f = Folders::parse(old).expect("read");
         assert_eq!((f.folders[0].id, f.folders[0].name.as_str(), f.folders[0].folded), (4, "Work", false));
         assert_eq!(f.folders[0].members, [key(None, "/a")]);
-        assert!(f.order.is_empty() && f.mute.is_empty() && f.folded_hosts.is_empty());
+        assert!(f.order.is_empty() && f.mute.is_empty());
     }
 
     /// At the limit, the newest mute and the newest member survive a save: a key that is not open makes room, else the oldest.

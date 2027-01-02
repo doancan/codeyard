@@ -33,8 +33,8 @@ fn project_round_trip_preserves_editor_and_terminal_focus(cx: &mut TestAppContex
     assert!(a.read_with(cx, |wb, cx| wb.active_editor().unwrap().read(cx).text().contains("roundtrip")).unwrap());
 }
 
-/// *Projects: Focus Project List* gives the list the keyboard on this project; ↑/↓ walk the headers and rows shown, ← and
-/// → fold and unfold a group, Shift+F10 opens the menu of the row under the cursor, the ring follows the cursor, and Enter on
+/// *Projects: Focus Project List* gives the list the keyboard on this project; ↑/↓ walk the headers and rows shown, a host's
+/// group never folds, Shift+F10 opens the menu of the row under the cursor, the ring follows the cursor, and Enter on
 /// a row shows its project.
 #[gpui::test]
 fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
@@ -56,15 +56,14 @@ fn arrow_keys_move_focus_and_enter_switches(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("down up up up");
     assert_eq!(list_state(first, cx).0, Some(RailItem::Host(None)), "this computer's header, and no further");
     visual.simulate_keystrokes("left");
-    assert!(cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "← folds the group");
-    assert_eq!(front(cx), Some(first.window_id()), "and switches to nothing");
+    visual.simulate_keystrokes("enter");
+    assert_eq!(front(cx), Some(first.window_id()), "a host's header switches to nothing");
     visual.simulate_keystrokes("down down");
-    assert_eq!(list_state(first, cx).0, Some(RailItem::Project(first.window_id())), "folded, only the current project shows");
-    visual.simulate_keystrokes("up right");
-    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None)), "→ unfolds it");
+    assert_eq!(list_state(first, cx).0, Some(RailItem::Project(second.window_id())), "and neither ← nor Enter hides its projects");
+    visual.simulate_keystrokes("up up");
     visual.simulate_keystrokes("shift-f10");
     visual.run_until_parked();
-    let expected: Vec<String> = host_menu(&None, &Folders::default(), &[]).into_iter().map(|(item, _)| item.label.to_string()).collect();
+    let expected: Vec<String> = host_menu(&None, &[]).into_iter().map(|(item, _)| item.label.to_string()).collect();
     assert_eq!(menu_labels(first, cx), expected, "the header's menu");
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
@@ -158,8 +157,8 @@ fn every_menu_action_has_a_palette_command(cx: &mut TestAppContext) {
         (RailItem::Project(p.id), folder_choices(&p, &folders)),
         (RailItem::Project(p.id), mute_choices(Mute::Default)),
         (RailItem::Folder(id), folder_menu(&folder)),
-        (RailItem::Host(None), host_menu(&None, &folders, &[])),
-        (RailItem::Host(Some("box".into())), host_menu(&Some("box".into()), &folders, &[project(2, Some("box"), Status::Idle)])),
+        (RailItem::Host(None), host_menu(&None, &[])),
+        (RailItem::Host(Some("box".into())), host_menu(&Some("box".into()), &[project(2, Some("box"), Status::Idle)])),
         (RailItem::Project(p.id), project_menu(&Project { host: Some("box".into()), link: Some(Link::Lost("x".into())), ..p.clone() }, &folders)),
         (RailItem::Header, plus_menu(None, true)),
         (RailItem::Header, plus_menu(Some("box"), false)),
@@ -209,7 +208,8 @@ fn header_has_new_folder_open_and_more(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert_eq!(menu_labels(w[0], cx), more_menu(Default::default()).into_iter().map(|(i, _)| i.label.to_string()).collect::<Vec<_>>());
     // Its entries run the palette's commands.
-    let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&None));
+    let group = w[0].update(cx, |wb, _, cx| wb.edit_folders(cx, |f| f.create("Work"))).unwrap();
+    let folded = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<ProjectsOpen>().folders.folder(group).unwrap().folded);
     for (label, want) in [(t("Fold All"), true), (t("Unfold All"), false)] {
         if w[0].read_with(cx, |wb, _| wb.menu.is_none()).unwrap() {
             visual.simulate_click(more, gpui::Modifiers::none());
@@ -256,7 +256,6 @@ fn ssh_header_add_opens_a_sibling_on_the_chosen_host(cx: &mut TestAppContext) {
     let add = visual.debug_bounds("rail-host-add-build").expect("the SSH header's plus").center();
     visual.simulate_click(add, gpui::Modifiers::none());
     visual.run_until_parked();
-    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&Some("build".into()))));
     assert!(!other.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
     assert!(remote.read_with(cx, |wb, _| wb.remote_folder_open()).unwrap());
     let mut on_host = VisualTestContext::from_window(remote.into(), cx);
@@ -761,8 +760,8 @@ fn hovering_an_ssh_host_still_shows_connection_details(cx: &mut TestAppContext) 
     visual.run_until_parked();
     let header = visual.debug_bounds("rail-group-host-build").unwrap();
     let controls = rail_controls(&mut visual);
-    let host = controls.iter().find(|c| c.expanded == Some(true) && c.label.contains("build")).unwrap();
-    let tip = format!("tooltip:{}", super::rail_view::header_tip(&host.label, false, false)).leak();
+    let host = controls.iter().find(|c| !c.pressable && c.label.contains("build")).unwrap();
+    let tip = format!("tooltip:{}", host.label).leak();
     visual.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(3));
     visual.run_until_parked();
@@ -987,7 +986,6 @@ fn custom_host_header_keeps_its_ssh_target_and_opens_the_terminal(cx: &mut TestA
     v.simulate_click(terminal, gpui::Modifiers::none());
     v.run_until_parked();
     assert_eq!(w.read_with(cx, |wb, _| wb.terminals.len()).unwrap(), 1);
-    assert!(!cx.update(|cx| cx.global::<ProjectsOpen>().folders.host_folded(&Some("build".into()))));
 }
 
 #[gpui::test]

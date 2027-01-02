@@ -150,6 +150,9 @@ pub(in crate::workbench) enum RailCmd {
     ReopenLast,
     FoldAll,
     UnfoldAll,
+    GoTo,
+    Next,
+    Previous,
 }
 
 impl RailCmd {
@@ -157,7 +160,9 @@ impl RailCmd {
     pub(in crate::workbench) fn palette_action(self, on: &RailItem) -> Box<dyn Action> {
         use RailCmd::*;
         match (self, on) {
-            (Switch, _) => Box::new(GoToProject),
+            (Switch | GoTo, _) => Box::new(GoToProject),
+            (Next, _) => Box::new(NextProject),
+            (Previous, _) => Box::new(PreviousProject),
             (Reveal, _) => Box::new(RevealProject),
             (CopyPath, _) => Box::new(CopyProjectPath),
             (MoveToFolder | PutIn(_) | NewFolderWith, _) => Box::new(MoveProjectToFolder),
@@ -263,7 +268,7 @@ pub(in crate::workbench) fn folder_menu(folder: &Folder) -> Vec<(MenuItem, RailC
 }
 
 /// A host group may have both a connection available to browse and others to reconnect.
-pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, projects: &[Project]) -> Vec<(MenuItem, RailCmd)> {
+pub(in crate::workbench) fn host_menu(host: &Option<String>, projects: &[Project]) -> Vec<(MenuItem, RailCmd)> {
     let reconnect = host
         .as_deref()
         .filter(|_| !lost_in_host_group(projects, host).is_empty())
@@ -274,14 +279,15 @@ pub(in crate::workbench) fn host_menu(host: &Option<String>, folders: &Folders, 
         .map(|h| (MenuItem::new(&on_host_label(h)), RailCmd::OpenFolderOnHost));
     let terminal = open.as_ref().map(|_| (MenuItem::new(t("New Terminal")), RailCmd::Terminal));
     let close = host.as_deref().map(|h| (MenuItem::new(&tf("Close All Projects on {}…", &[&h])).separator(), RailCmd::CloseHost));
-    let fold = MenuItem::new(if folders.host_folded(host) { t("Unfold") } else { t("Fold") });
-    let fold = if reconnect.is_some() || open.is_some() { fold.separator() } else { fold };
+    let up = MenuItem::new(t("Move Up"));
+    // First in this computer's menu, which has nothing above it.
+    let up = if host.is_some() { up.separator() } else { up };
     reconnect
         .into_iter()
         .chain(open)
         .chain(terminal)
         .chain(host.as_ref().map(|_| (MenuItem::new(t("Customize")), RailCmd::Customize)))
-        .chain([(fold, RailCmd::Fold), (MenuItem::new(t("Move Up")).separator(), RailCmd::MoveUp), (MenuItem::new(t("Move Down")), RailCmd::MoveDown)])
+        .chain([(up, RailCmd::MoveUp), (MenuItem::new(t("Move Down")), RailCmd::MoveDown)])
         .chain(close)
         .collect()
 }
@@ -351,10 +357,13 @@ pub(in crate::workbench) fn plus_menu(host: Option<&str>, recents: bool) -> Vec<
         .collect()
 }
 
-/// The header's "…".
+/// The header's "…". Going from project to project comes first, with its keys (`show_rail_menu`).
 pub(in crate::workbench) fn more_menu(layout: rail_layout::Layout) -> Vec<(MenuItem, RailCmd)> {
     vec![
-        (MenuItem::new(t("Detailed View")).checked(layout.detailed()), RailCmd::Detailed),
+        (MenuItem::new(t("Go to Project…")), RailCmd::GoTo),
+        (MenuItem::new(t("Next Project")), RailCmd::Next),
+        (MenuItem::new(t("Previous Project")), RailCmd::Previous),
+        (MenuItem::new(t("Detailed View")).separator().checked(layout.detailed()), RailCmd::Detailed),
         (MenuItem::new(t("Compact View")).checked(!layout.icons && !layout.detailed()), RailCmd::Compact),
         (MenuItem::new(t("Icons Only")).checked(layout.icons), RailCmd::Icons),
         (submenu(t("Notifications")).separator(), RailCmd::Notifications),
@@ -445,17 +454,16 @@ impl Workbench {
         }
     }
 
-    /// Enter: what a click on the item does (a header folds, a row shows its project).
+    /// Enter: what a click on the item does (a folder's header folds, a row shows its project).
     fn rail_activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.rail_cursor(window, cx).map(|(_, item)| item) {
             Some(RailItem::Project(id)) => self.switch_to_project(id, window, cx),
             Some(RailItem::Folder(id)) => self.edit_folders(cx, |f| f.toggle_folder(id)),
-            Some(RailItem::Host(host)) => self.edit_folders(cx, |f| f.toggle_host(host)),
-            Some(RailItem::Header) | None => {}
+            Some(RailItem::Host(_) | RailItem::Header) | None => {}
         }
     }
 
-    /// ←/→: fold or unfold the group under the cursor; ← on a row goes to its group's header.
+    /// ←/→: fold or unfold the person's group under the cursor (a host's group always shows its projects); ← on a row goes to its group's header.
     fn rail_fold(&mut self, fold: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (_, items, at) = self.rail_walk(window, cx);
         let Some(at) = at else { return };
@@ -465,16 +473,11 @@ impl Workbench {
                     f.toggle_folder(id);
                 }
             }),
-            RailItem::Host(host) => self.edit_folders(cx, |f| {
-                if f.host_folded(&host) != fold {
-                    f.toggle_host(host);
-                }
-            }),
             RailItem::Project(_) if fold => {
                 self.chrome.rail.cursor = items[..at].iter().rev().find(|i| !matches!(i, RailItem::Project(_))).cloned().or(Some(items[at].clone()));
                 cx.notify();
             }
-            RailItem::Project(_) | RailItem::Header => {}
+            RailItem::Project(_) | RailItem::Host(_) | RailItem::Header => {}
         }
     }
 
@@ -648,7 +651,7 @@ impl Workbench {
             RailItem::Host(host) => {
                 let among: Vec<Option<String>> =
                     self.rail_groups(window, cx).into_iter().filter_map(|(item, _)| if let RailItem::Host(h) = item { Some(h) } else { None }).collect();
-                Some(with_place(host_menu(host, &folders, &projects), false, ends_of(&among, host)))
+                Some(with_place(host_menu(host, &projects), false, ends_of(&among, host)))
             }
             RailItem::Header => None,
         };
@@ -665,7 +668,15 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (items, commands): (Vec<MenuItem>, Vec<MenuCmd>) = entries.into_iter().map(|(item, cmd)| (item, MenuCmd::Rail(cmd))).unzip();
+        let (items, commands): (Vec<MenuItem>, Vec<MenuCmd>) = entries
+            .into_iter()
+            .map(|(mut item, cmd)| {
+                if matches!(cmd, RailCmd::GoTo | RailCmd::Next | RailCmd::Previous) {
+                    item.shortcut = Command { label: String::new(), run: Run::Action(cmd.palette_action(&on)) }.shortcut(cx).map(Into::into);
+                }
+                (item, MenuCmd::Rail(cmd))
+            })
+            .unzip();
         self.chrome.rail.menu_on = Some((on, at));
         let target = MenuTarget { path: String::new(), is_dir: false, tab: None };
         self.show_menu(items, commands, Vec::new(), target, at, window, cx);
@@ -734,11 +745,11 @@ impl Workbench {
                     self.start_folder_rename(id, window, cx);
                 }
             }
-            RailCmd::Fold => match on {
-                RailItem::Folder(id) => self.edit_folders(cx, |f| f.toggle_folder(id)),
-                RailItem::Host(host) => self.edit_folders(cx, |f| f.toggle_host(host)),
-                _ => {}
-            },
+            RailCmd::Fold => {
+                if let RailItem::Folder(id) = on {
+                    self.edit_folders(cx, |f| f.toggle_folder(id));
+                }
+            }
             RailCmd::DeleteFolder => {
                 if let RailItem::Folder(id) = on {
                     self.delete_group(id, cx);
@@ -781,9 +792,14 @@ impl Workbench {
                 }
             }
             // The palette's own commands: the same thing, by the same path.
-            RailCmd::ConnectSsh | RailCmd::CloneRepo | RailCmd::ReopenLast | RailCmd::FoldAll | RailCmd::UnfoldAll => {
-                window.dispatch_action(cmd.palette_action(&on), cx)
-            }
+            RailCmd::ConnectSsh
+            | RailCmd::CloneRepo
+            | RailCmd::ReopenLast
+            | RailCmd::FoldAll
+            | RailCmd::UnfoldAll
+            | RailCmd::GoTo
+            | RailCmd::Next
+            | RailCmd::Previous => window.dispatch_action(cmd.palette_action(&on), cx),
             RailCmd::Notifications => {
                 let now = cx.global::<crate::settings::Settings>().terminal_system_notifications;
                 self.show_rail_menu(mode_choices(now), on, at, window, cx);
@@ -888,11 +904,6 @@ impl Workbench {
         }
     }
 
-    fn fold_all_groups(&mut self, fold: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.open_keys(window, cx);
-        self.edit_folders(cx, |f| f.fold_all(fold, &open));
-    }
-
     /// "Projects: Go to Project N" (`workbench.goToProjectAt`, unbound).
     pub(in crate::workbench) fn go_to_project_at(&mut self, action: &GoToProjectAt, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.rail_projects(window, cx);
@@ -955,29 +966,17 @@ impl Workbench {
             .collect()
     }
 
-    /// "Projects: Fold or Unfold Group…".
+    /// "Projects: Fold or Unfold Group…": one of the person's groups.
     pub(in crate::workbench) fn fold_project_group(&mut self, _: &FoldProjectGroup, window: &mut Window, cx: &mut Context<Self>) {
-        let groups = self.rail_groups(window, cx);
-        let folders = cx.global::<ProjectsOpen>().folders.clone();
-        let (mut items, mut picks) = (Vec::new(), Vec::new());
-        for (item, name) in groups {
-            let (folded, pick) = match item {
-                RailItem::Folder(id) => (folders.folder(id).is_some_and(|f| f.folded), FolderPick::FoldFolder(id)),
-                RailItem::Host(host) => (folders.host_folded(&host), FolderPick::FoldHost(host)),
-                _ => continue,
-            };
-            items.push(PickItem { label: name.into(), detail: Some(if folded { t("folded") } else { t("unfolded") }.into()), keys: None });
-            picks.push(pick);
-        }
-        self.show_folder_picker(items, picks, t("Fold or unfold which group?"), window, cx);
+        self.pick_folder(FolderPick::FoldFolder, t("Fold or unfold which group?"), window, cx);
     }
 
-    pub(in crate::workbench) fn fold_all_project_groups(&mut self, _: &FoldAllProjectGroups, window: &mut Window, cx: &mut Context<Self>) {
-        self.fold_all_groups(true, window, cx);
+    pub(in crate::workbench) fn fold_all_project_groups(&mut self, _: &FoldAllProjectGroups, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit_folders(cx, |f| f.fold_all(true));
     }
 
-    pub(in crate::workbench) fn unfold_all_project_groups(&mut self, _: &UnfoldAllProjectGroups, window: &mut Window, cx: &mut Context<Self>) {
-        self.fold_all_groups(false, window, cx);
+    pub(in crate::workbench) fn unfold_all_project_groups(&mut self, _: &UnfoldAllProjectGroups, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit_folders(cx, |f| f.fold_all(false));
     }
 
     /// A picker of the host groups shown, each row doing `make(host)`.

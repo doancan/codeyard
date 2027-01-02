@@ -2488,12 +2488,12 @@ impl Workbench {
     }
 
     /// Close the window (others stay open); asks if there are unsaved changes.
-    pub fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks whether to leave the unsaved changes; after a yes `leave` closes what was being closed.
+    pub(crate) fn confirm_close(&mut self, leave: fn(&mut Self, &mut Window, &mut Context<Self>), window: &mut Window, cx: &mut Context<Self>) {
         let answer = crate::questions::close_window_unsaved().ask(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Some(0) {
-                this.update_in(cx, |this, window, cx| this.rail_hand_over(window, cx)).ok();
-                cx.update(|window, _| window.remove_window()).ok();
+                this.update_in(cx, leave).ok();
             }
         })
         .detach();
